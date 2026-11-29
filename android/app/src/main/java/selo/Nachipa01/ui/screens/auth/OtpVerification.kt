@@ -41,16 +41,17 @@ fun extractOtp(message: String?): String? = message?.let { Regex("(?<!\\d)(\\d{6
  * Listens for the Beem OTP SMS without the SMS permission:
  *  - SMS Retriever (zero-tap) when the SMS ends with this app's 11-character hash (configured in the Beem template);
  *  - SMS User Consent (one tap on "Allow") for any SMS containing a code — works even without the hash.
- * Both stop after one message or five minutes (Play services limit); the UI shows the spinner for 30 s.
+ * Both stop after one message or five minutes (Play services limit). The listener stays on for as long as a code is
+ * pending (SMS can take well over 30 s to arrive); only the "Verifying automatically…" spinner is limited to 30 s.
  */
 @Composable
-private fun rememberSmsCodeListener(active: Boolean, onCode: (String) -> Unit) {
+private fun rememberSmsCodeListener(active: Boolean, key: Any?, onCode: (String) -> Unit) {
     val ctx = LocalContext.current
     val current by rememberUpdatedState(onCode)
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) extractOtp(r.data?.getStringExtra(SmsRetriever.EXTRA_SMS_MESSAGE))?.let(current)
     }
-    DisposableEffect(active) {
+    DisposableEffect(active, key) {
         if (!active || Build.FINGERPRINT == "robolectric") return@DisposableEffect onDispose { }
         val client = SmsRetriever.getClient(ctx)
         runCatching { client.startSmsRetriever(); client.startSmsUserConsent(null) }
@@ -117,11 +118,16 @@ fun OtpVerification(msisdn: String, verified: Boolean, onVerified: (token: Strin
             }
         sending = false
     }
-    LaunchedEffect(msisdn) { if (!verified && challenge == null && pause == 0) send() }
+    LaunchedEffect(msisdn) {
+        if (!verified && challenge == null && pause == 0) send()
+        else if (!verified && challenge != null && left > 0) { listening = true; listenLeft = minOf(30, left) }
+    }
     LaunchedEffect(challenge) { while (left > 0) { delay(1_000); left-- } }
     LaunchedEffect(pause > 0) { while (pause > 0) { delay(1_000); pause-- } }
     LaunchedEffect(listening, challenge) { while (listening && listenLeft > 0) { delay(1_000); listenLeft-- }; listening = false }
-    rememberSmsCodeListener(active = listening && !verified) { pin -> code = pin; verify(pin) }
+    // Listen whenever a code is pending — including a code reused after re-opening this step — not only while the
+    // 30-second spinner shows. Restarts for each new code (key = pinId).
+    rememberSmsCodeListener(active = challenge != null && !verified, key = challenge?.pinId) { pin -> if (!verifying) { code = pin; verify(pin) } }
 
     H("Verify your number", 18)
     if (verified) { NoteBox("Number verified.", Tone.OK, Icons.Outlined.CheckCircle); return }
