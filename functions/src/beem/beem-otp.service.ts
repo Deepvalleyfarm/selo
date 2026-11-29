@@ -13,10 +13,13 @@ import type { BeemStore } from "./beem.store";
 
 export const OTP_EXPIRES_IN_SECONDS = 60;
 export const MAX_PER_NUMBER = 3, MAX_PER_IP = 10, WINDOW_MS = 10 * 60_000;
+/** A new SMS is only sent once the previous code is this old; earlier requests get the same code back. */
+export const RESEND_AFTER_SECONDS = 60;
+const minutesText = (s: number) => { const m = Math.max(1, Math.ceil(s / 60)); return `${m} minute${m === 1 ? "" : "s"}`; };
 
 export interface Meta { ip?: string | null; userAgent?: string | null; uid?: string | null }
 export type OtpError = { success: false; reason: string; message: string; beemCode?: number | null; retryAfterSeconds?: number };
-export type RequestResult = { success: true; pinId: string; expiresInSeconds: number; msisdn: string } | OtpError;
+export type RequestResult = { success: true; pinId: string; expiresInSeconds: number; msisdn: string; reused?: boolean } | OtpError;
 export type VerifyResult = { success: true; msisdn: string; appContext: string } | OtpError;
 
 function httpFailure(r: { status: number; network: boolean }): { key: keyof typeof HTTP_ERRORS; detail: string } | null {
@@ -44,11 +47,24 @@ export class BeemOtpService {
       await this.store.logOtp({ ...base, beem_code: null, beem_message: null, success: false, error_detail: `config: ${problem}` });
       return { success: false, reason: "config", message: HTTP_ERRORS.CONFIG.user };
     }
-    const perNumber = await this.store.hit(`n:${msisdn}`, WINDOW_MS);
-    const perIp = meta.ip ? await this.store.hit(`ip:${meta.ip}`, WINDOW_MS) : 0;
+    // Same screen opened again (back/next, rotation, app reloaded): hand back the code already on its way instead of
+    // sending another SMS, until the resend window has passed.
+    const existing = await this.store.getSession(msisdn);
+    if (existing && !existing.verified && existing.appContext === ctx) {
+      const age = (Date.now() - existing.requestedAt) / 1000;
+      if (age < RESEND_AFTER_SECONDS) return { success: true, pinId: existing.pinId, expiresInSeconds: Math.max(1, Math.ceil(RESEND_AFTER_SECONDS - age)), msisdn, reused: true };
+    }
+    const nKey = `n:${msisdn}`, ipKey = meta.ip ? `ip:${meta.ip}` : null;
+    const perNumber = await this.store.hit(nKey, WINDOW_MS);
+    const perIp = ipKey ? await this.store.hit(ipKey, WINDOW_MS) : 0;
     if (perNumber > MAX_PER_NUMBER || perIp > MAX_PER_IP) {
+      // The refused attempt itself doesn't count, so the wait never grows.
+      await this.store.unhit(nKey); if (ipKey) await this.store.unhit(ipKey);
+      const key = perNumber > MAX_PER_NUMBER ? nKey : ipKey!;
+      const first = await this.store.oldest(key, WINDOW_MS);
+      const wait = Math.max(30, Math.ceil(((first ?? Date.now()) + WINDOW_MS - Date.now()) / 1000));
       await this.store.logOtp({ ...base, beem_code: null, beem_message: null, success: false, error_detail: perNumber > MAX_PER_NUMBER ? "rate_limited:number" : "rate_limited:ip" });
-      return { success: false, reason: "rate_limited", message: "Too many codes requested. Please wait 10 minutes and try again.", retryAfterSeconds: 600 };
+      return { success: false, reason: "rate_limited", message: `Too many codes requested for this number. Try again in ${minutesText(wait)}.`, retryAfterSeconds: wait };
     }
 
     const r = await beemRequest("POST", `${cfg.otpBaseUrl}/request`, cfg, { appId: cfg.appId, msisdn });
@@ -56,6 +72,8 @@ export class BeemOtpService {
     const { code, message } = beemCode(r.body);
     const pinId: string | undefined = r.body?.data?.pinId ?? r.body?.pinId;
     if (fail || !pinId) {
+      // No SMS went out: don't let this attempt use up the number's allowance.
+      await this.store.unhit(nKey); if (ipKey) await this.store.unhit(ipKey);
       const info = fail ? HTTP_ERRORS[fail.key] : (code != null && BEEM_OTP_CODES[code]) || HTTP_ERRORS.SERVER;
       await this.store.logOtp({ ...base, beem_code: code, beem_message: message || info.meaning, success: false, error_detail: fail?.detail ?? `${info.meaning}${r.status ? ` (HTTP ${r.status})` : ""}` });
       return { success: false, reason: fail ? fail.key.toLowerCase() : `beem_${code ?? "unknown"}`, message: info.user || HTTP_ERRORS.SERVER.user, beemCode: code };

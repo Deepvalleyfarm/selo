@@ -19,6 +19,10 @@ export interface BeemStore {
   saveSession(s: OtpSession): Promise<void>;
   /** Records one hit in a sliding window and returns the count inside it (including this one). */
   hit(key: string, windowMs: number): Promise<number>;
+  /** Removes the most recent hit (a request that sent nothing must not use up the allowance). */
+  unhit(key: string): Promise<void>;
+  /** Timestamp of the oldest hit still inside the window (null if none). */
+  oldest(key: string, windowMs: number): Promise<number | null>;
 }
 
 const day = () => new Date().toISOString().slice(0, 10);
@@ -52,6 +56,15 @@ export function firestoreStore(db: FirebaseFirestore.Firestore): BeemStore {
         return hits.length;
       });
     },
+    async unhit(key) {
+      const ref = db.doc(`otp_rate/${key.replace(/[^\w.:-]/g, "_")}`);
+      await db.runTransaction(async (tx) => { const hits = ((await tx.get(ref)).get("hits") as number[] | undefined) ?? []; hits.pop(); tx.set(ref, { hits }, { merge: true }); });
+    },
+    async oldest(key, windowMs) {
+      const now = Date.now();
+      const hits = (((await db.doc(`otp_rate/${key.replace(/[^\w.:-]/g, "_")}`).get()).get("hits") as number[] | undefined) ?? []).filter((t) => t > now - windowMs);
+      return hits.length ? Math.min(...hits) : null;
+    },
   };
 }
 
@@ -61,5 +74,7 @@ export function memoryStore(): BeemStore & { otp: OtpLog[]; sms: SmsLog[]; sessi
   return { otp, sms, sessions,
     async logOtp(e) { otp.push(e); }, async logSms(e) { sms.push(e); },
     async getSession(m) { return sessions.get(m) ?? null; }, async saveSession(s) { sessions.set(s.msisdn, { ...s }); },
-    async hit(k, w) { const now = Date.now(); const h = (hits.get(k) ?? []).filter((t) => t > now - w); h.push(now); hits.set(k, h); return h.length; } };
+    async hit(k, w) { const now = Date.now(); const h = (hits.get(k) ?? []).filter((t) => t > now - w); h.push(now); hits.set(k, h); return h.length; },
+    async unhit(k) { hits.get(k)?.pop(); },
+    async oldest(k, w) { const now = Date.now(); const h = (hits.get(k) ?? []).filter((t) => t > now - w); return h.length ? Math.min(...h) : null; } };
 }

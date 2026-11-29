@@ -115,6 +115,13 @@ class AppState(val backend: Backend) : ViewModel() {
     val navRequest = mutableStateOf<String?>(null)
     /** Checkout link on another platform to open in the browser (Open Network listings). */
     val openExternal = mutableStateOf<String?>(null)
+    /**
+     * Sign-up codes already sent, by number, so leaving and re-opening the "Verify your number" step (Back/Next,
+     * rotation) reuses the code on its way instead of requesting another SMS. Value: challenge + when it was sent.
+     */
+    val otpSent = mutableMapOf<String, Pair<selo.Nachipa01.data.model.OtpChallenge, Long>>()
+    /** Until when "Resend code" stays paused for a number after a refused or failed request (epoch ms). */
+    val otpResendPausedUntil = mutableMapOf<String, Long>()
     /** Buy: put the item in the cart if it isn't there, then open checkout with just that item selected. */
     fun buyNow(l: selo.Nachipa01.data.model.Listing) {
         if (!inStock(l)) { toast.value = "${l.title} is out of stock."; return }

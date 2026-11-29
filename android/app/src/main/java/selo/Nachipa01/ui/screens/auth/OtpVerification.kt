@@ -78,12 +78,17 @@ private fun rememberSmsCodeListener(active: Boolean, onCode: (String) -> Unit) {
 fun OtpVerification(msisdn: String, verified: Boolean, onVerified: (token: String) -> Unit) {
     val app = LocalAppState.current
     val scope = rememberCoroutineScope()
-    var challenge by remember(msisdn) { mutableStateOf<OtpChallenge?>(null) }
+    val now = { System.currentTimeMillis() }
+    // A code sent earlier for this number (this screen was left and re-opened) is reused while it's still fresh.
+    val earlier = app.otpSent[msisdn]?.takeIf { (c, at) -> now() - at < c.expiresInSec * 1000L }
+    var challenge by remember(msisdn) { mutableStateOf<OtpChallenge?>(earlier?.first) }
     var code by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var verifying by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
-    var left by remember { mutableIntStateOf(0) }
+    var left by remember(msisdn) { mutableIntStateOf(earlier?.let { (c, at) -> (c.expiresInSec - ((now() - at) / 1000).toInt()).coerceAtLeast(0) } ?: 0) }
+    // Seconds "Resend code" stays paused after a refused/failed request, so taps can't use up the SMS allowance.
+    var pause by remember(msisdn) { mutableIntStateOf(((app.otpResendPausedUntil[msisdn] ?: 0L) - now()).div(1000).toInt().coerceAtLeast(0)) }
     var listening by remember { mutableStateOf(false) }
     var listenLeft by remember { mutableIntStateOf(0) }
 
@@ -99,14 +104,22 @@ fun OtpVerification(msisdn: String, verified: Boolean, onVerified: (token: Strin
         }
     }
     fun send() = scope.launch {
+        if (sending) return@launch
         sending = true; err = null; code = ""
         runCatching { app.backend.sendSignupOtp(msisdn) }
-            .onSuccess { challenge = it; left = it.expiresInSec; listening = true; listenLeft = 30 }
-            .onFailure { err = it.message ?: "We couldn't send an SMS right now. Please try again." }
+            .onSuccess { challenge = it; left = it.expiresInSec; listening = true; listenLeft = 30; app.otpSent[msisdn] = it to now() }
+            .onFailure { e ->
+                val msg = e.message ?: "We couldn't send an SMS right now. Please try again."
+                err = msg
+                // "Try again in N minutes" from the server → pause Resend that long; any other failure → 30 s.
+                val wait = Regex("""Try again in (\d+) minute""").find(msg)?.groupValues?.get(1)?.toIntOrNull()?.times(60) ?: 30
+                pause = wait; app.otpResendPausedUntil[msisdn] = now() + wait * 1000L
+            }
         sending = false
     }
-    LaunchedEffect(msisdn) { if (!verified && challenge == null) send() }
+    LaunchedEffect(msisdn) { if (!verified && challenge == null && pause == 0) send() }
     LaunchedEffect(challenge) { while (left > 0) { delay(1_000); left-- } }
+    LaunchedEffect(pause > 0) { while (pause > 0) { delay(1_000); pause-- } }
     LaunchedEffect(listening, challenge) { while (listening && listenLeft > 0) { delay(1_000); listenLeft-- }; listening = false }
     rememberSmsCodeListener(active = listening && !verified) { pin -> code = pin; verify(pin) }
 
@@ -126,7 +139,11 @@ fun OtpVerification(msisdn: String, verified: Boolean, onVerified: (token: Strin
     PrimaryButton("Verify →", loading = verifying, whyDisabled = if (challenge == null) "We're still sending your code…" else "Enter all 6 digits from the SMS.", enabled = code.length == 6 && challenge != null) { verify(code) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Didn't receive it?", color = Selo.Mute, fontSize = 13.sp)
-        TextButton({ send() }, enabled = !sending && left == 0) { Text(if (sending) "Sending…" else "Resend code", color = if (left == 0) Selo.Red else Selo.Mute, fontWeight = FontWeight.Bold) }
+        val canResend = !sending && left == 0 && pause == 0
+        TextButton({ send() }, enabled = canResend) {
+            Text(when { sending -> "Sending…"; pause > 0 -> "Resend in %d:%02d".format(pause / 60, pause % 60); else -> "Resend code" },
+                color = if (canResend) Selo.Red else Selo.Mute, fontWeight = FontWeight.Bold)
+        }
     }
     (app.backend as? DemoBackend)?.v64?.lastOtp?.let { Text("DEMO ONLY · SMS code: $it", color = Selo.AmberDark, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
 }

@@ -55,12 +55,36 @@ describe("OTP request / verify", () => {
     expect(r.success).toBe(false); expect(calls).toHaveLength(0);
     if (!r.success) expect(r.message).toBe("That number is not valid. Please check and try again.");
   });
-  it("allows 3 requests per number per 10 minutes", async () => {
-    transport(() => ({ status: 200, json: { data: { pinId: "p", message: { code: 100 } } } }));
-    for (let i = 0; i < 3; i++) expect((await svc.request("260977001001", "signup")).success).toBe(true);
+  /** Moves the stored code past the 60-second resend window, as if the user waited before tapping Resend. */
+  const age = (m: string, seconds: number) => { const x = store.sessions.get(m); if (x) x.requestedAt -= seconds * 1000; };
+  it("allows 3 SMS per number per 10 minutes and says how long to wait", async () => {
+    let n = 0; transport(() => ({ status: 200, json: { data: { pinId: `p${++n}`, message: { code: 100 } } } }));
+    for (let i = 0; i < 3; i++) { expect((await svc.request("260977001001", "signup")).success).toBe(true); age("260977001001", 61); }
     const r = await svc.request("260977001001", "signup");
-    expect(r.success).toBe(false); if (!r.success) expect(r.reason).toBe("rate_limited");
+    expect(r.success).toBe(false); if (!r.success) { expect(r.reason).toBe("rate_limited"); expect(r.message).toMatch(/Try again in \d+ minutes?\./); expect(r.retryAfterSeconds).toBeGreaterThan(0); }
     expect(calls).toHaveLength(3);
+  });
+  it("opening the screen again within 60 s reuses the code instead of sending another SMS", async () => {
+    transport(() => ({ status: 200, json: { data: { pinId: "p1", message: { code: 100 } } } }));
+    const a = await svc.request("260977001001", "signup");
+    const b = await svc.request("260977001001", "signup");
+    const c = await svc.request("260977001001", "signup");
+    expect(calls).toHaveLength(1);
+    expect(b.success && b.pinId).toBe("p1"); expect(b.success && b.reused).toBe(true); expect(c.success && c.expiresInSeconds).toBeLessThanOrEqual(60);
+    expect(a.success && a.reused).toBeFalsy();
+  });
+  it("sends a fresh SMS once the resend window has passed", async () => {
+    let n = 0; transport(() => ({ status: 200, json: { data: { pinId: `p${++n}`, message: { code: 100 } } } }));
+    await svc.request("260977001001", "signup"); age("260977001001", 61);
+    const r = await svc.request("260977001001", "signup");
+    expect(r.success && r.pinId).toBe("p2"); expect(calls).toHaveLength(2);
+  });
+  it("failed sends don't use up the number's allowance", async () => {
+    transport(() => ({ status: 200, json: { data: { message: { code: 101, message: "Failed to send SMS" } } } }));
+    for (let i = 0; i < 5; i++) expect((await svc.request("260977001001", "signup")).success).toBe(false);
+    transport(() => ({ status: 200, json: { data: { pinId: "ok", message: { code: 100 } } } }));
+    const r = await svc.request("260977001001", "signup");
+    expect(r.success).toBe(true);
   });
   it("maps Beem error codes to user messages", async () => {
     transport(() => ({ status: 200, json: { data: { message: { code: 101, message: "Failed to send SMS" } } } }));

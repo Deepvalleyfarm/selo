@@ -44,7 +44,7 @@ export async function verifyOtp(pinId: unknown, pin: unknown, msisdnRaw: unknown
 
 const fail = (r: { reason: string; message: string; beemCode?: number | null; retryAfterSeconds?: number }) => {
   const code = r.reason === "rate_limited" ? "resource-exhausted" : r.reason === "exists" ? "already-exists" : r.reason === "invalid_number" || r.reason === "invalid_input" ? "invalid-argument"
-    : r.reason === "config" || r.reason === "auth" ? "failed-precondition" : r.reason === "network" || r.reason === "server" || r.reason === "beem_101" ? "unavailable" : "permission-denied";
+    : r.reason === "config" || r.reason === "auth" ? "failed-precondition" : r.reason === "network" || r.reason === "server" ? "unavailable" : r.reason === "beem_101" ? "aborted" : "permission-denied";
   return new HttpsError(code, r.message, { reason: r.reason, beemCode: r.beemCode ?? null, retryAfterSeconds: r.retryAfterSeconds ?? null });
 };
 
@@ -52,7 +52,7 @@ const fail = (r: { reason: string; message: string; beemCode?: number | null; re
 export const auth_sendOtp = onCall({ secrets: BEEM_SECRETS }, async (req: CallableRequest) => {
   const r = await requestOtp(req.data?.msisdn, req.data?.appContext ?? "signup", metaOf(req.rawRequest, req.auth?.uid));
   if (!r.success) throw fail(r);
-  return { success: true, pinId: r.pinId, expiresInSeconds: r.expiresInSeconds, expiresInSec: r.expiresInSeconds };
+  return { success: true, pinId: r.pinId, expiresInSeconds: r.expiresInSeconds, expiresInSec: r.expiresInSeconds, reused: r.reused === true };
 });
 
 /** Verifies the PIN (typed or auto-read from the SMS). Body: { msisdn, pinId, pin }. */
