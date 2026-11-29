@@ -24,7 +24,7 @@ export type VerifyResult = { success: true; msisdn: string; appContext: string }
 
 function httpFailure(r: { status: number; network: boolean }): { key: keyof typeof HTTP_ERRORS; detail: string } | null {
   if (r.network) return { key: "NETWORK", detail: "network error or timeout (after retry)" };
-  if (r.status === 401 || r.status === 403) return { key: "AUTH", detail: `HTTP ${r.status}` };
+  if (r.status === 401 || r.status === 403) return { key: "AUTH", detail: `HTTP ${r.status} from Beem OTP` };
   if (r.status >= 500) return { key: "SERVER", detail: `HTTP ${r.status}` };
   return null;
 }
@@ -75,7 +75,9 @@ export class BeemOtpService {
       // No SMS went out: don't let this attempt use up the number's allowance.
       await this.store.unhit(nKey); if (ipKey) await this.store.unhit(ipKey);
       const info = fail ? HTTP_ERRORS[fail.key] : (code != null && BEEM_OTP_CODES[code]) || HTTP_ERRORS.SERVER;
-      await this.store.logOtp({ ...base, beem_code: code, beem_message: message || info.meaning, success: false, error_detail: fail?.detail ?? `${info.meaning}${r.status ? ` (HTTP ${r.status})` : ""}` });
+      const raw = r.body ? JSON.stringify(r.body).slice(0, 300) : "";
+      await this.store.logOtp({ ...base, beem_code: code, beem_message: message || info.meaning, success: false,
+        error_detail: `${fail?.detail ?? `${info.meaning}${r.status ? ` (HTTP ${r.status})` : ""}`}${raw ? ` · Beem said: ${raw}` : ""}` });
       return { success: false, reason: fail ? fail.key.toLowerCase() : `beem_${code ?? "unknown"}`, message: info.user || HTTP_ERRORS.SERVER.user, beemCode: code };
     }
     await this.store.saveSession({ msisdn, pinId, appContext: ctx, requestedAt: Date.now(), attempts: 0, verified: false, uid: meta.uid ?? null });
