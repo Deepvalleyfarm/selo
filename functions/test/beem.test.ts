@@ -94,7 +94,7 @@ describe("OTP request / verify", () => {
   it("retries once on network failure, never on auth errors", async () => {
     transport(() => "network");
     expect((await svc.request("260977001001", "signup")).success).toBe(false);
-    expect(calls).toHaveLength(2);
+    expect(calls.filter((c) => c.url.endsWith("/request"))).toHaveLength(2); // retried once (the SMS fallback also tried, and also failed)
     transport(() => ({ status: 401, json: {} }));
     const r = await svc.request("260966001001", "signup");
     expect(calls).toHaveLength(1); if (!r.success) expect(r.reason).toBe("auth");
@@ -140,6 +140,64 @@ describe("transactional SMS", () => {
   });
 });
 
+describe("fallback: Beem OTP can't send, so the code goes through Beem SMS", () => {
+  let store: ReturnType<typeof memoryStore>, svc: BeemOtpService, texts: { to: string; text: string }[];
+  beforeEach(() => {
+    store = memoryStore(); texts = [];
+    svc = new BeemOtpService(store, () => ({ ...cfg, appHash: "iG9m3JgxsP3" }), async (to, text) => { texts.push({ to, text }); return { success: true }; });
+  });
+  const code = () => /code is (\d{6})/.exec(texts.at(-1)!.text)![1];
+  it.each([[{ status: 403, json: { data: { message: { code: 101, message: "Failed to send SMS" } } } }, "101"],
+    [{ status: 200, json: { data: { message: { code: 100 } } } }, "100 without a pinId"],
+    [{ status: 403, json: { data: { message: { code: 106 } } } }, "106 application not found"],
+    ["network", "network"]] as const)("%s (%s) → code sent by SMS, ending with the app hash", async (reply) => {
+    transport(() => reply as any);
+    const r = await svc.request("260977001001", "signup");
+    expect(r.success).toBe(true); if (r.success) expect(r.pinId).toMatch(/^local-/);
+    expect(texts).toHaveLength(1); expect(texts[0].to).toBe("260977001001");
+    expect(texts[0].text).toMatch(/^Your Selonachipa verification code is \d{6}\. It expires in 10 minutes\./);
+    expect(texts[0].text.endsWith("\n\niG9m3JgxsP3")).toBe(true);
+    expect(JSON.stringify(store.otp)).not.toContain(code());
+    expect(store.otp.at(-1)).toMatchObject({ success: true, beem_message: "Sent via Beem SMS (fallback)" });
+  });
+  it("invalid numbers and bad keys don't fall back", async () => {
+    transport(() => ({ status: 403, json: { data: { message: { code: 102 } } } }));
+    expect((await svc.request("260977001001", "signup")).success).toBe(false);
+    transport(() => ({ status: 401, json: {} }));
+    expect((await svc.request("260966001001", "signup")).success).toBe(false);
+    expect(texts).toHaveLength(0);
+  });
+  it("the fallback code verifies; wrong codes count; 3 wrong attempts lock it", async () => {
+    transport(() => ({ status: 403, json: { data: { message: { code: 101 } } } }));
+    const r = await svc.request("260977001001", "signup"); const pinId = r.success ? r.pinId : "";
+    const good = code(), bad = good === "000000" ? "111111" : "000000";
+    expect((await svc.verify(pinId, bad, "260977001001")).success).toBe(false);
+    const ok = await svc.verify(pinId, good, "260977001001");
+    expect(ok.success).toBe(true);
+    const again = await svc.verify(pinId, good, "260977001001");
+    expect(again.success).toBe(false); if (!again.success) expect(again.message).toMatch(/already been used/);
+    await svc.request("260966001001", "signup"); const p2 = store.sessions.get("260966001001")!.pinId;
+    const g2 = code(), b2 = g2 === "000000" ? "111111" : "000000";
+    await svc.verify(p2, b2, "260966001001"); await svc.verify(p2, b2, "260966001001");
+    const locked = await svc.verify(p2, b2, "260966001001");
+    expect(locked.success).toBe(false); if (!locked.success) expect(locked.message).toMatch(/Too many/);
+    const late = await svc.verify(p2, g2, "260966001001");
+    expect(late.success).toBe(false);
+  });
+  it("an expired fallback code is refused", async () => {
+    transport(() => ({ status: 403, json: { data: { message: { code: 101 } } } }));
+    await svc.request("260977001001", "signup");
+    const s = store.sessions.get("260977001001")!; s.expiresAt = Date.now() - 1;
+    const r = await svc.verify(s.pinId, code(), "260977001001");
+    expect(r.success).toBe(false); if (!r.success) expect(r.message).toMatch(/expired/);
+  });
+  it("if the SMS also fails, the user gets a clear retry message and the attempt doesn't count", async () => {
+    const failing = new BeemOtpService(store, () => cfg, async () => ({ success: false, error: "rejected" }));
+    transport(() => ({ status: 403, json: { data: { message: { code: 101 } } } }));
+    for (let i = 0; i < 4; i++) { const r = await failing.request("260977001001", "signup"); expect(r.success).toBe(false); if (!r.success) expect(r.reason).toBe("sms_failed"); }
+    expect(store.otp.at(-1)?.error_detail).toMatch(/fallback SMS failed: rejected/);
+  });
+});
 describe("Beem answer codes arrive with HTTP 403 (as production does)", () => {
   let store: ReturnType<typeof memoryStore>, svc: BeemOtpService;
   beforeEach(() => { store = memoryStore(); svc = new BeemOtpService(store, () => cfg); });

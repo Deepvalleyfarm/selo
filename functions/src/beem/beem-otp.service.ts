@@ -6,15 +6,26 @@
  * verify():  the pinId must be the one issued to that number (prevents PIN hijacking) → POST /verify {pinId, pin}
  *            → 117 marks the number verified. The PIN itself is never stored, logged or returned.
  */
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { BEEM_OTP_CODES, HTTP_ERRORS } from "./beem.codes";
+import { BeemSmsService } from "./beem-sms.service";
 import { beemConfig, cleanMsisdn, configProblem, type BeemConfig } from "./beem.config";
 import { beemCode, beemRequest } from "./beem.http";
-import type { BeemStore } from "./beem.store";
+import type { BeemStore, OtpSession } from "./beem.store";
 
 export const OTP_EXPIRES_IN_SECONDS = 60;
 export const MAX_PER_NUMBER = 3, MAX_PER_IP = 10, WINDOW_MS = 10 * 60_000;
 /** A new SMS is only sent once the previous code is this old; earlier requests get the same code back. */
 export const RESEND_AFTER_SECONDS = 60;
+/** Fallback codes (generated here when Beem's OTP service can't send): same life and attempts as Beem app 4513. */
+export const LOCAL_CODE_MINUTES = 10, LOCAL_MAX_ATTEMPTS = 3;
+const hashCode = (salt: string, code: string) => createHash("sha256").update(`${salt}:${code}`).digest("hex");
+export const localOtpText = (code: string, appHash?: string) =>
+  `Your Selonachipa verification code is ${code}. It expires in ${LOCAL_CODE_MINUTES} minutes. Don't share it with anyone.${appHash ? `\n\n${appHash}` : ""}`;
+/** Beem OTP failures where a code sent through Beem SMS still reaches the user (not bad numbers or bad keys). */
+export const shouldFallback = (failKey: string | null, code: number | null, hasPinId: boolean) =>
+  failKey === "NETWORK" || failKey === "SERVER" || (!failKey && !hasPinId && (code == null || [100, 101, 104, 106, 107, 108].includes(code)));
+type SmsSender = (to: string, text: string, ref: string) => Promise<{ success: boolean; error?: string }>;
 const minutesText = (s: number) => { const m = Math.max(1, Math.ceil(s / 60)); return `${m} minute${m === 1 ? "" : "s"}`; };
 
 export interface Meta { ip?: string | null; userAgent?: string | null; uid?: string | null }
@@ -36,7 +47,11 @@ function httpFailure(r: { status: number; network: boolean }, code: number | nul
 }
 
 export class BeemOtpService {
-  constructor(private store: BeemStore, private cfg: () => BeemConfig = beemConfig) {}
+  private sms: SmsSender;
+  constructor(private store: BeemStore, private cfg: () => BeemConfig = beemConfig, sms?: SmsSender) {
+    const svc = new BeemSmsService(store, cfg);
+    this.sms = sms ?? ((to, text, ref) => svc.send({ to, message: text, eventType: "OTP_REQUESTED", referenceId: ref, sensitive: true }));
+  }
 
   async request(rawMsisdn: unknown, appContext: string, meta: Meta = {}): Promise<RequestResult> {
     const cfg = this.cfg();
@@ -76,7 +91,27 @@ export class BeemOtpService {
     const r = await beemRequest("POST", `${cfg.otpBaseUrl}/request`, cfg, { appId: cfg.appId, msisdn });
     const { code, message } = beemCode(r.body);
     const fail = httpFailure(r, code);
-    const pinId: string | undefined = r.body?.data?.pinId ?? r.body?.pinId;
+    const pinId: string | undefined = r.body?.data?.pinId ?? r.body?.pinId ?? r.body?.data?.data?.pinId ?? r.body?.data?.pin_id ?? undefined;
+    if ((fail || !pinId) && shouldFallback(fail?.key ?? null, code, !!pinId)) {
+      // Beem's OTP channel didn't deliver: generate the code here and send it through Beem SMS (works on the same account).
+      const otp = String(randomInt(0, 1_000_000)).padStart(6, "0");
+      const salt = randomBytes(8).toString("hex");
+      const localId = `local-${randomBytes(12).toString("hex")}`;
+      const raw = r.body ? JSON.stringify(r.body).slice(0, 200) : "";
+      const why = `${fail?.detail ?? `Beem OTP code ${code ?? "none"}${pinId ? "" : ", no pinId"}`}${raw ? ` · Beem said: ${raw}` : ""}`;
+      const sent = await this.sms(msisdn, localOtpText(otp, cfg.appHash), localId);
+      if (sent.success) {
+        const now = Date.now();
+        await this.store.saveSession({ msisdn, pinId: localId, appContext: ctx, requestedAt: now, attempts: 0, verified: false, uid: meta.uid ?? null,
+          mode: "local", codeSalt: salt, codeHash: hashCode(salt, otp), expiresAt: now + LOCAL_CODE_MINUTES * 60_000 });
+        await this.store.logOtp({ ...base, pin_id: localId, beem_code: 100, beem_message: "Sent via Beem SMS (fallback)", success: true, error_detail: `OTP service fallback: ${why}` });
+        return { success: true, pinId: localId, expiresInSeconds: OTP_EXPIRES_IN_SECONDS, msisdn };
+      }
+      await this.store.unhit(nKey); if (ipKey) await this.store.unhit(ipKey);
+      await this.store.logOtp({ ...base, beem_code: code, beem_message: message || "OTP and SMS both failed", success: false,
+        error_detail: `${why} · fallback SMS failed: ${sent.error ?? "unknown"}` });
+      return { success: false, reason: "sms_failed", message: "We couldn't send an SMS right now. Please try again in a minute.", beemCode: code };
+    }
     if (fail || !pinId) {
       // No SMS went out: don't let this attempt use up the number's allowance.
       await this.store.unhit(nKey); if (ipKey) await this.store.unhit(ipKey);
@@ -104,6 +139,7 @@ export class BeemOtpService {
       return { success: false, reason: "session_mismatch", message: BEEM_OTP_CODES[113].user };
     }
     base.app_context = session.appContext;
+    if (session.mode === "local") return this.verifyLocal(session, code6, base);
     if (session.verified) return { success: false, reason: "beem_118", message: BEEM_OTP_CODES[118].user, beemCode: 118 };
 
     const r = await beemRequest("POST", `${cfg.otpBaseUrl}/verify`, cfg, { pinId: id, pin: code6 });
@@ -118,5 +154,25 @@ export class BeemOtpService {
     const info = fail ? HTTP_ERRORS[fail.key] : (code != null && BEEM_OTP_CODES[code]) || HTTP_ERRORS.SERVER;
     await this.store.logOtp({ ...base, event_type: "OTP_FAILED", beem_code: code, beem_message: message || info.meaning, success: false, error_detail: fail?.detail ?? info.meaning });
     return { success: false, reason: fail ? fail.key.toLowerCase() : `beem_${code ?? "unknown"}`, message: info.user || HTTP_ERRORS.SERVER.user, beemCode: code };
+  }
+
+  /** Checks a fallback code: 10-minute life, 3 attempts, compared as salted hashes in constant time. */
+  private async verifyLocal(session: OtpSession, code6: string, base: Record<string, unknown>): Promise<VerifyResult> {
+    const fail = async (c: number, detail: string): Promise<VerifyResult> => {
+      await this.store.logOtp({ ...(base as any), event_type: "OTP_FAILED", beem_code: c, beem_message: BEEM_OTP_CODES[c].meaning, success: false, error_detail: `fallback code: ${detail}` });
+      return { success: false, reason: `beem_${c}`, message: BEEM_OTP_CODES[c].user, beemCode: c };
+    };
+    if (session.verified) return fail(118, "already used");
+    if (Date.now() > (session.expiresAt ?? 0)) return fail(115, "expired");
+    if (session.attempts >= LOCAL_MAX_ATTEMPTS) return fail(116, "attempts exceeded");
+    const a = Buffer.from(hashCode(session.codeSalt ?? "", code6)), b = Buffer.from(session.codeHash ?? "");
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      const attempts = session.attempts + 1;
+      await this.store.saveSession({ ...session, attempts });
+      return fail(attempts >= LOCAL_MAX_ATTEMPTS ? 116 : 114, "wrong code");
+    }
+    await this.store.saveSession({ ...session, verified: true, attempts: session.attempts + 1 });
+    await this.store.logOtp({ ...(base as any), event_type: "OTP_VERIFIED", beem_code: 117, beem_message: "Valid Pin (fallback code)", success: true, error_detail: null });
+    return { success: true, msisdn: session.msisdn, appContext: session.appContext };
   }
 }

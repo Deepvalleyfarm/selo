@@ -23,6 +23,8 @@ const P = {
   countryCodes: defineString("BEEM_COUNTRY_CODES", { default: "260" }),
   healthMode: defineString("BEEM_HEALTH_MODE", { default: "probe" }),             // probe | send
   healthMsisdn: defineString("BEEM_HEALTH_TEST_MSISDN", { default: "" }),
+  // 11-character SMS Retriever hash of the Android app's signing key; ends fallback OTP SMS so codes fill in by themselves.
+  appHash: defineString("OTP_SMS_APP_HASH", { default: "" }),
 };
 /** Secrets that every Beem-calling function must declare. */
 export const BEEM_SECRETS = [BEEM_API_KEY, BEEM_SECRET_KEY];
@@ -30,6 +32,8 @@ export const BEEM_SECRETS = [BEEM_API_KEY, BEEM_SECRET_KEY];
 export interface BeemConfig {
   apiKey: string; secretKey: string; appId: number; senderId: string; appName: string; application: string;
   otpBaseUrl: string; smsBaseUrl: string; balanceUrl: string; countryCodes: string[]; healthMode: "probe" | "send"; healthMsisdn: string;
+  /** SMS Retriever app hash appended to fallback OTP SMS (optional). */
+  appHash?: string;
 }
 
 const read = (p: { value(): string }, env: string) => { try { return p.value() || process.env[env] || ""; } catch { return process.env[env] || ""; } };
@@ -45,6 +49,7 @@ export function beemConfig(): BeemConfig {
     countryCodes: (read(P.countryCodes, "BEEM_COUNTRY_CODES") || "260").split(",").map((s) => s.trim()).filter(Boolean),
     healthMode: read(P.healthMode, "BEEM_HEALTH_MODE") === "send" ? "send" : "probe",
     healthMsisdn: read(P.healthMsisdn, "BEEM_HEALTH_TEST_MSISDN"),
+    appHash: read(P.appHash, "OTP_SMS_APP_HASH"),
   };
 }
 

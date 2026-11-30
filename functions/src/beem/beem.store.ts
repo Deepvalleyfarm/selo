@@ -10,7 +10,9 @@ export interface OtpLog { msisdn: string; pin_id: string | null; event_type: "OT
   beem_message: string | null; app_context: string; ip_address: string | null; user_agent: string | null; success: boolean; error_detail: string | null }
 export interface SmsLog { msisdn: string; event_type: string; message_body: string; beem_code: number | null; beem_message: string | null;
   reference_id: string | null; application: string; success: boolean; error_detail: string | null }
-export interface OtpSession { msisdn: string; pinId: string; appContext: string; requestedAt: number; attempts: number; verified: boolean; uid?: string | null }
+export interface OtpSession { msisdn: string; pinId: string; appContext: string; requestedAt: number; attempts: number; verified: boolean; uid?: string | null;
+  /** "local" = Beem's OTP service couldn't send, so SeloNaChipa generated the code and sent it through Beem SMS. */
+  mode?: "beem" | "local"; codeSalt?: string; codeHash?: string; expiresAt?: number }
 
 export interface BeemStore {
   logOtp(e: OtpLog): Promise<void>;
