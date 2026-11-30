@@ -18,9 +18,11 @@ const PROBE_MSISDN = "260000000000"; // never a real subscriber
 
 function classify(r: { network: boolean; status: number; latencyMs: number }, code: number | null, okCodes: number[], msg: string): ServiceHealth {
   if (r.network) return { ok: false, state: "OFFLINE", detail: "Cannot reach Beem API", latencyMs: r.latencyMs };
+  // Beem sends OTP answer codes with HTTP 4xx (the probe's expected 102 comes back as 403): the code decides first.
+  if (code != null && okCodes.includes(code)) return { ok: true, state: "LIVE", detail: msg || "Operational", code, httpStatus: r.status, latencyMs: r.latencyMs };
+  if (code === 104 || code === 106 || code === 107 || code === 108) return { ok: false, state: "CONFIG_ERROR", detail: code === 107 ? "Application inactive" : code === 108 ? "No channel found" : "Application not found", code, httpStatus: r.status };
   if (r.status === 401 || r.status === 403)
     return { ok: false, state: "CONFIG_ERROR", detail: `Beem refused the request (HTTP ${r.status}${code != null ? `, code ${code}` : ""})${msg ? `: ${msg}` : ""}`, httpStatus: r.status, code };
-  if (code === 104 || code === 106 || code === 107 || code === 108) return { ok: false, state: "CONFIG_ERROR", detail: code === 107 ? "Application inactive" : code === 108 ? "No channel found" : "Application not found", code, httpStatus: r.status };
   if (r.status >= 500) return { ok: false, state: "DEGRADED", detail: `Beem returned HTTP ${r.status}`, httpStatus: r.status, code };
   if (code != null && okCodes.includes(code)) return { ok: true, state: "LIVE", detail: msg || "Operational", code, httpStatus: r.status, latencyMs: r.latencyMs };
   if (code === 101) return { ok: false, state: "DEGRADED", detail: "Failed to send SMS (credits or Beem degradation)", code, httpStatus: r.status };
@@ -52,7 +54,7 @@ export async function checkBeemHealth(cfgFn: () => BeemConfig = beemConfig): Pro
   // The same key pair signs both APIs: if the SMS API accepts it, the keys are valid and an OTP refusal is about the
   // OTP application (wrong app ID, OTP not enabled for this account/key, inactive application), not the keys.
   const smsRefused = sms.detail === "Invalid API credentials";
-  const otpRefused = otp.httpStatus === 401 || otp.httpStatus === 403;
+  const otpRefused = !otp.ok && (otp.httpStatus === 401 || otp.httpStatus === 403);
   if (otpRefused && !smsRefused) otp.detail = `${otp.detail} — the keys work for SMS, so check that OTP application ${cfg.appId} belongs to this Beem account and is active, and that OTP API access is enabled for these keys`;
   const credentialsBad = smsRefused || (otpRefused && sms.state !== "LIVE");
   const states = [otp.state, sms.state];

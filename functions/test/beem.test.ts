@@ -140,6 +140,35 @@ describe("transactional SMS", () => {
   });
 });
 
+describe("Beem answer codes arrive with HTTP 403 (as production does)", () => {
+  let store: ReturnType<typeof memoryStore>, svc: BeemOtpService;
+  beforeEach(() => { store = memoryStore(); svc = new BeemOtpService(store, () => cfg); });
+  it("request: 403 + code 102 → invalid number message, not 'unavailable'", async () => {
+    transport(() => ({ status: 403, json: { data: { message: { code: 102, message: "Invalid phone number" } } } }));
+    const r = await svc.request("260977001001", "signup");
+    expect(r.success).toBe(false); if (!r.success) { expect(r.reason).toBe("beem_102"); expect(r.message).toMatch(/not valid/); }
+  });
+  it.each([[114, /incorrect/], [115, /expired/], [116, /Too many/]])("verify: 403 + code %i → the PIN message", async (code, re) => {
+    transport(() => ({ status: 200, json: { data: { pinId: "p", message: { code: 100 } } } }));
+    await svc.request("260977001001", "signup");
+    transport(() => ({ status: 403, json: { data: { message: { code } } } }));
+    const r = await svc.verify("p", "111111", "260977001001");
+    expect(r.success).toBe(false); if (!r.success) { expect(r.reason).toBe(`beem_${code}`); expect(r.message).toMatch(re); }
+  });
+  it("403 with no Beem code is still a credentials problem", async () => {
+    transport(() => ({ status: 403, json: { error: "Forbidden" } }));
+    const r = await svc.request("260977001001", "signup");
+    expect(r.success).toBe(false); if (!r.success) expect(r.reason).toBe("auth");
+  });
+  it("health probe: 403 + 102 → LIVE; 403 + 106 → Application not found", async () => {
+    transport((url) => url.includes("balance") ? { status: 200, json: { data: { credit_balance: 846 } } } : { status: 403, json: { data: { message: { code: 102 } } } });
+    const h = await checkBeemHealth(() => cfg);
+    expect(h.state).toBe("LIVE"); expect(h.credentials.ok).toBe(true);
+    transport((url) => url.includes("balance") ? { status: 200, json: { data: { credit_balance: 846 } } } : { status: 403, json: { data: { message: { code: 106 } } } });
+    const g = await checkBeemHealth(() => cfg);
+    expect(g.state).toBe("CONFIG_ERROR"); expect(g.otp.detail).toMatch(/^Application not found/);
+  });
+});
 describe("health check", () => {
   it("probe mode: 102 on a dummy number + balance OK → LIVE, no SMS sent", async () => {
     transport((url) => url.includes("balance") ? { status: 200, json: { data: { credit_balance: 950 } } } : { status: 200, json: { data: { message: { code: 102 } } } });

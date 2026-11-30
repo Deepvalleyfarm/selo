@@ -22,8 +22,14 @@ export type OtpError = { success: false; reason: string; message: string; beemCo
 export type RequestResult = { success: true; pinId: string; expiresInSeconds: number; msisdn: string; reused?: boolean } | OtpError;
 export type VerifyResult = { success: true; msisdn: string; appContext: string } | OtpError;
 
-function httpFailure(r: { status: number; network: boolean }): { key: keyof typeof HTTP_ERRORS; detail: string } | null {
+/**
+ * Transport-level failure, or null when Beem's own answer code should decide. Beem returns its OTP result codes
+ * (102 invalid number, 114 wrong PIN, 115 expired…) with HTTP 4xx such as 403, so a 401/403 only means bad
+ * credentials when the body carries no recognised Beem code.
+ */
+function httpFailure(r: { status: number; network: boolean }, code: number | null = null): { key: keyof typeof HTTP_ERRORS; detail: string } | null {
   if (r.network) return { key: "NETWORK", detail: "network error or timeout (after retry)" };
+  if (code != null && BEEM_OTP_CODES[code]) return null;
   if (r.status === 401 || r.status === 403) return { key: "AUTH", detail: `HTTP ${r.status} from Beem OTP` };
   if (r.status >= 500) return { key: "SERVER", detail: `HTTP ${r.status}` };
   return null;
@@ -68,8 +74,8 @@ export class BeemOtpService {
     }
 
     const r = await beemRequest("POST", `${cfg.otpBaseUrl}/request`, cfg, { appId: cfg.appId, msisdn });
-    const fail = httpFailure(r);
     const { code, message } = beemCode(r.body);
+    const fail = httpFailure(r, code);
     const pinId: string | undefined = r.body?.data?.pinId ?? r.body?.pinId;
     if (fail || !pinId) {
       // No SMS went out: don't let this attempt use up the number's allowance.
@@ -101,8 +107,8 @@ export class BeemOtpService {
     if (session.verified) return { success: false, reason: "beem_118", message: BEEM_OTP_CODES[118].user, beemCode: 118 };
 
     const r = await beemRequest("POST", `${cfg.otpBaseUrl}/verify`, cfg, { pinId: id, pin: code6 });
-    const fail = httpFailure(r);
     const { code, message } = beemCode(r.body);
+    const fail = httpFailure(r, code);
     if (!fail && code === 117) {
       await this.store.saveSession({ ...session, verified: true, attempts: session.attempts + 1 });
       await this.store.logOtp({ ...base, event_type: "OTP_VERIFIED", beem_code: 117, beem_message: message || "Valid Pin", success: true, error_detail: null });
