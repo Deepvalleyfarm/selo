@@ -222,7 +222,7 @@ demo.platformConfig[0] = { ...demo.platformConfig[0], deliveryBaseFee: 45, deliv
   mapsDailyCapRouteMatrix: 15_000, mapsUserAutocompletePerHour: 120, mapsUserGeocodePerHour: 40, rerouteMinIntervalSec: 45, rerouteMaxPerHour: 12, offRouteMeters: 60, offRouteFixes: 3, mapsCacheDays: 30,
   withdrawalWebhookTimeoutSec: 300, minWithdrawal: 20 };
 demo.beem_health = [{ id: "current", state: "LIVE", otp: { ok: true, state: "LIVE", detail: "Operational (probe: no SMS sent)" }, sms: { ok: true, state: "LIVE", detail: "Operational · 12,480 credits" },
-  credentials: { ok: true, detail: "Valid" }, balance: 12_480, appName: "Selonachipa", appId: 226405, senderId: "Mabala", mode: "probe", checkedAt: Date.now() - 2 * 60_000 }];
+  credentials: { ok: true, detail: "Valid" }, balance: 12_480, appName: "Selonachipa App", appId: 4513, senderId: "Mabala", mode: "probe", checkedAt: Date.now() - 2 * 60_000 }];
 const otpRow = (i: number, ev: string, ok: boolean, code: number | null, msg: string, err: string | null = null) => ({ id: `otp${i}`, msisdn: `2609${7 + (i % 2) * -1}7${String(100_000 + i * 731).slice(-6)}`,
   pin_id: ok || code ? `8fa8${i}-4a14` : null, event_type: ev, beem_code: code, beem_message: msg, app_context: "signup", ip_address: "41.72.1." + i, user_agent: "okhttp/4.12", success: ok, error_detail: err, created_at: ago(i * 37) });
 demo.otp_logs = [otpRow(1, "OTP_VERIFIED", true, 117, "Valid Pin"), otpRow(2, "OTP_REQUESTED", true, 100, "SMS sent successfully"), otpRow(3, "OTP_FAILED", false, 114, "Incorrect Pin", "Incorrect Pin"),
