@@ -49,6 +49,8 @@ data class OrderQuoteResult(
     val distanceKm: Double, val approximate: Boolean, val etaMin: Int, val unavailable: List<String> = emptyList(),
     /** Marketing Centre deals and listing discounts applied by the server (pricing.ts). */
     val fullGoodsNgwee: Long = goodsNgwee, val savingsNgwee: Long = 0, val deals: List<Pair<String, Long>> = emptyList(), val freeItems: List<String> = emptyList(),
+    /** Opt-in pickup SMS line (0 when off), the SMS-coupon discount line, the fee to show on the switch, and why a coupon can't be used. */
+    val pickupSmsFeeNgwee: Long = 0, val smsCouponDiscountNgwee: Long = 0, val pickupSmsPriceNgwee: Long = 150, val smsCouponProblem: String? = null,
 )
 
 /* ------------------------------------------------------------------ parcels v2 */
@@ -67,12 +69,15 @@ val PARCEL_CATEGORIES = listOf("Document", "Letter", "Clothing", "Food", "Sample
 data class ParcelQuoteResult(
     val distanceKm: Double, val approximate: Boolean, val deliveryNgwee: Long, val serviceNgwee: Long, val insuranceNgwee: Long,
     val totalNgwee: Long, val etaMin: Int, val cityName: String,
+    val pickupSmsFeeNgwee: Long = 0, val smsCouponDiscountNgwee: Long = 0, val pickupSmsPriceNgwee: Long = 150, val smsCouponProblem: String? = null,
 )
 
 data class NewParcel(
     val pickup: Place, val dropoff: Place, val weightBand: String, val description: String, val category: String, val handlingNotes: String,
     val receiverName: String, val receiverMsisdn: String, val deliveryInstructions: String, val insured: Boolean, val declaredValueNgwee: Long,
     val walletMsisdn: String, val scheduledFor: Long? = null,
+    /** Text the receiver when the rider picks the parcel up (K1.50, or free with an SMS coupon). */
+    val notifyReceiverOnPickup: Boolean = false, val smsCouponCode: String? = null,
 )
 
 data class TimelineEvent(val event: String, val at: Long)
@@ -90,6 +95,7 @@ data class Parcel(
     val trackingUrl: String? = null, val createdAt: Long = 0, val deliveredAt: Long? = null, val scheduledFor: Long? = null,
     val timeline: List<TimelineEvent> = emptyList(), val returnStatus: String? = null,
     val trackingPolyline: String? = null, val navEtaMinutes: Int? = null,
+    val pickupSmsNgwee: Long = 0, val smsCouponDiscountNgwee: Long = 0,
 )
 
 /* ------------------------------------------------------------------ delivery confirmation */

@@ -207,6 +207,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         timeline = (get("timeline") as? Map<String, Any?>)?.mapValues { it.value.toString() } ?: emptyMap(),
         paymentStatus = getString("paymentStatus") ?: "PENDING", paymentFailure = getString("paymentFailure"), walletMsisdn = getString("walletMsisdn"),
         serviceFeeNgwee = getLong("serviceFeeNgwee") ?: 0, processingFeeNgwee = getLong("processingFeeNgwee") ?: 0,
+        pickupSmsFeeNgwee = getLong("pickupSmsFeeNgwee") ?: 0, smsCouponDiscountNgwee = getLong("smsCouponDiscountNgwee") ?: 0,
         buyerName = getString("buyerName") ?: "", buyerMsisdn = getString("buyerMsisdn") ?: "",
         itemsSummary = (get("items") as? List<Map<String, Any?>>)?.joinToString { "${it["qty"]} × ${it["title"]}" } ?: "",
         pickupLat = getDouble("pickupGeo.lat"), pickupLng = getDouble("pickupGeo.lng"), dropLat = getDouble("dropoffGeo.lat"), dropLng = getDouble("dropoffGeo.lng"),
@@ -241,6 +242,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "sellerUid" to req.sellerUid, "dropoff" to req.dropoff, "walletMsisdn" to req.walletMsisdn,
         "items" to req.items.map { mapOf("listingId" to it.listingId, "qty" to it.qty) },
         "dropoffGeo" to req.dropoffPlace?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "addressId" to req.dropoffPlace?.addressId, "dropoffLandmark" to req.dropoffPlace?.landmark,
+        "pickupSms" to req.pickupSms, "smsCouponCode" to req.smsCouponCode,
     ))["orderId"] as String
 
 
@@ -803,28 +805,35 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             "addressId" to addressId, "isDefault" to makeDefault, "updatedAt" to FieldValue.serverTimestamp())).await().id
     }
     override suspend fun deleteMyAddress(id: String) { uid()?.let { db.collection("users").document(it).collection("addresses").document(id).delete().await() } }
-    override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place): OrderQuoteResult {
-        val r = call("order_quote", mapOf("items" to items.map { mapOf("listingId" to it.listingId, "qty" to it.qty) }, "dropoffGeo" to mapOf("lat" to dropoff.lat, "lng" to dropoff.lng)))
+    override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place, pickupSms: Boolean, smsCouponCode: String?): OrderQuoteResult {
+        val r = call("order_quote", mapOf("items" to items.map { mapOf("listingId" to it.listingId, "qty" to it.qty) }, "dropoffGeo" to mapOf("lat" to dropoff.lat, "lng" to dropoff.lng),
+            "pickupSms" to pickupSms, "smsCouponCode" to smsCouponCode))
         fun l(k: String) = (r[k] as? Number)?.toLong() ?: 0
         @Suppress("UNCHECKED_CAST")
         return OrderQuoteResult(l("goodsNgwee"), l("deliveryNgwee"), l("serviceFeeNgwee"), l("processingFeeNgwee"), l("totalNgwee"), (r["distanceKm"] as? Number)?.toDouble() ?: 0.0,
             r["approximate"] == true, (r["etaMin"] as? Number)?.toInt() ?: 0, r["unavailable"] as? List<String> ?: emptyList(),
             fullGoodsNgwee = (r["fullGoodsNgwee"] as? Number)?.toLong() ?: l("goodsNgwee"), savingsNgwee = l("savingsNgwee"),
             deals = (r["deals"] as? List<Map<*, *>>).orEmpty().map { (it["title"] as? String ?: "Deal") to ((it["savingNgwee"] as? Number)?.toLong() ?: 0) },
-            freeItems = (r["freeItems"] as? List<Map<*, *>>).orEmpty().map { "${(it["qty"] as? Number)?.toInt() ?: 1} × ${it["title"]} free" })
+            freeItems = (r["freeItems"] as? List<Map<*, *>>).orEmpty().map { "${(it["qty"] as? Number)?.toInt() ?: 1} × ${it["title"]} free" },
+            pickupSmsFeeNgwee = l("pickupSmsFeeNgwee"), smsCouponDiscountNgwee = l("smsCouponDiscountNgwee"),
+            pickupSmsPriceNgwee = (r["pickupSmsAvailableFeeNgwee"] as? Number)?.toLong() ?: 150, smsCouponProblem = r["smsCouponProblem"] as? String)
     }
 
     /* ======================================================== v6.4 parcels */
-    override suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long): ParcelQuoteResult {
-        val r = call("parcel_quote", mapOf("pickup" to pickup.wire(), "dropoff" to dropoff.wire(), "insured" to insured, "declaredValueNgwee" to declaredNgwee))
+    override suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean, smsCouponCode: String?): ParcelQuoteResult {
+        val r = call("parcel_quote", mapOf("pickup" to pickup.wire(), "dropoff" to dropoff.wire(), "insured" to insured, "declaredValueNgwee" to declaredNgwee,
+            "pickupSms" to pickupSms, "smsCouponCode" to smsCouponCode))
         fun l(k: String) = (r[k] as? Number)?.toLong() ?: 0
         return ParcelQuoteResult((r["distanceKm"] as Number).toDouble(), r["approximate"] == true, l("deliveryFeeNgwee"), l("serviceFeeNgwee"), l("insuranceNgwee"),
-            l("totalNgwee"), (r["etaMin"] as? Number)?.toInt() ?: 0, r["cityName"] as? String ?: "")
+            l("totalNgwee"), (r["etaMin"] as? Number)?.toInt() ?: 0, r["cityName"] as? String ?: "",
+            pickupSmsFeeNgwee = l("pickupSmsFeeNgwee"), smsCouponDiscountNgwee = l("smsCouponDiscountNgwee"),
+            pickupSmsPriceNgwee = (r["pickupSmsAvailableFeeNgwee"] as? Number)?.toLong() ?: 150, smsCouponProblem = r["smsCouponProblem"] as? String)
     }
     override suspend fun createParcel(r: NewParcel): String = call("parcel_create", mapOf("pickup" to r.pickup.wire(), "dropoff" to r.dropoff.wire(),
         "weightBand" to r.weightBand, "description" to r.description, "category" to r.category, "handlingNotes" to r.handlingNotes,
         "receiver" to mapOf("name" to r.receiverName, "msisdn" to r.receiverMsisdn), "deliveryInstructions" to r.deliveryInstructions,
-        "insured" to r.insured, "declaredValueNgwee" to r.declaredValueNgwee, "walletMsisdn" to r.walletMsisdn, "scheduledFor" to r.scheduledFor))["parcelId"] as String
+        "insured" to r.insured, "declaredValueNgwee" to r.declaredValueNgwee, "walletMsisdn" to r.walletMsisdn, "scheduledFor" to r.scheduledFor,
+        "notifyReceiverOnPickup" to r.notifyReceiverOnPickup, "smsCouponCode" to r.smsCouponCode))["parcelId"] as String
 
     @Suppress("UNCHECKED_CAST")
     private fun DocumentSnapshot.toParcel(me: String?): Parcel {
@@ -844,7 +853,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             getTimestamp("unavailable.deadline")?.toDate()?.time, getString("unavailable.response"),
             getString("trackingToken")?.let { "${BuildConfig.TRACKING_BASE_URL}$it" }, getTimestamp("createdAt")?.toDate()?.time ?: 0,
             getTimestamp("deliveredAt")?.toDate()?.time, getTimestamp("scheduledFor")?.toDate()?.time, tl, getString("returnStatus"),
-            getString("trackingPolyline"), getLong("navigation.estimatedMinutes")?.toInt())
+            getString("trackingPolyline"), getLong("navigation.estimatedMinutes")?.toInt(),
+            pickupSmsNgwee = fl("pickupSmsNgwee"), smsCouponDiscountNgwee = fl("smsCouponDiscountNgwee"))
     }
     override fun myParcels(): Flow<List<Parcel>> = uid()?.let { u ->
         combine(db.collection("parcels").whereEqualTo("senderUid", u).orderBy("createdAt", Query.Direction.DESCENDING).limit(50).live(),

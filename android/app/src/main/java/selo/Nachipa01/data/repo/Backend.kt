@@ -30,7 +30,9 @@ data class AiDraft(
 
 data class CheckoutRequest(val items: List<OrderItem>, val sellerUid: String, val dropoff: String, val walletMsisdn: String, val distanceKm: Double, val sellerName: String = "",
     /** v6.4: the confirmed delivery point; the server recomputes the road distance and fee from it. */
-    val dropoffPlace: Place? = null)
+    val dropoffPlace: Place? = null,
+    /** Text me when the rider picks up my order (K1.50, or free with an SMS coupon). */
+    val pickupSms: Boolean = false, val smsCouponCode: String? = null)
 
 
 /** Everything the screens need. FirebaseBackend talks to project Mabala; DemoBackend serves sample data. */
@@ -157,10 +159,10 @@ interface Backend {
     fun savedAddresses(): Flow<List<SavedAddress>>
     suspend fun saveMyAddress(nickname: String, p: Place, makeDefault: Boolean = false): String
     suspend fun deleteMyAddress(id: String)
-    suspend fun orderQuote(items: List<OrderItem>, dropoff: Place): OrderQuoteResult
+    suspend fun orderQuote(items: List<OrderItem>, dropoff: Place, pickupSms: Boolean = false, smsCouponCode: String? = null): OrderQuoteResult
 
     // ------------------------------------------------ v6.4 parcels
-    suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long): ParcelQuoteResult
+    suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean = false, smsCouponCode: String? = null): ParcelQuoteResult
     suspend fun createParcel(r: NewParcel): String
     fun myParcels(): Flow<List<Parcel>>
     fun parcel(id: String): Flow<Parcel?>

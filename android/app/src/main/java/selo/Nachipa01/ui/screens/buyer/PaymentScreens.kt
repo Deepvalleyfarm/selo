@@ -62,13 +62,15 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
     var error by remember { mutableStateOf<String?>(null) }
     val choice = rememberPaymentChoice(app.session.value?.msisdn)
     val scope = rememberCoroutineScope()
-    val key = items.joinToString { "${it.listing.id}:${it.qty}" } + dropoff?.let { "@${it.lat},${it.lng}" }
+    var pickupSms by remember { mutableStateOf(false) }
+    var smsCoupon by remember { mutableStateOf<String?>(null) }
+    val key = items.joinToString { "${it.listing.id}:${it.qty}" } + dropoff?.let { "@${it.lat},${it.lng}" } + "|$pickupSms|$smsCoupon"
     LaunchedEffect(key) {
         quote = null; quoteError = null
         val d = dropoff ?: return@LaunchedEffect
         if (items.isEmpty() || !d.inServiceArea) return@LaunchedEffect
         quoting = true
-        runCatching { app.backend.orderQuote(items.map { OrderItem(it.listing.id, it.listing.title, it.qty, it.listing.priceNgwee) }, d) }
+        runCatching { app.backend.orderQuote(items.map { OrderItem(it.listing.id, it.listing.title, it.qty, it.listing.priceNgwee) }, d, pickupSms, smsCoupon) }
             .onSuccess { quote = it }.onFailure { quoteError = it.message ?: "Couldn't work out the delivery fee. Check your connection." }
         quoting = false
     }
@@ -111,6 +113,8 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                 fixedFromTitle = seller.sellerName.ifBlank { "Seller's shop" }, fixedFromSub = "Pickup · the rider collects from the seller",
                 toHint = "Deliver to…")
             PaymentMethodPicker(choice)
+            PickupSmsOption("Text me when the rider picks up my order", "SMS with the rider's name and arrival time", quote?.pickupSmsPriceNgwee ?: 150,
+                pickupSms, { pickupSms = it }, smsCoupon, { smsCoupon = it }, quote?.smsCouponProblem, quote?.smsCouponDiscountNgwee ?: 0)
             when {
                 dropoff == null -> NoteBox("Choose a delivery address to see the delivery fee and total.")
                 quoting -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Selo.Red); Text("  Working out the delivery fee…", color = Selo.Mute) }
@@ -127,6 +131,8 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                         add(AmountLine("Delivery · ${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km", q.deliveryNgwee))
                         if (q.serviceFeeNgwee > 0) add(AmountLine("Platform fee (${trimPct(cfg.buyerServiceFeePct)}%)", q.serviceFeeNgwee))
                         if (q.processingFeeNgwee > 0) add(AmountLine("Transaction fee (${trimPct(cfg.paymentProcessingPct)}%)", q.processingFeeNgwee))
+                        if (q.pickupSmsFeeNgwee > 0) add(AmountLine("Pickup SMS notification", q.pickupSmsFeeNgwee))
+                        if (q.smsCouponDiscountNgwee > 0) add(AmountLine("SMS coupon ${smsCoupon ?: ""}".trim(), -q.smsCouponDiscountNgwee))
                     })
                     q.freeItems.forEach { Text("🎁 $it", color = Selo.GreenDark, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                     if (q.savingsNgwee > 0) Text("You save ${Fees.formatK(q.savingsNgwee)} on this order", color = Selo.GreenDark, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
@@ -161,7 +167,8 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                 scope.launch {
                     runCatching {
                         app.backend.checkout(CheckoutRequest(items.map { OrderItem(it.listing.id, it.listing.title, it.qty, it.listing.priceNgwee) },
-                            seller.sellerUid, listOfNotNull(d.short, d.address.takeIf { a -> a != d.short }).joinToString(", "), payer!!, q!!.distanceKm, seller.sellerName, d))
+                            seller.sellerUid, listOfNotNull(d.short, d.address.takeIf { a -> a != d.short }).joinToString(", "), payer!!, q!!.distanceKm, seller.sellerName, d,
+                            pickupSms = pickupSms || (smsCoupon != null && q.smsCouponProblem == null), smsCouponCode = smsCoupon?.takeIf { q.smsCouponProblem == null }))
                     }.onSuccess { app.removeFromCart(items.map { it.listing.id }); onPaid(it) }
                         .onFailure { error = it.message ?: "Payment could not be started. Try again." }
                     paying = false
@@ -228,6 +235,8 @@ fun EscrowLockedScreen(orderId: String, onTrack: (String) -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) { Text("Held for rider", Modifier.weight(1f), color = Selo.Mute, fontSize = 13.sp); StatusChip(if (locked) "Locked" else "Pending", if (locked) Tone.OK else Tone.WARN) }
                     KvRow("  · released after you confirm", Fees.formatK(o.deliveryNgwee))
                     if (o.serviceFeeNgwee + o.processingFeeNgwee > 0) KvRow("Platform and transaction fees", Fees.formatK(o.serviceFeeNgwee + o.processingFeeNgwee))
+                    if (o.pickupSmsFeeNgwee > 0) KvRow("Pickup SMS notification", Fees.formatK(o.pickupSmsFeeNgwee))
+                    if (o.smsCouponDiscountNgwee > 0) KvRow("SMS coupon", "−" + Fees.formatK(o.smsCouponDiscountNgwee))
                     HorizontalDivider(color = Selo.Line)
                     KvRow("Reference", o.lipilaRef ?: "SELO-COL-${o.id}", strong = true, mono = true)
                     Sub("Seller receives ${Fees.formatK(split.sellerNetNgwee)} after the ${Fees.formatK(split.platformFeeNgwee)} platform fee.")

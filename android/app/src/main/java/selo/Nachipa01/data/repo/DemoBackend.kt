@@ -453,7 +453,7 @@ class DemoBackend : Backend {
     override fun savedAddresses() = v64.saved()
     override suspend fun saveMyAddress(nickname: String, p: Place, makeDefault: Boolean): String { delay(200); return v64.saveMine(nickname, p, makeDefault) }
     override suspend fun deleteMyAddress(id: String) { delay(150); v64.deleteMine(id) }
-    override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place): OrderQuoteResult {
+    override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place, pickupSms: Boolean, smsCouponCode: String?): OrderQuoteResult {
         delay(250)
         if (!dropoff.inServiceArea) throw BackendException("That address is outside our delivery area.")
         val listings = all()
@@ -461,10 +461,22 @@ class DemoBackend : Backend {
         val d = v64.distance(v64.sellerPlace(sellerUid), dropoff)
         val q = Fees.quote(items.sumOf { it.unitNgwee * it.qty }, d.distanceKm, PlatformConfig(paymentProcessingPct = 1.0))
         val unavailable = items.filter { i -> listings.firstOrNull { it.id == i.listingId }?.let { it.stock <= 0 || it.availability.equals("Sold out", true) } ?: false }.map { it.listingId }
-        return OrderQuoteResult(q.goodsNgwee, q.deliveryNgwee, q.serviceFeeNgwee, q.processingFeeNgwee, q.totalNgwee, d.distanceKm, d.approximate, d.durationMin + 10, unavailable)
+        val sms = demoSms(pickupSms, smsCouponCode)
+        return OrderQuoteResult(q.goodsNgwee, q.deliveryNgwee, q.serviceFeeNgwee, q.processingFeeNgwee, q.totalNgwee + sms.first - sms.second, d.distanceKm, d.approximate, d.durationMin + 10, unavailable,
+            pickupSmsFeeNgwee = sms.first, smsCouponDiscountNgwee = sms.second, smsCouponProblem = sms.third)
     }
 
-    override suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long): ParcelQuoteResult { delay(300); return v64.quote(pickup, dropoff, insured, declaredNgwee) }
+    override suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean, smsCouponCode: String?): ParcelQuoteResult {
+        delay(300); val q = v64.quote(pickup, dropoff, insured, declaredNgwee); val sms = demoSms(pickupSms, smsCouponCode)
+        return q.copy(totalNgwee = q.totalNgwee + sms.first - sms.second, pickupSmsFeeNgwee = sms.first, smsCouponDiscountNgwee = sms.second, smsCouponProblem = sms.third)
+    }
+    /** Demo pickup SMS: K1.50; coupon SMS-DEMO22 is valid (fee, discount, coupon problem). */
+    private fun demoSms(on: Boolean, code: String?): Triple<Long, Long, String?> {
+        val c = code?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        val valid = c == "SMS-DEMO22"
+        val problem = if (c != null && !valid) "That coupon code doesn't exist. Check it and try again." else null
+        return if (on || valid) Triple(150L, if (valid) 150L else 0L, problem) else Triple(0L, 0L, problem)
+    }
     override suspend fun createParcel(r: NewParcel): String { delay(400); return v64.create(r) }
     override fun myParcels() = v64.list()
     override fun parcel(id: String) = v64.one(id)

@@ -134,12 +134,14 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
     val sameCity = if (pickup != null && dropoff != null) Cities.sameCityProblem(pickup!!.lat, pickup!!.lng, dropoff!!.lat, dropoff!!.lng) else null
     val suggested = remember(desc) { suggestCategory(desc) }
     LaunchedEffect(Unit) { if (pickup == null) app.backend.savedAddresses().collect { l -> if (pickup == null && myPos == null) pickup = l.firstOrNull { it.isDefault }?.place; return@collect } }
-    LaunchedEffect(step, pickup, dropoff, insured, declared) {
+    var notifyReceiver by remember { mutableStateOf(false) }
+    var smsCoupon by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(step, pickup, dropoff, insured, declared, notifyReceiver, smsCoupon) {
         if (step != 3) return@LaunchedEffect
         quote = null; error = null
         val a = pickup ?: return@LaunchedEffect; val b = dropoff ?: return@LaunchedEffect
         busy = true
-        runCatching { app.backend.parcelQuote(a, b, insured, ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong()) }.onSuccess { quote = it }.onFailure { error = it.message }
+        runCatching { app.backend.parcelQuote(a, b, insured, ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong(), notifyReceiver, smsCoupon) }.onSuccess { quote = it }.onFailure { error = it.message }
         busy = false
     }
 
@@ -202,10 +204,14 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                                 KvRow("Distance", "${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km · about ${q.etaMin} min")
                                 KvRow("Delivery Fee", k(q.deliveryNgwee)); KvRow("Service Fee", k(q.serviceNgwee))
                                 if (q.insuranceNgwee > 0) KvRow("Insurance", k(q.insuranceNgwee))
+                                if (q.pickupSmsFeeNgwee > 0) KvRow("Pickup SMS to receiver", k(q.pickupSmsFeeNgwee))
+                                if (q.smsCouponDiscountNgwee > 0) KvRow("SMS coupon", "−" + k(q.smsCouponDiscountNgwee))
                                 HorizontalDivider(color = Selo.Line, modifier = Modifier.padding(vertical = 6.dp))
                                 KvRow("Total", k(q.totalNgwee), strong = true, valueColor = Selo.Red)
                                 if (q.approximate) Text("Distance is approximate because live routing isn't available right now.", color = Selo.AmberDark, fontSize = 11.5.sp)
                             }
+                            PickupSmsOption("Text the receiver when it's picked up", "SMS with the rider's name and arrival time", q.pickupSmsPriceNgwee,
+                                notifyReceiver, { notifyReceiver = it }, smsCoupon, { smsCoupon = it }, q.smsCouponProblem, q.smsCouponDiscountNgwee)
                             PaymentMethodPicker(choice)
                         }
                     }
@@ -233,7 +239,8 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                 val cal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, scheduleDay); set(java.util.Calendar.HOUR_OF_DAY, scheduleHour); set(java.util.Calendar.MINUTE, 0) }
                 scope.launch {
                     runCatching { app.backend.createParcel(NewParcel(pickup!!, dropoff!!, weight, desc.trim(), category.ifEmpty { suggested }, notes, rName.trim(), rPhone, instructions,
-                        insured, ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong(), choice.msisdn!!, if (schedule) cal.timeInMillis.takeIf { it > System.currentTimeMillis() + 30 * 60_000 } else null)) }
+                        insured, ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong(), choice.msisdn!!, if (schedule) cal.timeInMillis.takeIf { it > System.currentTimeMillis() + 30 * 60_000 } else null,
+                        notifyReceiverOnPickup = notifyReceiver || (smsCoupon != null && quote?.smsCouponProblem == null), smsCouponCode = smsCoupon?.takeIf { quote?.smsCouponProblem == null })) }
                         .onSuccess(onBooked).onFailure { error = it.message ?: "We couldn't start the payment. Try again." }
                     busy = false
                 }
@@ -313,6 +320,7 @@ fun ParcelDetailScreen(id: String, onBack: () -> Unit, onOpenCode: (String) -> U
                 KvRow("Parcel", "${x.weightBand} · ${x.category}"); if (x.description.isNotBlank()) Sub(x.description)
                 HorizontalDivider(color = Selo.Line, modifier = Modifier.padding(vertical = 6.dp))
                 KvRow("Delivery Fee", k(x.deliveryNgwee)); KvRow("Service Fee", k(x.serviceNgwee)); if (x.insuranceNgwee > 0) KvRow("Insurance", k(x.insuranceNgwee))
+                if (x.pickupSmsNgwee > 0) KvRow("Pickup SMS to receiver", k(x.pickupSmsNgwee)); if (x.smsCouponDiscountNgwee > 0) KvRow("SMS coupon", "−" + k(x.smsCouponDiscountNgwee))
                 KvRow("Total", k(x.totalNgwee), strong = true, valueColor = Selo.Red)
             }
             Timeline(x)

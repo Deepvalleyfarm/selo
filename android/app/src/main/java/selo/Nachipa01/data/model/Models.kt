@@ -167,6 +167,8 @@ data class Order(
     /** Latest mobile-money collection attempt: PENDING, PAID or FAILED (with a reason the buyer can act on). */
     val paymentStatus: String = "PENDING", val paymentFailure: String? = null, val walletMsisdn: String? = null,
     val serviceFeeNgwee: Long = 0, val processingFeeNgwee: Long = 0,
+    /** Opt-in pickup SMS fee and SMS-coupon discount lines (0 when not used). */
+    val pickupSmsFeeNgwee: Long = 0, val smsCouponDiscountNgwee: Long = 0,
     /** Rider view: who to call and where things are (lat/lng when known). */
     val buyerName: String = "", val buyerMsisdn: String = "", val itemsSummary: String = "",
     val pickupLat: Double? = null, val pickupLng: Double? = null, val dropLat: Double? = null, val dropLng: Double? = null,

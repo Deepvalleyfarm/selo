@@ -51,6 +51,9 @@ const GROUPS: Record<string, Def[]> = {
     ["openExpressPremiumPct", "Express delivery premium", "%", "added to SeloNachipa's delivery fee for EXPRESS"],
     ["openStudioDailyCap", "AI videos per platform per day", "#", ""], ["openAdDailyCap", "AI ads per platform per day", "#", ""],
   ],
+  "Pickup SMS": [
+    ["pickupSmsFeeNgwee", "Pickup SMS fee", "ngwee", "opt-in at checkout / parcel creation · 150 = K1.50 · an SMS coupon waives it"],
+  ],
   "Payments (Lipila)": [
     ["withdrawalWebhookTimeoutSec", "Wait for Lipila callback before reconciling", "s", "then status lookup; inconclusive → manual review"],
   ],
