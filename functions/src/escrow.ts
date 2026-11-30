@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { normaliseCode, pickupSmsLines, previewCoupon, redeemCouponTx, sendPickupSms } from "./pickupSms";
 import { FieldValue, Timestamp, Transaction } from "firebase-admin/firestore";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
@@ -11,7 +12,7 @@ import { isFailed, isSuccessful, lipila } from "./lipila";
 import { DEFAULT_TOLERANCE_SECONDS, isSuccessStatus, parseSecrets, toPayload, verifyLipilaSignature } from "./payments/lipila-webhook";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { notify, requireUser, str } from "./util";
-import { sendSms, sendTemplate } from "./sms";
+import { sendTemplate } from "./sms";
 import { routeDistance } from "./geo";
 import { offerInWaves } from "./dispatch";
 import { priceCart } from "./pricing";
@@ -75,11 +76,17 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   const distanceKm = route?.distanceKm ?? 6;
   const q = quote(goods, distanceKm, cfg);
   const id = shortId("SNC");
-  await orderRef(id).set({
+  // Opt-in pickup SMS (K1.50 line); an SMS coupon implies opting in and adds a matching discount line.
+  const couponCode = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
+  const sms = pickupSmsLines(req.data?.pickupSms === true || !!couponCode, Number((cfg as any).pickupSmsFeeNgwee ?? 150), !!couponCode);
+  const totalNgwee = q.totalNgwee + sms.netNgwee;
+  const orderDoc = {
     buyerUid: uid, buyerName: buyer.fullName ?? "", buyerMsisdn: buyer.msisdn ?? "", sellerUid, sellerName: seller.storeName ?? seller.fullName ?? "",
     agentUid: listings[0].get("agentUid") ?? null, items: lines, goodsNgwee: q.goodsNgwee,
     pricing: { fullNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, applied: priced.applied }, deliveryNgwee: q.deliveryNgwee,
-    serviceFeeNgwee: q.serviceFeeNgwee, processingFeeNgwee: q.processingFeeNgwee, totalNgwee: q.totalNgwee, distanceKm, paymentStatus: "PENDING", pickup: seller.landmark ?? seller.area ?? "",
+    serviceFeeNgwee: q.serviceFeeNgwee, processingFeeNgwee: q.processingFeeNgwee, totalNgwee, distanceKm, paymentStatus: "PENDING", pickup: seller.landmark ?? seller.area ?? "",
+    pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee,
+    pickupSms: sms.optIn ? { optIn: true, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, couponCode, status: "PENDING" } : { optIn: false, feeNgwee: 0, discountNgwee: 0, couponCode: null, status: null },
     pickupGeo: pickGeo, dropoff, dropoffGeo: dropGeo,
     pickupLocation: pickGeo ? { address: seller.location?.address ?? seller.landmark ?? seller.area ?? "", latitude: pickGeo.lat, longitude: pickGeo.lng } : null,
     deliveryLocation: dropGeo ? { address: dropoff, latitude: dropGeo.lat, longitude: dropGeo.lng } : null,
@@ -88,9 +95,13 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
     state: "INITIATED", feeSnapshot: feeSnapshot(cfg), isParcel: false, riderUid: null, notifiedRiders: [],
     sellerPayoutStatus: "HELD", riderPayoutStatus: "HELD", timeline: { INITIATED: FieldValue.serverTimestamp() },
     createdAt: FieldValue.serverTimestamp(),
+  };
+  await db.runTransaction(async (tx) => {
+    if (couponCode) await redeemCouponTx(tx, couponCode, { uid, msisdn: buyer.msisdn }, "order", id);
+    tx.set(orderRef(id), orderDoc);
   });
-  await createCollection(id, q.totalNgwee, wallet, `SeloNaChipa order ${id}`);
-  return { orderId: id, totalNgwee: q.totalNgwee };
+  await createCollection(id, totalNgwee, wallet, `SeloNaChipa order ${id}`);
+  return { orderId: id, totalNgwee };
 });
 
 const cartLine = (i: { listingId: string; qty: number }, l: FirebaseFirestore.DocumentSnapshot) => ({ listingId: i.listingId, title: String(l.get("title") ?? ""),
@@ -114,8 +125,14 @@ export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, a
   const seller = (await db.doc(`users/${listings[0].get("sellerUid")}`).get()).data() ?? {};
   const from = sellerPoint(seller);
   const route = from ? await routeDistance(from, drop) : { distanceKm: 6, durationMin: 20, approximate: true };
-  const q = quote(goods, route.distanceKm, cfg);
-  return { ...q, fullGoodsNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, deals: priced.applied.map((a) => ({ title: a.title, type: a.type, savingNgwee: a.savingNgwee })),
+  const q0 = quote(goods, route.distanceKm, cfg);
+  // Pickup SMS lines as order_create will charge them; a coupon is checked here so checkout can show why it can't be used.
+  const me = (await db.doc(`users/${req.auth!.uid}`).get()).data() ?? {};
+  const code = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
+  const couponIssue = code ? (await previewCoupon(code, { uid: req.auth!.uid, msisdn: me.msisdn })).problem : null;
+  const sms = pickupSmsLines(req.data?.pickupSms === true || (!!code && !couponIssue), Number((cfg as any).pickupSmsFeeNgwee ?? 150), !!code && !couponIssue);
+  const q = { ...q0, pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, totalNgwee: q0.totalNgwee + sms.netNgwee };
+  return { ...q, pickupSmsAvailableFeeNgwee: Number((cfg as any).pickupSmsFeeNgwee ?? 150), smsCouponProblem: couponIssue, fullGoodsNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, deals: priced.applied.map((a) => ({ title: a.title, type: a.type, savingNgwee: a.savingNgwee })),
     freeItems: priced.lines.filter((l) => l.freeQty > 0).map((l) => ({ title: l.title, qty: l.freeQty })), distanceKm: route.distanceKm, approximate: route.approximate || !from, etaMin: route.durationMin + 10, unavailable,
     feeBreakdown: { baseFee: cfg.deliveryBaseFee, perKm: cfg.deliveryFeePerKm, km: route.distanceKm } };
 });
@@ -282,9 +299,10 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
     move(tx, orderId, "INITIATED", "ESCROW_LOCKED", { escrowLockedAt: FieldValue.serverTimestamp(), paymentStatus: "PAID", paymentFailure: null, paidRef: reference });
     tx.set(ledger(orderId).doc(), { type: "credit", leg: "collection", party: "escrow", amountNgwee: o.totalNgwee, lipilaRef: reference, at: FieldValue.serverTimestamp() });
     const H = (leg: Leg, amountNgwee: number) => amountNgwee > 0 && writeLedger(tx, { kind: "order", orderId, type: "HELD", leg, party: "escrow", amountNgwee, ref: reference });
-    H("goods", o.goodsNgwee); H("delivery_fee", o.deliveryNgwee); H("service_fee", o.serviceFeeNgwee ?? 0); H("processing_fee", o.processingFeeNgwee ?? 0);
-    if ((o.serviceFeeNgwee ?? 0) + (o.processingFeeNgwee ?? 0) > 0) tx.set(db.doc(`platformRevenue/rev_${reference}`), { source: "order_fees", orderId,
-      amountNgwee: (o.serviceFeeNgwee ?? 0) + (o.processingFeeNgwee ?? 0), serviceFeeNgwee: o.serviceFeeNgwee ?? 0, processingFeeNgwee: o.processingFeeNgwee ?? 0,
+    const smsNet = Math.max(0, (o.pickupSmsFeeNgwee ?? 0) - (o.smsCouponDiscountNgwee ?? 0));
+    H("goods", o.goodsNgwee); H("delivery_fee", o.deliveryNgwee); H("service_fee", o.serviceFeeNgwee ?? 0); H("processing_fee", o.processingFeeNgwee ?? 0); H("sms_fee", smsNet);
+    if ((o.serviceFeeNgwee ?? 0) + (o.processingFeeNgwee ?? 0) + smsNet > 0) tx.set(db.doc(`platformRevenue/rev_${reference}`), { source: "order_fees", orderId,
+      amountNgwee: (o.serviceFeeNgwee ?? 0) + (o.processingFeeNgwee ?? 0) + smsNet, serviceFeeNgwee: o.serviceFeeNgwee ?? 0, processingFeeNgwee: o.processingFeeNgwee ?? 0, smsFeeNgwee: smsNet,
       operator: operatorLabel(o.walletMsisdn), lipilaRef: reference, at: FieldValue.serverTimestamp() });
   });
   await notify(o.buyerUid, "Payment successful", "Funds secured in escrow.", "PAYMENT_CONFIRMED", `selo://orders/${orderId}`);
@@ -298,7 +316,9 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
           label: `${i.title} × ${i.qty}${i.freeQty ? ` (${i.freeQty} free)` : ""}`, amountNgwee: i.lineNgwee ?? i.qty * i.unitNgwee, onBehalfOf: seller })),
         ...(o.deliveryNgwee ? [{ label: `Delivery (${o.distanceKm ?? "—"} km)`, amountNgwee: o.deliveryNgwee, onBehalfOf: "the delivery rider" }] : []),
         ...(o.serviceFeeNgwee ? [{ label: "Service fee", amountNgwee: o.serviceFeeNgwee, onBehalfOf: "SeloNaChipa" }] : []),
-        ...(o.processingFeeNgwee ? [{ label: "Transaction fee", amountNgwee: o.processingFeeNgwee, onBehalfOf: "SeloNaChipa" }] : [])],
+        ...(o.processingFeeNgwee ? [{ label: "Transaction fee", amountNgwee: o.processingFeeNgwee, onBehalfOf: "SeloNaChipa" }] : []),
+        ...(o.pickupSmsFeeNgwee ? [{ label: "Pickup SMS notification", amountNgwee: o.pickupSmsFeeNgwee, onBehalfOf: "SeloNaChipa" }] : []),
+        ...(o.smsCouponDiscountNgwee ? [{ label: `SMS coupon ${o.pickupSms?.couponCode ?? ""}`.trim(), amountNgwee: -o.smsCouponDiscountNgwee, onBehalfOf: "SeloNaChipa" }] : [])],
       totalNgwee: o.totalNgwee, walletMsisdn: o.attemptWallets?.[reference] ?? o.walletMsisdn ?? "" }).catch((e) => logger.warn("receipt failed", orderId, String(e)));
   }
   await recordCampaignSales(o.items ?? [], orderId);
@@ -457,7 +477,8 @@ export const rider_markCollected = onCall({ secrets: [...SMS_SECRETS, LIPILA_API
   } else if (!o.isParcel) await notify(o.sellerUid, "Order collected", `Rider collected ${id}. You'll be paid as soon as the buyer confirms delivery with their code.`, "COLLECTED");
   await db.runTransaction(async (tx) => move(tx, id, "PICKED_UP", "IN_TRANSIT"));
   await notify(o.buyerUid, "Your order is on the way!", "You'll get a 5-digit delivery code when the rider arrives. Only share it once you have your order.", "IN_TRANSIT", `selo://orders/${id}`);
-  if (o.buyerMsisdn) await sendSms(o.buyerMsisdn, `SeloNaChipa: your order ${id} is on its way. You will receive a 5-digit delivery code when the rider arrives. Only share it with the rider once you have your order.`, { eventType: "ORDER_IN_TRANSIT", referenceId: id });
+  // Pickup SMS only when the buyer opted in (and paid K1.50 or used a coupon); sent once, never blocks the pickup.
+  await sendPickupSms("order", id).catch((e) => logger.warn("pickup sms", id, String(e)));
   return { ok: true };
 });
 

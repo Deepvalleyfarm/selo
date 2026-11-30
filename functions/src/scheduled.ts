@@ -1,4 +1,5 @@
 import { Timestamp } from "firebase-admin/firestore";
+import { releaseCoupon } from "./pickupSms";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { DB_ID, LIPILA_API_KEY, db, loadConfig, SMS_SECRETS } from "./config";
@@ -106,6 +107,7 @@ export const scheduled_cancelUnpaid = onSchedule({ schedule: "every 10 minutes" 
   const stale = await db.collection("orders").where("state", "==", "INITIATED").where("createdAt", "<", cutoff).limit(200).get();
   for (const o of stale.docs) {
     await o.ref.update({ state: "CANCELLED", "timeline.CANCELLED": Timestamp.now(), cancelReason: "Payment not completed", paymentStatus: o.get("paymentStatus") === "PAID" ? "PAID" : "FAILED" });
+    await releaseCoupon(o.get("pickupSms.couponCode"), o.id); // an unpaid order gives its SMS coupon back
     await notify(o.get("buyerUid"), "Order closed", `Order ${o.id} was closed because the payment wasn't completed. Nothing was charged.`, "ORDER_CANCELLED");
   }
 });

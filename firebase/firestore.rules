@@ -118,6 +118,9 @@ service cloud.firestore {
     match /otp_sessions/{m} { allow read, write: if false; }
     match /otp_rate/{k} { allow read, write: if false; }
     // Listing Studio jobs (server-only; sellers see progress on listings/{id}.studio)
+    // Pickup SMS failures and SMS coupons: server-written; finance / support / super admins read them in the back office.
+    match /smsFailures/{id} { allow read: if adminIn(['finance', 'support']); allow write: if false; }
+    match /smsCoupons/{code} { allow read: if adminIn(['finance', 'support']); allow write: if false; }
     match /studioJobs/{id} { allow read: if adminIn(['moderator', 'operations']); allow write: if false; }
     match /studioUsage/{day} { allow read: if adminIn([]); allow write: if false; }
     match /otp/{msisdn} { allow read, write: if false; }

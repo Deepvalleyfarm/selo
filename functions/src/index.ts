@@ -25,3 +25,4 @@ export * from "./reports";
 export * from "./safety";
 export * from "./adgen";
 export * from "./open";
+export { admin_issueSmsCoupon, admin_sendSmsCoupon, coupon_check, scheduled_smsCoupons } from "./pickupSms";

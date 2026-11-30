@@ -21,6 +21,15 @@ export const SMS_TEMPLATES = {
   DELIVERY_CODE: (code: string, what: string, minutes: number) =>
     `Your Selonachipa delivery code for ${clip(what, 30)} is ${code}. Only give it to the rider once you have your item. It expires in ${minutes} minutes.`,
   DELIVERY_NOTICE: (text: string) => clip(text, 300),
+  // Opt-in pickup notifications (K1.50, or free with an SMS coupon). Wording as specified by the business.
+  ORDER_PICKED_UP: (sellerName: string, riderName: string, eta: string) =>
+    `Your order has been picked from ${clip(sellerName)} by ${clip(riderName)} who picked the order and it's on its way to you. The rider should arrive at approximately ${clip(eta, 20)}.`,
+  PARCEL_PICKED_UP: (senderName: string, riderName: string, eta: string) =>
+    `Your parcel from ${clip(senderName)} has been picked up by ${clip(riderName)} and is on its way to you. Estimated delivery time: ${clip(eta, 20)}.`,
+  SMS_COUPON: (code: string, amount: string, expiry: string) =>
+    `Sorry, your Selonachipa pickup SMS didn't go through. Here is coupon ${clip(code, 16)} worth ${clip(amount, 12)}: your next pickup SMS is free. Use it at checkout by ${clip(expiry, 12)}.`,
+  SMS_COUPON_REMINDER: (code: string, expiry: string) =>
+    `Reminder: your Selonachipa coupon ${clip(code, 16)} expires on ${clip(expiry, 12)}. Place an order and use it at checkout for a free pickup SMS.`,
 } as const;
 export type SmsTemplate = keyof typeof SMS_TEMPLATES;
 

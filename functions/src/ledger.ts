@@ -9,7 +9,7 @@ import { db } from "./config";
 export type OrderKind = "parcel" | "order";
 export type LedgerType = "HELD" | "RELEASED" | "REFUNDED";
 export type Leg = "delivery_fee" | "sending_fee" | "insurance" | "goods" | "service_fee" | "processing_fee"
-  | "rider_earnings" | "platform_fee" | "social_fund" | "seller_proceeds" | "hero_bonus" | "refund";
+  | "rider_earnings" | "platform_fee" | "social_fund" | "seller_proceeds" | "hero_bonus" | "refund" | "sms_fee";
 
 export interface LedgerEntry {
   kind: OrderKind; orderId: string; type: LedgerType; leg: Leg; amountNgwee: number;
