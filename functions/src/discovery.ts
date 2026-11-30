@@ -2,6 +2,7 @@
  * Pillar 1 + 3 runtime: behaviour-event ingestion, feed ranking, rails, search, sharing and the seller dashboard.
  * All state lives in the named Firestore database; events are append-only and every read model is derived from them.
  */
+import { androidIntentUrl, cleanShareId, playStoreUrl } from "./buyNow";
 import { FieldValue, Timestamp, type DocumentSnapshot } from "firebase-admin/firestore";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
@@ -335,17 +336,25 @@ export const listing_preview = onRequest(async (req, res) => {
   if (!d?.exists || !["live", "sold"].includes(d.get("status"))) { res.status(404).send(`<!doctype html><meta charset="utf-8"><title>SeloNaChipa</title><p>This listing is no longer available. <a href="${play}">Get the SeloNaChipa app</a></p>`); return; }
   const x = d.data()!;
   const price = `K ${((x.priceNgwee ?? 0) / 100).toLocaleString("en-ZM", { minimumFractionDigits: 2 })}`;
-  const deep = `selonachipa://listing/${id}`;
+  // "Buy now" share (buyNow.ts): count the click, then offer the app (intent link) or the Play Store with an install referrer.
+  const shareId = cleanShareId(req.query.s);
+  const buy = req.query.buy === "1";
+  if (shareId) await db.doc(`shareLinks/${shareId}`).update({ clicks: FieldValue.increment(1), lastClickAt: FieldValue.serverTimestamp() }).catch(() => undefined);
+  const deep = `selonachipa://listing/${id}${buy ? `?buy=1${shareId ? `&s=${shareId}` : ""}` : ""}`;
+  const appLink = androidIntentUrl(id, shareId);
+  const playLink = playStoreUrl(id, shareId);
   res.set("Cache-Control", "public, max-age=300").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(x.title)} · ${price} | SeloNaChipa</title>
-<meta property="og:title" content="${esc(x.title)} · ${price}"><meta property="og:description" content="${esc(String(x.description ?? "").slice(0, 160))}">
+<meta property="og:title" content="${esc(x.title)} · ${price}"><meta property="og:description" content="${esc(buy ? `Buy now on SeloNaChipa. ${String(x.description ?? "").slice(0, 120)}` : String(x.description ?? "").slice(0, 160))}">
+<meta property="og:site_name" content="SeloNaChipa">
 ${x.thumbUrl ? `<meta property="og:image" content="${esc(x.thumbUrl)}">` : ""}<meta property="og:type" content="product">
 <style>body{margin:0;font-family:system-ui,sans-serif;background:#f5f5f5;color:#1a1a2e}main{max-width:460px;margin:0 auto;padding:16px}
 img{width:100%;border-radius:16px;aspect-ratio:4/5;object-fit:cover;background:#ffe1e6}h1{font-size:20px;margin:14px 0 4px}.p{color:#CC0023;font-size:24px;font-weight:800}
 a.b{display:block;text-align:center;padding:14px;border-radius:99px;font-weight:800;text-decoration:none;margin-top:12px}.r{background:#CC0023;color:#fff}.o{border:1.5px solid #CC0023;color:#CC0023}</style></head>
 <body><main>${x.thumbUrl ? `<img src="${esc(x.thumbUrl)}" alt="">` : ""}<h1>${esc(x.title)}</h1><div class="p">${price}</div>
 <p>${esc(x.sellerName)} · ${esc(x.district || x.province || "")}</p><p>${esc(x.description)}</p>
-<a class="b r" href="${deep}">Open in SeloNaChipa</a><a class="b o" href="${play}">Download the SeloNaChipa app</a></main>
+<a class="b r" href="${esc(appLink)}">${buy ? "Buy now in the app" : "Open in SeloNaChipa"}</a><a class="b o" href="${esc(playLink)}">Download the SeloNaChipa app</a>
+<p style="color:#666;font-size:13px">Checkout happens in the SeloNaChipa app: you'll log in or create an account, then go straight to paying for this item with mobile money.</p></main>
 <script>setTimeout(function(){location.href=${JSON.stringify(deep)}},300)</script></body></html>`);
 });
 

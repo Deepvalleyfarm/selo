@@ -119,6 +119,8 @@ service cloud.firestore {
     match /otp_rate/{k} { allow read, write: if false; }
     // Listing Studio jobs (server-only; sellers see progress on listings/{id}.studio)
     // Pickup SMS failures and SMS coupons: server-written; finance / support / super admins read them in the back office.
+    // WhatsApp "Buy now" share links: the sharer sees their own clicks and orders; ops admins see all.
+    match /shareLinks/{id} { allow read: if (request.auth != null && resource.data.sharerUid == request.auth.uid) || adminIn(['operations', 'support']); allow write: if false; }
     match /smsFailures/{id} { allow read: if adminIn(['finance', 'support']); allow write: if false; }
     match /smsCoupons/{code} { allow read: if adminIn(['finance', 'support']); allow write: if false; }
     match /studioJobs/{id} { allow read: if adminIn(['moderator', 'operations']); allow write: if false; }

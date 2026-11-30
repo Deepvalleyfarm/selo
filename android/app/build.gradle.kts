@@ -119,6 +119,7 @@ dependencies {
     implementation("org.osmdroid:osmdroid-android:6.1.20")
     // SMS Retriever / SMS User Consent: auto-read the Beem OTP (no SMS permission needed)
     implementation("com.google.android.gms:play-services-auth-api-phone:18.1.0")
+    implementation("com.android.installreferrer:installreferrer:2.2")
     // Fused location (on-device, free): reliable "use my location" with a GPS-on prompt
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")

@@ -55,6 +55,11 @@ class AppState(val backend: Backend) : ViewModel() {
     val recentSearches = mutableStateListOf<String>()
     /** Listing opened from a selonachipa:// or /l/ link; shown once the user is signed in. */
     val pendingListingId = mutableStateOf<String?>(null)
+    /** WhatsApp "Buy now" / shared listing link waiting for a session (saved on the phone by MainActivity). */
+    val pendingLink = mutableStateOf<selo.Nachipa01.domain.PendingLink?>(null)
+    var persistPendingLink: (selo.Nachipa01.domain.PendingLink?) -> Unit = {}
+    /** Share id per listing, so an order placed from a Buy now link is credited to whoever shared it. */
+    val shareIdFor = mutableMapOf<String, String>()
     val listingMediaType = mutableStateOf("video")
     val videoDurationMs = mutableStateOf(0L)
     /** Storage paths after upload: the video (or ordered photos), the cover frame and the frames sent to the AI. */

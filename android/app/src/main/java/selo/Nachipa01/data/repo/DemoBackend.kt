@@ -466,6 +466,11 @@ class DemoBackend : Backend {
             pickupSmsFeeNgwee = sms.first, smsCouponDiscountNgwee = sms.second, smsCouponProblem = sms.third)
     }
 
+    override suspend fun createShareLink(listingId: String): Pair<String, String> {
+        delay(150); val l = all().firstOrNull { it.id == listingId }
+        val url = "https://mabala-f2d65.web.app/l/$listingId?buy=1&s=demoShare01"
+        return url to "${l?.title ?: "Listing"} — K${"%.2f".format((l?.priceNgwee ?: 0) / 100.0)} on SeloNaChipa\n🛒 Buy now: $url"
+    }
     override suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean, smsCouponCode: String?): ParcelQuoteResult {
         delay(300); val q = v64.quote(pickup, dropoff, insured, declaredNgwee); val sms = demoSms(pickupSms, smsCouponCode)
         return q.copy(totalNgwee = q.totalNgwee + sms.first - sms.second, pickupSmsFeeNgwee = sms.first, smsCouponDiscountNgwee = sms.second, smsCouponProblem = sms.third)

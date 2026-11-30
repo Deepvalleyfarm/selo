@@ -70,6 +70,13 @@
         }
       },
       {
+        "source": "/.well-known/**",
+        "function": {
+          "functionId": "well_known",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/l/**",
         "function": {
           "functionId": "listing_preview",

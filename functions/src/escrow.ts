@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { cleanShareId } from "./buyNow";
 import { normaliseCode, pickupSmsLines, previewCoupon, redeemCouponTx, sendPickupSms } from "./pickupSms";
 import { FieldValue, Timestamp, Transaction } from "firebase-admin/firestore";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
@@ -76,6 +77,10 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   const distanceKm = route?.distanceKm ?? 6;
   const q = quote(goods, distanceKm, cfg);
   const id = shortId("SNC");
+  // WhatsApp "Buy now" attribution: only a share of one of these listings counts.
+  const sid = cleanShareId(req.data?.shareId);
+  const share = sid ? (await db.doc(`shareLinks/${sid}`).get()).data() : null;
+  const shareRef = share && items.some((i) => i.listingId === share.listingId) ? sid : null;
   // Opt-in pickup SMS (K1.50 line); an SMS coupon implies opting in and adds a matching discount line.
   const couponCode = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
   const sms = pickupSmsLines(req.data?.pickupSms === true || !!couponCode, Number((cfg as any).pickupSmsFeeNgwee ?? 150), !!couponCode);
@@ -93,12 +98,14 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
     dropoffLandmark: typeof req.data?.dropoffLandmark === "string" ? req.data.dropoffLandmark.slice(0, 80) : null,
     etaMinutes: (route?.durationMin ?? 20) + 10, deliveryFee: q.deliveryNgwee / 100, distanceApproximate: route?.approximate ?? true, addressId: req.data?.addressId ?? null, zoneName: seller.area ?? "", walletMsisdn: wallet,
     state: "INITIATED", feeSnapshot: feeSnapshot(cfg), isParcel: false, riderUid: null, notifiedRiders: [],
+    shareId: shareRef,
     sellerPayoutStatus: "HELD", riderPayoutStatus: "HELD", timeline: { INITIATED: FieldValue.serverTimestamp() },
     createdAt: FieldValue.serverTimestamp(),
   };
   await db.runTransaction(async (tx) => {
     if (couponCode) await redeemCouponTx(tx, couponCode, { uid, msisdn: buyer.msisdn }, "order", id);
     tx.set(orderRef(id), orderDoc);
+    if (shareRef) tx.update(db.doc(`shareLinks/${shareRef}`), { orders: FieldValue.increment(1), lastOrderAt: FieldValue.serverTimestamp() });
   });
   await createCollection(id, totalNgwee, wallet, `SeloNaChipa order ${id}`);
   return { orderId: id, totalNgwee };

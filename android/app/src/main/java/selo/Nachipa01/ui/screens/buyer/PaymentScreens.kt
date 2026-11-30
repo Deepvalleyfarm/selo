@@ -168,7 +168,8 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                     runCatching {
                         app.backend.checkout(CheckoutRequest(items.map { OrderItem(it.listing.id, it.listing.title, it.qty, it.listing.priceNgwee) },
                             seller.sellerUid, listOfNotNull(d.short, d.address.takeIf { a -> a != d.short }).joinToString(", "), payer!!, q!!.distanceKm, seller.sellerName, d,
-                            pickupSms = pickupSms || (smsCoupon != null && q.smsCouponProblem == null), smsCouponCode = smsCoupon?.takeIf { q.smsCouponProblem == null }))
+                            pickupSms = pickupSms || (smsCoupon != null && q.smsCouponProblem == null), smsCouponCode = smsCoupon?.takeIf { q.smsCouponProblem == null },
+                            shareId = items.firstNotNullOfOrNull { app.shareIdFor[it.listing.id] }))
                     }.onSuccess { app.removeFromCart(items.map { it.listing.id }); onPaid(it) }
                         .onFailure { error = it.message ?: "Payment could not be started. Try again." }
                     paying = false

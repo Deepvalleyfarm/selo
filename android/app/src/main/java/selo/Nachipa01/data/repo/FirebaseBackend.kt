@@ -242,9 +242,14 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "sellerUid" to req.sellerUid, "dropoff" to req.dropoff, "walletMsisdn" to req.walletMsisdn,
         "items" to req.items.map { mapOf("listingId" to it.listingId, "qty" to it.qty) },
         "dropoffGeo" to req.dropoffPlace?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "addressId" to req.dropoffPlace?.addressId, "dropoffLandmark" to req.dropoffPlace?.landmark,
-        "pickupSms" to req.pickupSms, "smsCouponCode" to req.smsCouponCode,
+        "pickupSms" to req.pickupSms, "smsCouponCode" to req.smsCouponCode, "shareId" to req.shareId,
     ))["orderId"] as String
 
+
+    override suspend fun createShareLink(listingId: String): Pair<String, String> {
+        val r = call("listing_shareLink", mapOf("listingId" to listingId, "channel" to "whatsapp"))
+        return (r["url"] as String) to (r["text"] as String)
+    }
 
     override suspend fun confirmReceipt(orderId: String) { call("order_confirmDelivery", mapOf("orderId" to orderId)) }
 

@@ -32,7 +32,9 @@ data class CheckoutRequest(val items: List<OrderItem>, val sellerUid: String, va
     /** v6.4: the confirmed delivery point; the server recomputes the road distance and fee from it. */
     val dropoffPlace: Place? = null,
     /** Text me when the rider picks up my order (K1.50, or free with an SMS coupon). */
-    val pickupSms: Boolean = false, val smsCouponCode: String? = null)
+    val pickupSms: Boolean = false, val smsCouponCode: String? = null,
+    /** WhatsApp "Buy now" share this order came from (credited to the seller/agent who shared it). */
+    val shareId: String? = null)
 
 
 /** Everything the screens need. FirebaseBackend talks to project Mabala; DemoBackend serves sample data. */
@@ -129,6 +131,8 @@ interface Backend {
     fun following(): Flow<Set<String>>
     suspend fun setFollow(sellerUid: String, follow: Boolean)
     suspend fun shareToUser(listingId: String, phone: String)
+    /** Tracked WhatsApp "Buy now" link for a live listing: returns the link and the ready-to-send WhatsApp text. */
+    suspend fun createShareLink(listingId: String): Pair<String, String>
     suspend fun setLeadConsent(consent: Boolean, ageBand: String?)
 
     // seller v6.1

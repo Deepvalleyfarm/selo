@@ -42,7 +42,11 @@ class MainActivity : ComponentActivity() {
         state.restoreCart(prefs.getString("cart", null))
         codeLink(intent)?.let { state.navRequest.value = it }
         sharedMedia(intent)?.let { state.capturedMedia.add(it) }
-        deepLinkListing(intent)?.let { state.pendingListingId.value = it }
+        // WhatsApp "Buy now" / shared listing links: kept on the phone until a session exists (survives sign-up and restarts).
+        state.persistPendingLink = { p -> prefs.edit { if (p == null) remove("pendingLink") else putString("pendingLink", p.encode()) } }
+        selo.Nachipa01.domain.PendingLink.decode(prefs.getString("pendingLink", null))?.takeIf { it.fresh() }?.let { state.pendingLink.value = it }
+        takeLink(intent)
+        checkInstallReferrer(prefs)
         setContent {
             SeloTheme {
                 CompositionLocalProvider(LocalAppState provides state) {
@@ -54,8 +58,32 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        deepLinkListing(intent)?.let { state.pendingListingId.value = it }
+        takeLink(intent)
         codeLink(intent)?.let { state.navRequest.value = it }
+    }
+
+    private fun takeLink(i: Intent?) {
+        val p = selo.Nachipa01.domain.PendingLink.fromUrl(i?.data?.toString()) ?: return
+        state.pendingLink.value = p; state.persistPendingLink(p)
+    }
+
+    /** First launch after installing from a "Buy now" web page: the Play Store referrer names the listing to buy. */
+    private fun checkInstallReferrer(prefs: android.content.SharedPreferences) {
+        if (prefs.getBoolean("referrerChecked", false)) return
+        val client = runCatching { com.android.installreferrer.api.InstallReferrerClient.newBuilder(this).build() }.getOrNull() ?: return
+        runCatching {
+            client.startConnection(object : com.android.installreferrer.api.InstallReferrerStateListener {
+                override fun onInstallReferrerSetupFinished(code: Int) {
+                    if (code == com.android.installreferrer.api.InstallReferrerClient.InstallReferrerResponse.OK) {
+                        val ref = runCatching { client.installReferrer.installReferrer }.getOrNull()
+                        selo.Nachipa01.domain.PendingLink.fromReferrer(ref)?.let { p -> if (state.pendingLink.value == null) { state.pendingLink.value = p; state.persistPendingLink(p) } }
+                    }
+                    prefs.edit { putBoolean("referrerChecked", true) }
+                    runCatching { client.endConnection() }
+                }
+                override fun onInstallReferrerServiceDisconnected() {}
+            })
+        }
     }
 
     /** Delivery-code notifications open the protected code screen: selo://code/{kind}/{id}. */
@@ -69,15 +97,6 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { state.tracker.sessionEnd(); super.onStop() }
 
     /** selonachipa://listing/{id} or https://mabala-f2d65.web.app/l/{id} */
-    private fun deepLinkListing(i: Intent?): String? {
-        val d = i?.data ?: return null
-        val id = when {
-            d.scheme == "selonachipa" && d.host == "listing" -> d.pathSegments.firstOrNull()
-            d.scheme == "https" && d.pathSegments.firstOrNull() == "l" -> d.pathSegments.getOrNull(1)
-            else -> null
-        }
-        return id?.takeIf { Regex("[\\w-]{2,80}").matches(it) }
-    }
 
     private fun sharedMedia(i: Intent?): Uri? {
         if (i?.action != Intent.ACTION_SEND) return null

@@ -68,6 +68,20 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
     LaunchedEffect(pending, app.session.value) {
         if (pending != null && app.session.value != null) { app.pendingListingId.value = null; nav.navigate("listing/$pending") }
     }
+    // WhatsApp "Buy now": once logged in or signed up, go straight to checkout for that listing (buyers), else open it.
+    val link = app.pendingLink.value
+    LaunchedEffect(link, app.session.value) {
+        val s = app.session.value ?: return@LaunchedEffect
+        val p = link ?: return@LaunchedEffect
+        app.pendingLink.value = null; app.persistPendingLink(null)
+        p.shareId?.let { app.shareIdFor[p.listingId] = it }
+        if (p.buy && s.role == selo.Nachipa01.data.model.Role.BUYER) {
+            val l = runCatching { app.backend.listing(p.listingId) }.getOrNull()
+            if (l != null && app.inStock(l) && !l.isExternal) { app.buyNow(l); return@LaunchedEffect }
+            if (l != null && !app.inStock(l)) app.toast.value = "${l.title} is out of stock right now."
+        } else if (p.buy) app.toast.value = "Buying needs a buyer account. Here's the listing."
+        runCatching { nav.navigate("listing/${p.listingId}") }
+    }
 
     // product buttons and notifications ask for navigation through AppState
     val req = app.navRequest.value
