@@ -45,7 +45,10 @@ class AppState(val backend: Backend) : ViewModel() {
         rememberedRole.value = user.role
     }
 
-    fun resetListingFlow() { capturedMedia.clear(); listingPrompt.value = null; aiDraft.value = null; listingMediaType.value = "video"; videoDurationMs.value = 0 }
+    /** Clips recorded or picked for the video studio (Phase 2), mixed into one advert by the editor. */
+    val videoClips = mutableStateListOf<selo.Nachipa01.domain.VideoEdit.Clip>()
+
+    fun resetListingFlow() { capturedMedia.clear(); videoClips.clear(); listingPrompt.value = null; aiDraft.value = null; listingMediaType.value = "video"; videoDurationMs.value = 0 }
 
     // ---------------- v6.1 discovery
     /** Behaviour events flow to the append-only log, tagged with the A/B variant the feed was served with. */

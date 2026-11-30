@@ -38,7 +38,7 @@ object R {
     const val REG_DONE = "regDone"; const val FORGOT = "forgot"; const val PENDING = "pending"
     const val BUYER = "buyer"; const val CHECKOUT = "checkout/{listingId}?select={select}"; const val PROMOTE = "promote/{listingId}/{type}"; const val PROMOTION = "promotion/{promoId}"; const val ESCROW = "escrow/{orderId}"
     const val TRACK = "track/{orderId}"; const val PARCEL = "parcel"; const val PARCEL_SEND = "parcelSend"; const val PARCEL_TRACK = "parcelTrack/{orderId}"; const val CODE = "code/{kind}/{id}"
-    const val SELLER = "seller"; const val ADD_LISTING = "addListing"; const val CAMERA = "camera"; const val AI = "ai"
+    const val SELLER = "seller"; const val ADD_LISTING = "addListing"; const val CAMERA = "camera"; const val EDITOR = "videoEditor"; const val AI = "ai"
     const val REVIEW = "review"; const val RIDER = "rider"; const val AGENT = "agent"
     const val PHOTOS = "photos"; const val PREVIEW = "previewListing"; const val LISTING = "listing/{id}"
 }
@@ -148,7 +148,8 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable(R.PREVIEW) { PreviewListingScreen(onBack = { nav.popBackStack() }, onPosted = { app.session.value?.let { nav.goHome(it) } }) }
         composable(R.LISTING) { e -> selo.Nachipa01.ui.screens.discover.ListingDeepLinkScreen(e.arguments?.getString("id") ?: "",
             onBuy = { nav.navigate("checkout/${it.id}") }, onBack = { if (!nav.popBackStack()) app.session.value?.let { nav.goHome(it) } }) }
-        composable(R.CAMERA) { CameraScreen(onBack = { nav.popBackStack() }, onDone = { nav.navigate(R.AI) { popUpTo(R.ADD_LISTING) } }) }
+        composable(R.CAMERA) { CameraScreen(onBack = { nav.popBackStack() }, onDone = { nav.navigate(R.EDITOR) { popUpTo(R.CAMERA); launchSingleTop = true } }) }
+        composable(R.EDITOR) { VideoEditorScreen(onBack = { nav.popBackStack() }, onRecordMore = { nav.popBackStack() }, onDone = { nav.navigate(R.AI) { popUpTo(R.ADD_LISTING) } }) }
         composable(R.AI) { AiProcessingScreen(onReady = { nav.navigate(R.REVIEW) { popUpTo(R.ADD_LISTING) } }, onFail = { nav.popBackStack() }) }
         composable(R.REVIEW) { ReviewListingScreen(onBack = { nav.popBackStack() }, onDone = {
             app.resetListingFlow(); app.session.value?.let { nav.goHome(it) } }, onPreview = { nav.navigate(R.PREVIEW) }) }
