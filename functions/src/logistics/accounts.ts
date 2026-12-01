@@ -61,6 +61,12 @@ export async function reverseCharge(accountId: string, parcelId: string, amountN
 
 /** Apply a payment once (by its reference) to an invoice and the account. */
 export async function applyPayment(accountId: string, invoiceId: string, reference: string, amountNgwee: number, method: "mobile_money" | "bank", by: string) {
+  const r = await applyPaymentTx(accountId, invoiceId, reference, amountNgwee, method, by);
+  if (r === "applied") await (await import("../open/orgEvents")).orgEmit(accountId, "payment.received", reference,
+    { payment: { kind: "invoice", invoiceId, reference, amountNgwee, method, currency: "ZMW" } }).catch(() => undefined);
+  return r;
+}
+function applyPaymentTx(accountId: string, invoiceId: string, reference: string, amountNgwee: number, method: "mobile_money" | "bank", by: string) {
   return db.runTransaction(async (tx) => {
     const pe = entryRef(accountId, "PAYMENT", reference), inv = db.doc(`postpaidInvoices/${invoiceId}`);
     const [p, i] = await Promise.all([tx.get(pe), tx.get(inv)]);
@@ -169,16 +175,19 @@ export async function invoiceAccount(accountId: string, now: number, graceDays =
     const invoiceId = `${accountId}_${key}`;
     const total = g.docs.reduce((s, d) => s + owedDelta(d.get("type"), d.get("amountNgwee")), 0);
     const due = Date.parse(`${g.to}T23:59:59+02:00`) + (a.termsDays ?? 14) * DAY;
-    await db.runTransaction(async (tx) => {
+    const created = await db.runTransaction(async (tx) => {
       const ref = db.doc(`postpaidInvoices/${invoiceId}`);
-      if ((await tx.get(ref)).exists) return;
+      if ((await tx.get(ref)).exists) return false;
       tx.create(ref, { accountId, owner: a.owner, number: `SNC-${key.slice(1).replace(/-/g, "")}-${accountId.slice(-5).toUpperCase()}`, period: { from: g.from, to: g.to, key },
         lines: g.docs.map((d) => ({ type: d.get("type"), parcelId: d.get("parcelId") ?? null, amountNgwee: owedDelta(d.get("type"), d.get("amountNgwee")), siteId: d.get("siteId") ?? null,
           departmentId: d.get("departmentId") ?? null, reference: d.get("reference") ?? null, note: d.get("note") ?? d.get("reason") ?? null })).slice(0, 5000),
         totalNgwee: total, paidNgwee: 0, status: total <= 0 ? "paid" : "open", issuedAt: Timestamp.fromMillis(now), dueAt: Timestamp.fromMillis(due), attempts: 0, remindersSent: [] });
       for (const d of g.docs) tx.update(d.ref, { invoiceId });
+      return true;
     });
     made++;
+    if (created) await (await import("../open/orgEvents")).orgEmit(accountId, "invoice.generated", invoiceId,
+      { invoice: { invoiceId, number: `SNC-${key.slice(1).replace(/-/g, "")}-${accountId.slice(-5).toUpperCase()}`, period: { from: g.from, to: g.to }, totalNgwee: total, dueAt: new Date(due).toISOString(), currency: "ZMW" } }).catch(() => undefined);
     if (total > 0) await notifyAccount(accountId, "New invoice", `Invoice for ${g.from} to ${g.to}: K${(total / 100).toFixed(2)}, due ${new Date(due).toDateString()}.`);
   }
   // Status, reminders and the overdue hold.

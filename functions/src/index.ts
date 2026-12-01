@@ -40,3 +40,5 @@ export * from "./logistics/orgs";
 export * from "./logistics/accounts";
 export * from "./logistics/shipments";
 export * from "./logistics/courier";
+export * from "./logistics/api";
+export * from "./logistics/intertown";

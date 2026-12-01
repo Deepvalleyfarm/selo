@@ -18,7 +18,7 @@ import { db } from "../config";
 import { sha256, signToken, verifySecret, verifyToken } from "./crypto";
 import { accessProblem, effectiveScopes, type Env, OPEN_API_JWT_SECRET, type Partner, secretValue } from "./model";
 
-export interface Ctx { pid: string; cid: string; env: Env; scopes: string[]; partner: Partner; params: Record<string, string>; body: any; query: Record<string, string>; ip: string }
+export interface Ctx { pid: string; cid: string; env: Env; scopes: string[]; partner: Partner; params: Record<string, string>; body: any; query: Record<string, string>; ip: string; idemKey?: string }
 export interface Reply { status: number; body: unknown }
 export class ApiError extends Error { constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message); } }
 type Handler = (c: Ctx) => Promise<Reply | unknown>;
@@ -88,9 +88,9 @@ export async function handle(req: Request): Promise<Reply & { headers?: Record<s
   if (m.r.scope && !scopes.includes(m.r.scope)) return ok({ error: { code: "insufficient_scope", message: `This call needs the ${m.r.scope} scope.` } }, 403);
   if (await rateLimited(claims.pid, partner!.rateLimitPerMin ?? 120)) return { ...ok({ error: { code: "rate_limited", message: "Too many requests. Retry after a minute." } }, 429), headers: { "Retry-After": "60" } };
 
-  const ctx: Ctx = { pid: claims.pid, cid: claims.cid, env: claims.env, scopes, partner: partner!, params: m.params, body: req.body ?? {}, query: (req.query ?? {}) as any, ip };
-  let reply: Reply;
   const idemKey = m.r.idempotent ? String(req.get("idempotency-key") ?? "").slice(0, 120) : "";
+  const ctx: Ctx = { pid: claims.pid, cid: claims.cid, env: claims.env, scopes, partner: partner!, params: m.params, body: req.body ?? {}, query: (req.query ?? {}) as any, ip, idemKey };
+  let reply: Reply;
   const idemRef = idemKey ? db.doc(`openIdempotency/${sha256(`${claims.pid}|${claims.env}|${req.method}|${path}|${idemKey}`)}`) : null;
   const fingerprint = sha256(JSON.stringify(req.body ?? {}));
   try {
@@ -102,7 +102,7 @@ export async function handle(req: Request): Promise<Reply & { headers?: Record<s
     } else {
       const out = await m.r.handler(ctx);
       reply = out && typeof out === "object" && "status" in (out as any) && "body" in (out as any) ? (out as Reply) : ok(out);
-      if (idemRef && reply.status < 500) await idemRef.set({ pid: claims.pid, fingerprint, status: reply.status, body: reply.body ?? null, at: FieldValue.serverTimestamp(),
+      if (idemRef && reply.status < 500) await idemRef.set({ pid: claims.pid, fingerprint, status: reply.status, body: JSON.parse(JSON.stringify(reply.body ?? null)), at: FieldValue.serverTimestamp(),
         expireAt: Timestamp.fromMillis(Date.now() + 7 * 86_400_000) });
     }
   } catch (e) {

@@ -172,6 +172,12 @@ service cloud.firestore {
     match /bookingRequests/{id} { allow read, write: if false; }
     match /shipmentBatches/{id} { allow read, write: if false; }
     match /courierTickets/{id} { allow read, write: if false; }
+    // Inter-town logistics (Phase 6): read and changed only through callables (hub console, back office).
+    match /hubs/{id} { allow read, write: if false; }
+    match /linehaulRoutes/{id} { allow read, write: if false; }
+    match /transportOperators/{id} { allow read, write: if false; match /entries/{e} { allow read, write: if false; } }
+    match /manifests/{id} { allow read, write: if false; }
+    match /logisticsConfig/{id} { allow read, write: if false; }
     match /migrations/{id} { allow read: if adminIn([]); allow write: if false; }
     // Platform activity log (every app/back-office call), app-side events and the archive index: admins read; server writes.
     match /activityLogs/{id} { allow read: if adminIn(['operations', 'support', 'compliance', 'finance']); allow write: if false; }

@@ -77,6 +77,15 @@ export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, 
 export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, MAPS_API_KEY] }, async (req) => {
   const { uid, role } = requireUser(req); // any registered user
   const d = req.data ?? {};
+  if (d.intertown?.routeId) {
+    // Inter-town (Logistics Phase 6): one booking for first mile + line-haul + last mile, through the shared booking core.
+    const me = (await db.doc(`users/${uid}`).get()).data() ?? {};
+    const r = await createParcelFor({ sender: { uid, name: me.fullName ?? "", msisdn: me.msisdn ?? null, role }, pickup: d.pickup, dropoff: d.dropoff, weightBand: d.weightBand,
+      description: d.description, category: d.category, handlingNotes: d.handlingNotes, instructions: d.deliveryInstructions, receiver: d.receiver, scheduledFor: d.scheduledFor,
+      declaredValueNgwee: d.insured ? d.declaredValueNgwee : 0, intertown: { routeId: String(d.intertown.routeId), mode: d.intertown.mode === "hub_collect" ? "hub_collect" : "door" },
+      payment: d.payment === "account" ? { mode: "account", accountId: `u_${uid}` } : { mode: "mobile_money", wallet: d.walletMsisdn } });
+    return { parcelId: r.parcelId, totalNgwee: r.payableNgwee, onAccount: d.payment === "account" };
+  }
   if (d.payment === "account") {
     // Personal postpaid account (approved by SeloNaChipa finance): booked on account, same parcel engine.
     const me = (await db.doc(`users/${uid}`).get()).data() ?? {};
@@ -153,6 +162,8 @@ export interface ParcelFor {
   payment: { mode: "mobile_money"; wallet: unknown } | { mode: "account"; accountId: string } | { mode: "batch"; batchId: string };
   org?: { orgId: string; kind: string; siteId?: string | null; departmentId?: string | null; bookedBy: string; reference?: string | null; batchId?: string | null; requestId?: string | null };
   courier?: { orgId: string; name: string; customerId?: string | null; fleetMode: "shared" | "own"; marginNgwee: number; customerPriceNgwee?: number | null };
+  /** Inter-town (Logistics Phase 6): sender → origin hub → line-haul → destination hub → receiver (or hub collection). */
+  intertown?: { routeId: string; mode: "door" | "hub_collect" } | null;
 }
 export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string; payableNgwee: number; status: string; duplicate: boolean }> {
   const cfg = await loadConfig();
@@ -166,9 +177,12 @@ export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string;
   if (receiverName.length < 2) throw new HttpsError("invalid-argument", "Enter the receiver's name.");
   const wallet = d.payment.mode === "mobile_money" ? normaliseMsisdn(d.payment.wallet) : null;
   if (d.payment.mode === "mobile_money" && !wallet) throw new HttpsError("invalid-argument", "Choose a mobile money number to pay with.");
-  const pickup = stop(d.pickup, "pickup"), dropoff = stop(d.dropoff, "delivery address");
+  // Hub collection needs no delivery address (the receiver collects at the destination hub).
+  const pickup = stop(d.pickup, "pickup"), dropoff = stop(d.intertown?.mode === "hub_collect" && !d.dropoff ? d.pickup : d.dropoff, "delivery address");
   const declared = Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0));
-  const q = await quote(pickup, dropoff, declared, cfg, d.weightBand);
+  const itq = d.intertown?.routeId
+    ? await (await import("./logistics/intertown")).intertownQuote(pickup, d.dropoff, d.weightBand, d.intertown.routeId, d.intertown.mode === "hub_collect" ? "hub_collect" : "door", declared, cfg) : null;
+  const q = itq ? { ...itq.first, totalNgwee: itq.totalNgwee } : await quote(pickup, dropoff, declared, cfg, d.weightBand);
   const scheduledFor = d.scheduledFor ? Number(d.scheduledFor) : null;
   if (scheduledFor && (scheduledFor < Date.now() + 30 * 60_000 || scheduledFor > Date.now() + 30 * 86_400_000)) throw new HttpsError("invalid-argument", "Schedule between 30 minutes and 30 days from now.");
   const margin = Math.max(0, Math.round(d.courier?.marginNgwee ?? 0));
@@ -182,12 +196,15 @@ export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string;
       { siteId: d.org?.siteId ?? null, departmentId: d.org?.departmentId ?? null, reference: d.org?.reference ?? null, bookedBy: d.org?.bookedBy ?? d.sender.uid });
     tx.create(ref(id), {
       senderUid: d.sender.uid, senderRole: d.sender.role, senderName: d.sender.name, senderMsisdn: d.sender.msisdn, cityId: q.cityId, cityName: q.cityName,
-      pickup, dropoff, weightBand: d.weightBand, description, category: d.category && (PARCEL_CATEGORIES as readonly string[]).includes(d.category) ? d.category : suggestCategory(description),
+      pickup, dropoff: itq ? itq.originStop : dropoff, weightBand: d.weightBand, description, category: d.category && (PARCEL_CATEGORIES as readonly string[]).includes(d.category) ? d.category : suggestCategory(description),
       handlingNotes: String(d.handlingNotes ?? "").slice(0, 200), receiver: { name: receiverName, msisdn: receiverMsisdn, uid: receiverIdx.get("uid") ?? null },
       deliveryInstructions: String(d.instructions ?? "").slice(0, 300), distanceKm: q.distanceKm, distanceApproximate: q.approximate, etaMin: q.etaMin, declaredValueNgwee: declared,
       creditAppliedNgwee: 0, pickupSms: { optIn: false, feeNgwee: 0, discountNgwee: 0, couponCode: null, status: null },
       fees: { deliveryNgwee: q.deliveryNgwee, sendingNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee, pickupSmsNgwee: 0, smsCouponDiscountNgwee: 0, totalNgwee: total,
         riderEarningsNgwee: q.riderEarningsNgwee, platformFeeNgwee: q.platformFeeNgwee, socialFundNgwee: q.socialFundNgwee, courierMarginNgwee: margin,
+        ...(itq ? { intertown: { linehaulNgwee: itq.linehaulNgwee, operatorNgwee: itq.operatorNgwee, linehaulMarginNgwee: itq.marginNgwee, firstMileNgwee: itq.firstMileNgwee,
+          lastMile: itq.last ? { deliveryNgwee: itq.last.deliveryNgwee, riderEarningsNgwee: itq.last.riderEarningsNgwee, platformFeeNgwee: itq.last.platformFeeNgwee,
+            socialFundNgwee: itq.last.socialFundNgwee, distanceKm: itq.last.distanceKm, etaMin: itq.last.etaMin } : null } } : {}),
         rates: { base: cfg.parcelBaseFee, perKm: cfg.parcelPerKmRate, sendingPct: cfg.sendingFeeRate, platformPct: cfg.parcelPlatformFeePct, fundPct: cfg.parcelSocialFundPct, heavyPerKg: cfg.parcelHeavyPerKgFee } },
       payment: d.payment.mode === "account" ? { mode: "account", accountId: d.payment.accountId } : d.payment.mode === "batch" ? { mode: "batch", batchId: d.payment.batchId } : { mode: "mobile_money" },
       ...(d.org ? { orgId: d.org.orgId, orgKind: d.org.kind, siteId: d.org.siteId ?? null, departmentId: d.org.departmentId ?? null, bookedBy: d.org.bookedBy, reference: d.org.reference ?? null,
@@ -195,6 +212,9 @@ export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string;
       ...(d.courier ? { courier: { orgId: d.courier.orgId, name: d.courier.name, customerId: d.courier.customerId ?? null, fleetMode: d.courier.fleetMode, customerPriceNgwee: d.courier.customerPriceNgwee ?? null } } : {}),
       status: onAccount ? "AWAITING_RIDER" : "PENDING_PAYMENT", paymentStatus: onAccount ? "ACCOUNT" : "PENDING", escrowStatus: onAccount ? "HELD" : null,
       ...(onAccount ? { paidAt: FieldValue.serverTimestamp(), paidRef: `account:${(d.payment as any).accountId}` } : {}),
+      ...(itq ? { leg: "first_mile", finalDropoff: itq.finalDropoff, manifestId: null,
+        intertown: { ...itq.route, mode: d.intertown!.mode === "hub_collect" ? "hub_collect" : "door", exception: null, linehaulReleased: false },
+        deliveryInstructions: `Inter-town: take this parcel to ${itq.route.originHubName} (${itq.originStop.address}). Hub staff scan it in — no receiver code on this leg.${d.instructions ? ` ${String(d.instructions).slice(0, 150)}` : ""}` } : {}),
       walletMsisdn: wallet, riderUid: null, notifiedRiders: [], broadcastRound: 0, scheduledFor: scheduledFor ? Timestamp.fromMillis(scheduledFor) : null, trackingToken, codeSummary: null,
       timeline: { [onAccount ? "AWAITING_RIDER" : "PENDING_PAYMENT"]: FieldValue.serverTimestamp() }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
     });
@@ -205,6 +225,7 @@ export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string;
       tx.set(db.collection(`parcels/${id}/timeline`).doc(), { event: "PAYMENT_CONFIRMED", note: "Booked on account", at: FieldValue.serverTimestamp() });
       const H = (leg: "delivery_fee" | "sending_fee" | "insurance", amount: number) => amount > 0 && writeLedger(tx, { kind: "parcel", orderId: id, type: "HELD", leg, party: "escrow", amountNgwee: amount, ref: accRef });
       H("delivery_fee", q.deliveryNgwee); H("sending_fee", q.sendingNgwee); H("insurance", q.insuranceNgwee);
+      if (itq) (await import("./logistics/intertown")).holdIntertownLegs(tx, id, { intertown: { linehaulNgwee: itq.linehaulNgwee, lastMile: itq.last } }, accRef);
     }
   });
   if (d.payment.mode === "mobile_money") await collect(id, total + margin, wallet!, 0);
@@ -264,6 +285,7 @@ export const payable = (p: any) => (p.fees?.totalNgwee ?? 0) + (p.fees?.courierM
 export async function markParcelPaid(id: string, reference: string, single: boolean) {
   const p = (await ref(id).get()).data();
   if (!p) return;
+  const IT = p.fees?.intertown ? await import("./logistics/intertown") : null;
   const fresh = await db.runTransaction(async (tx) => {
     const cur = (await tx.get(ref(id))).data();
     if (cur?.status !== "PENDING_PAYMENT") return false;
@@ -273,6 +295,7 @@ export async function markParcelPaid(id: string, reference: string, single: bool
     H("delivery_fee", p.fees.deliveryNgwee); H("sending_fee", p.fees.sendingNgwee - (p.creditAppliedNgwee ?? 0)); H("insurance", p.fees.insuranceNgwee);
     H("sms_fee", Math.max(0, (p.fees.pickupSmsNgwee ?? 0) - (p.fees.smsCouponDiscountNgwee ?? 0)));
     if (p.fees.courierMarginNgwee > 0) writeLedger(tx, { kind: "parcel", orderId: id, type: "HELD", leg: "courier_margin", party: "escrow", amountNgwee: p.fees.courierMarginNgwee, ref: reference });
+    if (IT) IT.holdIntertownLegs(tx, id, p.fees, reference);
     return true;
   });
   if (!fresh) return; // already paid (repeated callback or batch)
@@ -619,16 +642,18 @@ export const delivery_reportIssue = onCall(async (req) => {
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const LABEL: Record<string, string> = { PENDING_PAYMENT: "Waiting for payment", AWAITING_RIDER: "Finding a rider", RIDER_ASSIGNED: "Rider on the way to pickup",
   IN_TRANSIT: "On the way", AWAITING_DELIVERY_CODE: "Rider has arrived", DELIVERED: "Delivered", COMPLETED: "Delivered", CANCELLED: "Cancelled",
-  DELIVERY_FAILED: "Delivery failed", DISPUTED: "Under review" };
+  DELIVERY_FAILED: "Delivery failed", DISPUTED: "Under review",
+  AT_ORIGIN_HUB: "At the dispatch hub", IN_TRANSIT_INTERTOWN: "On the way to the destination town", AT_DESTINATION_HUB: "At the destination hub" };
 
 const EVENT_LABEL: Record<string, string> = { CREATED: "Booked", PAYMENT_CONFIRMED: "Payment confirmed", RIDER_ACCEPTED: "Rider assigned", PICKED_UP: "Collected from the sender",
   AWAITING_DELIVERY_CODE: "Rider arrived at the destination", DELIVERED: "Delivered", COMPLETED: "Delivered", CANCELLED: "Cancelled", DELIVERY_FAILED: "Delivery failed",
-  DISPUTED: "Under review", AWAITING_RIDER: "Waiting for a rider", IN_TRANSIT: "On the way" };
+  DISPUTED: "Under review", AWAITING_RIDER: "Waiting for a rider", IN_TRANSIT: "On the way",
+  HUB_RECEIVED: "Received at hub", LINEHAUL_DEPARTED: "Left the hub for the destination town", LAST_MILE_DISPATCHED: "Out for delivery from the hub", COLLECTED_AT_HUB: "Collected at the hub" };
 
 /** Public timeline: event names and times only (no people, phones or notes). */
 async function publicTimeline(id: string) {
   const t = await db.collection(`parcels/${id}/timeline`).orderBy("at", "asc").limit(60).get();
-  return t.docs.map((d) => ({ label: EVENT_LABEL[d.get("event")] ?? EVENT_LABEL[d.get("to")] ?? null, at: d.get("at")?.toMillis?.() ?? null, place: d.get("place") ?? null }))
+  return t.docs.map((d) => ({ label: EVENT_LABEL[d.get("event")] ?? EVENT_LABEL[d.get("to")] ?? null, at: d.get("at")?.toMillis?.() ?? null, place: d.get("place") ?? d.get("hubName") ?? null }))
     .filter((e) => e.label && e.at);
 }
 const lusakaTime = (ms: number) => new Date(ms).toLocaleString("en-GB", { timeZone: "Africa/Lusaka", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -639,7 +664,7 @@ function trackPage(id: string, p: Record<string, any>, events: { label: string |
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30"><title>Track parcel ${esc(id)}</title>${TRACK_CSS}</head><body><header><b>SeloNaChipa</b> · Parcel ${esc(id)}</header><main>
 <div class="card"><div class="s">${esc(LABEL[p.status] ?? p.status)}</div><div class="m">${esc(eta)}</div></div>
-<div class="card"><div class="m">From</div><b>${esc(p.pickup?.neighbourhood)}, ${esc(p.cityName)}</b><div class="m" style="margin-top:8px">To</div><b>${esc(p.dropoff?.neighbourhood)}</b></div>
+<div class="card"><div class="m">From</div><b>${esc(p.pickup?.neighbourhood)}, ${esc(p.cityName)}</b><div class="m" style="margin-top:8px">To</div><b>${esc((p.finalDropoff ?? p.dropoff)?.neighbourhood)}</b></div>
 ${live && p.riderName ? `<div class="card"><div class="m">Rider</div><b>${esc(p.riderName)}</b> · ${esc(p.riderPlate)}</div>` : ""}
 ${geo ? `<div class="card"><a href="https://www.google.com/maps/search/?api=1&query=${geo.lat},${geo.lng}">See the rider's last location</a><div class="m">Updated every 30 seconds</div></div>` : ""}
 ${events.length ? `<div class="card"><div class="m">History</div><ol class="tl">${events.map((e) => `<li><b>${esc(e.label)}</b>${e.place ? ` · ${esc(e.place)}` : ""}<div class="m">${esc(lusakaTime(e.at!))}</div></li>`).join("")}</ol></div>` : ""}

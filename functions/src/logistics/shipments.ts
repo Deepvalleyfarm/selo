@@ -22,10 +22,11 @@ const trackBase = () => { try { return TRACKING_BASE_URL.value(); } catch { retu
 /** Deterministic tracking number (PCL- + 7 characters) from an idempotency source. */
 export const pclFrom = (src: string) => `PCL-${BigInt(`0x${createHash("sha256").update(src).digest("hex").slice(0, 15)}`).toString(36).toUpperCase().padStart(7, "0").slice(-7)}`;
 
-interface BookInput { siteId?: string | null; departmentId?: string | null; pickup?: any; dropoff: any; receiver: { name: string; msisdn: string }; weightBand: string; description: string;
-  instructions?: string; handlingNotes?: string; reference?: string | null; scheduledFor?: number | null; declaredValueNgwee?: number; payment: "account" | "mobile_money"; walletMsisdn?: string }
+export interface BookInput { siteId?: string | null; departmentId?: string | null; pickup?: any; dropoff: any; receiver: { name: string; msisdn: string }; weightBand: string; description: string;
+  instructions?: string; handlingNotes?: string; reference?: string | null; scheduledFor?: number | null; declaredValueNgwee?: number; payment: "account" | "mobile_money"; walletMsisdn?: string;
+  /** Inter-town (Logistics Phase 6). */ intertown?: { routeId: string; mode: "door" | "hub_collect" } | null }
 
-async function resolveInput(orgId: string, m: LgMember, org: any, d: any): Promise<{ input: BookInput; pickup: any; site: any | null }> {
+export async function resolveInput(orgId: string, m: LgMember, org: any, d: any): Promise<{ input: BookInput; pickup: any; site: any | null }> {
   const siteId = typeof d?.siteId === "string" && d.siteId ? d.siteId : null;
   const departmentId = typeof d?.departmentId === "string" && d.departmentId ? d.departmentId : null;
   if (isScoped(m.role) && !((siteId && (m.siteIds ?? []).includes(siteId)) || (departmentId && (m.departmentIds ?? []).includes(departmentId))))
@@ -41,14 +42,18 @@ async function resolveInput(orgId: string, m: LgMember, org: any, d: any): Promi
   return { input: { ...d, siteId, departmentId, reference, payment }, pickup, site };
 }
 
-async function quoteFor(pickup: any, d: BookInput) {
+export async function quoteFor(pickup: any, d: BookInput) {
   const { parcelQuote, parcelStop } = await import("../parcels");
   const cfg = await loadConfig();
   if (!weightOk(d.weightBand, cfg.parcelMaxWeightKg)) throw new HttpsError("invalid-argument", `Choose a weight up to ${Math.max(5, cfg.parcelMaxWeightKg)} kg.`);
+  if (d.intertown?.routeId) {
+    const q = await (await import("./intertown")).intertownQuote(pickup, d.dropoff, d.weightBand, d.intertown.routeId, d.intertown.mode === "hub_collect" ? "hub_collect" : "door", Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0)), cfg);
+    return { ...q.first, totalNgwee: q.totalNgwee, deliveryNgwee: q.firstMileNgwee + q.linehaulNgwee + q.lastMileNgwee, etaMin: q.etaMin, approximate: q.approximate, cityName: `${q.originCity} → ${q.destCity}` };
+  }
   return parcelQuote(parcelStop(pickup, "pickup"), parcelStop(d.dropoff, "delivery address"), Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0)), cfg, d.weightBand);
 }
 
-async function create(orgId: string, org: any, bookedBy: string, d: BookInput, pickup: any, site: any, id: string, extra: { batchId?: string; requestId?: string; batchPay?: boolean } = {}) {
+export async function createOrgShipment(orgId: string, org: any, bookedBy: string, d: BookInput, pickup: any, site: any, id: string, extra: { batchId?: string; requestId?: string; batchPay?: boolean } = {}) {
   const { createParcelFor } = await import("../parcels");
   const booker = (await db.doc(`users/${bookedBy}`).get()).data() ?? {};
   return createParcelFor({
@@ -56,6 +61,7 @@ async function create(orgId: string, org: any, bookedBy: string, d: BookInput, p
     pickup, dropoff: d.dropoff, weightBand: d.weightBand, description: d.description, instructions: d.instructions, handlingNotes: d.handlingNotes, receiver: d.receiver,
     scheduledFor: d.scheduledFor ?? null, declaredValueNgwee: d.declaredValueNgwee,
     payment: extra.batchPay ? { mode: "batch", batchId: extra.batchId! } : d.payment === "account" ? { mode: "account", accountId: orgId } : { mode: "mobile_money", wallet: d.walletMsisdn },
+    intertown: d.intertown?.routeId ? { routeId: String(d.intertown.routeId), mode: d.intertown.mode === "hub_collect" ? "hub_collect" : "door" } : null,
     org: { orgId, kind: org.kind, siteId: d.siteId ?? null, departmentId: d.departmentId ?? null, bookedBy, reference: d.reference ?? null, batchId: extra.batchId ?? null, requestId: extra.requestId ?? null },
   });
 }
@@ -88,7 +94,7 @@ export const logistics_book = onCall({ secrets: SECRETS }, async (req) => {
     return { pendingApproval: true, requestId, totalNgwee: q.totalNgwee };
   }
   const id = key ? pclFrom(`${orgId}|${uid}|${key}`) : undefined;
-  const r = await create(orgId, org, uid, input, pickup, site, id!);
+  const r = await createOrgShipment(orgId, org, uid, input, pickup, site, id!);
   if (!r.duplicate) await lgAudit(orgId, uid, "shipment.booked", null, { parcelId: r.parcelId, payment: input.payment, totalNgwee: r.payableNgwee });
   return { ...r, pendingApproval: false };
 });
@@ -115,14 +121,14 @@ export const logistics_decide = onCall({ secrets: SECRETS }, async (req) => {
     return { status: "rejected" };
   }
   const site = r.siteId ? (await db.doc(`orgs/${orgId}/branches/${r.siteId}`).get()).data() : null;
-  const out = await create(orgId, org, r.bookedBy, r.input, r.input.pickup, site, pclFrom(`req|${id}`), { requestId: id });
+  const out = await createOrgShipment(orgId, org, r.bookedBy, r.input, r.input.pickup, site, pclFrom(`req|${id}`), { requestId: id });
   await ref.update({ status: "approved", decidedBy: uid, decidedAt: FieldValue.serverTimestamp(), note, parcelId: out.parcelId });
   await lgAudit(orgId, uid, "shipment.approved", null, { requestId: id, parcelId: out.parcelId });
   await notify(r.bookedBy, "Shipment approved", `Tracking number ${out.parcelId}.`, "SHIPMENT_APPROVAL").catch(() => undefined);
   return { ...out, shipmentStatus: out.status, status: "approved" };
 });
 
-function summary(id: string, p: any) {
+export function summary(id: string, p: any) {
   return { parcelId: id, status: p.status, paymentStatus: p.paymentStatus, payment: p.payment?.mode ?? "mobile_money", createdAt: ms(p.createdAt), deliveredAt: ms(p.timeline?.DELIVERED) ?? ms(p.deliveredAt),
     siteId: p.siteId ?? null, departmentId: p.departmentId ?? null, bookedBy: p.bookedBy ?? null, reference: p.reference ?? null, batchId: p.batchId ?? null,
     receiver: { name: p.receiver?.name, phoneEnd: String(p.receiver?.msisdn ?? "").slice(-4) }, from: p.pickup?.label || p.pickup?.neighbourhood, to: p.dropoff?.label || p.dropoff?.neighbourhood,
@@ -238,7 +244,7 @@ export const logistics_bulkConfirm = onCall({ secrets: SECRETS, timeoutSeconds: 
   for (const r of rows) {
     try {
       const input = { ...r.input, siteId: b.siteId, departmentId: b.departmentId, payment } as BookInput;
-      const out = await create(orgId, org, uid, input, b.pickup, site, pclFrom(`${batchId}|${r.line}`), { batchId, batchPay: payment === "mobile_money" });
+      const out = await createOrgShipment(orgId, org, uid, input, b.pickup, site, pclFrom(`${batchId}|${r.line}`), { batchId, batchPay: payment === "mobile_money" });
       results.push({ line: r.line, parcelId: out.parcelId }); booked++; payableTotal += out.payableNgwee;
     } catch (e) { results.push({ line: r.line, error: (e as Error).message }); if (/Not enough credit|suspended|overdue/.test((e as Error).message)) break; }
   }

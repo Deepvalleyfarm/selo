@@ -29,7 +29,7 @@ function pricingFrom(p: any = {}): PartnerPricing {
   return { subscriptionMonthlyNgwee: num(p.subscriptionMonthlyNgwee), apiCallNgwee: num(p.apiCallNgwee), mediaVideoNgwee: num(p.mediaVideoNgwee), mediaAdNgwee: num(p.mediaAdNgwee), settlementCycle: p.settlementCycle === "weekly" ? "weekly" : "monthly" };
 }
 
-async function createClient(partnerId: string, env: Env, by: string) {
+export async function createClient(partnerId: string, env: Env, by: string) {
   const clientId = newClientId(env), secret = newClientSecret(), { salt, hash } = hashSecret(secret);
   await db.doc(`openClients/${clientId}`).create({ partnerId, env, status: "ACTIVE", salt, hash, createdBy: by, createdAt: FieldValue.serverTimestamp() });
   return { clientId, clientSecret: secret, environment: env, note: "Store the secret in your server's secret store now — it is shown only once and must never be put in browser or mobile code." };
@@ -83,7 +83,7 @@ export const admin_openCredentials = onCall(opts, async (req) => {
   throw new HttpsError("invalid-argument", "action must be create, rotate or revoke.");
 });
 
-async function saveWebhook(pid: string, url: unknown, events: unknown, rotate: boolean) {
+export async function saveWebhook(pid: string, url: unknown, events: unknown, rotate: boolean) {
   const u = url ? String(url) : null;
   if (u && !/^https:\/\/[^\s]+$/.test(u)) throw new HttpsError("invalid-argument", "The webhook URL must start with https://");
   const ev = (Array.isArray(events) ? events : []).filter((e: string) => (EVENTS as readonly string[]).includes(e));
@@ -233,7 +233,12 @@ export const admin_openClients = onCall(opts, async (req) => {
 export const devportal_try = onCall(opts, async (req) => {
   const u = devUser(req); const pid = clean(req.data?.partnerId, 80); const p = await ownPartner(u.uid, pid);
   if (p.status !== "ACTIVE" || !p.environments?.sandbox) throw new HttpsError("failed-precondition", "Your platform needs approval for sandbox first.");
-  const method = String(req.data?.method ?? "GET").toUpperCase(); const path = String(req.data?.path ?? "/");
+  return sandboxRequest(pid, p as Partner, req.data?.method, req.data?.path, req.data?.body, req.data?.idempotencyKey);
+});
+
+/** Run one request through the real gateway with a short-lived sandbox token (developer portal and Business portal test console). */
+export async function sandboxRequest(pid: string, p: Partner, methodIn: unknown, pathIn: unknown, body: unknown, idem?: unknown) {
+  const method = String(methodIn ?? "GET").toUpperCase(); const path = String(pathIn ?? "/");
   if (!["GET", "POST", "PATCH", "PUT", "DELETE"].includes(method) || !path.startsWith("/") || path.includes("..") || path.startsWith("/oauth")) throw new HttpsError("invalid-argument", "Bad request.");
   const cid = `portal_${pid}`;
   const cref = db.doc(`openClients/${cid}`);
@@ -242,10 +247,10 @@ export const devportal_try = onCall(opts, async (req) => {
   const { signToken } = await import("./crypto");
   const { handle } = await import("./gateway");
   await import("./index");
-  const token = signToken({ pid, cid, env: "sandbox", scope: effectiveScopes(p as Partner) }, secretValue(OPEN_API_JWT_SECRET, "OPEN_API_JWT_SECRET"), 120);
-  const headers: Record<string, string> = { authorization: `Bearer ${token}`, "idempotency-key": clean(req.data?.idempotencyKey, 120) || `portal-${Date.now()}-${Math.random().toString(36).slice(2)}` };
-  const fake = { method, path: `/api/v1${path.split("?")[0]}`, body: req.data?.body ?? {}, query: Object.fromEntries(new URLSearchParams(path.split("?")[1] ?? "")), ip: "portal",
+  const token = signToken({ pid, cid, env: "sandbox", scope: effectiveScopes(p) }, secretValue(OPEN_API_JWT_SECRET, "OPEN_API_JWT_SECRET"), 120);
+  const headers: Record<string, string> = { authorization: `Bearer ${token}`, "idempotency-key": clean(idem, 120) || `portal-${Date.now()}-${Math.random().toString(36).slice(2)}` };
+  const fake = { method, path: `/api/v1${path.split("?")[0]}`, body: body ?? {}, query: Object.fromEntries(new URLSearchParams(path.split("?")[1] ?? "")), ip: "portal",
     headers, get: (k: string) => headers[k.toLowerCase()] } as any;
   const r = await handle(fake);
   return { status: r.status, body: r.body };
-});
+}

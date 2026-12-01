@@ -22,10 +22,13 @@ export function openApiSpec(server = "https://mabala-f2d65.web.app/api/v1") {
         "AI media: make product videos (photo → AI product motion, voiceover, captions, branded 9:16 edit) and social ads (story and square images around your real photo, plus WhatsApp, Facebook and TikTok copy) with the same Listing Studio and Ad Generator SeloNachipa sellers use.\n\n" +
         "Open Logistics: quote and request deliveries by the SeloNachipa rider network. The delivery fee is set by SeloNachipa: charge your buyer the quoted priceNgwee on your checkout; you owe it to SeloNachipa in full, and SeloNachipa splits it to the rider, platform and Social Fund.\n\n" +
         "Authentication: OAuth 2.0 client credentials. POST /oauth/token with your client_id and client_secret (server-side only — never in browser or mobile code), then send `Authorization: Bearer <token>`. Tokens last 1 hour.\n\n" +
+        "Corporate Logistics API (organisation accounts): your ERP, e-commerce or warehouse system books shipments on your SeloNachipa business account — from your sites and departments, " +
+        "on account (credit limit and invoices) or by mobile money, singly or up to 100 at a time — and tracks them with full history and proof of delivery. Turn it on and get credentials in the Business portal → API. " +
+        "Webhooks: shipment.booked, assigned, collected, hub_arrival, in_transit, out_for_delivery, delivered, failed, returned, cancelled, payment.received and invoice.generated.\n\n" +
         "Money is in ngwee (K 1.00 = 100). Every write needs an Idempotency-Key header. Sandbox products are never shown to buyers and sandbox deliveries never reach real riders — they move through every status automatically, one step a minute, firing your webhooks.",
       contact: { name: "SeloNachipa developer support", email: "support@mabala.cloud" } },
     servers: [{ url: server }],
-    tags: ["Auth", "Products", "Catalog", "Deliveries", "Coverage", "Webhooks", "Settlements"].map((name) => ({ name })),
+    tags: ["Auth", "Products", "Catalog", "Deliveries", "Coverage", "Corporate shipments", "Organisation", "Webhooks", "Settlements"].map((name) => ({ name })),
     paths: {
       "/oauth/token": { post: { tags: ["Auth"], summary: "Get an access token (client credentials)", security: [],
         requestBody: json({ type: "object", required: ["grant_type", "client_id", "client_secret"], properties: { grant_type: { const: "client_credentials" }, client_id: { type: "string" },
@@ -55,6 +58,24 @@ export function openApiSpec(server = "https://mabala-f2d65.web.app/api/v1") {
         get: op("Deliveries", "Your deliveries", "delivery:read") },
       "/deliveries/{id}": { get: op("Deliveries", "One delivery with live rider position while active", "delivery:read", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }] }) },
       "/deliveries/{id}/cancel": { post: op("Deliveries", "Cancel before pickup (charge reversed)", "delivery:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }, idem] }) },
+      "/shipments/quotes": { post: { ...op("Corporate shipments", "Price one shipment, or up to 50 (send { shipments: [...] })", "shipments:quote"), requestBody: json(ref("ShipmentInput"),
+        { siteId: "br_lusaka_hq", dropoff: { lat: -15.43, lng: 28.30, address: "Plot 9, Kabwata" }, weightBand: "2–3 kg", description: "Documents", receiver: { name: "Chanda Mwila", phone: "0971234567" } }),
+        responses: { 200: json(ref("ShipmentQuote")), ...errs } } },
+      "/shipments": {
+        post: { ...op("Corporate shipments", "Book a shipment for your organisation", "shipments:write"), parameters: [idem], requestBody: json(ref("ShipmentInput"),
+          { externalRef: "SO-100245", siteId: "br_lusaka_hq", departmentId: "dp_sales", reference: "PO-7781", dropoff: { lat: -15.43, lng: 28.30, address: "Plot 9, Kabwata" },
+            weightBand: "2–3 kg", description: "Spare parts", receiver: { name: "Chanda Mwila", phone: "0971234567" }, payment: "account" }),
+          description: "Same externalRef (or the same Idempotency-Key) never books twice: you get the original shipment with duplicate: true. Payment `account` books against your credit limit; `mobile_money` sends a prompt to walletMsisdn and dispatches once paid. Inter-town: add intertown { routeId, mode: door | hub_collect } once SeloNachipa opens routes.",
+          responses: { 201: json({ type: "object", properties: { shipment: ref("Shipment"), pickupPin: { type: ["string", "null"], description: "Shown once: whoever hands the parcel to the rider at your site gives it to the rider" }, duplicate: { type: "boolean" } } }), ...errs } },
+        get: op("Corporate shipments", "Your organisation's shipments (filters: status, externalRef, siteId, from, to, limit)", "shipments:read") },
+      "/shipments/bulk": { post: { ...op("Corporate shipments", "Book up to 100 shipments (one mobile money payment, or each on account)", "shipments:write"), parameters: [idem],
+        requestBody: json({ type: "object", required: ["shipments"], properties: { payment: { enum: ["account", "mobile_money"] }, walletMsisdn: { type: "string" }, shipments: { type: "array", maxItems: 100, items: ref("ShipmentInput") } } }),
+        responses: { 201: json({ type: "object", properties: { batchId: { type: "string" }, booked: { type: "integer" }, failed: { type: "integer" }, payableNgwee: { type: "integer" }, reference: { type: ["string", "null"] },
+          results: { type: "array", items: { type: "object", properties: { index: { type: "integer" }, ok: { type: "boolean" }, shipmentId: { type: "string" }, externalRef: { type: "string" }, error: { type: "string" }, pickupPin: { type: "string" } } } } } }), ...errs } } },
+      "/shipments/{id}": { get: op("Corporate shipments", "One shipment: status, history, proof of delivery, payment, live rider position while active", "shipments:read", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { 200: json({ type: "object", properties: { shipment: ref("Shipment"), history: { type: "array", items: { type: "object" } } } }) } }) },
+      "/shipments/{id}/cancel": { post: op("Corporate shipments", "Cancel before a rider is assigned (account charge reversed or mobile money refunded)", "shipments:write", { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }, idem] }) },
+      "/org": { get: op("Organisation", "Your sites, departments, and accepted weight bands", "org:read") },
+      "/invoices": { get: op("Organisation", "Account balance, credit available and invoices", "invoices:read") },
       "/products/{externalId}/video": {
         post: op("Media", "Make an AI video of your product (photo → product motion, voiceover, captions, 9:16 branded edit)", "media:write", { parameters: [{ name: "externalId", in: "path", required: true, schema: { type: "string" } }, idem],
           description: "Runs asynchronously (usually 2–6 minutes). Returns 202 with status processing; you get media.video.ready or media.video.failed. Uses the product's first images. Your original media is never deleted.",
@@ -107,6 +128,22 @@ export function openApiSpec(server = "https://mabala-f2d65.web.app/api/v1") {
           instructions: { type: "string" }, priority: { enum: ["STANDARD", "EXPRESS"] } } },
         Delivery: { type: "object", properties: { deliveryId: { type: "string" }, externalOrderRef: { type: "string" }, status: { enum: ["AWAITING_RIDER", "RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE", "COMPLETED", "DELIVERY_FAILED", "CANCELLED"] },
           priceNgwee: { type: "integer" }, distanceKm: { type: "number" }, rider: { type: ["object", "null"], properties: { firstName: { type: "string" }, plate: { type: "string" } } }, timeline: { type: "object" } } },
+        ShipmentInput: { type: "object", required: ["dropoff", "weightBand", "description", "receiver"], properties: { externalRef: { type: "string", maxLength: 100, description: "Your order / delivery note id; unique per shipment" },
+          siteId: { type: "string", description: "Collection site (GET /org). Or send pickup." }, departmentId: { type: "string" }, reference: { type: "string", description: "Cost centre / PO (required if your account requires references)" },
+          pickup: ref("Point"), dropoff: ref("Point"), weightBand: { enum: ["Under 1 kg", "1–2 kg", "2–3 kg", "3–4 kg", "4–5 kg", "5–10 kg", "10–15 kg", "15–20 kg", "20–30 kg"] },
+          description: { type: "string" }, receiver: { type: "object", required: ["name", "phone"], properties: { name: { type: "string" }, phone: { type: "string", description: "Airtel, MTN or Zamtel — the delivery code is sent here" } } },
+          instructions: { type: "string" }, handlingNotes: { type: "string" }, declaredValueNgwee: { type: "integer" }, scheduledFor: { type: "string", format: "date-time" },
+          payment: { enum: ["account", "mobile_money"], default: "account" }, walletMsisdn: { type: "string" },
+          intertown: { type: "object", properties: { routeId: { type: "string" }, mode: { enum: ["door", "hub_collect"] } } } } },
+        ShipmentQuote: { type: "object", properties: { totalNgwee: { type: "integer" }, deliveryFeeNgwee: { type: "integer" }, linehaulNgwee: { type: "integer" }, serviceFeeNgwee: { type: "integer" }, insuranceNgwee: { type: "integer" },
+          etaMin: { type: "integer" }, city: { type: "string" }, distanceKm: { type: ["number", "null"] }, validForMin: { type: "integer" } } },
+        Shipment: { type: "object", properties: { shipmentId: { type: "string", description: "Tracking number PCL-XXXXXXX" }, externalRef: { type: ["string", "null"] }, reference: { type: ["string", "null"] },
+          status: { enum: ["PENDING_PAYMENT", "AWAITING_RIDER", "RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE", "AT_ORIGIN_HUB", "IN_TRANSIT_INTERTOWN", "AT_DESTINATION_HUB", "DELIVERED", "COMPLETED", "DELIVERY_FAILED", "CANCELLED", "DISPUTED"] },
+          leg: { type: ["string", "null"], enum: [null, "first_mile", "linehaul", "last_mile", "hub_collect"] }, payment: { type: "object", properties: { mode: { type: "string" }, status: { type: "string" }, paidAt: { type: ["string", "null"] } } },
+          priceNgwee: { type: "integer" }, siteId: { type: ["string", "null"] }, departmentId: { type: ["string", "null"] }, pickup: { type: "object" }, dropoff: { type: "object" },
+          receiver: { type: "object", properties: { name: { type: "string" }, phoneLast4: { type: "string" } } }, rider: { type: ["object", "null"] }, intertown: { type: ["object", "null"] },
+          proofOfDelivery: { type: ["object", "null"], properties: { method: { enum: ["receiver_code", "hub_collection_code", "admin_override"] }, at: { type: "string" } } },
+          trackingUrl: { type: ["string", "null"] }, timeline: { type: "object" }, createdAt: { type: "string" }, environment: { enum: ["sandbox", "production"] } } },
         Video: { type: "object", properties: { listingId: { type: "string" }, externalProductId: { type: "string" }, status: { enum: ["none", "processing", "ready", "failed"] },
         progress: { type: ["object", "null"], properties: { step: { type: "string" }, done: { type: "integer" }, total: { type: "integer" } } },
         videoUrl: { type: ["string", "null"], description: "MP4, 9:16, up to 30 s" }, posterUrl: { type: ["string", "null"] }, photoUrls: { type: "array", items: { type: "string" } },

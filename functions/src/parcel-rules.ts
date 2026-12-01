@@ -158,13 +158,19 @@ export function neighbourhoodFallback(city: City, neighbourhood: string): LL {
 /* ------------------------------------------------------------------ state machine (§5) */
 
 export type ParcelStatus = "PENDING_PAYMENT" | "AWAITING_RIDER" | "RIDER_ASSIGNED" | "IN_TRANSIT" | "AWAITING_DELIVERY_CODE" |
-  "DELIVERED" | "COMPLETED" | "CANCELLED" | "DELIVERY_FAILED" | "DISPUTED";
+  "DELIVERED" | "COMPLETED" | "CANCELLED" | "DELIVERY_FAILED" | "DISPUTED" |
+  /* inter-town (Logistics Phase 6) */ "AT_ORIGIN_HUB" | "IN_TRANSIT_INTERTOWN" | "AT_DESTINATION_HUB";
 
 const PARCEL_TRANSITIONS: Record<ParcelStatus, ParcelStatus[]> = {
   PENDING_PAYMENT: ["AWAITING_RIDER", "CANCELLED"],
   AWAITING_RIDER: ["RIDER_ASSIGNED", "CANCELLED"],
   RIDER_ASSIGNED: ["IN_TRANSIT", "AWAITING_RIDER", "CANCELLED"],
-  IN_TRANSIT: ["AWAITING_DELIVERY_CODE", "DELIVERY_FAILED", "DISPUTED"],
+  IN_TRANSIT: ["AWAITING_DELIVERY_CODE", "DELIVERY_FAILED", "DISPUTED", "AT_ORIGIN_HUB"],
+  // inter-town: first mile ends with the origin hub's receipt scan; line-haul on a manifest; destination hub then
+  // dispatches the last mile (back to AWAITING_RIDER) or hands over to the receiver against a collection code
+  AT_ORIGIN_HUB: ["IN_TRANSIT_INTERTOWN", "DISPUTED"],
+  IN_TRANSIT_INTERTOWN: ["AT_DESTINATION_HUB", "AT_ORIGIN_HUB", "DISPUTED"],
+  AT_DESTINATION_HUB: ["AWAITING_RIDER", "COMPLETED", "DISPUTED"],
   AWAITING_DELIVERY_CODE: ["DELIVERED", "IN_TRANSIT", "DELIVERY_FAILED", "DISPUTED"],
   DELIVERED: ["COMPLETED", "DISPUTED"],
   COMPLETED: ["DISPUTED"],

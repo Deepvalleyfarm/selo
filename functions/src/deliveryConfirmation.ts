@@ -119,6 +119,8 @@ export async function requestDeliveryCodeCore(inp: RequestInput, deps: Deps = li
   const v = view(inp.kind, d);
   if (v.riderUid !== inp.riderUid) throw new HttpsError("permission-denied", "This delivery isn't assigned to you.");
   if (v.status !== "IN_TRANSIT" && v.status !== "AWAITING_DELIVERY_CODE") throw new HttpsError("failed-precondition", "Collect the parcel before confirming delivery.");
+  // Inter-town first mile ends at the origin hub: the hub's receipt scan confirms it, never the receiver's code.
+  if (inp.kind === "parcel" && d.leg === "first_mile") throw new HttpsError("failed-precondition", `Take this parcel to ${d.intertown?.originHubName ?? "the hub"}. Hub staff scan it in and you're paid then.`);
   // 🔒 geofence: stops riders generating codes remotely and colluding with receivers
   const pos = await riderPosition(inp.riderUid, inp.position);
   const dest = v.dest;

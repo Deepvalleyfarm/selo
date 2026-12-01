@@ -117,7 +117,8 @@ describe("OpenAPI document", () => {
     for (const p of ["/oauth/token", "/products", "/catalog", "/delivery/quotes", "/deliveries", "/coverage", "/webhooks", "/settlements"]) expect(s.paths[p]).toBeTruthy();
     expect(s.paths["/orders"]).toBeUndefined(); // platforms keep their own checkout and orders
     expect(s.components.securitySchemes.oauth2.flows.clientCredentials.tokenUrl).toBe("https://x/api/v1/oauth/token");
-    expect(Object.keys(s.webhooks)).toHaveLength(13);
+    expect(Object.keys(s.webhooks)).toHaveLength(25); // 13 platform events + 12 organisation events (shipments, payments, invoices)
+    for (const p of ["/shipments", "/shipments/bulk", "/shipments/quotes", "/shipments/{id}", "/shipments/{id}/cancel", "/org", "/invoices"]) expect(s.paths[p]).toBeDefined();
     for (const p of ["/ads", "/products/{externalId}/video", "/products/{externalId}/video/apply"]) expect(s.paths[p]).toBeTruthy();
   });
 });

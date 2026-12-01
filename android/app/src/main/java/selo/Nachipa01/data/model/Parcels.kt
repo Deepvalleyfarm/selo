@@ -61,9 +61,10 @@ data class OrderQuoteResult(
 enum class ParcelStatus(val label: String) {
     PENDING_PAYMENT("Waiting for payment"), AWAITING_RIDER("Finding a rider"), RIDER_ASSIGNED("Rider on the way to pickup"),
     IN_TRANSIT("On the way"), AWAITING_DELIVERY_CODE("Rider has arrived"), DELIVERED("Delivered"), COMPLETED("Completed"),
-    CANCELLED("Cancelled"), DELIVERY_FAILED("Delivery failed"), DISPUTED("Under review");
+    CANCELLED("Cancelled"), DELIVERY_FAILED("Delivery failed"), DISPUTED("Under review"),
+    /* inter-town */ AT_ORIGIN_HUB("At the dispatch hub"), IN_TRANSIT_INTERTOWN("On the way to the destination town"), AT_DESTINATION_HUB("At the destination hub");
     companion object { fun from(s: String?) = entries.firstOrNull { it.name == s } ?: PENDING_PAYMENT }
-    val active get() = this in listOf(PENDING_PAYMENT, AWAITING_RIDER, RIDER_ASSIGNED, IN_TRANSIT, AWAITING_DELIVERY_CODE)
+    val active get() = this in listOf(PENDING_PAYMENT, AWAITING_RIDER, RIDER_ASSIGNED, IN_TRANSIT, AWAITING_DELIVERY_CODE, AT_ORIGIN_HUB, IN_TRANSIT_INTERTOWN, AT_DESTINATION_HUB)
 }
 
 /** Same bands as the server (parcel-rules.ts). Over 5 kg goes only to riders whose vehicle can carry it (motorbike ≤ 15 kg, car ≤ 30 kg). */
