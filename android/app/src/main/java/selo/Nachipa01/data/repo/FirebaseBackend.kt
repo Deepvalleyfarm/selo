@@ -40,7 +40,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     private val db = FirebaseFirestore.getInstance(app, BuildConfig.FIRESTORE_DB_ID).apply {
         firestoreSettings = firestoreSettings { setLocalCacheSettings(PersistentCacheSettings.newBuilder().build()) }
     }
-    private val functions = FirebaseFunctions.getInstance(app, BuildConfig.FUNCTIONS_REGION)
+    private val functions = FirebaseFunctions.getInstance(app, BuildConfig.FUNCTIONS_REGION).also { selo.Nachipa01.data.log.ActivityLog.init(it) }
     private val storage = FirebaseStorage.getInstance(app)
     private val rtdb = FirebaseDatabase.getInstance(app, BuildConfig.RTDB_URL)
 
@@ -50,6 +50,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     private suspend fun call(name: String, data: Map<String, Any?>): Map<*, *> = try {
         functions.getHttpsCallable(name).call(data).await().getData() as? Map<*, *> ?: emptyMap<String, Any>()
     } catch (e: FirebaseFunctionsException) {
+        if (name != "app_logEvents") selo.Nachipa01.data.log.ActivityLog.error(name, "${e.code}: ${e.message}")
         throw BackendException(if (e.code == FirebaseFunctionsException.Code.UNAVAILABLE || e.code == FirebaseFunctionsException.Code.DEADLINE_EXCEEDED || e.cause is java.io.IOException)
             NETWORK_ERROR else e.message ?: "Something went wrong. Please try again.")
     } catch (e: java.io.IOException) { throw BackendException(NETWORK_ERROR) }
@@ -114,9 +115,17 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     )
 
     override suspend fun login(msisdn: String, pin: String): SessionUser {
+        val log = selo.Nachipa01.data.log.ActivityLog
+        log.setMsisdn(msisdn)
+        log.action("login_attempt")
         val res = call("auth_loginWithPin", mapOf("msisdn" to msisdn, "pin" to pin))
-        auth.signInWithCustomToken(res["token"] as String).await()
-        return loadSession(auth.currentUser!!.uid)
+        // Each later step is logged separately, so a failure after the PIN check shows exactly where it stopped.
+        runCatching { auth.signInWithCustomToken(res["token"] as String).await() }
+            .onFailure { log.error("login_sign_in", "${it.javaClass.simpleName}: ${it.message}"); throw BackendException("We couldn't sign you in (${it.message}). Try again.") }
+        val s = runCatching { loadSession(auth.currentUser!!.uid) }
+            .onFailure { log.error("login_load_profile", "${it.javaClass.simpleName}: ${it.message}") }.getOrThrow()
+        log.action("login_ok", s.role.name)
+        return s
     }
 
     override suspend fun register(req: RegistrationRequest, onProgress: (String) -> Unit): SessionUser {

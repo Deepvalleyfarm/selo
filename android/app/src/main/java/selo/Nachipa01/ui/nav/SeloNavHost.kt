@@ -59,6 +59,11 @@ fun NavHostController.goHome(u: SessionUser) = navigate(portalFor(u)) { popUpTo(
 fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
     val nav = rememberNavController()
     val app = LocalAppState.current
+    // Screens opened go to the platform activity log (with errors shown), so support can follow what happened.
+    androidx.compose.runtime.DisposableEffect(nav) {
+        val l = androidx.navigation.NavController.OnDestinationChangedListener { _, d, _ -> selo.Nachipa01.data.log.ActivityLog.screen(d.route) }
+        nav.addOnDestinationChangedListener(l); onDispose { nav.removeOnDestinationChangedListener(l) }
+    }
     LaunchedEffect(Unit) {
         app.backend.restoreSession()?.let { app.signedIn(it); nav.goHome(it) }
     }

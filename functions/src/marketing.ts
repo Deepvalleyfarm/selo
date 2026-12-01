@@ -4,7 +4,8 @@
  * listings as `promo` so product cards show the deal; a scheduler starts and ends campaigns on time.
  */
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { db } from "./config";
 import { type Campaign, campaignProblem, isLive, promoLabel } from "./pricing";

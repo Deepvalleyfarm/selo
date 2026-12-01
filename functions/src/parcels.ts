@@ -6,7 +6,8 @@
 import { normaliseCode, pickupSmsLines, previewCoupon, redeemCouponTx, releaseCoupon, sendPickupSms } from "./pickupSms";
 import { createHash, randomBytes } from "node:crypto";
 import { FieldValue, Timestamp, type Transaction } from "firebase-admin/firestore";
-import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { HttpsError, onRequest } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { LIPILA_API_KEY, MAPS_API_KEY, SMS_API_KEY, TRACKING_BASE_URL, db, loadConfig, type PlatformConfig, SMS_SECRETS } from "./config";
 import { collectionFailureReason, normaliseMsisdn, operatorLabel, withinWorkingHours } from "./domain";

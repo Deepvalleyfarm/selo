@@ -5,7 +5,8 @@
  * notification; the app can also open the current month to date at any time.
  */
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { db, loadConfig } from "./config";
 import { notify, requireUser } from "./util";

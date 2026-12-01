@@ -10,6 +10,7 @@ import { DeliveryCodes, EscrowLedger, OverrideLog, Parcels, Support } from "./pa
 import { BeemMonitor, MapsUsage, Withdrawals } from "./pages/Integrations";
 import Transactions from "./pages/Transactions";
 import Audit from "./pages/Audit";
+import Activity from "./pages/Activity";
 import Config from "./pages/Config";
 import Content from "./pages/Content";
 import Disputes from "./pages/Disputes";
@@ -41,7 +42,7 @@ function Gate() {
       <Route path="orders" element={<Orders />} /><Route path="riders" element={<Riders />} /><Route path="safety" element={<Safety />} /><Route path="rider-cover" element={<RiderCover />} /><Route path="sms-coupons" element={<SmsCoupons />} /><Route path="restaurants" element={<Restaurants />} /><Route path="integrations" element={<OpenNetwork />} /><Route path="zones" element={<Zones />} />
       <Route path="payouts" element={<Payouts />} /><Route path="disputes" element={<Disputes />} /><Route path="social-fund" element={<SocialFund />} />
       <Route path="listings" element={<Listings />} /><Route path="content" element={<Content />} /><Route path="notify" element={<Notify />} />
-      <Route path="config" element={<Config />} /><Route path="reports" element={<Reports />} /><Route path="audit" element={<Audit />} />
+      <Route path="config" element={<Config />} /><Route path="reports" element={<Reports />} /><Route path="audit" element={<Audit />} /><Route path="activity" element={<Activity />} />
       <Route path="admins" element={<Admins />} /><Route path="promotions" element={<Promotions />} />
       <Route path="parcels" element={<Parcels />} /><Route path="escrow-ledger" element={<EscrowLedger />} /><Route path="delivery-codes" element={<DeliveryCodes />} />
       <Route path="overrides" element={<OverrideLog />} /><Route path="withdrawals" element={<Withdrawals />} />

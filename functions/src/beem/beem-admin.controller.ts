@@ -9,7 +9,8 @@
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
-import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { HttpsError, onRequest } from "firebase-functions/v2/https";
+import { onCall } from "../activity";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { db } from "../config";
 import { BEEM_SECRETS, maskMsisdn } from "./beem.config";

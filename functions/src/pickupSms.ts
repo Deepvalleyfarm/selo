@@ -12,7 +12,8 @@
  */
 import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { db, loadConfig } from "./config";
 import { routeDistance } from "./geo";

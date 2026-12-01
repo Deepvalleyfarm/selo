@@ -12,7 +12,8 @@
  * estimatedMinutes } and the polyline of the leg into its drop-off, so the buyer's live map needs no extra calls.
  */
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { MAPS_API_KEY, db, loadConfig, SMS_SECRETS } from "./config";
 import { computeRoute, geocodeAddress, type ComputedRoute, type TravelMode } from "./maps/client";
 import { decodePolyline, distanceToPathM, encodePolyline, haversineM, isLL, toLL, type LL } from "./maps/geo-math";

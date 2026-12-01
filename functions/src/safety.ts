@@ -9,7 +9,8 @@
  */
 import { randomBytes } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { HttpsError, onRequest } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { SMS_API_KEY, TRACKING_BASE_URL, db, SMS_SECRETS } from "./config";
 import { sendSms } from "./sms";
 import { audit, notify, requireAdmin, requireUser } from "./util";

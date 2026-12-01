@@ -13,7 +13,7 @@ const NAV: [string, [string, string, string, string?, string?][]][] = [
     ["/withdrawals", "coins", "Withdrawals", "withdrawals"], ["/transactions", "report", "Transactions (Lipila)", "", "super"]]],
   ["DISCOVERY", [["/engagement", "report", "Engagement & outcomes"], ["/algorithm", "sliders", "Discovery algorithm"], ["/leads", "users", "Buyer leads"]]],
   ["CONTENT", [["/listings", "flag", "Listings moderation", "moderation"], ["/content", "image", "Banners & content"], ["/notify", "send", "Notifications"], ["/support", "users", "Support inbox"]]],
-  ["SYSTEM", [["/config", "sliders", "Configuration"], ["/reports", "report", "Reports"], ["/audit", "log", "Audit log"], ["/admins", "lock", "Admin users"], ["/maps-usage", "pin", "Google Maps usage"], ["/beem", "send", "Beem OTP & SMS", "", "super"], ["/integrations", "sliders", "Developer & Platform Integrations", "open", "super"]]],
+  ["SYSTEM", [["/config", "sliders", "Configuration"], ["/reports", "report", "Reports"], ["/audit", "log", "Audit log"], ["/activity", "log", "Activity log"], ["/admins", "lock", "Admin users"], ["/maps-usage", "pin", "Google Maps usage"], ["/beem", "send", "Beem OTP & SMS", "", "super"], ["/integrations", "sliders", "Developer & Platform Integrations", "open", "super"]]],
 ];
 
 export default function Layout() {

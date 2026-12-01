@@ -153,6 +153,10 @@ service cloud.firestore {
     match /orgMembers/{id} { allow read: if (signedIn() && resource.data.uid == request.auth.uid) || headOffice(resource.data.orgId) || adminIn(['operations', 'compliance']); allow write: if false; }
     match /orgInvites/{id} { allow read: if adminIn(['operations']); allow write: if false; }
     match /orgAudit/{id} { allow read: if orgRoleIn(resource.data.orgId, ['owner', 'corporate_admin']) || adminIn(['operations', 'compliance']); allow write: if false; }
+    // Platform activity log (every app/back-office call), app-side events and the archive index: admins read; server writes.
+    match /activityLogs/{id} { allow read: if adminIn(['operations', 'support', 'compliance', 'finance']); allow write: if false; }
+    match /appEvents/{id} { allow read: if adminIn(['operations', 'support', 'compliance']); allow write: if false; }
+    match /logArchives/{id} { allow read: if adminIn(['operations', 'compliance']); allow write: if false; }
     // Reconciliation: exceptions and run log are written by the server only; finance roles of the restaurant read them.
     match /reconExceptions/{id} {
       allow read: if orgRoleIn(resource.data.orgId, ['owner', 'corporate_admin', 'finance_admin']) || adminIn(['finance'])

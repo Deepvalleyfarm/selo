@@ -3,7 +3,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { LIPILA_API_KEY, db, loadConfig, SMS_SECRETS } from "./config";
 import { SECURITY_QUESTION_BANK } from "./domain-defaults";
 import { collectionFailureReason, normaliseAnswer, normaliseMsisdn, operatorLabel, pinProblem, kwachaToNgwee } from "./domain";
@@ -37,7 +38,9 @@ async function token(uid: string, role: AppRole) {
  * Makes sure the Firebase sign-in user exists with the right role claim. Accounts are written to Firestore first; if
  * the sign-in user wasn't created afterwards (a timeout, a retried webhook), login would otherwise fail for good.
  */
-export async function ensureAuthUser(uid: string, role: AppRole, displayName?: string | null) {
+const toMillis = (v: any): number => v?.toMillis ? v.toMillis() : typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) || 0 : v instanceof Date ? v.getTime() : 0;
+
+export async function ensureAuthUser(uid: string, role: AppRole, displayName?: string | null, enable = false) {
   const auth = getAuth();
   const u = await auth.getUser(uid).catch((e) => { if (e?.code === "auth/user-not-found") return null; throw e; });
   if (!u) {
@@ -45,6 +48,7 @@ export async function ensureAuthUser(uid: string, role: AppRole, displayName?: s
       .catch((e) => { if (e?.code !== "auth/uid-already-exists") throw e; });
     logger.warn("auth user was missing; created", { uid });
   }
+  if (u?.disabled && enable) { await auth.updateUser(uid, { disabled: false }); logger.warn("auth user was disabled; re-enabled", { uid }); }
   if (role && u?.customClaims?.role !== role) await auth.setCustomUserClaims(uid, { ...(u?.customClaims ?? {}), role });
 }
 
@@ -285,23 +289,24 @@ export const auth_loginWithPin = onCall(async (req) => {
   if (!msisdn || typeof req.data?.pin !== "string") throw new HttpsError("invalid-argument", generic);
   const idx = await db.doc(`msisdnIndex/${msisdn}`).get();
   if (!idx.exists) throw new HttpsError("unauthenticated", generic);
-  const { uid, role } = idx.data() as { uid: string; role: AppRole };
+  const uid = String(idx.get("uid") ?? "");
   const cfg = await loadConfig();
   const secRef = db.doc(`users/${uid}/private/security`);
-  const [secSnap, userSnap] = await Promise.all([secRef.get(), db.doc(`users/${uid}`).get()]);
-  const sec = secSnap.data();
-  if (!sec?.pinHash || !userSnap.exists) {
-    logger.error("login: account records incomplete", { uid, security: !!sec, pin: !!sec?.pinHash, profile: userSnap.exists });
+  const [secSnap, userSnap] = uid ? await Promise.all([secRef.get(), db.doc(`users/${uid}`).get()]) : [null, null];
+  const sec = secSnap?.data();
+  if (typeof sec?.pinHash !== "string" || !userSnap?.exists) {
+    logger.error("login: account records incomplete", { uid, security: !!sec, pin: typeof sec?.pinHash, profile: !!userSnap?.exists });
     throw new HttpsError("failed-precondition", "Your account setup didn't finish. Contact SeloNaChipa support and we'll fix it.");
   }
-  const locked = sec.pinLockedUntil as Timestamp | null;
-  if (locked && locked.toMillis() > Date.now())
-    throw new HttpsError("resource-exhausted", `Too many attempts. Locked until ${locked.toDate().toLocaleTimeString("en-GB", { timeZone: "Africa/Lusaka", hour: "2-digit", minute: "2-digit" })}.`);
   const user = userSnap.data()!;
+  const role = (idx.get("role") ?? user.role) as AppRole;
+  const lockedMs = toMillis(sec.pinLockedUntil);
+  if (lockedMs > Date.now())
+    throw new HttpsError("resource-exhausted", `Too many attempts. Locked until ${new Date(lockedMs).toLocaleTimeString("en-GB", { timeZone: "Africa/Lusaka", hour: "2-digit", minute: "2-digit" })}.`);
   if (user.accountStatus === "SUSPENDED") throw new HttpsError("permission-denied", "This account is suspended. Contact support.");
 
   if (!(await bcrypt.compare(req.data.pin, sec.pinHash))) {
-    const failed = (sec.failedPinAttempts ?? 0) + 1;
+    const failed = (Number(sec.failedPinAttempts) || 0) + 1;
     const lock = failed >= cfg.pinMaxAttempts;
     await secRef.update({ failedPinAttempts: lock ? 0 : failed, pinLockedUntil: lock ? minutes(cfg.pinLockMinutes) : null });
     if (lock) await securityEvent("PIN_LOCKOUT", { uid, msisdn });
@@ -309,7 +314,7 @@ export const auth_loginWithPin = onCall(async (req) => {
       : `${generic} ${cfg.pinMaxAttempts - failed} attempts left.`);
   }
   await secRef.update({ failedPinAttempts: 0, pinLockedUntil: null });
-  await ensureAuthUser(uid, role, user.fullName);
+  await ensureAuthUser(uid, role, user.fullName, user.accountStatus !== "SUSPENDED");
   // Restaurant headquarters on the web: staff with an active restaurant membership sign in on a browser without
   // signing their phone out. Everyone else keeps the one-device rule.
   if (req.data?.surface === "merchant_web") {
@@ -318,9 +323,10 @@ export const auth_loginWithPin = onCall(async (req) => {
     await securityEvent("LOGIN_MERCHANT_WEB", { uid, ip: req.rawRequest.ip ?? null });
     return { token: await token(uid, role) };
   }
-  await getAuth().revokeRefreshTokens(uid); // one active device session per account
-  await db.doc(`users/${uid}`).update({ lastLoginAt: FieldValue.serverTimestamp() });
-  await securityEvent("LOGIN", { uid, ip: req.rawRequest.ip ?? null });
+  // One active device session per account. A failure here is logged but must not keep a correct PIN out.
+  await getAuth().revokeRefreshTokens(uid).catch((e) => logger.error("login: revoke failed", { uid, error: String(e) }));
+  await db.doc(`users/${uid}`).update({ lastLoginAt: FieldValue.serverTimestamp() }).catch((e) => logger.error("login: lastLoginAt failed", { uid, error: String(e) }));
+  await securityEvent("LOGIN", { uid, ip: req.rawRequest.ip ?? null }).catch(() => undefined);
   return { token: await token(uid, role) };
 });
 

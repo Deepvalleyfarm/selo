@@ -1,7 +1,8 @@
 import { getAuth } from "firebase-admin/auth";
 import { getMessaging } from "firebase-admin/messaging";
 import { FieldValue } from "firebase-admin/firestore";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { DEFAULT_CONFIG, LIPILA_API_KEY, db, SMS_SECRETS } from "./config";
 import { disburse, refund, retryPayout } from "./escrow";
 import { overrideDeliveryCore } from "./deliveryConfirmation";

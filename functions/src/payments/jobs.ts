@@ -5,7 +5,8 @@
  *  - admin_resolveWithdrawal: finance resolves a MANUAL_REVIEW withdrawal after checking the Lipila dashboard.
  */
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "../activity";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { LIPILA_API_KEY, db, SMS_SECRETS } from "../config";
 import { isFailed, isSuccessful, lipila } from "../lipila";

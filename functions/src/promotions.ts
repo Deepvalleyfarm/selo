@@ -4,7 +4,8 @@
  * Every confirmed payment is written to platformRevenue for the back office.
  */
 import { FieldValue, Timestamp, type DocumentSnapshot } from "firebase-admin/firestore";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { LIPILA_API_KEY, db, loadConfig, SMS_SECRETS } from "./config";
 import { collectionFailureReason, normaliseMsisdn, operatorLabel } from "./domain";
 import { lipila } from "./lipila";

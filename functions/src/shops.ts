@@ -5,7 +5,8 @@
  */
 import { FieldValue } from "firebase-admin/firestore";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { DB_ID, db } from "./config";
 
 export const businessName = (u: Record<string, any> | undefined) =>

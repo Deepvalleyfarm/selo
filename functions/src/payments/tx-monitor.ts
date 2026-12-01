@@ -4,7 +4,8 @@
  * view audit entry (admin, action, filters) → query. Filtering is server-side; rawPayload only in the detail call.
  */
 import { FieldValue, Timestamp, type Query } from "firebase-admin/firestore";
-import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
+import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
+import { onCall } from "../activity";
 import { db } from "../config";
 import { buildTransactionsCsv } from "./tx-export";
 

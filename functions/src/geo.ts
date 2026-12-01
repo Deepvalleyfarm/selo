@@ -8,7 +8,8 @@
  */
 import { createHash } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
-import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
+import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { MAPS_API_KEY, db, loadConfig, SMS_SECRETS } from "./config";
 import { peekOtpToken } from "./account";
 import { normaliseMsisdn } from "./domain";

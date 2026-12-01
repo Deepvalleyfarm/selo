@@ -12,7 +12,8 @@
 import { randomBytes } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
 import { defineString } from "firebase-functions/params";
-import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { HttpsError, onRequest } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { TRACKING_BASE_URL, db } from "./config";
 import { requireUser, str } from "./util";
 

@@ -15,7 +15,8 @@
 import { randomBytes } from "node:crypto";
 import { FieldValue, Timestamp, type Transaction } from "firebase-admin/firestore";
 import { defineString } from "firebase-functions/params";
-import { HttpsError, onCall, onRequest, type CallableRequest } from "firebase-functions/v2/https";
+import { HttpsError, onRequest, type CallableRequest } from "firebase-functions/v2/https";
+import { onCall } from "../activity";
 import { db } from "../config";
 import { normaliseMsisdn } from "../domain";
 import { audit, notify, requireAdmin, requireUser, str } from "../util";

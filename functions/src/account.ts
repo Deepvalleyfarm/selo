@@ -4,7 +4,8 @@
  */
 import { createHash } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { db } from "./config";
 import { SECURITY_QUESTION_BANK } from "./domain-defaults";
 import { notify, requireAdmin, requireUser, str } from "./util";

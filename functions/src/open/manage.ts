@@ -8,7 +8,8 @@
  * Secrets are returned once and never stored in clear: client secrets as scrypt hashes, webhook secrets AES-GCM encrypted.
  */
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "../activity";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { db, SMS_SECRETS } from "../config";
 import { audit, notify, requireAdmin } from "../util";

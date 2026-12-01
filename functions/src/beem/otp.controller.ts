@@ -7,7 +7,8 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
-import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
+import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
+import { onCall } from "../activity";
 import { db } from "../config";
 import { BEEM_SECRETS, beemConfig, cleanMsisdn } from "./beem.config";
 import type { Meta, RequestResult, VerifyResult } from "./beem-otp.service";

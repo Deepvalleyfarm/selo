@@ -4,7 +4,8 @@
  */
 import { androidIntentUrl, cleanShareId, playStoreUrl } from "./buyNow";
 import { FieldValue, Timestamp, type DocumentSnapshot } from "firebase-admin/firestore";
-import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { HttpsError, onRequest } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { DB_ID, db } from "./config";
 import {

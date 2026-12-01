@@ -1,7 +1,8 @@
 /** Rider post-login features (PRD 6.x): decline, ratings, profile and settings, Social Fund claims, incidents, auto-settle. */
 import bcrypt from "bcryptjs";
 import { FieldValue } from "firebase-admin/firestore";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./activity";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { DB_ID, LIPILA_API_KEY, db, loadConfig, SMS_SECRETS } from "./config";
