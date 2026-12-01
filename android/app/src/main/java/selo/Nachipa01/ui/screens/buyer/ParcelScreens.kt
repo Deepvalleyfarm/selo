@@ -131,17 +131,26 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
     }
     var error by remember { mutableStateOf<String?>(null) }
     val choice = rememberPaymentChoice(app.session.value?.msisdn)
-    val sameCity = if (pickup != null && dropoff != null) Cities.sameCityProblem(pickup!!.lat, pickup!!.lng, dropoff!!.lat, dropoff!!.lng) else null
+    // Inter-town: another city is allowed only on a route SeloNaChipa runs between two hubs (none until switched on).
+    var routes by remember { mutableStateOf<List<IntertownRoute>>(emptyList()) }
+    LaunchedEffect(Unit) { runCatching { app.backend.intertownRoutes() }.onSuccess { routes = it } }
+    var hubCollect by rememberSaveable { mutableStateOf(false) }
+    val crossCity = if (pickup != null && dropoff != null) Cities.sameCityProblem(pickup!!.lat, pickup!!.lng, dropoff!!.lat, dropoff!!.lng) else null
+    val route = if (crossCity != null) routes.firstOrNull { it.fromCityId == pickup?.cityId && it.toCityId == dropoff?.cityId } else null
+    val sameCity = if (route != null) null else crossCity?.let { if (routes.isNotEmpty()) "$it Inter-town delivery runs only on these routes: ${routes.joinToString { r -> "${r.fromCity} → ${r.toCity}" }}." else it }
+    val toCity = if (routes.isEmpty()) pickup?.cityId else null
     val suggested = remember(desc) { suggestCategory(desc) }
     LaunchedEffect(Unit) { if (pickup == null) app.backend.savedAddresses().collect { l -> if (pickup == null && myPos == null) pickup = l.firstOrNull { it.isDefault }?.place; return@collect } }
     var notifyReceiver by remember { mutableStateOf(false) }
     var smsCoupon by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(step, pickup, dropoff, insured, declared, notifyReceiver, smsCoupon) {
+    LaunchedEffect(step, pickup, dropoff, insured, declared, notifyReceiver, smsCoupon, route, hubCollect) {
         if (step != 3) return@LaunchedEffect
         quote = null; error = null
         val a = pickup ?: return@LaunchedEffect; val b = dropoff ?: return@LaunchedEffect
         busy = true
-        runCatching { app.backend.parcelQuote(a, b, insured, ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong(), notifyReceiver, smsCoupon) }.onSuccess { quote = it }.onFailure { error = it.message }
+        val dv = ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong()
+        runCatching { if (route != null) app.backend.intertownQuote(route.routeId, if (hubCollect) "hub_collect" else "door", a, b, weight, insured, dv)
+            else app.backend.parcelQuote(a, b, insured, dv, notifyReceiver, smsCoupon) }.onSuccess { quote = it }.onFailure { error = it.message }
         busy = false
     }
 
@@ -154,7 +163,8 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Selo.Red); Text("  Finding your current location…", color = Selo.Mute, fontSize = 13.sp) }
                     // Route card: From (your GPS by default — tap to change) → To, ride-hailing style.
                     RouteAddressCard(pickup, dropoff, onFrom = { pickupAuto = false; pickup = it }, onTo = { dropoff = it },
-                        fromHint = "Pickup point", toHint = "Where should it go?", toCityId = pickup?.cityId, problem = sameCity)
+                        fromHint = "Pickup point", toHint = "Where should it go?", toCityId = toCity, problem = sameCity)
+                    if (route != null) IntertownChoice(route, hubCollect) { hubCollect = it }
                     Text("Weight", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         WEIGHT_BANDS.forEach { w -> SeloChip(w, weight == w) { weight = w } }
@@ -172,13 +182,14 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                     val m = Validation.normaliseMsisdn(rPhone)
                     SeloField("Receiver's phone", rPhone, { rPhone = it.take(16) }, keyboard = KeyboardType.Phone, placeholder = "097 123 4567",
                         error = if (rPhone.length >= 10 && m == null) "Enter an Airtel, MTN or Zamtel number (+260)." else null)
-                    RouteAddressCard(pickup, dropoff, onFrom = { pickupAuto = false; pickup = it }, onTo = { dropoff = it }, toCityId = pickup?.cityId, problem = sameCity)
+                    RouteAddressCard(pickup, dropoff, onFrom = { pickupAuto = false; pickup = it }, onTo = { dropoff = it }, toCityId = toCity, problem = sameCity)
                     val d = dropoff; val me = myPos
                     if (d != null && me != null) Text("≈ %.1f km from where you are now · the fee uses the road distance From → To".format(
                         selo.Nachipa01.domain.route.Geo.km(selo.Nachipa01.domain.route.LatLng(me.first, me.second), selo.Nachipa01.domain.route.LatLng(d.lat, d.lng))),
                         color = Selo.Mute, fontSize = 12.sp)
                     SeloField("Delivery instructions (optional)", instructions, { instructions = it.take(300) }, placeholder = "e.g. Blue gate, call on arrival")
-                    NoteBox("The receiver will get a 5-digit delivery code. They must give it to the rider to complete delivery.", Tone.WARN, Icons.Outlined.Pin)
+                    NoteBox(if (route != null && hubCollect) "The receiver gets a 5-digit collection code by SMS when the parcel reaches ${route.toHub}. They show it at the counter to collect."
+                        else "The receiver will get a 5-digit delivery code. They must give it to the rider to complete delivery.", Tone.WARN, Icons.Outlined.Pin)
                 }
                 else -> {
                     SeloCard {
@@ -201,7 +212,8 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                         quote != null -> {
                             val q = quote!!
                             Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).border(1.dp, Selo.Line, RoundedCornerShape(14.dp)).padding(14.dp)) {
-                                KvRow("Distance", "${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km · about ${q.etaMin} min")
+                                if (route != null) KvRow("Inter-town", "${q.cityName} · about ${(q.etaMin + 59) / 60} h")
+                                else KvRow("Distance", "${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km · about ${q.etaMin} min")
                                 KvRow("Delivery Fee", k(q.deliveryNgwee)); KvRow("Service Fee", k(q.serviceNgwee))
                                 if (q.insuranceNgwee > 0) KvRow("Insurance", k(q.insuranceNgwee))
                                 if (q.pickupSmsFeeNgwee > 0) KvRow("Pickup SMS to receiver", k(q.pickupSmsFeeNgwee))
@@ -210,7 +222,7 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                                 KvRow("Total", k(q.totalNgwee), strong = true, valueColor = Selo.Red)
                                 if (q.approximate) Text("Distance is approximate because live routing isn't available right now.", color = Selo.AmberDark, fontSize = 11.5.sp)
                             }
-                            PickupSmsOption("Text the receiver when it's picked up", "SMS with the rider's name and arrival time", q.pickupSmsPriceNgwee,
+                            if (route == null) PickupSmsOption("Text the receiver when it's picked up", "SMS with the rider's name and arrival time", q.pickupSmsPriceNgwee,
                                 notifyReceiver, { notifyReceiver = it }, smsCoupon, { smsCoupon = it }, q.smsCouponProblem, q.smsCouponDiscountNgwee)
                             PaymentMethodPicker(choice)
                         }
@@ -240,12 +252,24 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                 scope.launch {
                     runCatching { app.backend.createParcel(NewParcel(pickup!!, dropoff!!, weight, desc.trim(), category.ifEmpty { suggested }, notes, rName.trim(), rPhone, instructions,
                         insured, ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong(), choice.msisdn!!, if (schedule) cal.timeInMillis.takeIf { it > System.currentTimeMillis() + 30 * 60_000 } else null,
-                        notifyReceiverOnPickup = notifyReceiver || (smsCoupon != null && quote?.smsCouponProblem == null), smsCouponCode = smsCoupon?.takeIf { quote?.smsCouponProblem == null })) }
+                        notifyReceiverOnPickup = notifyReceiver || (smsCoupon != null && quote?.smsCouponProblem == null), smsCouponCode = smsCoupon?.takeIf { quote?.smsCouponProblem == null },
+                        intertownRouteId = route?.routeId, intertownMode = if (hubCollect) "hub_collect" else "door")) }
                         .onSuccess(onBooked).onFailure { error = it.message ?: "We couldn't start the payment. Try again." }
                     busy = false
                 }
             }
         }
+    }
+}
+
+/** Inter-town option: door delivery by a rider from the destination hub, or the receiver collects at that hub. */
+@Composable
+private fun IntertownChoice(r: IntertownRoute, hubCollect: Boolean, onChange: (Boolean) -> Unit) {
+    NoteBox("Inter-town: a rider takes it to ${r.fromHub}, it travels to ${r.toHub} (about ${r.transitHours.toInt()} h${if (r.schedule.isNotBlank()) ", departures ${r.schedule}" else ""}), then " +
+        (if (hubCollect) "the receiver collects it there." else "a rider delivers it."), Tone.INFO, Icons.Outlined.Pin)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        SeloChip("Deliver to the door", !hubCollect) { onChange(false) }
+        SeloChip("Receiver collects at ${r.toHub}", hubCollect) { onChange(true) }
     }
 }
 

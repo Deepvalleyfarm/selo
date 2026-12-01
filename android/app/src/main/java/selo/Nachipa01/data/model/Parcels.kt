@@ -83,6 +83,14 @@ data class NewParcel(
     val walletMsisdn: String, val scheduledFor: Long? = null,
     /** Text the receiver when the rider picks the parcel up (K1.50, or free with an SMS coupon). */
     val notifyReceiverOnPickup: Boolean = false, val smsCouponCode: String? = null,
+    /** Inter-town: route between two hubs; "door" (last-mile rider) or "hub_collect" (receiver collects at the hub). */
+    val intertownRouteId: String? = null, val intertownMode: String = "door",
+)
+
+/** An inter-town line-haul route SeloNaChipa runs between two hubs (empty until the service is switched on). */
+data class IntertownRoute(
+    val routeId: String, val fromCityId: String, val fromCity: String, val fromHub: String, val fromAddress: String?,
+    val toCityId: String, val toCity: String, val toHub: String, val toAddress: String?, val transitHours: Double, val schedule: String,
 )
 
 data class TimelineEvent(val event: String, val at: Long)

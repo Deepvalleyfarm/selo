@@ -84,8 +84,8 @@ export const intertown_routes = onCall(async (req) => {
   const hubs = new Map((await db.collection("hubs").where("status", "==", "active").get()).docs.map((d) => [d.id, d.data() as Hub & { address?: string }]));
   return { enabled: true, routes: rs.docs.filter((d) => hubs.has(d.get("originHubId")) && hubs.has(d.get("destHubId"))).map((d) => {
     const o = hubs.get(d.get("originHubId"))!, t = hubs.get(d.get("destHubId"))!;
-    return { routeId: d.id, from: { hubId: d.get("originHubId"), name: o.name, city: cityOf(o)?.name ?? o.cityId, address: o.address ?? null },
-      to: { hubId: d.get("destHubId"), name: t.name, city: cityOf(t)?.name ?? t.cityId, address: t.address ?? null }, transitHours: d.get("transitHours"), schedule: d.get("schedule") ?? "" };
+    return { routeId: d.id, from: { hubId: d.get("originHubId"), name: o.name, cityId: o.cityId, city: cityOf(o)?.name ?? o.cityId, address: o.address ?? null },
+      to: { hubId: d.get("destHubId"), name: t.name, cityId: t.cityId, city: cityOf(t)?.name ?? t.cityId, address: t.address ?? null }, transitHours: d.get("transitHours"), schedule: d.get("schedule") ?? "" };
   }) };
 });
 

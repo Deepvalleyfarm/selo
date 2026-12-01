@@ -998,7 +998,26 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "weightBand" to r.weightBand, "description" to r.description, "category" to r.category, "handlingNotes" to r.handlingNotes,
         "receiver" to mapOf("name" to r.receiverName, "msisdn" to r.receiverMsisdn), "deliveryInstructions" to r.deliveryInstructions,
         "insured" to r.insured, "declaredValueNgwee" to r.declaredValueNgwee, "walletMsisdn" to r.walletMsisdn, "scheduledFor" to r.scheduledFor,
-        "notifyReceiverOnPickup" to r.notifyReceiverOnPickup, "smsCouponCode" to r.smsCouponCode))["parcelId"] as String
+        "notifyReceiverOnPickup" to r.notifyReceiverOnPickup, "smsCouponCode" to r.smsCouponCode,
+        "intertown" to r.intertownRouteId?.let { mapOf("routeId" to it, "mode" to r.intertownMode) }))["parcelId"] as String
+
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun intertownRoutes(): List<IntertownRoute> {
+        val r = call("intertown_routes", emptyMap())
+        return (r["routes"] as? List<Map<String, Any?>> ?: emptyList()).mapNotNull { x ->
+            val f = x["from"] as? Map<String, Any?> ?: return@mapNotNull null; val t = x["to"] as? Map<String, Any?> ?: return@mapNotNull null
+            IntertownRoute(x["routeId"] as String, f["cityId"] as? String ?: "", f["city"] as? String ?: "", f["name"] as? String ?: "", f["address"] as? String,
+                t["cityId"] as? String ?: "", t["city"] as? String ?: "", t["name"] as? String ?: "", t["address"] as? String,
+                (x["transitHours"] as? Number)?.toDouble() ?: 0.0, x["schedule"] as? String ?: "")
+        }
+    }
+    override suspend fun intertownQuote(routeId: String, mode: String, pickup: Place, dropoff: Place?, weightBand: String, insured: Boolean, declaredNgwee: Long): ParcelQuoteResult {
+        val r = call("intertown_quote", mapOf("routeId" to routeId, "mode" to mode, "pickup" to pickup.wire(), "dropoff" to dropoff?.wire(), "weightBand" to weightBand,
+            "insured" to insured, "declaredValueNgwee" to declaredNgwee))
+        fun l(k: String) = (r[k] as? Number)?.toLong() ?: 0
+        return ParcelQuoteResult(0.0, r["approximate"] == true, l("firstMileNgwee") + l("linehaulNgwee") + l("lastMileNgwee"), l("serviceFeeNgwee"), l("insuranceNgwee"),
+            l("totalNgwee"), (r["etaMin"] as? Number)?.toInt() ?: 0, "${r["from"] ?: ""} → ${r["to"] ?: ""}")
+    }
 
     @Suppress("UNCHECKED_CAST")
     private fun DocumentSnapshot.toParcel(me: String?): Parcel {
@@ -1009,7 +1028,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val r = (get("codeRecipient") ?: get("receiver")) as? Map<String, Any?> ?: emptyMap()
         val geo = get("riderGeo") as? Map<String, Any?>
         val tl = (get("timeline") as? Map<String, Any?>)?.mapNotNull { (k, v) -> (v as? com.google.firebase.Timestamp)?.let { TimelineEvent(k, it.toDate().time) } }?.sortedBy { it.at } ?: emptyList()
-        return Parcel(id, ParcelStatus.from(getString("status")), getString("senderUid") == me, getString("senderName") ?: "", pl("pickup"), pl("dropoff"),
+        return Parcel(id, ParcelStatus.from(getString("status")), getString("senderUid") == me, getString("senderName") ?: "", pl("pickup"), if (getString("senderUid") == me && get("finalDropoff") != null) pl("finalDropoff") else pl("dropoff"),
             getString("weightBand") ?: "", getString("description") ?: "", getString("category") ?: "", r["name"] as? String ?: "", r["msisdn"] as? String ?: "",
             getString("deliveryInstructions") ?: "", getDouble("distanceKm") ?: 0.0, getBoolean("distanceApproximate") == true, (getLong("etaMin") ?: 0).toInt(),
             fl("deliveryNgwee"), fl("sendingNgwee") - (getLong("creditAppliedNgwee") ?: 0), fl("insuranceNgwee"), fl("totalNgwee"),

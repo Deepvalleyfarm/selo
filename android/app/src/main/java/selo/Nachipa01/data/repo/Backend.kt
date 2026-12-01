@@ -186,6 +186,10 @@ interface Backend {
     // ------------------------------------------------ v6.4 parcels
     suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean = false, smsCouponCode: String? = null): ParcelQuoteResult
     suspend fun createParcel(r: NewParcel): String
+    /** Inter-town routes open for booking (none until SeloNaChipa switches the service on). */
+    suspend fun intertownRoutes(): List<IntertownRoute> = emptyList()
+    suspend fun intertownQuote(routeId: String, mode: String, pickup: Place, dropoff: Place?, weightBand: String, insured: Boolean, declaredNgwee: Long): ParcelQuoteResult =
+        throw IllegalStateException("Inter-town delivery isn't available yet.")
     fun myParcels(): Flow<List<Parcel>>
     fun parcel(id: String): Flow<Parcel?>
     /** The 4-digit Pickup PIN — visible to the sender only. */
