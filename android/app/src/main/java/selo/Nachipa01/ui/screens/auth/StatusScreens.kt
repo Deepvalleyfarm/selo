@@ -56,7 +56,7 @@ fun AccountCreatedScreen(onStart: () -> Unit) {
 
 /** SR6 / RR6: seller and rider pending verification. */
 @Composable
-fun PendingScreen(onLogout: () -> Unit, onDraftListing: () -> Unit) {
+fun PendingScreen(onLogout: () -> Unit, onDraftListing: () -> Unit, onUploadDocs: () -> Unit = {}) {
     val app = LocalAppState.current
     val user = app.session.value
     val scope = rememberCoroutineScope()
@@ -80,6 +80,7 @@ fun PendingScreen(onLogout: () -> Unit, onDraftListing: () -> Unit) {
                 ChecklistRow(StepState.RUNNING, if (isRider) "Licence & photo review" else "Documents under review", "Compliance team")
                 ChecklistRow(StepState.WAITING, if (isRider) "Choose delivery zones and go online" else "Store goes live")
             }
+            OutlineButton("Upload or replace my ID documents", sub = "If you were asked for documents, or an upload didn't finish at sign-up", onClick = onUploadDocs)
             if (!isRider) PrimaryButton("Start a draft listing", onClick = onDraftListing)
             LockedNote(if (isRider) "Jobs, Route and Earnings stay hidden until you are approved." else "Publishing, orders and payouts unlock after approval.")
             OutlineButton("Log out") { scope.launch { app.backend.logout(); onLogout() } }

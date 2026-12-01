@@ -149,24 +149,13 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         auth.signInWithCustomToken(token).await()
         val uid = auth.currentUser!!.uid
         // Public images (profile picture, logo, shop banner) go to profiles/ and onto the account; the rest are private KYC.
-        val public = setOf("profilePhoto", "logo", "shopBanner")
-        req.kycDocs.filterKeys { it in public }.takeIf { it.isNotEmpty() }?.let { pics ->
-            onProgress("Uploading your pictures")
-            val urls = pics.mapValues { (key, uri) -> val ref = storage.reference.child("profiles/$uid/$key-${UUID.randomUUID()}.jpg"); ref.putFile(uri).await(); ref.downloadUrl.await().toString() }
-            val upd = buildMap<String, Any> { (urls["logo"] ?: urls["profilePhoto"])?.let { put("photoUrl", it) }; urls["shopBanner"]?.let { put("coverUrl", it) } }
-            if (upd.isNotEmpty()) runCatching { db.collection("users").document(uid).update(upd).await() }
-        }
-        val kyc = req.kycDocs.filterKeys { it !in public }
-        if (kyc.isNotEmpty()) {
-            onProgress("Uploading documents")
-            val paths = kyc.mapValues { (key, uri) ->
-                val ref = storage.reference.child("kyc/$uid/$key-${UUID.randomUUID()}.jpg")
-                ref.putFile(uri).await(); ref.path
-            }
-            call("auth_submitKyc", mapOf("documents" to paths))
-        }
+        // The account exists now: an upload problem must not undo it. Missing documents can be uploaded later
+        // from the pending screen, and the account is already in the KYC queue.
+        runCatching { uploadRegistrationMedia(uid, req.kycDocs, onProgress) }.onFailure { onProgress("Account created — upload your documents from the next screen") }
         return loadSession(uid)
     }
+
+    private val JPEG = com.google.firebase.storage.StorageMetadata.Builder().setContentType("image/jpeg").build()
 
     /** Waits (up to 3 minutes) for the fee to be approved; returns a sign-in token once the account exists. */
     private suspend fun awaitRegistration(regId: String, pin: String, wallet: String, onProgress: (String) -> Unit): String {
@@ -183,6 +172,33 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             }
         }
         throw RegistrationPendingException(regId, "We haven't received the payment confirmation yet. If you approved it, tap Check payment; otherwise send a new prompt.", false)
+    }
+
+    private suspend fun uploadRegistrationMedia(uid: String, docs: Map<String, Uri>, onProgress: (String) -> Unit) {
+        val public = setOf("profilePhoto", "logo", "shopBanner")
+        docs.filterKeys { it in public }.takeIf { it.isNotEmpty() }?.let { pics ->
+            onProgress("Uploading your pictures")
+            val urls = pics.mapValues { (key, uri) -> val ref = storage.reference.child("profiles/$uid/$key-${UUID.randomUUID()}.jpg"); ref.putFile(uri, JPEG).await(); ref.downloadUrl.await().toString() }
+            val upd = buildMap<String, Any> { (urls["logo"] ?: urls["profilePhoto"])?.let { put("photoUrl", it) }; urls["shopBanner"]?.let { put("coverUrl", it) } }
+            if (upd.isNotEmpty()) runCatching { db.collection("users").document(uid).update(upd).await() }
+        }
+        val kyc = docs.filterKeys { it !in public }
+        if (kyc.isNotEmpty()) {
+            onProgress("Uploading documents")
+            val paths = kyc.mapValues { (key, uri) ->
+                val ref = storage.reference.child("kyc/$uid/$key-${UUID.randomUUID()}.jpg")
+                ref.putFile(uri, JPEG).await(); ref.path
+            }
+            call("auth_submitKyc", mapOf("documents" to paths))
+        }
+    }
+
+    /** Pending sellers, agents and riders upload (or replace) their identity documents; they go to the KYC queue. */
+    override suspend fun submitKycDocuments(docs: Map<String, Uri>, onProgress: (String) -> Unit) {
+        val uid = uid() ?: throw BackendException("Please log in again.")
+        onProgress("Uploading documents")
+        val paths = docs.mapValues { (key, uri) -> val ref = storage.reference.child("kyc/$uid/$key-${UUID.randomUUID()}.jpg"); ref.putFile(uri, JPEG).await(); ref.path }
+        call("auth_submitKyc", mapOf("documents" to paths))
     }
 
     override suspend fun recoveryQuestions(msisdn: String): List<SecurityQuestion>? {
@@ -651,7 +667,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     override suspend fun updateRiderProfile(changes: Map<String, Any?>, photo: Uri?) {
         val u = uid() ?: throw BackendException("Please log in again.")
-        val path = photo?.let { p -> storage.reference.child("profiles/$u/portrait_${System.currentTimeMillis()}.jpg").also { it.putFile(p).await() }.path }
+        val path = photo?.let { p -> storage.reference.child("profiles/$u/portrait_${System.currentTimeMillis()}.jpg").also { it.putFile(p, JPEG).await() }.path }
         call("rider_updateProfile", changes + (if (path != null) mapOf("photoPath" to path) else emptyMap()))
     }
 
@@ -696,7 +712,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     override suspend fun fileClaim(category: ClaimCategory, amountNgwee: Long, description: String, photo: Uri?): String {
         val u = uid() ?: throw BackendException("Please log in again.")
-        val path = photo?.let { p -> storage.reference.child("claims/$u/${System.currentTimeMillis()}.jpg").also { it.putFile(p).await() }.path }
+        val path = photo?.let { p -> storage.reference.child("claims/$u/${System.currentTimeMillis()}.jpg").also { it.putFile(p, JPEG).await() }.path }
         return call("rider_fileClaim", mapOf("category" to category.name, "amountNgwee" to amountNgwee, "description" to description, "photoPath" to path))["claimId"] as String
     }
 
@@ -754,7 +770,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     }
     override suspend fun reportIncident(r: IncidentReport): String {
         val u = uid() ?: throw BackendException("Please log in again.")
-        val path = r.photo?.let { p -> storage.reference.child("incidents/$u/${System.currentTimeMillis()}.jpg").also { it.putFile(p).await() }.path }
+        val path = r.photo?.let { p -> storage.reference.child("incidents/$u/${System.currentTimeMillis()}.jpg").also { it.putFile(p, JPEG).await() }.path }
         return call("incident_report", mapOf("type" to r.type, "description" to r.description, "orderRef" to r.orderRef, "photoPath" to path))["incidentId"] as String
     }
     override suspend fun supportStatus(): Pair<Boolean, Int> = runCatching {
@@ -824,7 +840,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun setProfilePhoto(uri: android.net.Uri): String {
         val u = uid() ?: throw BackendException("Please log in again.")
         val ref = storage.reference.child("profiles/$u/photo-${UUID.randomUUID()}.jpg")
-        ref.putFile(uri).await()
+        ref.putFile(uri, JPEG).await()
         val url = ref.downloadUrl.await().toString()
         db.collection("users").document(u).update("photoUrl", url).await()
         return url
@@ -970,7 +986,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun attachProofOfDelivery(kind: String, id: String, photo: Uri) {
         val u = uid() ?: return
         val ref = storage.reference.child("pod/$id/${u}_${System.currentTimeMillis()}.jpg")
-        ref.putFile(photo).await()
+        ref.putFile(photo, JPEG).await()
         call("delivery_attachPod", mapOf("kind" to kind, "orderId" to id, "photoPath" to ref.path))
     }
 
@@ -1036,7 +1052,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun generateAd(photo: android.net.Uri, productName: String, priceNgwee: Long, offer: String): AdPack {
         val u = uid() ?: throw BackendException("Please log in again.")
         val path = "adgen/$u/${UUID.randomUUID()}.jpg"
-        try { storage.reference.child(path).putFile(photo).await() } catch (e: Exception) { throw BackendException("We couldn't upload the photo. Check your connection and try again.") }
+        try { storage.reference.child(path).putFile(photo, JPEG).await() } catch (e: Exception) { throw BackendException("We couldn't upload the photo. Check your connection and try again.") }
         val r = call("ad_generate", mapOf("photoPath" to path, "productName" to productName, "priceNgwee" to priceNgwee, "offer" to offer))
         fun t(k: String) = r[k] as? String ?: ""
         return AdPack(t("id"), r["storyUrl"] as? String, r["squareUrl"] as? String, t("productName"), t("headline"), t("description"), t("whatsapp"), t("facebook"), t("tiktok"),

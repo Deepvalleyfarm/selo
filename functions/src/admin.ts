@@ -45,14 +45,45 @@ export const admin_setKyc = onCall(async (req) => {
   const uid = str(req.data?.uid, "user");
   const approve = req.data?.approve === true;
   const reason = approve ? null : str(req.data?.reason, "reason", 300);
+  const note = typeof req.data?.note === "string" ? req.data.note.trim().slice(0, 300) || null : null;
   const user = (await db.doc(`users/${uid}`).get()).data();
   if (!user) throw new HttpsError("not-found", "User not found.");
   await db.doc(`users/${uid}`).update({ accountStatus: approve ? "ACTIVE" : user.accountStatus, kycStatus: approve ? "VERIFIED" : "REJECTED",
-    kycReason: reason, kycDecidedBy: a.email, kycDecidedAt: FieldValue.serverTimestamp() });
-  await db.doc(`kycQueue/${uid}`).set({ status: approve ? "APPROVED" : "REJECTED", reason, decidedBy: a.email, decidedAt: FieldValue.serverTimestamp() }, { merge: true });
-  await audit(a, approve ? "kyc.approve" : "kyc.reject", `users/${uid}`, { kycStatus: user.kycStatus }, { kycStatus: approve ? "VERIFIED" : "REJECTED", reason }, ip(req));
+    kycReason: reason, kycNote: note, kycDecidedBy: a.email, kycDecidedAt: FieldValue.serverTimestamp() });
+  await db.doc(`kycQueue/${uid}`).set({ uid, role: user.role, status: approve ? "APPROVED" : "REJECTED", reason, note, decidedBy: a.email, decidedAt: FieldValue.serverTimestamp() }, { merge: true });
+  await audit(a, approve ? "kyc.approve" : "kyc.reject", `users/${uid}`, { kycStatus: user.kycStatus }, { kycStatus: approve ? "VERIFIED" : "REJECTED", reason, note }, ip(req));
   await notify(uid, "Account Update", approve ? "Your account has been approved. Welcome to SeloNaChipa!" : `Your verification needs action: ${reason}`,
     "VERIFICATION_STATUS_UPDATE", "selo://profile");
+  return { ok: true };
+});
+
+/**
+ * The verification record for one applicant: ID type and number, TPIN, corporate details and the stored document
+ * paths (the images themselves are read by compliance through Storage rules). Each view is written to the audit log.
+ */
+export const admin_kycDetail = onCall(async (req) => {
+  const a = requireAdmin(req, "compliance");
+  const uid = str(req.data?.uid, "user");
+  const [user, kyc, queue] = await Promise.all([db.doc(`users/${uid}`).get(), db.doc(`users/${uid}/private/kyc`).get(), db.doc(`kycQueue/${uid}`).get()]);
+  if (!user.exists) throw new HttpsError("not-found", "User not found.");
+  await audit(a, "kyc.view", `users/${uid}`, null, null, ip(req));
+  const k = kyc.data() ?? {};
+  return { idType: k.idType ?? null, idNumber: k.idNumber ?? null, tpin: k.tpin ?? null, corporate: k.corporate ?? null,
+    documents: (k.documents ?? {}) as Record<string, string>, submittedAt: k.submittedAt?.toMillis?.() ?? null,
+    queue: queue.exists ? { status: queue.get("status"), reason: queue.get("reason") ?? null } : null };
+});
+
+/** Ask an applicant to upload (or re-take) their documents; they get a push and can upload from the app. */
+export const admin_requestKycDocuments = onCall(async (req) => {
+  const a = requireAdmin(req, "compliance");
+  const uid = str(req.data?.uid, "user");
+  const message = str(req.data?.message, "message", 300);
+  const user = (await db.doc(`users/${uid}`).get()).data();
+  if (!user) throw new HttpsError("not-found", "User not found.");
+  await db.doc(`users/${uid}`).update({ kycStatus: "DOCUMENTS_REQUESTED", kycReason: message });
+  await db.doc(`kycQueue/${uid}`).set({ uid, role: user.role, status: "AWAITING_DOCUMENTS", reason: message, requestedBy: a.email, requestedAt: FieldValue.serverTimestamp() }, { merge: true });
+  await audit(a, "kyc.request_documents", `users/${uid}`, { kycStatus: user.kycStatus }, { kycStatus: "DOCUMENTS_REQUESTED", message }, ip(req));
+  await notify(uid, "Documents needed", message, "VERIFICATION_STATUS_UPDATE", "selo://kyc");
   return { ok: true };
 });
 

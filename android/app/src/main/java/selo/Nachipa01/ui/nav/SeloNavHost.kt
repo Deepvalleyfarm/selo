@@ -114,7 +114,8 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         }
         composable(R.REG_DONE) { AccountCreatedScreen(onStart = { app.session.value?.let { nav.goHome(it) } }) }
         composable(R.FORGOT) { ForgotPinScreen(onBack = { nav.popBackStack() }, onDone = { nav.popBackStack() }) }
-        composable(R.PENDING) { PendingScreen(onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }, onDraftListing = { nav.navigate(R.ADD_LISTING) }) }
+        composable(R.PENDING) { PendingScreen(onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }, onDraftListing = { nav.navigate(R.ADD_LISTING) }, onUploadDocs = { nav.navigate("kycUpload") }) }
+        composable("kycUpload") { KycUploadScreen(onBack = { nav.popBackStack() }) }
 
         composable(R.BUYER) {
             BuyerShell(nav = nav, onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } })

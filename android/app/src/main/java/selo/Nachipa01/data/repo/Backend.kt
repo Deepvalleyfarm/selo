@@ -52,6 +52,8 @@ interface Backend {
 
     suspend fun login(msisdn: String, pin: String): SessionUser
     suspend fun register(req: RegistrationRequest, onProgress: (String) -> Unit = {}): SessionUser
+    /** Upload or replace identity documents while the account is pending verification. */
+    suspend fun submitKycDocuments(docs: Map<String, Uri>, onProgress: (String) -> Unit = {}) {}
     suspend fun recoveryQuestions(msisdn: String): List<SecurityQuestion>?
     suspend fun verifyAnswers(msisdn: String, answers: List<QuestionAnswer>): String
     suspend fun resetPin(resetToken: String, newPin: String)

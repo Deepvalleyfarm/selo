@@ -108,3 +108,27 @@ describe("seller registration: pay first, account on confirmation", () => {
     expect((await db.doc(`msisdnIndex/${m}`).get()).get("role")).toBe("BUYER");
   });
 });
+
+describe("KYC: every applicant is reviewable", () => {
+  const adm = (role: string, data: unknown) => ({ data, auth: { uid: "adm", token: { admin: role, email: "kyc@selo.test" } }, rawRequest: { ip: "1.1.1.1" } }) as any;
+  it("queue entry at creation, documents move it to review, compliance sees the ID, approval activates", async () => {
+    const m = msisdn(), t = await otpFor(m);
+    const r = await call(A.auth_register, seller(m, t));
+    await E.processLipilaEvent(`SELO-REG-${r.regId}`, "Successful", "ok", {});
+    const uid = (await db.doc(`msisdnIndex/${m}`).get()).get("uid");
+    expect((await db.doc(`kycQueue/${uid}`).get()).data()).toMatchObject({ status: "AWAITING_DOCUMENTS", role: "SELLER" });
+    const Adm = await import("../src/admin");
+    await expect((Adm.admin_kycDetail as any).run(adm("support", { uid }))).rejects.toThrow(/role/);
+    const d = await (Adm.admin_kycDetail as any).run(adm("compliance", { uid }));
+    expect(d.idType).toBe("NRC"); expect(d.idNumber).toMatch(/^\d{6}\/\d{2}\/1$/); expect(d.documents).toEqual({});
+    await (Adm.admin_requestKycDocuments as any).run(adm("compliance", { uid, message: "Please upload your NRC and a selfie." }));
+    expect((await db.doc(`users/${uid}`).get()).get("kycStatus")).toBe("DOCUMENTS_REQUESTED");
+    await (A.auth_submitKyc as any).run({ data: { documents: { idFront: `kyc/${uid}/idFront-1.jpg`, portrait: `kyc/${uid}/portrait-1.jpg` } }, auth: { uid, token: { role: "SELLER" } }, rawRequest: {} });
+    expect((await db.doc(`kycQueue/${uid}`).get()).data()).toMatchObject({ status: "PENDING", documents: ["idFront", "portrait"] });
+    expect((await db.doc(`users/${uid}`).get()).get("kycStatus")).toBe("SUBMITTED");
+    await (Adm.admin_setKyc as any).run(adm("super_admin", { uid, approve: true, note: "NRC matches selfie" }));
+    expect((await db.doc(`users/${uid}`).get()).data()).toMatchObject({ accountStatus: "ACTIVE", kycStatus: "VERIFIED", kycNote: "NRC matches selfie" });
+    const actions = (await db.collection("auditLogs").where("target", "==", `users/${uid}`).get()).docs.map((x) => x.get("action"));
+    expect(actions).toEqual(expect.arrayContaining(["kyc.view", "kyc.request_documents", "kyc.approve"]));
+  });
+});

@@ -122,6 +122,8 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
     tx.create(db.doc(`users/${uid}/private/security`), {
       pinHash: p.pinHash, securityQuestions: p.answerHashes, failedPinAttempts: 0, pinLockedUntil: null, sqAttempts: 0, sqWindowStart: null, sqLockedUntil: null,
     });
+    // Everyone who needs verification is in the KYC queue from the start, documents or not.
+    if (p.role !== "BUYER") tx.set(db.doc(`kycQueue/${uid}`), { uid, role: p.role, status: "AWAITING_DOCUMENTS", documents: [], createdAt: FieldValue.serverTimestamp() });
     if (p.role === "RIDER") tx.create(db.doc(`riderWallets/${uid}`), { availableNgwee: 0, socialFundNgwee: 0, completedDeliveries: 0, activeCount: 0,
       acceptanceRate: 100, tier: "Starter", todayNetNgwee: 0, todayDeliveries: 0, weekFund: [0, 0, 0, 0, 0, 0, 0] });
     if (p.role === "SELLER") tx.create(db.doc(`sellerStats/${uid}`), { earningsNgwee: 0, todayNgwee: 0, toPack: 0, liveListings: 0, lowStock: 0, monthNgwee: 0, monthOrders: 0 });
@@ -391,8 +393,13 @@ export const auth_submitKyc = onCall(async (req) => {
   const docs = (req.data?.documents ?? {}) as Record<string, string>;
   if (Object.values(docs).some((p) => !String(p).startsWith(`/kyc/${uid}/`) && !String(p).startsWith(`kyc/${uid}/`)))
     throw new HttpsError("invalid-argument", "Invalid document path.");
-  await db.doc(`users/${uid}/private/kyc`).set({ documents: docs, submittedAt: FieldValue.serverTimestamp() }, { merge: true });
-  await db.doc(`kycQueue/${uid}`).set({ uid, role, status: "PENDING", documents: Object.keys(docs), submittedAt: FieldValue.serverTimestamp() });
+  if (!Object.keys(docs).length) throw new HttpsError("invalid-argument", "Add at least one document.");
+  const prev = ((await db.doc(`users/${uid}/private/kyc`).get()).get("documents") ?? {}) as Record<string, string>;
+  const all = { ...prev, ...docs }; // a re-upload replaces only the documents sent again
+  await db.doc(`users/${uid}/private/kyc`).set({ documents: all, submittedAt: FieldValue.serverTimestamp() }, { merge: true });
+  await db.doc(`kycQueue/${uid}`).set({ uid, role, status: "PENDING", documents: Object.keys(all), submittedAt: FieldValue.serverTimestamp(), reason: null }, { merge: true });
+  const u = (await db.doc(`users/${uid}`).get()).data();
+  if (u && u.kycStatus !== "VERIFIED") await db.doc(`users/${uid}`).update({ kycStatus: "SUBMITTED", kycReason: null });
   return { ok: true };
 });
 
