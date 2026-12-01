@@ -12,7 +12,9 @@ export interface SmsLog { msisdn: string; event_type: string; message_body: stri
   reference_id: string | null; application: string; success: boolean; error_detail: string | null }
 export interface OtpSession { msisdn: string; pinId: string; appContext: string; requestedAt: number; attempts: number; verified: boolean; uid?: string | null;
   /** "local" = Beem's OTP service couldn't send, so SeloNaChipa generated the code and sent it through Beem SMS. */
-  mode?: "beem" | "local"; codeSalt?: string; codeHash?: string; expiresAt?: number }
+  mode?: "beem" | "local"; codeSalt?: string; codeHash?: string;
+  /** When the fallback code stops working (epoch ms). Not "expiresAt": that name is the Firestore TTL field. */
+  codeExpiresAt?: number }
 
 export interface BeemStore {
   logOtp(e: OtpLog): Promise<void>;

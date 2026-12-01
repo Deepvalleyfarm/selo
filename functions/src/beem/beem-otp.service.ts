@@ -13,7 +13,9 @@ import { beemConfig, cleanMsisdn, configProblem, type BeemConfig } from "./beem.
 import { beemCode, beemRequest } from "./beem.http";
 import type { BeemStore, OtpSession } from "./beem.store";
 
-export const OTP_EXPIRES_IN_SECONDS = 60;
+/** How long a Beem-issued PIN stays valid (Beem app setting); the fallback code lasts LOCAL_CODE_MINUTES. */
+export const OTP_EXPIRES_IN_SECONDS = 300;
+
 export const MAX_PER_NUMBER = 3, MAX_PER_IP = 10, WINDOW_MS = 10 * 60_000;
 /** A new SMS is only sent once the previous code is this old; earlier requests get the same code back. */
 export const RESEND_AFTER_SECONDS = 60;
@@ -30,7 +32,7 @@ const minutesText = (s: number) => { const m = Math.max(1, Math.ceil(s / 60)); r
 
 export interface Meta { ip?: string | null; userAgent?: string | null; uid?: string | null }
 export type OtpError = { success: false; reason: string; message: string; beemCode?: number | null; retryAfterSeconds?: number };
-export type RequestResult = { success: true; pinId: string; expiresInSeconds: number; msisdn: string; reused?: boolean } | OtpError;
+export type RequestResult = { success: true; pinId: string; expiresInSeconds: number; resendAfterSeconds: number; msisdn: string; reused?: boolean } | OtpError;
 export type VerifyResult = { success: true; msisdn: string; appContext: string } | OtpError;
 
 /**
@@ -73,7 +75,10 @@ export class BeemOtpService {
     const existing = await this.store.getSession(msisdn);
     if (existing && !existing.verified && existing.appContext === ctx) {
       const age = (Date.now() - existing.requestedAt) / 1000;
-      if (age < RESEND_AFTER_SECONDS) return { success: true, pinId: existing.pinId, expiresInSeconds: Math.max(1, Math.ceil(RESEND_AFTER_SECONDS - age)), msisdn, reused: true };
+      // The code already sent stays valid for its full life; only the resend button waits for the window.
+      const validUntil = existing.mode === "local" ? (existing.codeExpiresAt ?? 0) : existing.requestedAt + OTP_EXPIRES_IN_SECONDS * 1000;
+      if (age < RESEND_AFTER_SECONDS) return { success: true, pinId: existing.pinId, expiresInSeconds: Math.max(1, Math.ceil((validUntil - Date.now()) / 1000)),
+        resendAfterSeconds: Math.max(1, Math.ceil(RESEND_AFTER_SECONDS - age)), msisdn, reused: true };
     }
     const nKey = `n:${msisdn}`, ipKey = meta.ip ? `ip:${meta.ip}` : null;
     const perNumber = await this.store.hit(nKey, WINDOW_MS);
@@ -103,9 +108,9 @@ export class BeemOtpService {
       if (sent.success) {
         const now = Date.now();
         await this.store.saveSession({ msisdn, pinId: localId, appContext: ctx, requestedAt: now, attempts: 0, verified: false, uid: meta.uid ?? null,
-          mode: "local", codeSalt: salt, codeHash: hashCode(salt, otp), expiresAt: now + LOCAL_CODE_MINUTES * 60_000 });
+          mode: "local", codeSalt: salt, codeHash: hashCode(salt, otp), codeExpiresAt: now + LOCAL_CODE_MINUTES * 60_000 });
         await this.store.logOtp({ ...base, pin_id: localId, beem_code: 100, beem_message: "Sent via Beem SMS (fallback)", success: true, error_detail: `OTP service fallback: ${why}` });
-        return { success: true, pinId: localId, expiresInSeconds: OTP_EXPIRES_IN_SECONDS, msisdn };
+        return { success: true, pinId: localId, expiresInSeconds: LOCAL_CODE_MINUTES * 60, resendAfterSeconds: RESEND_AFTER_SECONDS, msisdn };
       }
       await this.store.unhit(nKey); if (ipKey) await this.store.unhit(ipKey);
       await this.store.logOtp({ ...base, beem_code: code, beem_message: message || "OTP and SMS both failed", success: false,
@@ -123,7 +128,7 @@ export class BeemOtpService {
     }
     await this.store.saveSession({ msisdn, pinId, appContext: ctx, requestedAt: Date.now(), attempts: 0, verified: false, uid: meta.uid ?? null });
     await this.store.logOtp({ ...base, pin_id: pinId, beem_code: code ?? 100, beem_message: message || "SMS sent successfully", success: true, error_detail: null });
-    return { success: true, pinId, expiresInSeconds: OTP_EXPIRES_IN_SECONDS, msisdn };
+    return { success: true, pinId, expiresInSeconds: OTP_EXPIRES_IN_SECONDS, resendAfterSeconds: RESEND_AFTER_SECONDS, msisdn };
   }
 
   async verify(pinId: unknown, pin: unknown, rawMsisdn: unknown, meta: Meta = {}): Promise<VerifyResult> {
@@ -163,7 +168,7 @@ export class BeemOtpService {
       return { success: false, reason: `beem_${c}`, message: BEEM_OTP_CODES[c].user, beemCode: c };
     };
     if (session.verified) return fail(118, "already used");
-    if (Date.now() > (session.expiresAt ?? 0)) return fail(115, "expired");
+    if (Date.now() > (session.codeExpiresAt ?? 0)) return fail(115, "expired");
     if (session.attempts >= LOCAL_MAX_ATTEMPTS) return fail(116, "attempts exceeded");
     const a = Buffer.from(hashCode(session.codeSalt ?? "", code6)), b = Buffer.from(session.codeHash ?? "");
     if (a.length !== b.length || !timingSafeEqual(a, b)) {

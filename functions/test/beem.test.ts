@@ -43,7 +43,7 @@ describe("OTP request / verify", () => {
   it("sends {appId, msisdn} and returns pinId (never the PIN)", async () => {
     transport(() => ({ status: 200, json: { data: { pinId: "pin-1", message: { code: 100, message: "SMS sent successfully" } } } }));
     const r = await svc.request("0977 001 001", "signup", { ip: "1.2.3.4" });
-    expect(r).toEqual({ success: true, pinId: "pin-1", expiresInSeconds: 60, msisdn: "260977001001" });
+    expect(r).toEqual({ success: true, pinId: "pin-1", expiresInSeconds: 300, resendAfterSeconds: 60, msisdn: "260977001001" });
     expect(calls[0].url).toBe("https://apiotp.beem.africa/v1/request");
     expect(calls[0].body).toEqual({ appId: 226405, msisdn: "260977001001" });
     expect(calls[0].auth).toBe(authHeader(cfg));
@@ -70,7 +70,7 @@ describe("OTP request / verify", () => {
     const b = await svc.request("260977001001", "signup");
     const c = await svc.request("260977001001", "signup");
     expect(calls).toHaveLength(1);
-    expect(b.success && b.pinId).toBe("p1"); expect(b.success && b.reused).toBe(true); expect(c.success && c.expiresInSeconds).toBeLessThanOrEqual(60);
+    expect(b.success && b.pinId).toBe("p1"); expect(b.success && b.reused).toBe(true); expect(c.success && c.resendAfterSeconds).toBeLessThanOrEqual(60); expect(c.success && c.expiresInSeconds).toBeGreaterThan(200);
     expect(a.success && a.reused).toBeFalsy();
   });
   it("sends a fresh SMS once the resend window has passed", async () => {
@@ -153,7 +153,7 @@ describe("fallback: Beem OTP can't send, so the code goes through Beem SMS", () 
     ["network", "network"]] as const)("%s (%s) → code sent by SMS, ending with the app hash", async (reply) => {
     transport(() => reply as any);
     const r = await svc.request("260977001001", "signup");
-    expect(r.success).toBe(true); if (r.success) expect(r.pinId).toMatch(/^local-/);
+    expect(r.success).toBe(true); if (r.success) { expect(r.pinId).toMatch(/^local-/); expect(r.expiresInSeconds).toBe(600); expect(r.resendAfterSeconds).toBe(60); }
     expect(texts).toHaveLength(1); expect(texts[0].to).toBe("260977001001");
     expect(texts[0].text).toMatch(/^Your Selonachipa verification code is \d{6}\. It expires in 10 minutes\./);
     expect(texts[0].text.endsWith("\n\niG9m3JgxsP3")).toBe(true);
@@ -187,9 +187,20 @@ describe("fallback: Beem OTP can't send, so the code goes through Beem SMS", () 
   it("an expired fallback code is refused", async () => {
     transport(() => ({ status: 403, json: { data: { message: { code: 101 } } } }));
     await svc.request("260977001001", "signup");
-    const s = store.sessions.get("260977001001")!; s.expiresAt = Date.now() - 1;
+    const s = store.sessions.get("260977001001")!; s.codeExpiresAt = Date.now() - 1;
     const r = await svc.verify(s.pinId, code(), "260977001001");
     expect(r.success).toBe(false); if (!r.success) expect(r.message).toMatch(/expired/);
+  });
+  it("the code survives a store that stamps its own TTL on expiresAt (as Firestore does)", async () => {
+    const mem = memoryStore();
+    const ttlStore = { ...mem, async saveSession(x: any) { await mem.saveSession({ ...x, expiresAt: { seconds: 1, nanoseconds: 0 } }); } } as typeof mem;
+    const sms: string[] = [];
+    const s2 = new BeemOtpService(ttlStore, () => cfg, async (_to, text) => { sms.push(text); return { success: true }; });
+    transport(() => ({ status: 403, json: { data: { message: { code: 101 } } } }));
+    const r = await s2.request("260977001001", "signup");
+    const pin = /code is (\d{6})/.exec(sms[0])![1];
+    const ok = await s2.verify(r.success ? r.pinId : "", pin, "260977001001");
+    expect(ok.success).toBe(true);
   });
   it("if the SMS also fails, the user gets a clear retry message and the attempt doesn't count", async () => {
     const failing = new BeemOtpService(store, () => cfg, async () => ({ success: false, error: "rejected" }));

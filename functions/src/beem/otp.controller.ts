@@ -31,12 +31,15 @@ export async function requestOtp(msisdnRaw: unknown, appContext: unknown, meta: 
   return otpService.request(msisdnRaw, ctx, meta);
 }
 
+/** A verified number stays verified long enough to finish the longest sign-up (KYC documents, photos). */
+export const OTP_TOKEN_HOURS = 24;
+
 /** Verify flow; on success issues the one-time registration token. */
 export async function verifyOtp(pinId: unknown, pin: unknown, msisdnRaw: unknown, meta: Meta): Promise<VerifyResult & { otpToken?: string }> {
   const r = await otpService.verify(pinId, pin, msisdnRaw, meta);
   if (!r.success) return r;
   const token = randomBytes(16).toString("hex");
-  await db.doc(`otp/+${r.msisdn}`).set({ verified: true, tokenHash: sha(token), tokenExpiresAt: Timestamp.fromMillis(Date.now() + 30 * 60_000),
+  await db.doc(`otp/+${r.msisdn}`).set({ verified: true, tokenHash: sha(token), tokenExpiresAt: Timestamp.fromMillis(Date.now() + OTP_TOKEN_HOURS * 3_600_000),
     appContext: r.appContext, verifiedAt: Timestamp.now() });
   if (r.appContext === "phone_change" && meta.uid) await db.doc(`users/${meta.uid}`).set({ msisdnVerified: true, msisdnVerifiedAt: Timestamp.now() }, { merge: true });
   return { ...r, otpToken: token };
@@ -52,7 +55,7 @@ const fail = (r: { reason: string; message: string; beemCode?: number | null; re
 export const auth_sendOtp = onCall({ secrets: BEEM_SECRETS }, async (req: CallableRequest) => {
   const r = await requestOtp(req.data?.msisdn, req.data?.appContext ?? "signup", metaOf(req.rawRequest, req.auth?.uid));
   if (!r.success) throw fail(r);
-  return { success: true, pinId: r.pinId, expiresInSeconds: r.expiresInSeconds, expiresInSec: r.expiresInSeconds, reused: r.reused === true };
+  return { success: true, pinId: r.pinId, expiresInSeconds: r.expiresInSeconds, expiresInSec: r.expiresInSeconds, resendAfterSeconds: r.resendAfterSeconds, reused: r.reused === true };
 });
 
 /** Verifies the PIN (typed or auto-read from the SMS). Body: { msisdn, pinId, pin }. */
