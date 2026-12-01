@@ -124,6 +124,8 @@ data class Listing(
     val originPlatform: String? = null, val checkoutUrl: String? = null,
     /** Demo only: gradient colours used when a listing has no media yet. */
     val colorA: Long = 0xFFB0281A, val colorB: Long = 0xFFF2B33D,
+    /** Restaurant menu item (Phase 3): sold by a restaurant (delivery or collection) and its option groups. */
+    val restaurant: Boolean = false, val menuOptions: List<selo.Nachipa01.domain.MenuOptions.Group> = emptyList(),
 ) {
     val isVideo get() = mediaType == "video"
     val isExternal get() = !checkoutUrl.isNullOrBlank()
@@ -157,7 +159,9 @@ data class SellerDashboard(
     val peakHours: Map<Int, Int>,
 )
 
-data class OrderItem(val listingId: String, val title: String, val qty: Int, val unitNgwee: Long)
+data class OrderItem(val listingId: String, val title: String, val qty: Int, val unitNgwee: Long,
+    /** Restaurant options picked (group id → option ids) and their names, as the server priced them. */
+    val mods: Map<String, List<String>> = emptyMap(), val modLabels: List<String> = emptyList())
 
 data class Order(
     val id: String, val buyerUid: String, val sellerUid: String, val sellerName: String,
@@ -182,6 +186,8 @@ data class Order(
     val sourcePlatform: String? = null, val deliveryInstructions: String = "", val priority: String = "STANDARD",
     /** Live tracking (v6.5): rider position, the road path into the drop-off (from the rider's route) and its ETA. */
     val riderLat: Double? = null, val riderLng: Double? = null, val trackingPolyline: String? = null, val etaMinutes: Int? = null,
+    /** Restaurant orders (Phase 4): delivery or collection, the kitchen's progress and the branch making it. */
+    val fulfilment: String = "delivery", val kitchenStatus: String? = null, val branchName: String? = null,
 )
 
 data class RiderStats(

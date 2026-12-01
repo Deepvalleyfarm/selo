@@ -46,6 +46,8 @@ const GROUPS: Record<string, Def[]> = {
     ["studioVoiceoverEnabled", "Voiceover (ElevenLabs)", "on/off", ""], ["studioCaptionsEnabled", "Captions (Deepgram)", "on/off", "from the seller's own voice"],
     ["studioBackgroundRemoval", "Background removal", "on/off", "Cloudinary add-on"],
     ["studioVideoBackground", "Video backgrounds", "on/off", "Replicate cut-out + server composite · paid per video"],
+    ["restaurantAcceptMinutes", "Restaurant · minutes to accept an order", "min", "then managers get SMS + push"], ["restaurantAutoCancelMinutes", "Restaurant · auto-cancel after a further", "min", "order refunded"],
+    ["restaurantPrepMinutes", "Restaurant · default preparation time", "min", "branches can set their own"],
     ["studioDailyCapVideoBackground", "Daily cap · video backgrounds", "#", "whole platform · 0 = no cap"], ["studioVideoBgPerSellerPerDay", "Video backgrounds per shop per day", "#", "0 = no cap"], ["studioMaxJobsPerSellerPerDay", "Jobs per seller per day", "#", ""],
     ["studioDailyCapRunway", "Daily cap · Runway clips", "#", "whole platform · 0 = no cap"], ["studioDailyCapVoiceover", "Daily cap · voiceovers", "#", ""],
   ],

@@ -205,6 +205,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         views = (getLong("viewCount") ?: 0).toInt(), saves = (getLong("saveCount") ?: 0).toInt(),
         aiEnhanced = getBoolean("aiEnhanced") == true, aiGeneratedMotion = getBoolean("aiGeneratedMotion") == true,
         originPlatform = getString("origin.partnerName"), checkoutUrl = getString("origin.checkoutUrl"),
+        restaurant = get("restaurant.orgId") != null, menuOptions = selo.Nachipa01.domain.MenuOptions.parse(get("restaurant.modifierGroups")),
     )
 
     @Suppress("UNCHECKED_CAST")
@@ -232,6 +233,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         unavailableDeadline = getTimestamp("unavailable.deadline")?.toDate()?.time, distanceApproximate = getBoolean("distanceApproximate") == true,
         riderLat = getDouble("riderGeo.lat"), riderLng = getDouble("riderGeo.lng"), trackingPolyline = getString("trackingPolyline"),
         etaMinutes = (getLong("navigation.estimatedMinutes") ?: getLong("etaMinutes"))?.toInt(),
+        fulfilment = getString("fulfilment") ?: "delivery", kitchenStatus = getString("kitchen.status"), branchName = getString("branchName"),
     )
 
     override fun listings(category: String?): Flow<List<Listing>> {
@@ -257,7 +259,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     override suspend fun checkout(req: CheckoutRequest): String = call("order_create", mapOf(
         "sellerUid" to req.sellerUid, "dropoff" to req.dropoff, "walletMsisdn" to req.walletMsisdn,
-        "items" to req.items.map { mapOf("listingId" to it.listingId, "qty" to it.qty) },
+        "items" to req.items.map { mapOf("listingId" to it.listingId, "qty" to it.qty, "mods" to it.mods) },
+        "fulfilment" to req.fulfilment, "instructions" to req.instructions,
         "dropoffGeo" to req.dropoffPlace?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "addressId" to req.dropoffPlace?.addressId, "dropoffLandmark" to req.dropoffPlace?.landmark,
         "pickupSms" to req.pickupSms, "smsCouponCode" to req.smsCouponCode, "shareId" to req.shareId,
     ))["orderId"] as String
@@ -404,6 +407,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             promoLabel = (this["promo"] as? Map<*, *>)?.get("label") as? String, promoType = (this["promo"] as? Map<*, *>)?.get("type") as? String,
             promoEndsAt = ((this["promo"] as? Map<*, *>)?.get("endsAt") as? Number)?.toLong(),
             originPlatform = (this["origin"] as? Map<*, *>)?.get("platform") as? String, checkoutUrl = (this["origin"] as? Map<*, *>)?.get("checkoutUrl") as? String,
+            restaurant = (this["restaurant"] as? Map<*, *>)?.get("orgId") != null,
+            menuOptions = selo.Nachipa01.domain.MenuOptions.parse((this["restaurant"] as? Map<*, *>)?.get("modifierGroups")),
         )
     }
     /** Runs [live]; with no connection it falls back to products already on the phone (OfflineCatalog). */
@@ -827,9 +832,11 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             "addressId" to addressId, "isDefault" to makeDefault, "updatedAt" to FieldValue.serverTimestamp())).await().id
     }
     override suspend fun deleteMyAddress(id: String) { uid()?.let { db.collection("users").document(it).collection("addresses").document(id).delete().await() } }
-    override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place, pickupSms: Boolean, smsCouponCode: String?): OrderQuoteResult {
-        val r = call("order_quote", mapOf("items" to items.map { mapOf("listingId" to it.listingId, "qty" to it.qty) }, "dropoffGeo" to mapOf("lat" to dropoff.lat, "lng" to dropoff.lng),
+    override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place?, pickupSms: Boolean, smsCouponCode: String?, fulfilment: String): OrderQuoteResult {
+        val r = call("order_quote", mapOf("items" to items.map { mapOf("listingId" to it.listingId, "qty" to it.qty, "mods" to it.mods) },
+            "dropoffGeo" to dropoff?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "fulfilment" to fulfilment,
             "pickupSms" to pickupSms, "smsCouponCode" to smsCouponCode))
+        val rest = r["restaurant"] as? Map<*, *>
         fun l(k: String) = (r[k] as? Number)?.toLong() ?: 0
         @Suppress("UNCHECKED_CAST")
         return OrderQuoteResult(l("goodsNgwee"), l("deliveryNgwee"), l("serviceFeeNgwee"), l("processingFeeNgwee"), l("totalNgwee"), (r["distanceKm"] as? Number)?.toDouble() ?: 0.0,
@@ -838,8 +845,10 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             deals = (r["deals"] as? List<Map<*, *>>).orEmpty().map { (it["title"] as? String ?: "Deal") to ((it["savingNgwee"] as? Number)?.toLong() ?: 0) },
             freeItems = (r["freeItems"] as? List<Map<*, *>>).orEmpty().map { "${(it["qty"] as? Number)?.toInt() ?: 1} × ${it["title"]} free" },
             pickupSmsFeeNgwee = l("pickupSmsFeeNgwee"), smsCouponDiscountNgwee = l("smsCouponDiscountNgwee"),
-            pickupSmsPriceNgwee = (r["pickupSmsAvailableFeeNgwee"] as? Number)?.toLong() ?: 150, smsCouponProblem = r["smsCouponProblem"] as? String)
+            pickupSmsPriceNgwee = (r["pickupSmsAvailableFeeNgwee"] as? Number)?.toLong() ?: 150, smsCouponProblem = r["smsCouponProblem"] as? String,
+            modsNgwee = (rest?.get("modsNgwee") as? Number)?.toLong() ?: 0, branchName = rest?.get("branchName") as? String, fulfilment = rest?.get("mode") as? String ?: fulfilment)
     }
+    override suspend fun orderPickupCode(orderId: String): String? = call("order_pickupCode", mapOf("orderId" to orderId))["code"] as? String
 
     /* ======================================================== v6.4 parcels */
     override suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean, smsCouponCode: String?): ParcelQuoteResult {

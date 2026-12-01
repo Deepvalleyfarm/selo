@@ -453,8 +453,9 @@ class DemoBackend : Backend {
     override fun savedAddresses() = v64.saved()
     override suspend fun saveMyAddress(nickname: String, p: Place, makeDefault: Boolean): String { delay(200); return v64.saveMine(nickname, p, makeDefault) }
     override suspend fun deleteMyAddress(id: String) { delay(150); v64.deleteMine(id) }
-    override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place, pickupSms: Boolean, smsCouponCode: String?): OrderQuoteResult {
+    override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place?, pickupSms: Boolean, smsCouponCode: String?, fulfilment: String): OrderQuoteResult {
         delay(250)
+        if (dropoff == null) throw BackendException("Choose a delivery address.")
         if (!dropoff.inServiceArea) throw BackendException("That address is outside our delivery area.")
         val listings = all()
         val sellerUid = listings.firstOrNull { it.id == items.firstOrNull()?.listingId }?.sellerUid ?: "s1"

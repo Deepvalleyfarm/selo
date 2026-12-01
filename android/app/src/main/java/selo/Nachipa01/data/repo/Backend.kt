@@ -34,7 +34,9 @@ data class CheckoutRequest(val items: List<OrderItem>, val sellerUid: String, va
     /** Text me when the rider picks up my order (K1.50, or free with an SMS coupon). */
     val pickupSms: Boolean = false, val smsCouponCode: String? = null,
     /** WhatsApp "Buy now" share this order came from (credited to the seller/agent who shared it). */
-    val shareId: String? = null)
+    val shareId: String? = null,
+    /** Restaurant orders: "delivery" or "collection", and a note for the kitchen. */
+    val fulfilment: String = "delivery", val instructions: String? = null)
 
 
 /** Everything the screens need. FirebaseBackend talks to project Mabala; DemoBackend serves sample data. */
@@ -169,7 +171,9 @@ interface Backend {
     fun savedAddresses(): Flow<List<SavedAddress>>
     suspend fun saveMyAddress(nickname: String, p: Place, makeDefault: Boolean = false): String
     suspend fun deleteMyAddress(id: String)
-    suspend fun orderQuote(items: List<OrderItem>, dropoff: Place, pickupSms: Boolean = false, smsCouponCode: String? = null): OrderQuoteResult
+    suspend fun orderQuote(items: List<OrderItem>, dropoff: Place?, pickupSms: Boolean = false, smsCouponCode: String? = null, fulfilment: String = "delivery"): OrderQuoteResult
+    /** The buyer's 4-digit pickup code for a restaurant collection order. */
+    suspend fun orderPickupCode(orderId: String): String? = null
 
     // ------------------------------------------------ v6.4 parcels
     suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean = false, smsCouponCode: String? = null): ParcelQuoteResult

@@ -28,6 +28,7 @@ import selo.Nachipa01.data.model.OrderItem
 import selo.Nachipa01.data.model.OrderState
 import selo.Nachipa01.data.repo.CheckoutRequest
 import selo.Nachipa01.domain.Fees
+import selo.Nachipa01.domain.MenuOptions
 import selo.Nachipa01.domain.Operator
 import selo.Nachipa01.domain.Validation
 import selo.Nachipa01.data.model.CartItem
@@ -64,13 +65,23 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
     val scope = rememberCoroutineScope()
     var pickupSms by remember { mutableStateOf(false) }
     var smsCoupon by remember { mutableStateOf<String?>(null) }
-    val key = items.joinToString { "${it.listing.id}:${it.qty}" } + dropoff?.let { "@${it.lat},${it.lng}" } + "|$pickupSms|$smsCoupon"
+    // Restaurant items (Phase 3–4): options per dish, delivery or collection, and a note for the kitchen.
+    val restaurant = items.any { it.listing.restaurant }
+    var fulfilment by remember { mutableStateOf("delivery") }
+    val collection = restaurant && fulfilment == "collection"
+    var kitchenNote by remember { mutableStateOf("") }
+    val picks = remember { mutableStateMapOf<String, Map<String, List<String>>>() }
+    LaunchedEffect(items.map { it.listing.id }) { items.forEach { ci -> if (ci.listing.menuOptions.isNotEmpty() && ci.listing.id !in picks) picks[ci.listing.id] = MenuOptions.defaults(ci.listing.menuOptions) } }
+    val modsProblem = items.firstNotNullOfOrNull { ci -> MenuOptions.problem(ci.listing.menuOptions, picks[ci.listing.id].orEmpty())?.let { "${ci.listing.title}: $it" } }
+    fun orderItems() = items.map { OrderItem(it.listing.id, it.listing.title, it.qty, it.listing.priceNgwee, picks[it.listing.id].orEmpty(), MenuOptions.labels(it.listing.menuOptions, picks[it.listing.id].orEmpty())) }
+    val key = items.joinToString { "${it.listing.id}:${it.qty}:${picks[it.listing.id]}" } + dropoff?.let { "@${it.lat},${it.lng}" } + "|$pickupSms|$smsCoupon|$collection"
     LaunchedEffect(key) {
         quote = null; quoteError = null
-        val d = dropoff ?: return@LaunchedEffect
-        if (items.isEmpty() || !d.inServiceArea) return@LaunchedEffect
+        if (items.isEmpty() || modsProblem != null) return@LaunchedEffect
+        val d = if (collection) null else (dropoff ?: return@LaunchedEffect)
+        if (d != null && !d.inServiceArea) return@LaunchedEffect
         quoting = true
-        runCatching { app.backend.orderQuote(items.map { OrderItem(it.listing.id, it.listing.title, it.qty, it.listing.priceNgwee) }, d, pickupSms, smsCoupon) }
+        runCatching { app.backend.orderQuote(orderItems(), d, pickupSms && !collection, smsCoupon.takeIf { !collection }, if (collection) "collection" else "delivery") }
             .onSuccess { quote = it }.onFailure { quoteError = it.message ?: "Couldn't work out the delivery fee. Check your connection." }
         quoting = false
     }
@@ -106,17 +117,28 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                         Text("${ci.qty}", fontWeight = FontWeight.Bold)
                         TextButton({ app.setQty(ci.listing.id, ci.qty + 1) }, enabled = ci.qty < ci.listing.stock.coerceAtLeast(1)) { Text("+", color = Selo.Red, fontSize = 18.sp) }
                     }
+                    if (ci.listing.id in selected && ci.listing.menuOptions.isNotEmpty())
+                        MenuOptionsPicker(ci.listing.menuOptions, picks[ci.listing.id].orEmpty()) { picks[ci.listing.id] = it }
                 }
             }
+            if (restaurant) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SeloChip("Delivery", !collection) { fulfilment = "delivery" }
+                    SeloChip("Collect it myself", collection) { fulfilment = "collection" }
+                }
+                SeloField("Note for the kitchen (optional)", kitchenNote, { kitchenNote = it.take(200) }, placeholder = "e.g. no onions, extra napkins")
+            }
             // Pickup is the seller's shop (fixed); the buyer chooses where it's delivered.
-            RouteAddressCard(null, dropoff, onFrom = {}, onTo = { dropoff = it }, fromEditable = false,
+            if (collection) NoteBox("You collect the order at the restaurant. When it's ready we'll text you a 4-digit pickup code to show at the counter. No delivery fee.", Tone.INFO)
+            else RouteAddressCard(null, dropoff, onFrom = {}, onTo = { dropoff = it }, fromEditable = false,
                 fixedFromTitle = seller.sellerName.ifBlank { "Seller's shop" }, fixedFromSub = "Pickup · the rider collects from the seller",
                 toHint = "Deliver to…")
             PaymentMethodPicker(choice)
-            PickupSmsOption("Text me when the rider picks up my order", "SMS with the rider's name and arrival time", quote?.pickupSmsPriceNgwee ?: 150,
+            if (!collection) PickupSmsOption("Text me when the rider picks up my order", "SMS with the rider's name and arrival time", quote?.pickupSmsPriceNgwee ?: 150,
                 pickupSms, { pickupSms = it }, smsCoupon, { smsCoupon = it }, quote?.smsCouponProblem, quote?.smsCouponDiscountNgwee ?: 0)
             when {
-                dropoff == null -> NoteBox("Choose a delivery address to see the delivery fee and total.")
+                modsProblem != null -> NoteBox(modsProblem, Tone.WARN)
+                !collection && dropoff == null -> NoteBox("Choose a delivery address to see the delivery fee and total.")
                 quoting -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Selo.Red); Text("  Working out the delivery fee…", color = Selo.Mute) }
                 quoteError != null -> NoteBox(quoteError!!, Tone.BRAND)
                 q != null -> {
@@ -128,7 +150,8 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                             else { q.deals.forEach { (t, v) -> add(AmountLine("Deal · $t", -v)) }
                                 val other = q.savingsNgwee - q.deals.sumOf { it.second }; if (other > 0) add(AmountLine("Product discounts", -other)) }
                         }
-                        add(AmountLine("Delivery · ${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km", q.deliveryNgwee))
+                        if (q.modsNgwee != 0L) add(AmountLine("Options", q.modsNgwee))
+                        if (!collection) add(AmountLine("Delivery · ${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km", q.deliveryNgwee))
                         if (q.serviceFeeNgwee > 0) add(AmountLine("Platform fee (${trimPct(cfg.buyerServiceFeePct)}%)", q.serviceFeeNgwee))
                         if (q.processingFeeNgwee > 0) add(AmountLine("Transaction fee (${trimPct(cfg.paymentProcessingPct)}%)", q.processingFeeNgwee))
                         if (q.pickupSmsFeeNgwee > 0) add(AmountLine("Pickup SMS notification", q.pickupSmsFeeNgwee))
@@ -137,7 +160,8 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                     q.freeItems.forEach { Text("🎁 $it", color = Selo.GreenDark, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                     if (q.savingsNgwee > 0) Text("You save ${Fees.formatK(q.savingsNgwee)} on this order", color = Selo.GreenDark, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                     if (q.approximate) Text("Distance is approximate (straight line × road factor) because live routing isn't available right now.", color = Selo.AmberDark, fontSize = 12.sp)
-                    Text("Arrives in about ${q.etaMin} min after a rider collects it.", color = Selo.Mute, fontSize = 12.sp)
+                    if (collection) Text("Made at ${q.branchName ?: seller.sellerName}. We'll text you when it's ready to collect.", color = Selo.Mute, fontSize = 12.sp)
+                    else Text(if (q.branchName != null) "Made at ${q.branchName}. Arrives about ${q.etaMin} min after a rider collects it." else "Arrives in about ${q.etaMin} min after a rider collects it.", color = Selo.Mute, fontSize = 12.sp)
                 }
             }
             q?.let { qq ->
@@ -149,7 +173,7 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                         Text("Escrow lock protects this payment", color = Selo.GreenDark, fontWeight = FontWeight.ExtraBold)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("1 · Locked" to "${Fees.formatK(qq.totalNgwee)} held by Selo", "2 · Delivered" to "You give the rider your 5-digit code",
+                        listOf("1 · Locked" to "${Fees.formatK(qq.totalNgwee)} held by Selo", if (collection) "2 · Collected" to "You show your 4-digit pickup code" else "2 · Delivered" to "You give the rider your 5-digit code",
                             "3 · Released" to "Seller ${Fees.formatK(split.sellerNetNgwee)}, rider paid").forEach { (a, b) ->
                             Column(Modifier.weight(1f).background(Color.White, RoundedCornerShape(8.dp)).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(a, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF065F46)); Text(b, fontSize = 10.sp, color = Color(0xFF065F46), textAlign = TextAlign.Center)
@@ -161,21 +185,69 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
             if (unavailable.isNotEmpty()) OutlineButton("Remove out-of-stock items") { app.removeFromCart(unavailable); selected = selected - unavailable }
             ErrorText(error)
             PrimaryButton("Pay ${q?.let { Fees.formatK(it.totalNgwee) } ?: ""}" + (choice.operator?.let { " with ${it.label}" } ?: ""), color = Selo.Green, loading = paying,
-                enabled = q != null && payer != null && items.isNotEmpty() && unavailable.none { it in selected } && dropoff?.inServiceArea == true) {
+                enabled = q != null && payer != null && items.isNotEmpty() && unavailable.none { it in selected } && modsProblem == null && (collection || dropoff?.inServiceArea == true)) {
                 paying = true; error = null
-                val d = dropoff!!
+                val d = if (collection) null else dropoff!!
                 scope.launch {
                     runCatching {
-                        app.backend.checkout(CheckoutRequest(items.map { OrderItem(it.listing.id, it.listing.title, it.qty, it.listing.priceNgwee) },
-                            seller.sellerUid, listOfNotNull(d.short, d.address.takeIf { a -> a != d.short }).joinToString(", "), payer!!, q!!.distanceKm, seller.sellerName, d,
-                            pickupSms = pickupSms || (smsCoupon != null && q.smsCouponProblem == null), smsCouponCode = smsCoupon?.takeIf { q.smsCouponProblem == null },
-                            shareId = items.firstNotNullOfOrNull { app.shareIdFor[it.listing.id] }))
+                        app.backend.checkout(CheckoutRequest(orderItems(),
+                            seller.sellerUid, d?.let { listOfNotNull(it.short, it.address.takeIf { a -> a != it.short }).joinToString(", ") } ?: "Collection", payer!!, q!!.distanceKm, seller.sellerName, d,
+                            pickupSms = !collection && (pickupSms || (smsCoupon != null && q.smsCouponProblem == null)), smsCouponCode = smsCoupon?.takeIf { !collection && q.smsCouponProblem == null },
+                            shareId = items.firstNotNullOfOrNull { app.shareIdFor[it.listing.id] },
+                            fulfilment = if (collection) "collection" else "delivery", instructions = kitchenNote.trim().ifBlank { null }.takeIf { restaurant }))
                     }.onSuccess { app.removeFromCart(items.map { it.listing.id }); onPaid(it) }
                         .onFailure { error = it.message ?: "Payment could not be started. Try again." }
                     paying = false
                 }
             }
-            Sub("You'll get a ${choice.operator?.label ?: "mobile money"} prompt on ${payer?.let { Validation.maskMsisdn(it) } ?: "your phone"}. When the rider arrives you'll get a 5-digit delivery code — share it only once you have your order.")
+            Sub("You'll get a ${choice.operator?.label ?: "mobile money"} prompt on ${payer?.let { Validation.maskMsisdn(it) } ?: "your phone"}. " +
+                if (collection) "The restaurant confirms your order first; if it can't, you're refunded in full." else "When the rider arrives you'll get a 5-digit delivery code — share it only once you have your order.")
+        }
+    }
+}
+
+/** Option groups for one restaurant dish: one row of chips per group (radio for single choice, checkboxes up to its max). */
+@Composable
+private fun MenuOptionsPicker(groups: List<MenuOptions.Group>, picks: Map<String, List<String>>, onChange: (Map<String, List<String>>) -> Unit) {
+    Column(Modifier.padding(start = 48.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        groups.forEach { g ->
+            Text("${g.name}${if (g.required) " *" else ""}${if (g.max > 1) " · up to ${g.max}" else ""}", fontSize = 12.sp, color = Selo.Mute, fontWeight = FontWeight.Bold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                g.options.forEach { o ->
+                    val label = o.name + if (o.priceNgwee > 0) " +${Fees.formatK(o.priceNgwee)}" else ""
+                    if (o.available) SeloChip(label, o.id in picks[g.id].orEmpty()) { onChange(MenuOptions.toggle(g, picks, o.id)) }
+                    else Text("$label (unavailable)", fontSize = 12.sp, color = Selo.Mute)
+                }
+            }
+        }
+    }
+}
+
+/** Restaurant orders: what the kitchen is doing, and the pickup code for collection orders. */
+@Composable
+private fun RestaurantProgress(o: Order) {
+    val app = LocalAppState.current
+    var code by remember(o.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(o.id, o.fulfilment) { if (o.fulfilment == "collection") code = runCatching { app.backend.orderPickupCode(o.id) }.getOrNull() }
+    val (title, sub) = when (o.kitchenStatus) {
+        "awaiting_payment" -> "Waiting for your payment" to "Approve the mobile money prompt to send your order to the restaurant."
+        "awaiting_acceptance" -> "Sent to ${o.sellerName}" to "Waiting for the restaurant to accept your order."
+        "accepted" -> "Accepted" to "${o.branchName ?: o.sellerName} has your order."
+        "preparing" -> "Being prepared" to "The kitchen is making your order."
+        "ready" -> if (o.fulfilment == "collection") "Ready for collection" to "Go to ${o.branchName ?: o.sellerName} and show your pickup code." else "Ready" to "Packed and waiting for your rider."
+        "collected" -> "Collected" to "Enjoy your meal!"
+        "handed_over" -> "On the way" to "Your rider has your order."
+        "rejected" -> "The restaurant couldn't take this order" to "Your full payment is being refunded."
+        "cancelled" -> "Cancelled" to "Your full payment is being refunded."
+        else -> "Order received" to ""
+    }
+    SeloCard {
+        Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp); if (sub.isNotBlank()) Sub(sub)
+        if (o.fulfilment == "collection" && code != null && o.kitchenStatus !in setOf("collected", "rejected", "cancelled")) {
+            Spacer(Modifier.height(8.dp))
+            Text("Pickup code", color = Selo.Mute, fontSize = 12.sp)
+            Text(code!!.toCharArray().joinToString(" "), fontSize = 34.sp, fontWeight = FontWeight.Black, color = Selo.Red, letterSpacing = 4.sp)
+            Sub("Show this at the counter only when you collect. Staff can't hand over your order without it.")
         }
     }
 }
@@ -288,6 +360,7 @@ fun TrackingScreen(orderId: String, onBack: () -> Unit) {
             val ll = { a: Double?, b: Double? -> if (a != null && b != null) selo.Nachipa01.domain.route.LatLng(a, b) else null }
             selo.Nachipa01.ui.maps.LiveTrackingMap(ll(o.pickupLat, o.pickupLng), ll(o.dropLat, o.dropLng), ll(o.riderLat, o.riderLng), o.trackingPolyline, o.etaMinutes)
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (o.kitchenStatus != null) RestaurantProgress(o)
                 if (o.riderName != null) SeloCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(42.dp).background(Selo.Red, CircleShape), contentAlignment = Alignment.Center) {

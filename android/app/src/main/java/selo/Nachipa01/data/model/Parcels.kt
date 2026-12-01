@@ -52,6 +52,8 @@ data class OrderQuoteResult(
     val fullGoodsNgwee: Long = goodsNgwee, val savingsNgwee: Long = 0, val deals: List<Pair<String, Long>> = emptyList(), val freeItems: List<String> = emptyList(),
     /** Opt-in pickup SMS line (0 when off), the SMS-coupon discount line, the fee to show on the switch, and why a coupon can't be used. */
     val pickupSmsFeeNgwee: Long = 0, val smsCouponDiscountNgwee: Long = 0, val pickupSmsPriceNgwee: Long = 150, val smsCouponProblem: String? = null,
+    /** Restaurant orders: options total, the branch that will make it, delivery or collection. */
+    val modsNgwee: Long = 0, val branchName: String? = null, val fulfilment: String = "delivery",
 )
 
 /* ------------------------------------------------------------------ parcels v2 */
