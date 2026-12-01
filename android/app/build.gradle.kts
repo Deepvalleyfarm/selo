@@ -29,8 +29,8 @@ android {
         applicationId = "selo.Nachipa01"
         minSdk = 26
         targetSdk = 36
-        versionCode = 35
-        versionName = "7.3.4"
+        versionCode = 36
+        versionName = "7.3.5"
         vectorDrawables { useSupportLibrary = true }
         // Named Firestore database shared with the web back office
         buildConfigField("String", "FIRESTORE_DB_ID", "\"ai-studio-611c950c-febe-47c1-afff-35dcb0788339\"")
@@ -82,6 +82,7 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.06.01")
     implementation(composeBom)
+    implementation("com.google.android.gms:play-services-base:18.5.0")
     implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.compose.ui:ui")

@@ -66,7 +66,9 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import selo.Nachipa01.domain.StudioEffects
@@ -124,7 +126,7 @@ fun CameraScreen(onBack: () -> Unit, onDone: () -> Unit) {
 
     fun startPiece() {
         wave.clear(); error = null
-        val f = File(ctx.cacheDir, "listing-${UUID.randomUUID()}.mp4")
+        val f = File(selo.Nachipa01.data.repo.MediaPrep.mediaDir(ctx), "rec-${UUID.randomUUID()}.mp4")
         val wasFront = front
         recording = controller.startRecording(FileOutputOptions.Builder(f).build(), AudioConfig.create(true), ContextCompat.getMainExecutor(ctx)) { e ->
             when (e) {
@@ -261,11 +263,25 @@ fun VideoEditorScreen(onBack: () -> Unit, onRecordMore: () -> Unit, onDone: () -
     var sel by remember { mutableIntStateOf(0) }
     var exporting by remember { mutableStateOf<Float?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    val galleryScope = rememberCoroutineScope()
+    var importing by remember { mutableStateOf(false) }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(VideoEdit.MAX_CLIPS)) { uris ->
-        val more = uris.mapNotNull { u -> durationMs(ctx, u).takeIf { it > 0 }?.let { Clip(u.toString(), it) } }
-        val next = VideoEdit.add(clips.toList(), more)
-        if (more.size > next.size - clips.size) error = "Only ${VideoEdit.MAX_CLIPS} clips fit in one advert."
-        clips.clear(); clips.addAll(next)
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        // Copy clips into the app first: gallery access ends if the app is closed in the background, which broke
+        // previews (black) and joining (FILE_NOT_FOUND).
+        galleryScope.launch {
+            importing = true
+            val kept = withContext(Dispatchers.IO) { uris.take(VideoEdit.MAX_CLIPS).map { selo.Nachipa01.data.repo.MediaPrep.keep(ctx, it, true) } }
+            val more = kept.filterNotNull().mapNotNull { u -> durationMs(ctx, u).takeIf { it > 0 }?.let { Clip(u.toString(), it) } }
+            val next = VideoEdit.add(clips.toList(), more)
+            error = when {
+                kept.any { it == null } -> "Some clips couldn't be read. Try choosing them again."
+                more.size > next.size - clips.size -> "Only ${VideoEdit.MAX_CLIPS} clips fit in one advert."
+                else -> null
+            }
+            clips.clear(); clips.addAll(next)
+            importing = false
+        }
     }
     if (sel !in clips.indices) sel = (clips.size - 1).coerceAtLeast(0)
     val cur = clips.getOrNull(sel)
@@ -298,8 +314,11 @@ fun VideoEditorScreen(onBack: () -> Unit, onRecordMore: () -> Unit, onDone: () -
         if (!styled && single != null && single.startMs == 0L && single.endMs == single.sourceMs && single.speed == 1f && single.uri.startsWith("file:")) {
             finish(app, Uri.parse(single.uri), single.outMs); onDone(); return
         }
+        // A clip picked before this update may point at gallery access that has ended: say which one, don't fail later.
+        val lost = withContext(Dispatchers.IO) { list.withIndex().filter { !selo.Nachipa01.data.repo.MediaPrep.readable(ctx, Uri.parse(it.value.uri)) }.map { it.index + 1 } }
+        if (lost.isNotEmpty()) { error = "Clip ${lost.joinToString(", ")} can't be opened any more. Delete ${if (lost.size == 1) "it" else "them"} and add again from Record or Gallery."; return }
         exporting = 0f; player.pause()
-        val out = File(ctx.cacheDir, "listing-${UUID.randomUUID()}.mp4")
+        val out = File(selo.Nachipa01.data.repo.MediaPrep.mediaDir(ctx), "advert-${UUID.randomUUID()}.mp4")
         val items = list.map { c ->
             val (audio, video) = Effects.createExperimentalSpeedChangingEffect(ConstantSpeed(c.speed)).let { it.first to it.second }
             val fit = Presentation.createForWidthAndHeight(VideoEdit.OUT_WIDTH, VideoEdit.OUT_HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
@@ -409,7 +428,7 @@ fun VideoEditorScreen(onBack: () -> Unit, onRecordMore: () -> Unit, onDone: () -
         if (tab == 3) ChipRow("Between clips", StudioEffects.Transition.entries, { it.label }, transition, exporting == null) { transition = it }
         if (tab == 4) VideoBackgroundTools(app.videoBackground.value) { app.videoBackground.value = it }
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp)) {
-            (error ?: problem)?.let { Text(it, color = Color(0xFFFFB4BE), fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
+            (error ?: problem ?: if (importing) "Adding your clips…" else null)?.let { Text(it, color = Color(0xFFFFB4BE), fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
             Button({ scope.launch { export() } }, Modifier.fillMaxWidth().height(50.dp), enabled = problem == null && exporting == null,
                 colors = ButtonDefaults.buttonColors(containerColor = Selo.Red)) { Text("Next — let AI write the listing", fontWeight = FontWeight.Bold) }
         }

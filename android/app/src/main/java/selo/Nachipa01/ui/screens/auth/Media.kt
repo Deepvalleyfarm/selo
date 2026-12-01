@@ -33,11 +33,12 @@ fun Context.saveJpeg(bmp: Bitmap): Uri {
 fun rememberPhotoCapture(onCaptured: (Uri) -> Unit): () -> Unit {
     val ctx = LocalContext.current
     var pending by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> pending?.let { if (ok) onCaptured(Uri.parse(it)) } }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> pending?.let { p -> if (ok && File(p).length() > 0) onCaptured(Uri.fromFile(File(p))) } }
     return {
-        val dir = File(ctx.cacheDir, "photos").apply { mkdirs() }
-        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", File(dir, "photo_${UUID.randomUUID()}.jpg"))
-        pending = uri.toString()
+        val dir = File(ctx.filesDir, "captures").apply { mkdirs() }
+        val f = File(dir, "photo_${UUID.randomUUID()}.jpg")
+        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+        pending = f.path
         runCatching { launcher.launch(uri) }
     }
 }

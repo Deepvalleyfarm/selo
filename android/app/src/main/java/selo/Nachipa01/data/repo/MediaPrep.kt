@@ -143,4 +143,30 @@ object MediaPrep {
         val original = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull() ?: Long.MAX_VALUE
         return if (ok && out.length() in 1 until original) out else { out.delete(); null }
     }
+
+    /** Where listing photos, clips and exports live until the listing is published (survives the app being closed). */
+    fun mediaDir(ctx: Context): File = File(ctx.filesDir, "captures/listing").apply { mkdirs() }
+
+    /**
+     * Copies a gallery pick into the app's own storage. Gallery access ends when the app is closed in the background,
+     * which left drafts pointing at photos and clips the app could no longer read ("can't be read", black previews,
+     * FILE_NOT_FOUND when joining clips). Our own copy stays readable. Returns null if the pick can't be read now.
+     */
+    fun keep(ctx: Context, uri: Uri, video: Boolean): Uri? = runCatching {
+        if (uri.scheme == "file" && uri.path?.startsWith(ctx.filesDir.path) == true) return uri
+        val f = File(mediaDir(ctx), "${if (video) "clip" else "photo"}-${UUID.randomUUID()}.${if (video) "mp4" else "jpg"}")
+        ctx.contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { o -> i.copyTo(o, 256 * 1024) } }
+        if (f.length() == 0L) { f.delete(); null } else Uri.fromFile(f)
+    }.getOrNull()
+
+    /** True if the app can still open this photo or clip. */
+    fun readable(ctx: Context, uri: Uri): Boolean = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.read() >= 0 } }.getOrDefault(false)
+
+    /** Removes kept media and upload copies older than 7 days (drafts are not kept that long). Call off the main thread. */
+    fun cleanUp(ctx: Context) {
+        val cutoff = System.currentTimeMillis() - 7 * 86_400_000L
+        val kept: List<File> = mediaDir(ctx).listFiles()?.toList() ?: emptyList()
+        val temp: List<File> = ctx.cacheDir.listFiles()?.filter { f -> f.name.startsWith("upload-") || f.name.startsWith("listing-") } ?: emptyList()
+        for (f in kept + temp) if (f.isFile && f.lastModified() < cutoff) f.delete()
+    }
 }

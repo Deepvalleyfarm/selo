@@ -36,6 +36,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -105,15 +106,36 @@ fun PhotoBackgroundScreen(onBack: () -> Unit) {
     var bg by remember { mutableStateOf(app.photoBackground.value ?: StudioEffects.COLOURS.first()) }
     var saving by remember { mutableStateOf(false) }
 
+    var status by remember { mutableStateOf<String?>("Finding the product in your photos…") }
     LaunchedEffect(Unit) {
         val seg = SubjectSegmentation.getClient(SubjectSegmenterOptions.Builder().enableForegroundBitmap().build())
         try {
-            cuts = originals.map { u ->
-                val b = withContext(Dispatchers.IO) { decode(ctx, u) } ?: return@map null
+            val decoded = originals.map { u -> u to withContext(Dispatchers.IO) { decode(ctx, u) } }
+            if (decoded.all { it.second == null }) { failed = "Your photos can't be opened any more. Go back, remove them and add them again."; return@LaunchedEffect }
+            // The cut-out tool is a Google Play services module. If it isn't on the phone yet, ask for it NOW (with
+            // progress) instead of waiting for Android to fetch it in the background some time later.
+            val mi = com.google.android.gms.common.moduleinstall.ModuleInstall.getClient(ctx)
+            val have = runCatching { mi.areModulesAvailable(seg).await().areModulesAvailable() }.getOrDefault(true)
+            if (!have) {
+                status = "Downloading the background tool (one time, about 5 MB)…"
+                val req = com.google.android.gms.common.moduleinstall.ModuleInstallRequest.newBuilder().addApi(seg)
+                    .setListener { u -> u.progressInfo?.let { p -> if (p.totalBytesToDownload > 0) status = "Downloading the background tool… ${100 * p.bytesDownloaded / p.totalBytesToDownload}%" } }.build()
+                val ok = runCatching { mi.installModules(req).await() }.isSuccess
+                // installModules returns when the request is accepted; wait (up to 2 min) until the module is ready.
+                val ready = ok && kotlinx.coroutines.withTimeoutOrNull(120_000) {
+                    while (!runCatching { mi.areModulesAvailable(seg).await().areModulesAvailable() }.getOrDefault(false)) delay(1_500)
+                    true
+                } == true
+                if (!ready) { failed = "The background tool couldn't download. Connect to Wi-Fi or mobile data, make sure Google Play services is up to date, then open this screen again."; return@LaunchedEffect }
+            }
+            status = "Finding the product in your photos…"
+            cuts = decoded.mapNotNull { (u, b) ->
+                if (b == null) return@mapNotNull null
                 val fg = runCatching { seg.process(InputImage.fromBitmap(b, 0)).await().foregroundBitmap }.getOrNull()
                 Cut(u, b, fg, fg != null && StudioEffects.maskUsable(withContext(Dispatchers.Default) { coverage(fg) }))
-            }.filterNotNull()
-            if (cuts!!.none { it.fg != null }) failed = "The background tool is still downloading on this phone. Check your connection and try again in a minute."
+            }
+            status = null
+            if (cuts!!.none { it.fg != null }) failed = "We couldn't find the product in these photos. Try a photo where the product fills more of the picture."
         } finally { seg.close() }
     }
     val cover = cuts?.firstOrNull { it.usable }
@@ -125,7 +147,7 @@ fun PhotoBackgroundScreen(onBack: () -> Unit) {
         val out = withContext(Dispatchers.Default) {
             list.map { c ->
                 if (!c.usable) c.uri else {
-                    val f = File(ctx.cacheDir, "listing-bg-${UUID.randomUUID()}.jpg")
+                    val f = File(selo.Nachipa01.data.repo.MediaPrep.mediaDir(ctx), "bg-${UUID.randomUUID()}.jpg")
                     f.outputStream().use { composite(c.orig, c.fg!!, bg).compress(Bitmap.CompressFormat.JPEG, 90, it) }
                     Uri.fromFile(f)
                 }
@@ -147,7 +169,7 @@ fun PhotoBackgroundScreen(onBack: () -> Unit) {
                     preview != null -> Image(preview.asImageBitmap(), "Preview", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                     failed != null -> Text(failed!!, color = Selo.Red, modifier = Modifier.padding(20.dp))
                     cuts != null -> Text("We couldn't find the product clearly in these photos. Try a photo with the product in the centre on a plain surface.", modifier = Modifier.padding(20.dp))
-                    else -> Column(horizontalAlignment = Alignment.CenterHorizontally) { CircularProgressIndicator(color = Selo.Red); Text("Finding your product…", modifier = Modifier.padding(top = 8.dp)) }
+                    else -> Column(horizontalAlignment = Alignment.CenterHorizontally) { CircularProgressIndicator(color = Selo.Red); Text(status ?: "Finding your product…", modifier = Modifier.padding(top = 8.dp, start = 16.dp, end = 16.dp)) }
                 }
             }
             BgRow("Colours", StudioEffects.COLOURS, bg) { bg = it }

@@ -127,7 +127,16 @@ fun PhotoPickScreen(onBack: () -> Unit, onDone: () -> Unit, onBackground: () -> 
     val cfg by app.config.collectAsState()
     val max = cfg.maxPhotos
     val photos = app.capturedMedia
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(max)) { uris -> uris.take(max - photos.size).forEach(photos::add) }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(max)) { uris ->
+        // Our own copies: gallery access ends if the app is closed in the background.
+        scope.launch {
+            val kept = withContext(Dispatchers.IO) { uris.take(max - photos.size).map { selo.Nachipa01.data.repo.MediaPrep.keep(ctx, it, false) } }
+            kept.filterNotNull().forEach(photos::add)
+            if (kept.any { it == null }) app.fail("Some photos couldn't be read. Try choosing them again.")
+        }
+    }
     val camera = selo.Nachipa01.ui.screens.auth.rememberPhotoCapture { if (photos.size < max) photos.add(it) }
     Column(Modifier.fillMaxSize()) {
         SeloHeader("Use photos", "${photos.size} of $max · first photo is the cover", onBack = onBack)
@@ -224,6 +233,9 @@ fun AiProcessingScreen(onReady: () -> Unit, onFail: () -> Unit) {
         val media = app.capturedMedia.toList()
         val video = app.listingMediaType.value == "video"
         runCatching {
+            val gone = withContext(Dispatchers.IO) { media.count { !selo.Nachipa01.data.repo.MediaPrep.readable(ctx, it) } }
+            if (gone > 0) throw selo.Nachipa01.data.repo.BackendException(if (video) "Your video can't be opened any more (the app was closed while it was selected). Go back and add it again."
+                else "$gone photo${if (gone == 1) "" else "s"} can't be opened any more (the app was closed while they were selected). Go back, remove ${if (gone == 1) "it" else "them"} and add again.")
             step = 0
             val frames = if (video && media.isNotEmpty()) extractFrames(ctx, media[0], app.videoDurationMs.value) else media
             step = 1

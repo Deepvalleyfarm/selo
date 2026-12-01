@@ -50,12 +50,20 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     private var session: SessionUser? = null
     override fun currentUser() = session
 
+    /** AI and media calls run longer than the 70 s default: wait as long as the server allows them. */
+    private val SLOW_CALLS = mapOf("ad_generate" to 150L, "listing_runAiPipeline" to 75L, "studio_start" to 120L, "listing_publish" to 90L)
+
     private suspend fun call(name: String, data: Map<String, Any?>): Map<*, *> = try {
-        functions.getHttpsCallable(name).call(data).await().getData() as? Map<*, *> ?: emptyMap<String, Any>()
+        val c = functions.getHttpsCallable(name).apply { SLOW_CALLS[name]?.let { setTimeout(it, java.util.concurrent.TimeUnit.SECONDS) } }
+        c.call(data).await().getData() as? Map<*, *> ?: emptyMap<String, Any>()
     } catch (e: FirebaseFunctionsException) {
         if (name != "app_logEvents") selo.Nachipa01.data.log.ActivityLog.error(name, "${e.code}: ${e.message}")
-        throw BackendException(if (e.code == FirebaseFunctionsException.Code.UNAVAILABLE || e.code == FirebaseFunctionsException.Code.DEADLINE_EXCEEDED || e.cause is java.io.IOException)
-            NETWORK_ERROR else e.message ?: "Something went wrong. Please try again.")
+        throw BackendException(when {
+            // A timeout is not a lost connection: say so, so people don't keep checking their data.
+            e.code == FirebaseFunctionsException.Code.DEADLINE_EXCEEDED -> "This is taking longer than usual. Please try again in a moment."
+            e.code == FirebaseFunctionsException.Code.UNAVAILABLE || e.cause is java.io.IOException -> NETWORK_ERROR
+            else -> e.message ?: "Something went wrong. Please try again."
+        })
     } catch (e: java.io.IOException) { throw BackendException(NETWORK_ERROR) }
 
     private fun DocumentSnapshot.toSession(): SessionUser = SessionUser(
@@ -400,7 +408,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
                         val se = e as? com.google.firebase.storage.StorageException
                         selo.Nachipa01.data.log.ActivityLog.error("upload_failed", "attempt ${attempt + 1} · ${if (video) "video" else "photo"} · code ${se?.errorCode} · http ${se?.httpResultCode} · ${e.message} · cause ${e.cause?.javaClass?.simpleName}: ${e.cause?.message}")
                         // Not worth retrying: no permission, signed out, file unreadable.
-                        if (se?.errorCode == com.google.firebase.storage.StorageException.ERROR_NOT_AUTHORIZED || se?.errorCode == com.google.firebase.storage.StorageException.ERROR_NOT_AUTHENTICATED || e.cause is java.io.FileNotFoundException || e.cause is SecurityException) break
+                        if (se?.errorCode == com.google.firebase.storage.StorageException.ERROR_NOT_AUTHORIZED || se?.errorCode == com.google.firebase.storage.StorageException.ERROR_NOT_AUTHENTICATED || ((se?.httpResultCode ?: 0) == 0 && (e.cause is java.io.FileNotFoundException || e.cause is SecurityException))) break
                         kotlinx.coroutines.delay(1_500L * (attempt + 1))
                     }
                 }
@@ -415,7 +423,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val se = e as? com.google.firebase.storage.StorageException
         val what = if (video) "video" else "photo"
         return when {
-            e?.cause is java.io.FileNotFoundException || e?.cause is SecurityException -> "The $what can't be read any more. Choose it again and retry."
+            (se?.httpResultCode ?: 0) == 0 && (e?.cause is java.io.FileNotFoundException || e?.cause is SecurityException) -> "The $what can't be read any more. Choose it again and retry."
             se?.errorCode == com.google.firebase.storage.StorageException.ERROR_NOT_AUTHENTICATED -> "Your session has expired. Log in again and retry."
             se?.errorCode == com.google.firebase.storage.StorageException.ERROR_NOT_AUTHORIZED -> "This $what was refused (only photos and videos under 100 MB). Try another one."
             se?.errorCode == com.google.firebase.storage.StorageException.ERROR_RETRY_LIMIT_EXCEEDED || e?.cause is java.io.IOException -> "The connection dropped while uploading. Check your data or Wi-Fi and try again."
