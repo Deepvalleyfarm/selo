@@ -163,6 +163,7 @@ service cloud.firestore {
     match /settlementRequests/{id} { allow read: if adminIn(['finance']); allow write: if false; }
     match /assistantUsage/{id} { allow read, write: if false; }
     match /assistantLog/{id} { allow read, write: if false; }
+    match /trackLookups/{id} { allow read, write: if false; }
     match /migrations/{id} { allow read: if adminIn([]); allow write: if false; }
     // Platform activity log (every app/back-office call), app-side events and the archive index: admins read; server writes.
     match /activityLogs/{id} { allow read: if adminIn(['operations', 'support', 'compliance', 'finance']); allow write: if false; }

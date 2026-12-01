@@ -334,6 +334,7 @@ private fun SellerSettings(onLogout: () -> Unit, onRestaurant: () -> Unit = {}) 
     }
     val pickPhoto = selo.Nachipa01.ui.screens.auth.rememberPhotoCapture { upload(it, "photoUrl") { photo = true } }
     val pickCover = selo.Nachipa01.ui.screens.auth.rememberPhotoCapture { upload(it, "coverUrl") { cover = true } }
+    selo.Nachipa01.ui.components.ParcelServicesCard()
     SeloCard(Modifier.clickable { onRestaurant() }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Storefront, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))

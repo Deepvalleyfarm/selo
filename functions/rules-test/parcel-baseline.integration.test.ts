@@ -123,8 +123,9 @@ describe("baseline: the existing parcel workflow end to end", () => {
 });
 
 describe("baseline: refusals and failures", () => {
-  it("riders can't book parcels; outside the city and over 5 kg are refused (current limits)", async () => {
-    await expect(call(P.parcel_create, rider, "RIDER", booking())).rejects.toThrow();
+  // Changed on purpose in Logistics Phase 2 (approved): every registered user may send, up to 30 kg by vehicle —
+  // see logistics-phase2.integration.test.ts. Unknown weights and other cities are still refused.
+  it("unknown weights and addresses outside the city are refused", async () => {
     await expect(call(P.parcel_create, sender, "SELLER", booking({ weightBand: "10 kg" }))).rejects.toThrow(/kg/);
     await expect(call(P.parcel_create, sender, "SELLER", booking({ dropoff: { lat: -12.97, lng: 28.64, label: "Ndola" } }))).rejects.toThrow(/same-city|outside/);
   });

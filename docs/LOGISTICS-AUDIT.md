@@ -102,11 +102,11 @@ every Logistics change. Result today: **all passing** (emulators).
 | 7 Advanced | Recurring collections, returns, claims, contract pricing, analytics | |
 | 8 Validation | Full regression, financial reconciliation, API security, isolation, restaurant regression, deployment/rollback docs | |
 
-## 8. Decisions needed before Phase 2–3
+## 8. Decisions (answered 1 December 2026)
 
-1. **Postpaid invoices** — how organisations pay: Lipila mobile money only, or also bank transfer recorded by finance?
-2. **VAT** — should quotations and invoices show VAT (16%)? Is SeloNaChipa VAT-registered (TPIN)?
-3. **Weight and vehicles** — the new upper limit and which rider vehicles may carry which weights (today: 5 kg, Motorbike / Bicycle / Car / On foot).
-4. **Courier-owned riders** — do they register through the normal rider sign-up (and pay the same fee) and then get linked to their company?
-5. **Card payments** — the brief mentions cards; the platform is mobile money only by your earlier decision. Keep it that way?
-6. **Inter-town partners** — is there a first transport operator (e.g. a bus company) and first route to configure, or should Phase 6 ship with configuration only?
+1. **Postpaid invoices:** paid by Lipila mobile money in the portal; SeloNaChipa finance can also record bank transfers against an invoice (audited).
+2. **VAT:** none for now; a VAT setting can be switched on once SeloNaChipa is VAT-registered.
+3. **Weight:** up to 30 kg, by vehicle — bicycle/on foot ≤ 5 kg, motorbike ≤ 15 kg, car ≤ 30 kg; dispatch only offers a parcel to riders whose vehicle can carry it. Parcels ≤ 5 kg keep today's price exactly.
+4. **Courier-owned riders:** register through the normal rider sign-up, then are linked to their company (organisation-scoped).
+5. **Cards:** not added — mobile money only, as decided earlier.
+6. **Inter-town:** built and tested as configuration (hubs, routes, operators, manifests, scanning); no live route until an operator is named.

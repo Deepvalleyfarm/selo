@@ -83,6 +83,7 @@ fun MoreMenu(profile: RiderProfile?, open: (String) -> Unit, onLogout: () -> Uni
     Column(Modifier.fillMaxSize()) {
         RiderTitle("More")
         Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            selo.Nachipa01.ui.components.ParcelServicesCard()
             profile?.let { p -> Row(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).clickable { open("profile") }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(p, 48); Column(Modifier.padding(start = 12.dp).weight(1f)) { Text(p.fullName, fontWeight = FontWeight.Bold); Text("${p.tier} rider · ${p.zoneName}", color = Selo.Mute, fontSize = 12.sp) }
                 Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute) } }

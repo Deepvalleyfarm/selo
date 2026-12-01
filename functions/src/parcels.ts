@@ -17,7 +17,7 @@ import { writeLedger } from "./ledger";
 import { lipila } from "./lipila";
 import {
   batchProblem, canMoveParcel, cityById, cityOf, generatePickupPin, INTERCITY_MESSAGE, quoteParcel, receiverLocked, sameCityProblem, suggestCategory,
-  weightOk, PARCEL_CATEGORIES, type LL, type ParcelStatus,
+  weightOk, PARCEL_CATEGORIES, bandMaxKg, vehicleCanCarry, type LL, type ParcelStatus,
 } from "./parcel-rules";
 import { logger } from "firebase-functions/v2";
 import { offerInWaves } from "./dispatch";
@@ -49,19 +49,20 @@ function nearestNb(at: LL) { return nearestNeighbourhood(at)?.name ?? cityOf(at)
 
 /* ------------------------------------------------------------------ quote (§4 step 3) */
 
-async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg: PlatformConfig) {
+async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg: PlatformConfig, weightBand?: string) {
   const problem = sameCityProblem(pickup, dropoff);
   if (problem) throw new HttpsError("failed-precondition", problem);
   const r = await routeDistance(pickup, dropoff);
-  return { ...quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, cfg), approximate: r.approximate, cityId: cityOf(pickup)!.id, cityName: cityOf(pickup)!.name };
+  return { ...quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, cfg, weightBand), approximate: r.approximate, cityId: cityOf(pickup)!.id, cityName: cityOf(pickup)!.name };
 }
 
 /** What the sender sees: delivery fee, service fee, insurance, total, ETA. Never a per-km rate or percentages (§3.4). */
 export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, async (req) => {
-  requireUser(req, "BUYER", "SELLER", "AGENT");
+  requireUser(req); // every registered user may send parcels (buyers, sellers, agents, riders, restaurant and corporate staff)
   const cfg = await loadConfig();
   const declared = Math.max(0, Math.round(Number(req.data?.declaredValueNgwee) || 0));
-  const q = await quote(stop(req.data?.pickup, "pickup"), stop(req.data?.dropoff, "delivery address"), req.data?.insured ? declared : 0, cfg);
+  const band = weightOk(req.data?.weightBand, cfg.parcelMaxWeightKg) ? String(req.data.weightBand) : undefined;
+  const q = await quote(stop(req.data?.pickup, "pickup"), stop(req.data?.dropoff, "delivery address"), req.data?.insured ? declared : 0, cfg, band);
   const me = (await db.doc(`users/${req.auth!.uid}`).get()).data() ?? {};
   const code = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
   const couponIssue = code ? (await previewCoupon(code, { uid: req.auth!.uid, msisdn: me.msisdn })).problem : null;
@@ -74,10 +75,10 @@ export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, 
 /* ------------------------------------------------------------------ create + pay */
 
 export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, MAPS_API_KEY] }, async (req) => {
-  const { uid, role } = requireUser(req, "BUYER", "SELLER", "AGENT");
+  const { uid, role } = requireUser(req); // any registered user
   const d = req.data ?? {};
   const cfg = await loadConfig();
-  if (!weightOk(d.weightBand)) throw new HttpsError("invalid-argument", `Parcels must be ${cfg.parcelMaxWeightKg} kg or less.`);
+  if (!weightOk(d.weightBand, cfg.parcelMaxWeightKg)) throw new HttpsError("invalid-argument", `Parcels must be ${Math.max(5, cfg.parcelMaxWeightKg)} kg or less.`);
   const description = str(d.description, "description", 200);
   const category = (PARCEL_CATEGORIES as readonly string[]).includes(d.category) ? d.category : suggestCategory(description);
   const receiverMsisdn = normaliseMsisdn(d.receiver?.msisdn);
@@ -89,7 +90,7 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
   const active = await db.collection("parcels").where("senderUid", "==", uid).where("status", "in", ACTIVE).count().get();
   if (active.data().count >= cfg.maxActiveOrdersPerUser) throw new HttpsError("resource-exhausted", `You can have up to ${cfg.maxActiveOrdersPerUser} active parcels at a time.`);
   const declared = d.insured ? Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0)) : 0;
-  const q = await quote(pickup, dropoff, declared, cfg);
+  const q = await quote(pickup, dropoff, declared, cfg, d.weightBand);
   const scheduledFor = d.scheduledFor ? Number(d.scheduledFor) : null;
   if (scheduledFor && (scheduledFor < Date.now() + 30 * 60_000 || scheduledFor > Date.now() + 7 * 86_400_000))
     throw new HttpsError("invalid-argument", "Schedule between 30 minutes and 7 days from now.");
@@ -198,11 +199,16 @@ export async function broadcastParcel(id: string) {
   const online = await db.collection("riderPresence").where("isOnline", "==", true).limit(300).get();
   const ids = online.docs.filter((r) => (r.get("activeCount") ?? 0) < cfg.maxConcurrentDeliveries).map((r) => r.id);
   const [areas, zones] = ids.length ? await Promise.all([db.getAll(...ids.map((u) => db.doc(`riderAreas/${u}`))), db.getAll(...ids.map((u) => db.doc(`riderZones/${u}`)))]) : [[], []];
+  // Heavier parcels only go to riders whose vehicle can carry them (≤ 5 kg: every rider, exactly as before).
+  const heavy = bandMaxKg(p.weightBand ?? "") > 5;
+  const users = heavy && ids.length ? await db.getAll(...ids.map((u) => db.doc(`users/${u}`))) : [];
   const widen = (p.broadcastRound ?? 0) >= 2; // after the neighbourhood waves, any rider in the city may see it
   const riders = ids.filter((_, i) => {
     const a = areas[i]?.data();
     if (!a || a.cityId !== p.cityId) return false; // hard city lock (§11)
     if (!widen && !a.wholeCity && !(a.neighbourhoods ?? []).includes(p.pickup.neighbourhood)) return false;
+    if (heavy && !vehicleCanCarry(users[i]?.get("vehicle"), p.weightBand)) return false;
+    if (ids[i] === p.senderUid) return false; // never offer riders their own parcel
     return withinWorkingHours(zones[i]?.get("workingHours"));
   });
   // Smart dispatch: best-scoring riders first (dispatch.ts); the wave grows each round.
@@ -270,6 +276,9 @@ export const rider_acceptParcel = onCall(async (req) => {
     const snap = await tx.get(ref(id));
     const p = snap.data();
     if (!p || p.status !== "AWAITING_RIDER" || p.riderUid) throw new HttpsError("already-exists", "This job was taken by another rider.");
+    if (p.senderUid === uid) throw new HttpsError("failed-precondition", "You can't deliver your own parcel.");
+    if (!vehicleCanCarry(rider.vehicle, p.weightBand ?? "Under 1 kg") && bandMaxKg(p.weightBand ?? "") > 5)
+      throw new HttpsError("failed-precondition", `This parcel is ${p.weightBand}; your vehicle (${rider.vehicle ?? "not set"}) can't carry it.`);
     if (area?.cityId && area.cityId !== p.cityId) throw new HttpsError("failed-precondition", INTERCITY_MESSAGE);
     const problem = batchProblem(mine.docs.map((m) => m.get("pickup")), p.pickup, cfg);
     if (problem) throw new HttpsError("failed-precondition", problem);
@@ -491,26 +500,96 @@ const LABEL: Record<string, string> = { PENDING_PAYMENT: "Waiting for payment", 
   IN_TRANSIT: "On the way", AWAITING_DELIVERY_CODE: "Rider has arrived", DELIVERED: "Delivered", COMPLETED: "Delivered", CANCELLED: "Cancelled",
   DELIVERY_FAILED: "Delivery failed", DISPUTED: "Under review" };
 
-export const parcel_track = onRequest(async (req, res) => {
-  const token = String(req.path.split("/").filter(Boolean).pop() ?? "");
-  if (!/^[A-Za-z0-9_-]{16}$/.test(token)) { res.status(404).send("Not found"); return; }
-  const q = await db.collection("parcels").where("trackingToken", "==", token).limit(1).get();
-  const p = q.docs[0]?.data();
-  if (!p) { res.status(404).send("Not found"); return; }
-  const geo = p.riderGeo && ["RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"].includes(p.status) ? p.riderGeo : null;
+const EVENT_LABEL: Record<string, string> = { CREATED: "Booked", PAYMENT_CONFIRMED: "Payment confirmed", RIDER_ACCEPTED: "Rider assigned", PICKED_UP: "Collected from the sender",
+  AWAITING_DELIVERY_CODE: "Rider arrived at the destination", DELIVERED: "Delivered", COMPLETED: "Delivered", CANCELLED: "Cancelled", DELIVERY_FAILED: "Delivery failed",
+  DISPUTED: "Under review", AWAITING_RIDER: "Waiting for a rider", IN_TRANSIT: "On the way" };
+
+/** Public timeline: event names and times only (no people, phones or notes). */
+async function publicTimeline(id: string) {
+  const t = await db.collection(`parcels/${id}/timeline`).orderBy("at", "asc").limit(60).get();
+  return t.docs.map((d) => ({ label: EVENT_LABEL[d.get("event")] ?? EVENT_LABEL[d.get("to")] ?? null, at: d.get("at")?.toMillis?.() ?? null, place: d.get("place") ?? null }))
+    .filter((e) => e.label && e.at);
+}
+const lusakaTime = (ms: number) => new Date(ms).toLocaleString("en-GB", { timeZone: "Africa/Lusaka", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+
+function trackPage(id: string, p: Record<string, any>, events: { label: string | null; at: number | null; place: string | null }[], live: boolean) {
+  const geo = live && p.riderGeo && ["RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"].includes(p.status) ? p.riderGeo : null;
   const eta = p.status === "IN_TRANSIT" && p.etaMin ? `About ${p.etaMin} min` : "";
-  res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex").send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30"><title>Track parcel ${esc(q.docs[0].id)}</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;background:#f5f5f7;color:#1b1b24}header{background:#CC0023;color:#fff;padding:18px 16px}
-main{padding:16px;max-width:520px;margin:auto}.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:12px}.s{font-size:22px;font-weight:800}
-.m{color:#6b6b78;font-size:14px}a{color:#CC0023;font-weight:700}</style></head><body><header><b>SeloNaChipa</b> · Parcel ${esc(q.docs[0].id)}</header><main>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30"><title>Track parcel ${esc(id)}</title>${TRACK_CSS}</head><body><header><b>SeloNaChipa</b> · Parcel ${esc(id)}</header><main>
 <div class="card"><div class="s">${esc(LABEL[p.status] ?? p.status)}</div><div class="m">${esc(eta)}</div></div>
 <div class="card"><div class="m">From</div><b>${esc(p.pickup?.neighbourhood)}, ${esc(p.cityName)}</b><div class="m" style="margin-top:8px">To</div><b>${esc(p.dropoff?.neighbourhood)}</b></div>
-${p.riderName ? `<div class="card"><div class="m">Rider</div><b>${esc(p.riderName)}</b> · ${esc(p.riderPlate)}</div>` : ""}
+${live && p.riderName ? `<div class="card"><div class="m">Rider</div><b>${esc(p.riderName)}</b> · ${esc(p.riderPlate)}</div>` : ""}
 ${geo ? `<div class="card"><a href="https://www.google.com/maps/search/?api=1&query=${geo.lat},${geo.lng}">See the rider's last location</a><div class="m">Updated every 30 seconds</div></div>` : ""}
-<p class="m">This page refreshes automatically. The delivery code is only sent to the receiver's phone.</p></main></body></html>`);
+${events.length ? `<div class="card"><div class="m">History</div><ol class="tl">${events.map((e) => `<li><b>${esc(e.label)}</b>${e.place ? ` · ${esc(e.place)}` : ""}<div class="m">${esc(lusakaTime(e.at!))}</div></li>`).join("")}</ol></div>` : ""}
+<p class="m">This page refreshes automatically. The delivery code is only sent to the receiver's phone.</p></main></body></html>`;
+}
+const TRACK_CSS = `<style>body{font-family:system-ui,sans-serif;margin:0;background:#f5f5f7;color:#1b1b24}header{background:#CC0023;color:#fff;padding:18px 16px}
+main{padding:16px;max-width:520px;margin:auto}.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:12px}.s{font-size:22px;font-weight:800}
+.m{color:#6b6b78;font-size:14px}a{color:#CC0023;font-weight:700}.tl{padding-left:18px;margin:8px 0 0}.tl li{margin-bottom:8px}
+input{width:100%;box-sizing:border-box;padding:12px;border:1px solid #ccc;border-radius:10px;font-size:16px;margin:6px 0 12px}button{background:#CC0023;color:#fff;border:0;border-radius:10px;padding:12px 18px;font-size:16px;font-weight:700;width:100%}
+.err{color:#CC0023;font-weight:700}</style>`;
+function lookupForm(message = "", n = "") {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Track a parcel</title>${TRACK_CSS}</head>
+<body><header><b>SeloNaChipa</b> · Track a parcel</header><main><form class="card" method="get" action="">
+${message ? `<p class="err">${esc(message)}</p>` : ""}<label>Tracking number<input name="n" value="${esc(n)}" placeholder="PCL-XXXXXXX" autocomplete="off" required></label>
+<label>Last 4 digits of the sender's or receiver's phone<input name="p" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required></label>
+<button>Track</button></form><p class="m">No account needed. You'll see the status and history, not names or phone numbers.</p></main></body></html>`;
+}
+
+/**
+ * Public tracking (no account):
+ *   /t/{token}                    — the secure link sent to sender and receiver (live rider details while active)
+ *   /t/?n=PCL-XXXXXXX&p=1234      — tracking number + last 4 digits of the sender's or receiver's phone (status and
+ *                                   history only; 20 lookups per hour per address, so numbers can't be harvested)
+ */
+export const parcel_track = onRequest(async (req, res) => {
+  res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex");
+  const token = String(req.path.split("/").filter(Boolean).pop() ?? "");
+  if (/^[A-Za-z0-9_-]{16}$/.test(token)) {
+    const q = await db.collection("parcels").where("trackingToken", "==", token).limit(1).get();
+    const p = q.docs[0]?.data();
+    if (!p) { res.status(404).send("Not found"); return; }
+    res.send(trackPage(q.docs[0].id, p, await publicTimeline(q.docs[0].id), true)); return;
+  }
+  const n = String(req.query.n ?? "").trim().toUpperCase(), last4 = String(req.query.p ?? "").replace(/\D/g, "");
+  if (!n) { res.send(lookupForm()); return; }
+  const key = createHash("sha256").update(`track:${req.ip ?? ""}`).digest("hex").slice(0, 24);
+  const hour = new Date().toISOString().slice(0, 13);
+  const limitRef = db.doc(`trackLookups/${key}_${hour}`);
+  const used = Number((await limitRef.get()).get("n") ?? 0);
+  if (used >= 20) { res.status(429).send(lookupForm("Too many lookups. Try again in an hour.", n)); return; }
+  await limitRef.set({ n: FieldValue.increment(1), expireAt: Timestamp.fromMillis(Date.now() + 2 * 3_600_000) }, { merge: true });
+  const p = /^PCL-[0-9A-Z]{7}$/.test(n) && /^\d{4}$/.test(last4) ? (await ref(n).get()).data() : undefined;
+  const phones = [p?.senderMsisdn, p?.receiver?.msisdn].filter(Boolean).map((x: string) => x.slice(-4));
+  if (!p || !phones.includes(last4)) { res.status(404).send(lookupForm("We couldn't find a parcel with that number and phone ending.", n)); return; }
+  res.send(trackPage(n, p, await publicTimeline(n), false));
 });
 
+/** Parcel history for the signed-in user: parcels they sent and parcels sent to them (any role), newest first. */
+export const parcel_history = onCall(async (req) => {
+  const { uid } = requireUser(req);
+  const me = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  const [sent, received, byPhone] = await Promise.all([
+    db.collection("parcels").where("senderUid", "==", uid).orderBy("createdAt", "desc").limit(100).get(),
+    db.collection("parcels").where("receiver.uid", "==", uid).orderBy("createdAt", "desc").limit(100).get(),
+    me.msisdn ? db.collection("parcels").where("receiver.msisdn", "==", me.msisdn).orderBy("createdAt", "desc").limit(100).get() : Promise.resolve(null),
+  ]);
+  const seen = new Set<string>();
+  const row = (d: FirebaseFirestore.QueryDocumentSnapshot, direction: "sent" | "received") => {
+    if (seen.has(d.id)) return null; seen.add(d.id);
+    const p = d.data();
+    return { parcelId: d.id, direction, status: p.status, statusLabel: LABEL[p.status] ?? p.status, createdAt: p.createdAt?.toMillis?.() ?? null,
+      from: p.pickup?.neighbourhood ?? null, to: p.dropoff?.neighbourhood ?? null, cityName: p.cityName ?? null, weightBand: p.weightBand ?? null, description: p.description ?? "",
+      // money only for the sender (who paid); receivers see the parcel, not the price
+      ...(direction === "sent" ? { totalNgwee: p.fees?.totalNgwee ?? 0, paymentStatus: p.paymentStatus ?? null, receiptRef: p.paidRef ?? null, receiverName: p.receiver?.name ?? null }
+        : { senderName: p.senderName ?? null }),
+      trackingUrl: p.trackingToken ? `${trackBase()}${p.trackingToken}` : null };
+  };
+  const out = [...sent.docs.map((d) => row(d, "sent")), ...received.docs.map((d) => row(d, "received")), ...(byPhone?.docs ?? []).map((d) => row(d, "received"))]
+    .filter(Boolean).sort((a, b) => (b!.createdAt ?? 0) - (a!.createdAt ?? 0));
+  return { parcels: out.slice(0, 150) };
+});
 
 /* ------------------------------------------------------------------ Open Logistics Network (partner deliveries) */
 
@@ -542,7 +621,7 @@ export async function createPartnerParcel(d: PartnerDeliveryInput): Promise<{ id
   const id = `PCL-X${createHash("sha256").update(`${d.partnerId}|${d.env}|${d.externalOrderRef}`).digest("hex").slice(0, 8).toUpperCase()}`;
   const existing = (await ref(id).get()).data();
   if (existing) return { id, duplicate: true, pin: null, trackingUrl: `${trackBase()}${existing.trackingToken}` };
-  if (!weightOk(d.weightBand)) throw new HttpsError("invalid-argument", "weightBand must be one of: Under 1 kg, 1–2 kg, 2–3 kg, 3–4 kg, 4–5 kg.");
+  if (!weightOk(d.weightBand, 5)) throw new HttpsError("invalid-argument", "weightBand must be one of: Under 1 kg, 1–2 kg, 2–3 kg, 3–4 kg, 4–5 kg."); // API contract unchanged until v2
   const receiverMsisdn = normaliseMsisdn(d.receiver?.msisdn);
   if (!receiverMsisdn) throw new HttpsError("invalid-argument", "receiver.msisdn must be an Airtel, MTN or Zamtel number — the delivery code is sent to it.");
   const pq = await partnerQuote(d.pickup, d.dropoff, !!d.express);

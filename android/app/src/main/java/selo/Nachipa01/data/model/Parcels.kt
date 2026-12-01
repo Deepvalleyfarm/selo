@@ -66,7 +66,8 @@ enum class ParcelStatus(val label: String) {
     val active get() = this in listOf(PENDING_PAYMENT, AWAITING_RIDER, RIDER_ASSIGNED, IN_TRANSIT, AWAITING_DELIVERY_CODE)
 }
 
-val WEIGHT_BANDS = listOf("Under 1 kg", "1–2 kg", "2–3 kg", "3–4 kg", "4–5 kg")
+/** Same bands as the server (parcel-rules.ts). Over 5 kg goes only to riders whose vehicle can carry it (motorbike ≤ 15 kg, car ≤ 30 kg). */
+val WEIGHT_BANDS = listOf("Under 1 kg", "1–2 kg", "2–3 kg", "3–4 kg", "4–5 kg", "5–10 kg", "10–15 kg", "15–20 kg", "20–30 kg")
 val PARCEL_CATEGORIES = listOf("Document", "Letter", "Clothing", "Food", "Sample", "Other")
 
 data class ParcelQuoteResult(

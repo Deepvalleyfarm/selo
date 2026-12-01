@@ -56,7 +56,7 @@ fun ParcelsHome(onBack: () -> Unit, onSend: () -> Unit, onOpen: (String) -> Unit
     val app = LocalAppState.current
     val parcels by app.backend.myParcels().collectAsState(emptyList())
     Column(Modifier.fillMaxSize()) {
-        SeloHeader("SeloExpress parcels", "Same-city delivery · up to 5 kg", onBack = onBack)
+        SeloHeader("SeloExpress parcels", "Same-city delivery · up to 30 kg", onBack = onBack)
         FormColumn {
             PrimaryButton("Send a parcel", onClick = onSend)
             NoteBox("The receiver gets a 5-digit delivery code when the rider arrives. The rider is paid only after they enter it.", Tone.OK, Icons.Outlined.Shield)
@@ -87,7 +87,7 @@ private fun ParcelRow(p: Parcel, onClick: () -> Unit) {
 
 /* =================================================================== send (§4) */
 
-/** Step 1 parcel details → step 2 receiver → step 3 price & pay. Same-city only; ≤ 5 kg; fees from the server. */
+/** Step 1 parcel details → step 2 receiver → step 3 price & pay. Same-city only; ≤ 30 kg (by vehicle); fees from the server. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep: Int = 1) {
@@ -159,7 +159,7 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         WEIGHT_BANDS.forEach { w -> SeloChip(w, weight == w) { weight = w } }
                     }
-                    Text("Over 5 kg? Parcels must be 5 kg or less — use a marketplace delivery or split it.", color = Selo.Mute, fontSize = 12.sp)
+                    Text(if (weight in WEIGHT_BANDS.drop(5)) "Over 5 kg goes by a rider whose vehicle can carry it (motorbike up to 15 kg, car up to 30 kg); it may take a little longer to find one." else "Up to 30 kg. Over 5 kg costs a little more.", color = Selo.Mute, fontSize = 12.sp)
                     SeloField("What's inside? (max 200)", desc, { desc = it.take(200) }, singleLine = false, placeholder = "e.g. Signed contract in an envelope")
                     Text("Category", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
