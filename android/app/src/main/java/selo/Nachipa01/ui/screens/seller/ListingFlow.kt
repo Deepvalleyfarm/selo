@@ -55,6 +55,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -189,11 +190,14 @@ private suspend fun extractFrames(ctx: Context, video: Uri, durationMs: Long): L
     try {
         r.setDataSource(ctx, video)
         val dur = durationMs.takeIf { it > 0 } ?: r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 15_000L
-        framePlanMs(dur).mapNotNull { t -> r.getFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { ctx.saveJpeg(scale(it)) } }
+        // Decode candidates already scaled down (fast), score sharpness, keep the clear ones spread across the clip.
+        val frames = framePlanMs(dur).mapNotNull { t -> selo.Nachipa01.data.repo.MediaPrep.frameAt(r, t * 1000) }
+        val keep = selo.Nachipa01.data.repo.MediaPrep.pickFrames(frames.map { selo.Nachipa01.data.repo.MediaPrep.sharpness(it) }, 8).toSet()
+        frames.mapIndexedNotNull { i, b -> (if (i in keep) ctx.saveJpeg(scale(b)) else null).also { b.recycle() } }
     } catch (_: Exception) { emptyList() } finally { r.release() }
 }
 
-private fun scale(b: Bitmap): Bitmap { val m = maxOf(b.width, b.height); if (m <= 720) return b; val k = 720f / m
+private fun scale(b: Bitmap): Bitmap { val m = maxOf(b.width, b.height); if (m <= 1280) return b; val k = 1280f / m
     return Bitmap.createScaledBitmap(b, (b.width * k).toInt(), (b.height * k).toInt(), true) }
 
 private suspend fun onDeviceLabels(ctx: Context, image: Uri): List<Pair<String, Float>> = runCatching {
@@ -226,15 +230,27 @@ fun AiProcessingScreen(onReady: () -> Unit, onFail: () -> Unit) {
             val labels = frames.firstOrNull()?.let { onDeviceLabels(ctx, it) } ?: emptyList()
             category = Taxonomy.fromLabels(labels); app.onDeviceCategory.value = category
             step = 2
-            val extra = if (video) frames else emptyList()
-            val paths = app.backend.uploadMedia(media + extra) { upload = it }
-            val mediaPaths = paths.take(media.size); val framePaths = if (video) paths.drop(media.size) else mediaPaths
-            app.uploaded.value = UploadedMedia(if (video) mediaPaths.firstOrNull() else null, if (video) emptyList() else mediaPaths,
-                if (video) framePaths.firstOrNull() else mediaPaths.firstOrNull(), framePaths,
-                photoByUri = if (video) emptyMap() else media.map { it.toString() }.zip(mediaPaths).toMap())
+            // Small things first: frames (video) or resized photos go up, then the AI starts on them straight away
+            // while the video itself keeps uploading in the background.
+            val framePaths: List<String>
+            val mediaPaths: List<String>
+            var videoUpload: kotlinx.coroutines.Deferred<Result<List<String>>>? = null
+            if (video) {
+                var fp = 0f; var vp = 0f
+                videoUpload = async { runCatching { app.backend.uploadMedia(media.take(1)) { vp = it; upload = 0.3f * fp + 0.7f * vp } } }
+                framePaths = if (frames.isNotEmpty()) app.backend.uploadMedia(frames) { fp = it; upload = 0.3f * fp + 0.7f * vp } else emptyList()
+                mediaPaths = emptyList()
+            } else {
+                mediaPaths = app.backend.uploadMedia(media) { upload = it }
+                framePaths = mediaPaths
+            }
             step = 3
             val draft = runCatching { withTimeout(cfg.aiTimeoutSec * 1000L) {
                 app.backend.runAiPipeline(framePaths, app.listingPrompt.value, { }, labels, if (video) "video" else "photo") } }
+            val videoPath = videoUpload?.await()?.getOrThrow()?.firstOrNull()
+            app.uploaded.value = UploadedMedia(videoPath, if (video) emptyList() else mediaPaths,
+                framePaths.firstOrNull(), framePaths,
+                photoByUri = if (video) emptyMap() else media.map { it.toString() }.zip(mediaPaths).toMap())
             draft.onSuccess { d ->
                 app.aiDraft.value = d; app.aiFallback.value = null
                 app.listingForm.value = ListingForm(d.title, d.description, "%.2f".format(d.priceNgwee / 100.0), d.category.ifBlank { category ?: "" }, d.condition,

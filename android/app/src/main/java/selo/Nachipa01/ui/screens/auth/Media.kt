@@ -9,6 +9,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,18 +21,25 @@ import java.util.UUID
 /** Saves a captured bitmap as a compressed JPEG (<1 MB target) in cache and returns its Uri. */
 fun Context.saveJpeg(bmp: Bitmap): Uri {
     val f = File(cacheDir, "capture-${UUID.randomUUID()}.jpg")
-    f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+    f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
     return Uri.fromFile(f)
 }
 
-/** Returns a launcher that opens the camera and hands back a saved photo Uri. */
+/**
+ * Opens the camera and hands back the FULL-resolution photo (the camera writes straight to a file). The previous
+ * version used the camera's preview thumbnail, which is only a few hundred pixels wide.
+ */
 @Composable
 fun rememberPhotoCapture(onCaptured: (Uri) -> Unit): () -> Unit {
     val ctx = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
-        if (bmp != null) onCaptured(ctx.saveJpeg(bmp))
+    var pending by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> pending?.let { if (ok) onCaptured(Uri.parse(it)) } }
+    return {
+        val dir = File(ctx.cacheDir, "photos").apply { mkdirs() }
+        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", File(dir, "photo_${UUID.randomUUID()}.jpg"))
+        pending = uri.toString()
+        runCatching { launcher.launch(uri) }
     }
-    return { launcher.launch(null) }
 }
 
 data class DetectedAddress(val province: String, val district: String, val area: String, val lat: Double, val lng: Double)

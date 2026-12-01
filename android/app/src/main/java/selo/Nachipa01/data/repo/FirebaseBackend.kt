@@ -20,6 +20,9 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.awaitAll
 import selo.Nachipa01.BuildConfig
 import selo.Nachipa01.data.model.*
 import java.util.UUID
@@ -69,8 +72,11 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         memberSince = getString("memberSince") ?: "",
     )
 
+    private val bg = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    /** Opens the session; push registration runs in the background so it never delays the first screen. */
     private suspend fun loadSession(uid: String): SessionUser =
-        db.collection("users").document(uid).get().await().toSession().also { session = it; registerPushToken() }
+        db.collection("users").document(uid).get().await().toSession().also { session = it; bg.launch { registerPushToken() } }
 
     /**
      * Sends this phone's FCM token to the server once a user is signed in. FCM usually issues the token on first launch,
@@ -84,7 +90,15 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         }
     }
 
-    override suspend fun restoreSession(): SessionUser? = auth.currentUser?.uid?.let { runCatching { loadSession(it) }.getOrNull() }
+    /**
+     * App start: use the profile saved on the phone straight away (no network wait), then refresh it from the server
+     * in the background. Falls back to the server read the first time.
+     */
+    override suspend fun restoreSession(): SessionUser? = auth.currentUser?.uid?.let { uid ->
+        val cached = runCatching { db.collection("users").document(uid).get(com.google.firebase.firestore.Source.CACHE).await() }.getOrNull()
+        if (cached?.exists() == true) cached.toSession().also { session = it; bg.launch { runCatching { loadSession(uid) } } }
+        else runCatching { loadSession(uid) }.getOrNull()
+    }
 
     override fun config(): Flow<PlatformConfig> =
         db.collection("platformConfig").document("default").live()
@@ -187,7 +201,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val public = setOf("profilePhoto", "logo", "shopBanner")
         docs.filterKeys { it in public }.takeIf { it.isNotEmpty() }?.let { pics ->
             onProgress("Uploading your pictures")
-            val urls = pics.mapValues { (key, uri) -> val ref = storage.reference.child("profiles/$uid/$key-${UUID.randomUUID()}.jpg"); ref.putFile(uri, JPEG).await(); ref.downloadUrl.await().toString() }
+            val urls = pics.mapValues { (key, uri) -> val ref = storage.reference.child("profiles/$uid/$key-${UUID.randomUUID()}.jpg"); ref.putPhoto(uri); ref.downloadUrl.await().toString() }
             val upd = buildMap<String, Any> { (urls["logo"] ?: urls["profilePhoto"])?.let { put("photoUrl", it) }; urls["shopBanner"]?.let { put("coverUrl", it) } }
             if (upd.isNotEmpty()) runCatching { db.collection("users").document(uid).update(upd).await() }
         }
@@ -196,7 +210,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             onProgress("Uploading documents")
             val paths = kyc.mapValues { (key, uri) ->
                 val ref = storage.reference.child("kyc/$uid/$key-${UUID.randomUUID()}.jpg")
-                ref.putFile(uri, JPEG).await(); ref.path
+                ref.putPhoto(uri); ref.path
             }
             call("auth_submitKyc", mapOf("documents" to paths))
         }
@@ -206,7 +220,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun submitKycDocuments(docs: Map<String, Uri>, onProgress: (String) -> Unit) {
         val uid = uid() ?: throw BackendException("Please log in again.")
         onProgress("Uploading documents")
-        val paths = docs.mapValues { (key, uri) -> val ref = storage.reference.child("kyc/$uid/$key-${UUID.randomUUID()}.jpg"); ref.putFile(uri, JPEG).await(); ref.path }
+        val paths = docs.mapValues { (key, uri) -> val ref = storage.reference.child("kyc/$uid/$key-${UUID.randomUUID()}.jpg"); ref.putPhoto(uri); ref.path }
         call("auth_submitKyc", mapOf("documents" to paths))
     }
 
@@ -349,17 +363,64 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     override suspend fun confirmPack(orderId: String) { call("order_confirmPack", mapOf("orderId" to orderId)) }
 
-    override suspend fun uploadMedia(uris: List<Uri>, onProgress: (Float) -> Unit): List<String> {
+    private val appContext = app.applicationContext
+
+    /** Uploads a photo resized to high quality (≤2560 px, JPEG 90, upright) — same look, a fraction of the size. */
+    private suspend fun com.google.firebase.storage.StorageReference.putPhoto(uri: Uri) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val f = MediaPrep.photoForUpload(appContext, uri)
+        try { putFile(f?.let { Uri.fromFile(it) } ?: uri, JPEG).await() } finally { f?.delete() }
+    }
+
+    /**
+     * Uploads listing media: photos are resized first (MediaPrep), every file carries its content type (the Storage
+     * rules accept only images and videos), files go up in parallel, each is retried twice, and a failure says why
+     * (and is sent to the activity log with the Storage error code, HTTP status and cause).
+     */
+    override suspend fun uploadMedia(uris: List<Uri>, onProgress: (Float) -> Unit): List<String> = kotlinx.coroutines.coroutineScope {
         val u = uid() ?: throw BackendException("Please log in again.")
         val batch = UUID.randomUUID().toString()
-        return uris.mapIndexed { i, uri ->
-            val ext = if (uri.toString().contains("video") || uri.toString().endsWith(".mp4")) "mp4" else "jpg"
-            val ref = storage.reference.child("listing-uploads/$u/$batch/$i.$ext")
-            ref.putFile(uri).addOnProgressListener { t ->
-                if (t.totalByteCount > 0) onProgress((i + t.bytesTransferred.toFloat() / t.totalByteCount) / uris.size)
-            }.await()
-            ref.path
-        }.also { onProgress(1f) }
+        val sent = LongArray(uris.size); val total = LongArray(uris.size)
+        fun report() { val t = total.sum(); if (t > 0) onProgress((sent.sum().toFloat() / t).coerceIn(0f, 0.99f)) }
+        val jobs = uris.mapIndexed { i, uri ->
+            async(kotlinx.coroutines.Dispatchers.IO) {
+                val video = MediaPrep.isVideo(appContext, uri)
+                // Smaller files, same visible quality: photos ≤2560 px JPEG 90; videos 1080p 8 Mbps when larger.
+                val file = if (video) MediaPrep.compressVideo(appContext, uri) else MediaPrep.photoForUpload(appContext, uri)
+                val src = file?.let { Uri.fromFile(it) } ?: uri
+                val meta = com.google.firebase.storage.StorageMetadata.Builder().setContentType(if (video) "video/mp4" else "image/jpeg").build()
+                val ref = storage.reference.child("listing-uploads/$u/$batch/$i.${if (video) "mp4" else "jpg"}")
+                var last: Exception? = null
+                for (attempt in 0..2) {
+                    try {
+                        ref.putFile(src, meta).addOnProgressListener { t -> total[i] = t.totalByteCount; sent[i] = t.bytesTransferred; report() }.await()
+                        file?.delete()
+                        return@async ref.path
+                    } catch (e: Exception) {
+                        last = e
+                        val se = e as? com.google.firebase.storage.StorageException
+                        selo.Nachipa01.data.log.ActivityLog.error("upload_failed", "attempt ${attempt + 1} · ${if (video) "video" else "photo"} · code ${se?.errorCode} · http ${se?.httpResultCode} · ${e.message} · cause ${e.cause?.javaClass?.simpleName}: ${e.cause?.message}")
+                        // Not worth retrying: no permission, signed out, file unreadable.
+                        if (se?.errorCode == com.google.firebase.storage.StorageException.ERROR_NOT_AUTHORIZED || se?.errorCode == com.google.firebase.storage.StorageException.ERROR_NOT_AUTHENTICATED || e.cause is java.io.FileNotFoundException || e.cause is SecurityException) break
+                        kotlinx.coroutines.delay(1_500L * (attempt + 1))
+                    }
+                }
+                file?.delete()
+                throw BackendException(uploadProblem(last, video))
+            }
+        }
+        jobs.awaitAll().also { onProgress(1f) }
+    }
+
+    private fun uploadProblem(e: Exception?, video: Boolean): String {
+        val se = e as? com.google.firebase.storage.StorageException
+        val what = if (video) "video" else "photo"
+        return when {
+            e?.cause is java.io.FileNotFoundException || e?.cause is SecurityException -> "The $what can't be read any more. Choose it again and retry."
+            se?.errorCode == com.google.firebase.storage.StorageException.ERROR_NOT_AUTHENTICATED -> "Your session has expired. Log in again and retry."
+            se?.errorCode == com.google.firebase.storage.StorageException.ERROR_NOT_AUTHORIZED -> "This $what was refused (only photos and videos under 100 MB). Try another one."
+            se?.errorCode == com.google.firebase.storage.StorageException.ERROR_RETRY_LIMIT_EXCEEDED || e?.cause is java.io.IOException -> "The connection dropped while uploading. Check your data or Wi-Fi and try again."
+            else -> "Upload failed (${se?.httpResultCode?.takeIf { it > 0 }?.let { "HTTP $it" } ?: "code ${se?.errorCode ?: "?"}"}). Try again; if it keeps happening, contact support."
+        }
     }
 
     override suspend fun runAiPipeline(mediaPaths: List<String>, prompt: String?, onStep: (Int) -> Unit, labels: List<Pair<String, Float>>, mediaType: String): AiDraft {
@@ -676,7 +737,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     override suspend fun updateRiderProfile(changes: Map<String, Any?>, photo: Uri?) {
         val u = uid() ?: throw BackendException("Please log in again.")
-        val path = photo?.let { p -> storage.reference.child("profiles/$u/portrait_${System.currentTimeMillis()}.jpg").also { it.putFile(p, JPEG).await() }.path }
+        val path = photo?.let { p -> storage.reference.child("profiles/$u/portrait_${System.currentTimeMillis()}.jpg").also { it.putPhoto(p) }.path }
         call("rider_updateProfile", changes + (if (path != null) mapOf("photoPath" to path) else emptyMap()))
     }
 
@@ -721,7 +782,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     override suspend fun fileClaim(category: ClaimCategory, amountNgwee: Long, description: String, photo: Uri?): String {
         val u = uid() ?: throw BackendException("Please log in again.")
-        val path = photo?.let { p -> storage.reference.child("claims/$u/${System.currentTimeMillis()}.jpg").also { it.putFile(p, JPEG).await() }.path }
+        val path = photo?.let { p -> storage.reference.child("claims/$u/${System.currentTimeMillis()}.jpg").also { it.putPhoto(p) }.path }
         return call("rider_fileClaim", mapOf("category" to category.name, "amountNgwee" to amountNgwee, "description" to description, "photoPath" to path))["claimId"] as String
     }
 
@@ -779,7 +840,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     }
     override suspend fun reportIncident(r: IncidentReport): String {
         val u = uid() ?: throw BackendException("Please log in again.")
-        val path = r.photo?.let { p -> storage.reference.child("incidents/$u/${System.currentTimeMillis()}.jpg").also { it.putFile(p, JPEG).await() }.path }
+        val path = r.photo?.let { p -> storage.reference.child("incidents/$u/${System.currentTimeMillis()}.jpg").also { it.putPhoto(p) }.path }
         return call("incident_report", mapOf("type" to r.type, "description" to r.description, "orderRef" to r.orderRef, "photoPath" to path))["incidentId"] as String
     }
     override suspend fun supportStatus(): Pair<Boolean, Int> = runCatching {
@@ -849,7 +910,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun setProfilePhoto(uri: android.net.Uri): String {
         val u = uid() ?: throw BackendException("Please log in again.")
         val ref = storage.reference.child("profiles/$u/photo-${UUID.randomUUID()}.jpg")
-        ref.putFile(uri, JPEG).await()
+        ref.putPhoto(uri)
         val url = ref.downloadUrl.await().toString()
         db.collection("users").document(u).update("photoUrl", url).await()
         return url
@@ -995,7 +1056,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun attachProofOfDelivery(kind: String, id: String, photo: Uri) {
         val u = uid() ?: return
         val ref = storage.reference.child("pod/$id/${u}_${System.currentTimeMillis()}.jpg")
-        ref.putFile(photo, JPEG).await()
+        ref.putPhoto(photo)
         call("delivery_attachPod", mapOf("kind" to kind, "orderId" to id, "photoPath" to ref.path))
     }
 
@@ -1061,7 +1122,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun generateAd(photo: android.net.Uri, productName: String, priceNgwee: Long, offer: String): AdPack {
         val u = uid() ?: throw BackendException("Please log in again.")
         val path = "adgen/$u/${UUID.randomUUID()}.jpg"
-        try { storage.reference.child(path).putFile(photo, JPEG).await() } catch (e: Exception) { throw BackendException("We couldn't upload the photo. Check your connection and try again.") }
+        try { storage.reference.child(path).putPhoto(photo) } catch (e: Exception) { throw BackendException("We couldn't upload the photo. Check your connection and try again.") }
         val r = call("ad_generate", mapOf("photoPath" to path, "productName" to productName, "priceNgwee" to priceNgwee, "offer" to offer))
         fun t(k: String) = r[k] as? String ?: ""
         return AdPack(t("id"), r["storyUrl"] as? String, r["squareUrl"] as? String, t("productName"), t("headline"), t("description"), t("whatsapp"), t("facebook"), t("tiktok"),
@@ -1103,7 +1164,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun addDeliveryEvidence(kind: String, id: String, photo: android.net.Uri, stage: String, lat: Double?, lng: Double?): Int {
         val u = uid() ?: throw BackendException("Please log in again.")
         val path = "evidence/$u/${kind}_${id}_${stage}_${System.currentTimeMillis()}.jpg"
-        try { storage.reference.child(path).putFile(photo).await() } catch (e: Exception) { throw BackendException("We couldn't upload the photo. Check your connection and try again.") }
+        try { storage.reference.child(path).putPhoto(photo) } catch (e: Exception) { throw BackendException("We couldn't upload the photo. Check your connection and try again.") }
         return (call("delivery_addEvidence", mapOf("kind" to kind, "id" to id, "path" to path, "stage" to stage, "lat" to lat, "lng" to lng))["count"] as? Number)?.toInt() ?: 1
     }
 }

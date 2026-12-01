@@ -25,7 +25,16 @@ object OfflineCatalog {
         runCatching { ctx.getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: android.net.Network) { offline.value = false }
         }) }
-        runCatching { JSONArray(file!!.readText()).let { a -> for (i in 0 until a.length()) a.getJSONObject(i).toMap().let { m -> (m["id"] as? String)?.let { id -> items[id] = m } } } }
+        // Parsed off the main thread so a large saved catalogue doesn't slow app start.
+        Thread {
+            val saved = runCatching { JSONArray(file!!.readText()).let { a -> List(a.length()) { a.getJSONObject(it).toMap() } } }.getOrDefault(emptyList())
+            synchronized(this) {
+                // Anything remembered meanwhile is newer: keep it last.
+                val fresh = LinkedHashMap(items); items.clear()
+                saved.forEach { m -> (m["id"] as? String)?.let { id -> items[id] = m } }
+                items.putAll(fresh)
+            }
+        }.start()
     }
 
     @Synchronized fun remember(records: List<Map<*, *>>) {

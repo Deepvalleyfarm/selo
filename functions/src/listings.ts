@@ -32,9 +32,13 @@ async function marketPrice(category: string, province?: string) {
  * title, 3–5 sentence description, ZMW price range and category. The app falls back to manual entry if this
  * takes longer than the configured target (8 s by default).
  */
+/** Up to n items spread evenly across the list (first and last kept). */
+export const evenly = <T>(xs: T[], n: number): T[] => xs.length <= n ? xs : Array.from({ length: n }, (_, i) => xs[Math.round((i * (xs.length - 1)) / (n - 1))]);
+
 export const listing_runAiPipeline = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 60, memory: "1GiB" }, async (req) => {
   const { uid } = requireUser(req, "SELLER", "AGENT");
-  const frames = ((req.data?.framePaths ?? req.data?.mediaPaths ?? []) as string[]).filter((p) => !p.endsWith(".mp4")).slice(0, 16);
+  // The app sends its sharpest frames first-to-last; 8 is plenty for the model and keeps the call fast.
+  const frames = evenly(((req.data?.framePaths ?? req.data?.mediaPaths ?? []) as string[]).filter((p) => !p.endsWith(".mp4")), 8);
   const labels = ((req.data?.onDeviceLabels ?? []) as { text: string; confidence: number }[]).slice(0, 10);
   const prompt = typeof req.data?.prompt === "string" ? req.data.prompt.slice(0, 600) : "";
   const mediaType = req.data?.mediaType === "video" ? "video" : "photo";
@@ -43,11 +47,9 @@ export const listing_runAiPipeline = onCall({ secrets: [...SMS_SECRETS, GEMINI_A
   const seller = (await db.doc(`users/${uid}`).get()).data() ?? {};
 
   const bucket = getStorage().bucket();
-  const parts: { inlineData?: { mimeType: string; data: string }; text?: string }[] = [];
-  for (const p of frames) {
-    const [buf] = await bucket.file(p.replace(/^\//, "")).download();
-    parts.push({ inlineData: { mimeType: "image/jpeg", data: buf.toString("base64") } });
-  }
+  // Download every frame at once (was one after another).
+  const bufs = await Promise.all(frames.map((p) => bucket.file(p.replace(/^\//, "")).download().then(([b]) => b)));
+  const parts: { inlineData?: { mimeType: string; data: string }; text?: string }[] = bufs.map((b) => ({ inlineData: { mimeType: "image/jpeg", data: b.toString("base64") } }));
   parts.push({ text: `You write product listings for SeloNaChipa, a Zambian marketplace. The ${frames.length} images are ${mediaType === "video" ? "frames from the seller's product video, in order" : "the seller's product photos"}.
 Seller location: ${seller.district ?? seller.area ?? "Lusaka"}, ${seller.province ?? "Lusaka"} Province.
 On-device labels: ${labels.map((l) => `${l.text} (${Math.round(l.confidence * 100)}%)`).join(", ") || "none"}.
