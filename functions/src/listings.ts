@@ -35,7 +35,37 @@ async function marketPrice(category: string, province?: string) {
 /** Up to n items spread evenly across the list (first and last kept). */
 export const evenly = <T>(xs: T[], n: number): T[] => xs.length <= n ? xs : Array.from({ length: n }, (_, i) => xs[Math.round((i * (xs.length - 1)) / (n - 1))]);
 
-export const listing_runAiPipeline = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 60, memory: "1GiB" }, async (req) => {
+/**
+ * Gemini call for auto-fill with retries: overloaded (503), rate-limited (429) and transient network errors are
+ * retried with back-off, then a lighter fallback model is tried. JSON that comes back wrapped in a code fence is accepted.
+ */
+const transient = (e: unknown) => /\b(429|500|502|503|504)\b|overloaded|unavailable|RESOURCE_EXHAUSTED|deadline|ECONNRESET|ETIMEDOUT|fetch failed|socket/i.test(String((e as Error)?.message ?? e));
+export function parseModelJson(text: string | undefined) {
+  const t = String(text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+  const start = t.indexOf("{"), end = t.lastIndexOf("}");
+  return JSON.parse(start >= 0 && end > start ? t.slice(start, end + 1) : t);
+}
+async function autofillModel(parts: { inlineData?: { mimeType: string; data: string }; text?: string }[]) {
+  const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY.value() });
+  const models = [...new Set([GEMINI_MODEL.value(), "gemini-2.5-flash", "gemini-2.5-flash-lite"])];
+  let last: unknown = null;
+  for (const [mi, model] of models.entries()) {
+    for (let attempt = 0; attempt < (mi === 0 ? 3 : 2); attempt++) {
+      try {
+        const res = await ai.models.generateContent({ model, contents: [{ role: "user", parts }], config: { responseMimeType: "application/json", temperature: 0.4 } });
+        try { return parseModelJson(res.text); } catch { last = new Error("unparseable model output"); break; }
+      } catch (e) {
+        last = e;
+        if (!transient(e) && !/not found|404|unsupported|invalid model/i.test(String((e as Error)?.message ?? e))) throw e;
+        if (/not found|404|unsupported|invalid model/i.test(String((e as Error)?.message ?? e))) break; // try the next model
+        await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+      }
+    }
+  }
+  throw last ?? new Error("auto-fill failed");
+}
+
+export const listing_runAiPipeline = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 90, memory: "1GiB" }, async (req) => {
   const { uid } = requireUser(req, "SELLER", "AGENT");
   // The app sends its sharpest frames first-to-last; 8 is plenty for the model and keeps the call fast.
   const frames = evenly(((req.data?.framePaths ?? req.data?.mediaPaths ?? []) as string[]).filter((p) => !p.endsWith(".mp4")), 8);
@@ -48,7 +78,10 @@ export const listing_runAiPipeline = onCall({ secrets: [...SMS_SECRETS, GEMINI_A
 
   const bucket = getStorage().bucket();
   // Download every frame at once (was one after another).
-  const bufs = await Promise.all(frames.map((p) => bucket.file(p.replace(/^\//, "")).download().then(([b]) => b)));
+  // A frame that can't be read (still uploading, removed) is skipped rather than failing the whole auto-fill.
+  const got = await Promise.allSettled(frames.map((p) => bucket.file(p.replace(/^\//, "")).download().then(([b]) => b)));
+  const bufs = got.flatMap((r) => (r.status === "fulfilled" && r.value.length ? [r.value] : []));
+  if (!bufs.length && prompt.length < 8) throw new HttpsError("unavailable", "Your photos are still uploading. Tap \"Try auto-fill again\" in a moment.");
   const parts: { inlineData?: { mimeType: string; data: string }; text?: string }[] = bufs.map((b) => ({ inlineData: { mimeType: "image/jpeg", data: b.toString("base64") } }));
   parts.push({ text: `You write product listings for SeloNaChipa, a Zambian marketplace. The ${frames.length} images are ${mediaType === "video" ? "frames from the seller's product video, in order" : "the seller's product photos"}.
 Seller location: ${seller.district ?? seller.area ?? "Lusaka"}, ${seller.province ?? "Lusaka"} Province.
@@ -59,11 +92,13 @@ Return JSON only: {"title": string (max 60 chars), "description": string (3 to 5
 "condition": one of ${JSON.stringify(CONDITIONS)}, "tags": string[] (3-6 lowercase words), "priceLowKwacha": number, "priceHighKwacha": number, "priceKwacha": number,
 "safe": boolean (false if illegal, dangerous, counterfeit or adult goods)}.` });
 
-  const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY.value() });
-  const res = await ai.models.generateContent({ model: GEMINI_MODEL.value(), contents: [{ role: "user", parts }],
-    config: { responseMimeType: "application/json", temperature: 0.4 } });
   let out: { title: string; description: string; category: string; condition: string; tags: string[]; priceLowKwacha: number; priceHighKwacha: number; priceKwacha: number; safe: boolean };
-  try { out = JSON.parse(res.text ?? "{}"); } catch { throw new HttpsError("internal", "Auto-fill couldn't read your media."); }
+  try { out = await autofillModel(parts); }
+  catch (e) {
+    if (e instanceof HttpsError) throw e;
+    logger.error("listing auto-fill failed", String((e as Error)?.message ?? e).slice(0, 500));
+    throw new HttpsError("unavailable", "The AI is busy right now. Tap \"Try auto-fill again\", or fill in the details yourself.");
+  }
   if (out.safe === false) {
     await db.collection("moderationQueue").add({ uid, paths: frames, reason: "AI flagged unsafe content", createdAt: FieldValue.serverTimestamp() });
     throw new HttpsError("failed-precondition", "This item can't be listed. Our team will review it.");
@@ -92,6 +127,17 @@ export const listing_priceHint = onCall(async (req) => {
  * Posts a listing as pending_review; onListingWrite auto-approves it if no content-policy flag is raised.
  * Media is copied from the private upload area to public listing-media/{listingId}/ in the seller's chosen order.
  */
+/** Area / market, stand number and a buyer-facing label ("Kabwata Market, Stand 14, Lusaka"); falls back to the seller's saved shop. */
+export function listingLocation(d: any, seller: any = {}) {
+  const t = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
+  const saved = seller.storeLocation ?? {};
+  const area = t(d.area ?? saved.area, 60), standNo = t(d.standNo ?? saved.standNo, 20), district = t(d.district ?? seller.district ?? saved.district, 60);
+  const lat = Number(d.lat), lng = Number(d.lng);
+  const geo = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0) ? { lat, lng } : null;
+  const stand = standNo ? (/^\d/.test(standNo) ? `Stand ${standNo}` : standNo) : "";
+  return { area, standNo, geo, label: [area, stand, district].filter(Boolean).join(", ") };
+}
+
 export const listing_publish = onCall({ timeoutSeconds: 120 }, async (req) => {
   const { uid, role } = requireUser(req, "SELLER", "AGENT");
   const d = req.data ?? {};
@@ -125,6 +171,7 @@ export const listing_publish = onCall({ timeoutSeconds: 120 }, async (req) => {
   const discountPct = Math.min(90, Math.max(0, Number(d.discountPct) || 0));
   const discountNgwee = Math.min(priceNgwee, Math.max(0, Math.round(Number(d.discountNgwee) || 0)));
   const status = d.asDraft || !approved ? "draft" : "pending_review";
+  const loc = listingLocation(d, seller);
   await db.doc(`listings/${listingId}`).set({
     sellerUid, sellerName: (await import("./shops")).businessName(seller), sellerVerified: seller.kycStatus === "VERIFIED",
     agentUid: role === "AGENT" ? uid : null, shard,
@@ -132,6 +179,8 @@ export const listing_publish = onCall({ timeoutSeconds: 120 }, async (req) => {
     category: CATEGORIES.includes(d.category) ? d.category : "Other", condition: CONDITIONS.includes(d.condition) ? d.condition : "Good",
     availability: AVAILABILITY.includes(d.availability) ? d.availability : "In Stock",
     province: String(d.province ?? seller.province ?? ""), district: String(d.district ?? seller.district ?? ""), location: String(d.location ?? seller.area ?? "").slice(0, 120),
+    // Where buyers find the seller: area or market, shop / stand number, and the shop's position when the seller shared it.
+    area: loc.area, standNo: loc.standNo, locationLabel: loc.label, ...(loc.geo ? { geo: loc.geo } : {}),
     tags: ((d.tags ?? []) as string[]).slice(0, 8).map((t) => String(t).toLowerCase().slice(0, 30)),
     mediaType, videoUrl: videoDest ? url(videoDest) : null, photoUrls: photoDests.map(url), thumbUrl: thumbDest ? url(thumbDest) : null,
     durationMs: Number(d.durationMs) || null, aiUsed: !!d.aiUsed, aiSafe: d.aiSafe !== false,
@@ -140,6 +189,8 @@ export const listing_publish = onCall({ timeoutSeconds: 120 }, async (req) => {
     sellerEngagementRate: 0, viralityScore: 0, status, stock: Math.max(0, Number(d.stock) || 0),
     createdAt: FieldValue.serverTimestamp(), publishedAt: null,
   });
+  if (loc.area) await db.doc(`users/${sellerUid}`).set({ storeLocation: { province: String(d.province ?? ""), district: String(d.district ?? ""), area: loc.area, standNo: loc.standNo,
+    landmark: String(d.location ?? "").slice(0, 120), ...(loc.geo ? { geo: loc.geo } : {}), updatedAt: FieldValue.serverTimestamp() } }, { merge: true }).catch(() => undefined);
   const b = db.batch();
   media.forEach((m) => b.set(db.doc(`listingMedia/med_${uuidv7()}_${listingId}`), { listingId, sellerUid, ...m, createdAt: FieldValue.serverTimestamp() }));
   await b.commit();

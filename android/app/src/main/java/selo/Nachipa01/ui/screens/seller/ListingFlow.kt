@@ -257,7 +257,8 @@ fun AiProcessingScreen(onReady: () -> Unit, onFail: () -> Unit) {
                 framePaths = mediaPaths
             }
             step = 3
-            val draft = runCatching { withTimeout(cfg.aiTimeoutSec * 1000L) {
+            val aiWaitSec = maxOf(cfg.aiTimeoutSec, 45) // reading several photos takes the AI longer than the old 8-second target
+            val draft = runCatching { withTimeout(aiWaitSec * 1000L) {
                 app.backend.runAiPipeline(framePaths, app.listingPrompt.value, { }, labels, if (video) "video" else "photo") } }
             val videoPath = videoUpload?.await()?.getOrThrow()?.firstOrNull()
             app.uploaded.value = UploadedMedia(videoPath, if (video) emptyList() else mediaPaths,
@@ -265,13 +266,13 @@ fun AiProcessingScreen(onReady: () -> Unit, onFail: () -> Unit) {
                 photoByUri = if (video) emptyMap() else media.map { it.toString() }.zip(mediaPaths).toMap())
             draft.onSuccess { d ->
                 app.aiDraft.value = d; app.aiFallback.value = null
-                app.listingForm.value = ListingForm(d.title, d.description, "%.2f".format(d.priceNgwee / 100.0), d.category.ifBlank { category ?: "" }, d.condition,
+                app.listingForm.value = StoreLocation.applyTo(ctx, app.session.value?.uid, ListingForm(d.title, d.description, "%.2f".format(d.priceNgwee / 100.0), d.category.ifBlank { category ?: "" }, d.condition,
                     tags = d.tags, priceHint = if (d.priceHighNgwee > 0) "AI suggests ${Fees.formatK(d.priceLowNgwee)}–${Fees.formatK(d.priceHighNgwee)} from ${d.comparables} listings in ${d.priceScope.ifBlank { "Zambia" }}" else null,
-                    aiUsed = true, province = "Lusaka", district = app.session.value?.area ?: "")
+                    aiUsed = true, province = "Lusaka", district = app.session.value?.area ?: ""))
             }.onFailure { e ->
-                app.aiFallback.value = if (e is kotlinx.coroutines.TimeoutCancellationException) "Auto-fill took longer than ${cfg.aiTimeoutSec} seconds, so please fill in the details yourself."
-                    else "Auto-fill isn't available right now (${e.message ?: "error"}). Please fill in the details yourself."
-                app.listingForm.value = ListingForm(category = category ?: "", aiUsed = false, province = "Lusaka", district = app.session.value?.area ?: "")
+                app.aiFallback.value = if (e is kotlinx.coroutines.TimeoutCancellationException) "Auto-fill is taking longer than usual. Tap \"Try auto-fill again\" or fill in the details yourself."
+                    else "Auto-fill didn't work this time: ${e.message ?: "error"} You can try again or fill in the details yourself."
+                app.listingForm.value = StoreLocation.applyTo(ctx, app.session.value?.uid, ListingForm(category = category ?: "", aiUsed = false, province = "Lusaka", district = app.session.value?.area ?: ""))
             }
             step = 4
         }.onSuccess { delay(400); onReady() }.onFailure { error = it.message ?: "Upload failed. Check your connection and try again." }
@@ -305,7 +306,7 @@ fun ReviewListingScreen(onBack: () -> Unit, onDone: () -> Unit, onPreview: () ->
         SeloHeader(if (f.aiUsed) "Your Selo listing is ready" else "Add your listing details", if (f.aiUsed) "AI pre-filled it — check every field" else "Auto-fill wasn't available",
             onBack = onBack)
         FormColumn {
-            app.aiFallback.value?.let { NoteBox(it, Tone.WARN, Icons.Outlined.Info) }
+            app.aiFallback.value?.let { NoteBox(it, Tone.WARN, Icons.Outlined.Info); RetryAutofill() }
             if (app.listingMediaType.value == "photo" && app.capturedMedia.size > 1) {
                 Text("Photo order (first is the cover)", fontWeight = FontWeight.Bold); ReorderableThumbs(app.capturedMedia)
             }
@@ -331,13 +332,7 @@ fun ReviewListingScreen(onBack: () -> Unit, onDone: () -> Unit, onPreview: () ->
             ReviewField("availability", "Availability", f) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Taxonomy.AVAILABILITY.forEach { a -> SeloChip(a, f.availability == a) { edit("availability") { copy(availability = a) } } } }
             }
-            ReviewField("location", "Location", f) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SeloField("Province", f.province, { v -> edit("location") { copy(province = v) } }, Modifier.weight(1f))
-                    SeloField("District", f.district, { v -> edit("location") { copy(district = v) } }, Modifier.weight(1f))
-                }
-                SeloField("Area / landmark", f.location, { v -> edit("location") { copy(location = v) } }, trailing = Icons.Outlined.Place)
-            }
+            ReviewField("location", "Where buyers find you", f) { StoreLocationFields(f) { change -> edit("location", change) } }
             ReviewField("tags", "Tags", f) {
                 var t by remember { mutableStateOf("") }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -349,7 +344,9 @@ fun ReviewListingScreen(onBack: () -> Unit, onDone: () -> Unit, onPreview: () ->
                 }
             }
             if (pending > 0) Text("$pending field${if (pending == 1) "" else "s"} still to check", color = Selo.AmberDark, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            PrimaryButton("Preview listing", whyDisabled = when { f.title.isBlank() -> "Add a title."; (f.price.toDoubleOrNull() ?: 0.0) <= 0 -> "Enter a price above K0."; f.category.isBlank() -> "Choose a category."; else -> "Review each AI-filled field (tick them) before previewing." }, enabled = f.allReviewed && f.title.isNotBlank() && (f.price.toDoubleOrNull() ?: 0.0) > 0 && f.category.isNotBlank()) { onPreview() }
+            PrimaryButton("Preview listing", whyDisabled = when { f.title.isBlank() -> "Add a title."; (f.price.toDoubleOrNull() ?: 0.0) <= 0 -> "Enter a price above K0."; f.category.isBlank() -> "Choose a category."
+                f.area.trim().length < 2 -> "Add your area or market (e.g. Kabwata Market)."; f.district.isBlank() -> "Add your town or district."; else -> "Review each AI-filled field (tick them) before previewing." },
+                enabled = f.allReviewed && f.title.isNotBlank() && (f.price.toDoubleOrNull() ?: 0.0) > 0 && f.category.isNotBlank() && f.area.trim().length >= 2 && f.district.isNotBlank()) { onPreview() }
         }
     }
 }
@@ -377,7 +374,12 @@ private fun ReviewField(key: String, label: String, f: ListingForm, content: @Co
 @Composable
 fun PreviewListingScreen(onBack: () -> Unit, onPosted: () -> Unit) {
     val app = LocalAppState.current
-    val f = app.listingForm.value ?: return onBack()
+    // Keep the form we're previewing: after posting, the flow is reset while we navigate home, and the screen must not
+    // react to that by navigating back (that popped the new home screen too and left a blank white screen).
+    val snapshot = remember { mutableStateOf(app.listingForm.value) }
+    app.listingForm.value?.let { if (it !== snapshot.value) snapshot.value = it }
+    var leaving by remember { mutableStateOf(false) }
+    val f = snapshot.value ?: run { LaunchedEffect(Unit) { if (!leaving) onBack() }; return }
     val u = app.session.value
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -387,7 +389,9 @@ fun PreviewListingScreen(onBack: () -> Unit, onPosted: () -> Unit) {
     val preview = Listing("preview", u?.uid ?: "", u?.storeName?.ifBlank { u.fullName } ?: "", f.title, f.description, price, f.category, f.district,
         videoUrl = if (video) app.capturedMedia.firstOrNull()?.toString() else null, mediaType = if (video) "video" else "photo",
         photoUrls = if (video) emptyList() else app.capturedMedia.map { it.toString() }, sellerVerified = u?.status == selo.Nachipa01.data.model.AccountStatus.ACTIVE,
-        condition = f.condition, availability = f.availability, province = f.province, district = f.district, tags = f.tags, discountPct = f.discountPct.toDoubleOrNull() ?: 0.0)
+        condition = f.condition, availability = f.availability, province = f.province, district = f.district, tags = f.tags, discountPct = f.discountPct.toDoubleOrNull() ?: 0.0,
+        locationLabel = StoreLocation.label(f))
+    val ctx = LocalContext.current
     fun post(asDraft: Boolean) {
         busy = true; error = null
         scope.launch {
@@ -396,9 +400,9 @@ fun PreviewListingScreen(onBack: () -> Unit, onPosted: () -> Unit) {
                 // photos in the seller's final order (they may have been reordered on the review screen)
                 if (video) emptyList() else app.capturedMedia.mapNotNull { up?.photoByUri?.get(it.toString()) },
                 if (video) up?.thumbPath else app.capturedMedia.firstOrNull()?.let { up?.photoByUri?.get(it.toString()) }, app.videoDurationMs.value, f.title, f.description, price, f.category, f.condition, f.availability, f.province, f.district, f.location, f.tags,
-                f.discountPct.toDoubleOrNull() ?: 0.0, f.aiUsed, asDraft,
+                f.discountPct.toDoubleOrNull() ?: 0.0, f.aiUsed, asDraft, area = f.area.trim(), standNo = f.standNo.trim(), lat = app.listingGeo.value?.first, lng = app.listingGeo.value?.second,
                 studioEdit = if (video) app.studioEditMeta.value else app.photoBackground.value?.let { selo.Nachipa01.domain.StudioEffects.meta(emptyList(),
-                    selo.Nachipa01.domain.StudioEffects.LOOKS.first(), selo.Nachipa01.domain.StudioEffects.Transition.NONE, selo.Nachipa01.domain.StudioEffects.Overlays(), it) })) }.onSuccess { app.resetListingFlow(); app.listingForm.value = null; onPosted() }.onFailure { error = it.message }
+                    selo.Nachipa01.domain.StudioEffects.LOOKS.first(), selo.Nachipa01.domain.StudioEffects.Transition.NONE, selo.Nachipa01.domain.StudioEffects.Overlays(), it) })) }.onSuccess { StoreLocation.save(ctx, u?.uid, f); leaving = true; onPosted(); app.resetListingFlow(); app.listingForm.value = null }.onFailure { error = it.message }
             busy = false
         }
     }
@@ -417,6 +421,81 @@ fun PreviewListingScreen(onBack: () -> Unit, onPosted: () -> Unit) {
                 PrimaryButton("Post listing", Modifier.weight(1.4f), loading = busy) { post(false) }
             }
             Sub("Posted listings are checked automatically and go live straight away unless something needs a closer look.")
+        }
+    }
+}
+
+
+/** Area or market (suggestions from the town's neighbourhoods), shop / stand number, landmark, and "use where I am". */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StoreLocationFields(f: ListingForm, edit: (ListingForm.() -> ListingForm) -> Unit) {
+    val app = LocalAppState.current
+    val scope = rememberCoroutineScope()
+    val locator = selo.Nachipa01.ui.components.rememberLocator()
+    var locating by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SeloField("Province", f.province, { v -> edit { copy(province = v) } }, Modifier.weight(1f))
+        SeloField("Town / district", f.district, { v -> edit { copy(district = v) } }, Modifier.weight(1f))
+    }
+    SeloField("Area or market", f.area, { v -> edit { copy(area = v.take(60)) } }, placeholder = "e.g. Kabwata Market, Comesa Market, Chilenje", trailing = Icons.Outlined.Place)
+    val city = selo.Nachipa01.domain.Cities.ALL.firstOrNull { it.name.equals(f.district.trim(), true) }
+    val q = f.area.trim().lowercase()
+    val ideas = (listOf("${city?.name ?: f.district.ifBlank { "Lusaka" }} CBD") + (city?.neighbourhoods ?: emptyList()) + POPULAR_MARKETS[city?.id ?: ""].orEmpty())
+        .distinct().filter { q.isEmpty() || it.lowercase().contains(q) }.filter { !it.equals(f.area.trim(), true) }.take(8)
+    if (ideas.isNotEmpty() && f.area.length < 30) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ideas.forEach { a -> SeloChip(a, false) { edit { copy(area = a) } } }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SeloField("Shop / stand no.", f.standNo, { v -> edit { copy(standNo = v.take(20)) } }, Modifier.weight(1f), placeholder = "e.g. 14 or Shop B7")
+        SeloField("Landmark (optional)", f.location, { v -> edit { copy(location = v.take(80)) } }, Modifier.weight(1.4f), placeholder = "e.g. Opposite Shoprite")
+    }
+    TextButton({
+        locating = true
+        locator.locate { at, problem ->
+            locating = false
+            if (at == null) { app.info(problem ?: "Couldn't find your location."); return@locate }
+            app.listingGeo.value = at.lat to at.lng
+            scope.launch { runCatching { app.backend.reverseGeocode(at.lat, at.lng) }.onSuccess { p ->
+                edit { copy(district = p.cityName ?: district, area = area.ifBlank { p.neighbourhood ?: "" }) }
+                app.ok("Location set: ${listOfNotNull(p.neighbourhood, p.cityName).joinToString(", ")}") } }
+        }
+    }) { Text(if (locating) "Finding you…" else "📍 Use where I am now (I'm at my shop)", color = Selo.Red, fontWeight = FontWeight.Bold) }
+    if (f.area.isNotBlank()) Text("Buyers see: ${StoreLocation.label(f)}", color = Selo.Mute, fontSize = 12.sp)
+}
+
+/** Well-known trading places, so sellers in markets can pick theirs quickly. */
+private val POPULAR_MARKETS = mapOf(
+    "lusaka" to listOf("Comesa Market", "Kabwata Market", "City Market", "Soweto Market", "Kamwala Shopping Centre", "Chilenje Market", "Mtendere Market", "Matero Market",
+        "Chawama Market", "Kalingalinga Market", "Chelston Market", "Garden Market", "Lusaka Main Post Office area", "Cairo Road"),
+    "kitwe" to listOf("Chisokone Market", "Nakadoli Market", "Kitwe CBD"),
+    "ndola" to listOf("Masala Market", "Kapalala Market", "Ndola Main Market"),
+)
+
+/** Runs auto-fill again on the media already uploaded; fills only fields the seller hasn't changed yet. */
+@Composable
+private fun RetryAutofill() {
+    val app = LocalAppState.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val frames = app.uploaded.value?.framePaths.orEmpty()
+    if (frames.isEmpty()) return
+    OutlineButton(if (busy) "Trying auto-fill again…" else "Try auto-fill again") {
+        if (busy) return@OutlineButton
+        busy = true
+        scope.launch {
+            runCatching { withTimeout(60_000) { app.backend.runAiPipeline(frames, app.listingPrompt.value, { }, emptyList(), app.listingMediaType.value) } }
+                .onSuccess { d ->
+                    val cur = app.listingForm.value ?: ListingForm()
+                    app.aiDraft.value = d; app.aiFallback.value = null
+                    app.listingForm.value = cur.copy(title = cur.title.ifBlank { d.title }, description = cur.description.ifBlank { d.description },
+                        price = cur.price.ifBlank { "%.2f".format(d.priceNgwee / 100.0) }, category = d.category.ifBlank { cur.category }, condition = cur.condition.ifBlank { d.condition },
+                        tags = cur.tags.ifEmpty { d.tags }, aiUsed = true, reviewed = cur.reviewed - setOf("title", "description", "price", "category", "condition", "tags"),
+                        priceHint = if (d.priceHighNgwee > 0) "AI suggests ${Fees.formatK(d.priceLowNgwee)}–${Fees.formatK(d.priceHighNgwee)} from ${d.comparables} listings in ${d.priceScope.ifBlank { "Zambia" }}" else cur.priceHint)
+                    app.ok("Auto-filled — check each field.")
+                }
+                .onFailure { app.info(if (it is kotlinx.coroutines.TimeoutCancellationException) "Still too slow — please fill in the details yourself." else (it.message ?: "Auto-fill didn't work.")) }
+            busy = false
         }
     }
 }

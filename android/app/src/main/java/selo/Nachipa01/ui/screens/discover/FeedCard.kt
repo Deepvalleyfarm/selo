@@ -144,7 +144,7 @@ fun FeedCard(l: Listing, active: Boolean, liked: Boolean, saved: Boolean, follow
                 if (l.hasOffer) Text(Fees.formatK(l.priceNgwee).removeSuffix(".00"), color = Color.White.copy(.7f), fontSize = 13.sp,
                     textDecoration = TextDecoration.LineThrough, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp))
             }
-            Text("${l.district.ifBlank { l.province }} · View details", color = Color.White.copy(.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+            Text("${l.locationLabel.ifBlank { l.district.ifBlank { l.province } }} · View details", color = Color.White.copy(.9f), fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { actions.onDetails() }.padding(vertical = 4.dp))
             selo.Nachipa01.ui.components.ProductActions(l, Modifier.fillMaxWidth().padding(top = 4.dp), onDark = true, height = 40.dp)
         }

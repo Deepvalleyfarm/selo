@@ -533,7 +533,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             videoUrl = this["videoUrl"] as? String, mediaType = this["mediaType"] as? String ?: "photo",
             photoUrls = (this["photoUrls"] as? List<String>) ?: emptyList(), sellerVerified = this["sellerVerified"] == true,
             condition = this["condition"] as? String ?: "", availability = this["availability"] as? String ?: "In Stock",
-            province = this["province"] as? String ?: "", district = this["district"] as? String ?: "", tags = (this["tags"] as? List<String>) ?: emptyList(),
+            province = this["province"] as? String ?: "", district = this["district"] as? String ?: "", locationLabel = this["locationLabel"] as? String ?: "", tags = (this["tags"] as? List<String>) ?: emptyList(),
             likes = (st["likes"] as? Number)?.toInt() ?: 0, shares = (st["shares"] as? Number)?.toInt() ?: 0, views = (st["views"] as? Number)?.toInt() ?: 0,
             discountPct = n("discountPct")?.toDouble() ?: 0.0, discountNgwee = n("discountNgwee")?.toLong() ?: 0,
             rankSource = this["rankSource"] as? String, publishedAt = n("publishedAt")?.toLong() ?: 0, promoId = this["promoId"] as? String,
@@ -677,7 +677,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "durationMs" to req.durationMs, "title" to req.title, "description" to req.description, "priceNgwee" to req.priceNgwee,
         "category" to req.category, "condition" to req.condition, "availability" to req.availability, "province" to req.province,
         "district" to req.district, "location" to req.location, "tags" to req.tags, "discountPct" to req.discountPct, "aiUsed" to req.aiUsed,
-        "asDraft" to req.asDraft, "studioEdit" to req.studioEdit,
+        "asDraft" to req.asDraft, "studioEdit" to req.studioEdit, "area" to req.area, "standNo" to req.standNo, "lat" to req.lat, "lng" to req.lng,
     ))["listingId"] as String
 
     /* ======================================================= v6.2 payments + promotions */

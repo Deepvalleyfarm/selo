@@ -59,7 +59,9 @@ class AppState(val backend: Backend) : ViewModel() {
     /** What the studio did, sent with the listing (analytics + the server's background pass). */
     val studioEditMeta = mutableStateOf<Map<String, Any?>?>(null)
 
-    fun resetListingFlow() { capturedMedia.clear(); videoClips.clear(); studioLook.value = selo.Nachipa01.domain.StudioEffects.LOOKS.first(); studioTransition.value = selo.Nachipa01.domain.StudioEffects.Transition.NONE; studioOverlays.value = selo.Nachipa01.domain.StudioEffects.Overlays(); photoBackground.value = null; videoBackground.value = null; studioEditMeta.value = null; listingPrompt.value = null; aiDraft.value = null; listingMediaType.value = "video"; videoDurationMs.value = 0 }
+    /** Where the seller stood when they tapped "Use where I am" (sent with the listing for distance search). */
+    val listingGeo = mutableStateOf<Pair<Double, Double>?>(null)
+    fun resetListingFlow() { listingGeo.value = null;  capturedMedia.clear(); videoClips.clear(); studioLook.value = selo.Nachipa01.domain.StudioEffects.LOOKS.first(); studioTransition.value = selo.Nachipa01.domain.StudioEffects.Transition.NONE; studioOverlays.value = selo.Nachipa01.domain.StudioEffects.Overlays(); photoBackground.value = null; videoBackground.value = null; studioEditMeta.value = null; listingPrompt.value = null; aiDraft.value = null; listingMediaType.value = "video"; videoDurationMs.value = 0 }
 
     // ---------------- v6.1 discovery
     /** Behaviour events flow to the append-only log, tagged with the A/B variant the feed was served with. */
@@ -158,6 +160,8 @@ data class UploadedMedia(val videoPath: String?, val photoPaths: List<String>, v
 data class ListingForm(
     val title: String = "", val description: String = "", val price: String = "", val category: String = "", val condition: String = "",
     val availability: String = "In Stock", val province: String = "", val district: String = "", val location: String = "",
+    /** Where buyers find the seller: area, market or neighbourhood (e.g. Kabwata Market) and the shop / stand number. */
+    val area: String = "", val standNo: String = "",
     val tags: List<String> = emptyList(), val discountPct: String = "", val priceHint: String? = null, val aiUsed: Boolean = false,
     val reviewed: Set<String> = emptySet(),
 ) {

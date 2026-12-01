@@ -112,6 +112,7 @@ data class Listing(
     val mediaType: String = if (videoUrl != null) "video" else "photo", val photoUrls: List<String> = emptyList(),
     val sellerVerified: Boolean = false, val condition: String = "", val availability: String = "In Stock",
     val province: String = "", val district: String = "", val tags: List<String> = emptyList(),
+    /** Seller's place for buyers, e.g. "Kabwata Market, Stand 14, Lusaka". */ val locationLabel: String = "",
     val likes: Int = 0, val shares: Int = 0, val enquiries: Int = 0, val discountPct: Double = 0.0, val discountNgwee: Long = 0,
     val rankSource: String? = null, val publishedAt: Long = 0, val durationMs: Long = 0,
     /** Set when this card is a paid Boost placement (shown with a "Sponsored" label). */
