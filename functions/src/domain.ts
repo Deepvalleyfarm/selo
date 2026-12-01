@@ -1,3 +1,4 @@
+import { restaurantDeduction } from "./restaurants/finance-rules";
 /** Pure business rules shared with the Android app (selo.Nachipa01.domain). Unit tested. */
 
 export const PIN_LENGTH = 5;
@@ -52,6 +53,8 @@ export interface FeeConfig {
   flatPlatformFeeKwacha: number; buyerServiceFeePct: number; riderPlatformFeePct: number; socialFundPct: number;
   deliveryFeePerKm: number; deliveryBaseFee: number; insurancePremiumPct: number; insuranceMaxDeclaredValue: number;
   agentPlatformCutPct: number; paymentProcessingPct?: number;
+  /** Restaurant orders (Phase 5): the restaurant's contract — commission and a restaurant-borne processing fee replace the flat fee. */
+  restaurant?: { commissionPct: number; restaurantProcessingNgwee: number } | null;
 }
 
 export function deliveryFee(distanceKm: number, c: FeeConfig) {
@@ -71,7 +74,7 @@ export function quote(goodsNgwee: number, distanceKm: number, c: FeeConfig, decl
 
 /** Seller leg released at PICKED_UP, rider leg at DELIVERED (Escrow Engine spec). */
 export function split(goodsNgwee: number, deliveryNgwee: number, c: FeeConfig) {
-  const platform = Math.min(kwachaToNgwee(c.flatPlatformFeeKwacha), goodsNgwee);
+  const platform = c.restaurant ? restaurantDeduction(goodsNgwee, c.restaurant).totalNgwee : Math.min(kwachaToNgwee(c.flatPlatformFeeKwacha), goodsNgwee);
   const riderFee = Math.round((deliveryNgwee * c.riderPlatformFeePct) / 100);
   const fund = Math.round((deliveryNgwee * c.socialFundPct) / 100);
   return { sellerNetNgwee: goodsNgwee - platform, platformFeeNgwee: platform,

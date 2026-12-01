@@ -29,3 +29,4 @@ export { admin_issueSmsCoupon, admin_sendSmsCoupon, coupon_check, scheduled_smsC
 export { listing_shareLink, well_known } from "./buyNow";
 export * from "./restaurants/orgs";
 export * from "./restaurants/orders";
+export * from "./restaurants/finance";

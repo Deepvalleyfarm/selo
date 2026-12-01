@@ -169,7 +169,9 @@ export function cleanContract(raw: Record<string, unknown>): Contract {
   return {
     commissionPct: pct("commissionPct", 50), processingFeePct: pct("processingFeePct", 10),
     processingFeeParty: one("processingFeeParty", ["customer", "restaurant", "platform"] as const, "restaurant"),
-    deliveryFeeParty: one("deliveryFeeParty", ["customer", "restaurant", "platform"] as const, "customer"),
+    // Delivery paid by the restaurant or the platform needs the rider to be paid from food value or platform funds;
+    // until that is built, only "customer" is accepted so no contract promises what the system can't do.
+    deliveryFeeParty: one("deliveryFeeParty", ["customer"] as const, "customer"),
     defaultDiscountFunding: one("defaultDiscountFunding", ["restaurant", "platform"] as const, "restaurant"),
     settlementSchedule: one("settlementSchedule", ["daily", "weekly", "monthly"] as const, "weekly"),
     effectiveFrom: from, ...(raw.note ? { note: String(raw.note).slice(0, 300) } : {}),

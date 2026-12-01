@@ -153,6 +153,13 @@ service cloud.firestore {
     match /orgMembers/{id} { allow read: if (signedIn() && resource.data.uid == request.auth.uid) || headOffice(resource.data.orgId) || adminIn(['operations', 'compliance']); allow write: if false; }
     match /orgInvites/{id} { allow read: if adminIn(['operations']); allow write: if false; }
     match /orgAudit/{id} { allow read: if orgRoleIn(resource.data.orgId, ['owner', 'corporate_admin']) || adminIn(['operations', 'compliance']); allow write: if false; }
+    // Reconciliation: exceptions and run log are written by the server only; finance roles of the restaurant read them.
+    match /reconExceptions/{id} {
+      allow read: if orgRoleIn(resource.data.orgId, ['owner', 'corporate_admin', 'finance_admin']) || adminIn(['finance'])
+        || (orgRoleIn(resource.data.orgId, ['accountant', 'branch_manager']) && resource.data.branchId in get(/databases/$(database)/documents/orgMembers/$(resource.data.orgId + '_' + request.auth.uid)).data.branchIds);
+      allow write: if false;
+    }
+    match /reconRuns/{id} { allow read: if orgRoleIn(resource.data.orgId, ['owner', 'corporate_admin', 'finance_admin']) || adminIn(['finance']); allow write: if false; }
     // Seller/agent applications held until the registration fee is paid: hashed PIN and answers, KYC numbers. Server only.
     match /pendingRegistrations/{id} { allow read, write: if false; }
     match /domains/{slug} { allow read: if adminIn(['operations']); allow write: if false; }

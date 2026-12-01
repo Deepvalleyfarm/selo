@@ -21,7 +21,7 @@ import {
   chooseBranch, cleanMenuFields, dashboard, kitchenCan, lusaka, priceModifiers, readyProblem, RE_PICKUP, unavailableReason,
   type Branch, type DashOrder, type KitchenStatus, type MenuFields, type Picks, type TicketItem,
 } from "./kitchen";
-import { can, isOrgRole, type Membership } from "./model";
+import { can, contractOn, isOrgRole, type Membership } from "./model";
 import { requireMember } from "./orgs";
 
 const orderRef = (id: string) => db.doc(`orders/${id}`);
@@ -46,6 +46,8 @@ function branchOf(id: string, d: DocumentData): Branch & { stations: string[]; p
 export interface RestaurantCheckout {
   orgId: string; brandId: string | null; branchId: string; branchName: string; branchGeo: { lat: number; lng: number } | null;
   mode: "delivery" | "collection"; extras: number[]; modLabels: string[][]; picks: Picks[]; stations: string[]; restaurantName: string;
+  /** The contract in force today (Phase 5); null only for a restaurant approved without one (not possible since Phase 2). */
+  contract: import("./finance-rules").ContractTerms | null;
 }
 
 /**
@@ -92,7 +94,9 @@ export async function restaurantCheckout(sellerUid: string, listings: FirebaseFi
     const st = fields[k]?.station;
     stations.push(st && branch.stations.includes(st) ? st : branch.stations[0]);
   }
-  return { orgId: org.id, brandId: null, branchId: branch.id, branchName: branch.name, branchGeo: branch.lat != null && branch.lng != null ? { lat: branch.lat, lng: branch.lng } : null,
+  const contracts = (await db.collection(`orgs/${org.id}/contracts`).get()).docs.map((d) => d.data() as import("./finance-rules").ContractTerms);
+  const contract = contractOn(contracts, lusaka(at).date);
+  return { contract, orgId: org.id, brandId: null, branchId: branch.id, branchName: branch.name, branchGeo: branch.lat != null && branch.lng != null ? { lat: branch.lat, lng: branch.lng } : null,
     mode, extras, modLabels, picks, stations, restaurantName: org.get("name") ?? "" };
 }
 

@@ -38,6 +38,7 @@ export default function Restaurants() {
         { h: "Submitted", r: (o) => when(o.submittedAt) }, { h: "Status", r: (o) => <StatePill s={String(o.status).toUpperCase()} /> },
       ]} />
     </Panel>
+    {finance && <ReconExceptions names={Object.fromEntries(orgs.map((o) => [o.id, o.name]))} />}
     {org && <OrgDetail key={org.id} org={org} reviewer={reviewer} finance={finance} ops={ops} />}
   </Page>;
 }
@@ -78,7 +79,7 @@ function OrgDetail({ org, reviewer, finance, ops }: { org: any; reviewer: boolea
         <label>Commission %<input value={c.commissionPct} onChange={set("commissionPct")} inputMode="decimal" /></label>
         <label>Processing fee %<input value={c.processingFeePct} onChange={set("processingFeePct")} inputMode="decimal" /></label>
         <label>Processing fee paid by<select value={c.processingFeeParty} onChange={set("processingFeeParty")}>{["restaurant", "customer", "platform"].map((v) => <option key={v}>{v}</option>)}</select></label>
-        <label>Delivery fee paid by<select value={c.deliveryFeeParty} onChange={set("deliveryFeeParty")}>{["customer", "restaurant", "platform"].map((v) => <option key={v}>{v}</option>)}</select></label>
+        <label>Delivery fee paid by<select value={c.deliveryFeeParty} onChange={set("deliveryFeeParty")} title="Restaurant- or platform-paid delivery isn't supported yet: riders are paid from the customer's delivery charge."><option>customer</option></select></label>
         <label>Discounts funded by<select value={c.defaultDiscountFunding} onChange={set("defaultDiscountFunding")}>{["restaurant", "platform"].map((v) => <option key={v}>{v}</option>)}</select></label>
         <label>Settlement<select value={c.settlementSchedule} onChange={set("settlementSchedule")}>{["daily", "weekly", "monthly"].map((v) => <option key={v}>{v}</option>)}</select></label>
         <label>Effective from<input type="date" value={c.effectiveFrom} onChange={set("effectiveFrom")} /></label>
@@ -123,4 +124,17 @@ function OrgDetail({ org, reviewer, finance, ops }: { org: any; reviewer: boolea
       ]} />
     </Panel>
   </>;
+}
+
+/** Phase 5: open reconciliation exceptions across all restaurants (found nightly by comparing orders, ledger and payouts). */
+function ReconExceptions({ names }: { names: Record<string, string> }) {
+  const rows = useCollection("reconExceptions", [where("status", "==", "open"), limit(300)], "recon").rows;
+  const K = (n: number) => `K ${(Math.abs(n ?? 0) / 100).toFixed(2)}`;
+  return <Panel title={`Reconciliation exceptions (${rows.length} open)`}>
+    <Table rows={rows} empty="No open exceptions — orders, payments, refunds and payouts agree." cols={[
+      { h: "Restaurant", r: (e) => names[e.orgId] ?? e.orgId }, { h: "Order", r: (e) => <code>{e.orderId}</code> }, { h: "Problem", r: (e) => <b>{e.label}</b> },
+      { h: "Detail", r: (e) => e.detail }, { h: "Amount", r: (e) => K(e.amountNgwee) }, { h: "Since", r: (e) => when(e.firstSeenAt) },
+    ]} />
+    <p className="mute">The restaurant's finance staff resolve these with a note in their headquarters (Sales &amp; reconciliation).</p>
+  </Panel>;
 }

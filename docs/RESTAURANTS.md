@@ -49,3 +49,43 @@ releases the payment exactly like a confirmed delivery.
 - Dashboard figures come from order records; commissions, payables and reconciliation arrive in Phase 5.
 - New dishes with media are created in the app; the portal edits menu settings.
 - Restaurant subdomains go live after `selonachipa.com` is registered (see `cloudflare/merchant-worker/README.md`).
+
+## Phase 5 — Sales & Reconciliation Centre
+
+**Contract fees, applied at the moment of the order.** At checkout the restaurant's contract in force that day
+(`orgs/{id}/contracts`, `contractOn`) is applied by `applyContract` (`functions/src/restaurants/finance-rules.ts`):
+
+| Contract field | Effect |
+|---|---|
+| `processingFeePct` + `processingFeeParty: customer` | added to the customer's total |
+| `processingFeePct` + `processingFeeParty: restaurant` | not charged to the customer; deducted from the restaurant's proceeds |
+| `processingFeePct` + `processingFeeParty: platform` | absorbed by SeloNaChipa (recorded as `platformProcessingNgwee`) |
+| `commissionPct` | deducted from the food value at release |
+| `deliveryFeeParty` | only `customer` is supported: riders are paid from the customer's delivery charge |
+
+The order keeps a snapshot (`order.finance`, `order.feeSnapshot.restaurant`), so a later contract change never
+alters an order already placed. `split()` uses the snapshot, so every release path (delivery confirmation,
+counter collection, the pickup policy, dispute release) pays `food − commission − restaurant processing fee`.
+
+**Statements.** `statement(order, ledger, payouts)` derives each order's products, options, gross, discount (and who
+funded it), food sales, commission, processing fee, refund, payable, released and paid-out amounts from the order,
+`escrow_ledger` and `payouts` only — nothing is stored twice. `summarise` gives the period totals; `toCsv` the export.
+
+**Exceptions** (`findExceptions`), stored in `reconExceptions/{orgId}_{orderId}_{type}`:
+completed without payment · paid but not completed after 24 h · cancelled after payment without refund · refund
+without payment · released/paid amount differs from payable · released but not paid out after 48 h · payout failed ·
+payment reference on more than one order. `scheduled_reconcileRestaurants` checks the last 7 days every night at
+02:30 Lusaka; finance staff can also run it (`merchant_runReconciliation`). A resolved exception keeps its note and
+resolver (audited as `recon.resolved`) and is not reopened unless the amount changes; exceptions that stop occurring
+close themselves.
+
+**Callables** (membership-checked; branch roles see their branches only): `merchant_reconciliation`
+(`finance.view`), `merchant_reconciliationCsv`, `merchant_orderStatement`, `merchant_settlements`,
+`merchant_runReconciliation` and `merchant_resolveException` (`finance.reconcile`).
+
+**Portal:** *Sales & reconciliation* page — period presets, money summary, per-branch table, order statements with a
+drill-down (items, ledger, payouts), exceptions with resolve, settlement history, CSV download, print/save as PDF.
+**Back office:** Restaurants → *Reconciliation exceptions* across all restaurants (finance admins).
+
+Settlement is per order and immediate (paid to the payout wallet on delivery or collection); the contract's
+`settlementSchedule` is recorded but batching isn't implemented yet.

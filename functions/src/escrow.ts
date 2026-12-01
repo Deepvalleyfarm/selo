@@ -83,7 +83,9 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   const pickGeo = rest?.branchGeo ?? sellerPoint(seller);
   const route = !collection && pickGeo && dropGeo ? await routeDistance(pickGeo, dropGeo) : null; // Routes API matrix, cached
   const distanceKm = collection ? 0 : route?.distanceKm ?? 6;
-  const q = quote(goods, distanceKm, cfg, 0, !collection);
+  // Restaurant contract (Phase 5): who pays the processing fee; commission is taken at release via the fee snapshot.
+  const contracted = rest?.contract ? (await import("./restaurants/finance-rules")).applyContract(quote(goods, distanceKm, cfg, 0, !collection), rest.contract) : null;
+  const q = contracted?.quote ?? quote(goods, distanceKm, cfg, 0, !collection);
   const id = shortId("SNC");
   const pickup = rest?.mode === "collection" ? newPickupCode(id) : null;
   // WhatsApp "Buy now" attribution: only a share of one of these listings counts.
@@ -106,7 +108,9 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
     deliveryLocation: dropGeo ? { address: dropoff, latitude: dropGeo.lat, longitude: dropGeo.lng } : null,
     dropoffLandmark: typeof req.data?.dropoffLandmark === "string" ? req.data.dropoffLandmark.slice(0, 80) : null,
     etaMinutes: (route?.durationMin ?? 20) + 10, deliveryFee: q.deliveryNgwee / 100, distanceApproximate: route?.approximate ?? true, addressId: req.data?.addressId ?? null, zoneName: seller.area ?? "", walletMsisdn: wallet,
-    state: "INITIATED", feeSnapshot: feeSnapshot(cfg), isParcel: false, riderUid: null, notifiedRiders: [],
+    state: "INITIATED", isParcel: false, riderUid: null, notifiedRiders: [],
+    feeSnapshot: { ...feeSnapshot(cfg), ...(contracted ? { restaurant: { commissionPct: contracted.finance.commissionPct, restaurantProcessingNgwee: contracted.finance.restaurantProcessingNgwee } } : {}) },
+    finance: contracted?.finance ?? null,
     shareId: shareRef,
     ...(rest ? { orgId: rest.orgId, branchId: rest.branchId, branchName: rest.branchName, fulfilment: rest.mode, kitchen: initialKitchen(rest, pickup?.hash ?? null),
       instructions: typeof req.data?.instructions === "string" ? req.data.instructions.trim().slice(0, 200) || null : null } : {}),
@@ -148,7 +152,8 @@ export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, a
   const seller = (await db.doc(`users/${listings[0].get("sellerUid")}`).get()).data() ?? {};
   const from = rest?.branchGeo ?? sellerPoint(seller);
   const route = collection ? { distanceKm: 0, durationMin: 0, approximate: false } : from && drop ? await routeDistance(from, drop) : { distanceKm: 6, durationMin: 20, approximate: true };
-  const q0 = quote(goods, route.distanceKm, cfg, 0, !collection);
+  const q0 = rest?.contract ? (await import("./restaurants/finance-rules")).applyContract(quote(goods, route.distanceKm, cfg, 0, !collection), rest.contract).quote
+    : quote(goods, route.distanceKm, cfg, 0, !collection);
   // Pickup SMS lines as order_create will charge them; a coupon is checked here so checkout can show why it can't be used.
   const me = (await db.doc(`users/${req.auth!.uid}`).get()).data() ?? {};
   const code = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;

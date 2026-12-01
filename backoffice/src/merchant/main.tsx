@@ -9,6 +9,7 @@ import { Kitchen } from "./pages/Kitchen";
 import { Menu } from "./pages/Menu";
 import { Branches } from "./pages/Branches";
 import { Staff } from "./pages/Staff";
+import { Finance } from "./pages/Finance";
 import "./merchant.css";
 
 /**
@@ -21,6 +22,7 @@ const PAGES: { id: string; label: string; perm: Perm | null }[] = [
   { id: "overview", label: "Overview", perm: "reports.view" }, { id: "orders", label: "Orders", perm: "orders.view" },
   { id: "kitchen", label: "Kitchen display", perm: "kitchen.update" }, { id: "menu", label: "Menu", perm: null },
   { id: "branches", label: "Branches", perm: null }, { id: "staff", label: "Staff", perm: "staff.manage" },
+  { id: "finance", label: "Sales & reconciliation", perm: "finance.view" },
 ];
 const hostSlug = () => { const h = location.hostname.toLowerCase(); return h.endsWith(`.${BASE}`) && h.split(".").length === 3 ? h.split(".")[0] : null; };
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
@@ -118,6 +120,7 @@ function Hq({ orgId, many, onSwitch }: { orgId: string; many: boolean; onSwitch:
       {current?.id === "menu" && <Menu {...ctx} />}
       {current?.id === "branches" && <Branches {...ctx} />}
       {current?.id === "staff" && <Staff {...ctx} />}
+      {current?.id === "finance" && <Finance {...ctx} />}
     </section>
   </div>;
 }

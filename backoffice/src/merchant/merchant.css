@@ -111,3 +111,17 @@ label.inline { flex-direction: row; align-items: center; gap: 6px; }
 table.hours td:first-child { text-transform: capitalize; width: 60px; }
 .kitems small { display: block; }
 .code::placeholder { letter-spacing: normal; font-size: 14px; }
+
+/* Phase 5: Sales & reconciliation */
+.tbl.money td:last-child { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tbl.money tr.total td { font-weight: 800; border-top: 2px solid var(--ink); }
+.tbl.money tr.warn td { color: var(--warn); font-weight: 700; } .tbl.money tr.sub td { color: var(--mute); font-size: 13px; }
+.tbl td.bad { color: var(--bad); font-weight: 700; } .tbl tr.click { cursor: pointer; } .tbl tr.click:hover td { background: var(--chip); }
+.scroll { overflow-x: auto; } .finance .chips { margin: 6px 0 12px; }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: flex-start; justify-content: center; padding: 40px 16px; overflow-y: auto; z-index: 50; }
+.modal .card.wide { width: min(720px, 100%); }
+.printonly { display: none; }
+@media print {
+  .side, .top, .noprint, .banner.alarm, .chips, .modal { display: none !important; }
+  .printonly { display: block; } .shell, .main { display: block; padding: 0; } .card { border: 0; padding: 0; }
+}
