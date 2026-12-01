@@ -263,6 +263,10 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         DomainCheck(r["slug"] as? String ?: slug, r["available"] == true, r["problem"] as? String, (r["suggestions"] as? List<String>) ?: emptyList(), r["host"] as? String ?: "")
     }
     override suspend fun staffAccept(inviteId: String): String = call("staff_accept", mapOf("inviteId" to inviteId))["orgId"] as String
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun fleetMine(): Map<String, Any?> = call("fleet_mine", emptyMap()) as Map<String, Any?>
+    override suspend fun fleetRespond(inviteId: String, accept: Boolean) { call("fleet_respond", mapOf("inviteId" to inviteId, "accept" to accept)) }
+    override suspend fun fleetLeave() { call("fleet_leave", emptyMap()) }
 
     override suspend fun lookupWallet(msisdn: String): selo.Nachipa01.domain.Payout.Lookup =
         call("wallet_lookup", mapOf("msisdn" to msisdn)).let { r ->

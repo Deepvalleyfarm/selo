@@ -66,6 +66,10 @@ interface Backend {
     suspend fun restaurantMine(): RestaurantMine = RestaurantMine(emptyList(), emptyList())
     suspend fun domainCheck(slug: String, city: String?): DomainCheck = DomainCheck(slug, true, null, emptyList(), "$slug.selonachipa.com")
     suspend fun staffAccept(inviteId: String): String = throw BackendException("Restaurants aren't available in demo mode.")
+    /** Courier fleets (Logistics Phase 4): current fleet and pending invitations; respond; leave. */
+    suspend fun fleetMine(): Map<String, Any?> = mapOf("fleet" to null, "invites" to emptyList<Any>())
+    suspend fun fleetRespond(inviteId: String, accept: Boolean) { throw BackendException("Courier fleets aren't available in demo mode.") }
+    suspend fun fleetLeave() { throw BackendException("Courier fleets aren't available in demo mode.") }
 
     fun listings(category: String? = null): Flow<List<Listing>>
     fun buyerOrders(): Flow<List<Order>>

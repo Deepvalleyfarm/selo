@@ -1,0 +1,7 @@
+/* Business portal additions (shares merchant.css). */
+textarea { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.label-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; margin-top: 12px; }
+.label { border: 1px dashed var(--ink); border-radius: 8px; padding: 12px; background: #fff; color: #000; page-break-inside: avoid; }
+.label .trk { font: 800 22px/1.2 ui-monospace, monospace; letter-spacing: 1px; margin: 6px 0; }
+.label img { width: 140px; height: 140px; display: block; margin: 4px 0; }
+@media print { .labels .noprint { display: none !important; } .label-grid { grid-template-columns: repeat(2, 1fr); } body { background: #fff; } }
