@@ -5,3 +5,8 @@ textarea { background: var(--card); border: 1px solid var(--line); border-radius
 .label .trk { font: 800 22px/1.2 ui-monospace, monospace; letter-spacing: 1px; margin: 6px 0; }
 .label img { width: 140px; height: 140px; display: block; margin: 4px 0; }
 @media print { .labels .noprint { display: none !important; } .label-grid { grid-template-columns: repeat(2, 1fr); } body { background: #fff; } }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+pre.code { background: var(--panel, #f5f5f4); border: 1px solid var(--line, #e7e5e4); border-radius: 8px; padding: 10px; max-height: 360px; overflow: auto; white-space: pre-wrap; }
+.checks { display: grid; gap: 4px; margin: 8px 0; }
+.checks label { gap: 6px; align-items: center; }
+.link.on { font-weight: 700; text-decoration: underline; }

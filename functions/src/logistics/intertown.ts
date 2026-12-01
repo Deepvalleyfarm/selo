@@ -456,13 +456,26 @@ export const admin_intertownToggle = onCall(async (req) => {
   return { enabled: on };
 });
 
+/** Staff by SeloNaChipa phone number (resolved to their accounts) or account id; unknown numbers are refused. */
+async function resolveStaff(d: any): Promise<string[]> {
+  const ids = (Array.isArray(d.staffUids) ? d.staffUids : []).map((x: unknown) => String(x).trim()).filter((x: string) => /^[A-Za-z0-9_-]{6,128}$/.test(x));
+  for (const raw of Array.isArray(d.staffPhones) ? d.staffPhones : []) {
+    if (!String(raw).trim()) continue;
+    const m = normaliseMsisdn(raw);
+    const uid = m ? (await db.doc(`msisdnIndex/${m}`).get()).get("uid") : null;
+    if (!uid) throw new HttpsError("invalid-argument", `${raw} isn't a registered SeloNaChipa number. Ask them to register in the app first.`);
+    ids.push(uid);
+  }
+  return [...new Set<string>(ids)].slice(0, 50);
+}
+
 export const admin_hubSave = onCall(async (req) => {
   const a = admin(req); const d = req.data ?? {};
   const name = String(d.name ?? "").trim().slice(0, 80), lat = Number(d.lat), lng = Number(d.lng);
   if (name.length < 2) throw new HttpsError("invalid-argument", "Name the hub.");
   const city = Number.isFinite(lat) && Number.isFinite(lng) ? cityOf({ lat, lng }) : null;
   if (!city) throw new HttpsError("invalid-argument", "Pin the hub inside a city we serve.");
-  const staffUids = (Array.isArray(d.staffUids) ? d.staffUids : []).map((x: unknown) => String(x).trim()).filter((x: string) => /^[A-Za-z0-9_-]{6,128}$/.test(x)).slice(0, 50);
+  const staffUids = await resolveStaff(d);
   const id = typeof d.hubId === "string" && /^hub_[a-z0-9_]{2,40}$/.test(d.hubId) ? d.hubId : `hub_${city.id}_${Date.now().toString(36)}`;
   const ref = db.doc(`hubs/${id}`), before = (await ref.get()).data() ?? null;
   const next = { name, cityId: city.id, lat, lng, address: String(d.address ?? "").slice(0, 200), phone: normaliseMsisdn(d.phone) ?? null, hours: String(d.hours ?? "").slice(0, 120),
@@ -482,7 +495,7 @@ export const admin_operatorSave = onCall(async (req) => {
   if (status === "active" && !wallet) throw new HttpsError("invalid-argument", "An active operator needs a payout wallet.");
   const vehicles = (Array.isArray(d.vehicles) ? d.vehicles : []).slice(0, 100).map((v: any) => ({ plate: String(v?.plate ?? "").trim().toUpperCase().slice(0, 15), type: String(v?.type ?? "").slice(0, 30),
     capacityKg: Math.max(0, Math.round(Number(v?.capacityKg) || 0)) })).filter((v: any) => v.plate.length >= 3);
-  const staffUids = (Array.isArray(d.staffUids) ? d.staffUids : []).map((x: unknown) => String(x).trim()).filter((x: string) => /^[A-Za-z0-9_-]{6,128}$/.test(x)).slice(0, 50);
+  const staffUids = await resolveStaff(d);
   const id = typeof d.operatorId === "string" && /^op_[a-z0-9_]{2,40}$/.test(d.operatorId) ? d.operatorId : `op_${name.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 24)}_${Date.now().toString(36)}`;
   const ref = db.doc(`transportOperators/${id}`), before = (await ref.get()).data() ?? null;
   const next = { name, contactName: String(d.contactName ?? "").slice(0, 80), phone, payoutWallet: wallet, registrationNo: String(d.registrationNo ?? "").slice(0, 40), vehicles, staffUids, status,

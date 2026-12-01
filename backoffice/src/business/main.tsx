@@ -10,6 +10,8 @@ import { Bulk } from "./pages/Bulk";
 import { Approvals, Billing, Reports, Sites, Team } from "./pages/Admin";
 import { Customers, Fleet, Pricing, Settings } from "./pages/Courier";
 import { CustomerPortal } from "./pages/Customer";
+import { Api } from "./pages/Api";
+import { HubConsole } from "./pages/Hub";
 import "../merchant/merchant.css";
 import "./business.css";
 
@@ -39,13 +41,16 @@ function Login() {
 }
 
 function Home() {
-  const [d, setD] = useState<any>(null), [open, setOpen] = useState<{ kind: "org"; org: Org } | { kind: "customer"; orgId: string } | null>(null), [applying, setApplying] = useState(false);
+  const [d, setD] = useState<any>(null), [open, setOpen] = useState<{ kind: "org"; org: Org } | { kind: "customer"; orgId: string } | { kind: "hub" } | null>(null), [applying, setApplying] = useState(false);
+  const [hubs, setHubs] = useState<any>(null);
+  useEffect(() => { call("hub_mine").then(setHubs).catch(() => setHubs(null)); }, []);
   const { m, run } = useMsg();
   const load = () => call("logistics_mine").then((r: any) => { setD(r); const last = localStorage.getItem("biz.org");
     const o = r.orgs.find((x: Org) => x.orgId === last && x.status === "active"); if (o && !open) setOpen({ kind: "org", org: o }); }).catch((e) => alert(e.message));
   useEffect(() => { load(); }, []);
   if (open?.kind === "org") return <Workspace org={open.org} onSwitch={() => { localStorage.removeItem("biz.org"); setOpen(null); load(); }} />;
   if (open?.kind === "customer") return <CustomerPortal orgId={open.orgId} onBack={() => setOpen(null)} />;
+  if (open?.kind === "hub") return <HubConsole onBack={() => setOpen(null)} />;
   if (!d) return <Centered><p>Loading…</p></Centered>;
   return <main className="center"><div className="card" style={{ maxWidth: 760, width: "100%" }}>
     <div className="row between"><h1>Business Logistics</h1><button className="link" onClick={signOutNow}>Sign out</button></div>
@@ -57,6 +62,9 @@ function Home() {
       <button className="btn sm" onClick={() => { localStorage.setItem("biz.org", o.orgId); setOpen({ kind: "org", org: o }); }}>Open</button></div>)}</>}
     {d.customerOf.length > 0 && <><h3>Courier companies you send with</h3>{d.customerOf.map((c: any) => <div className="card row between" key={c.orgId}><b>{c.name}</b>
       <button className="btn sm" onClick={() => setOpen({ kind: "customer", orgId: c.orgId })}>Open</button></div>)}</>}
+    {hubs && (hubs.hubs.length > 0 || hubs.operators.length > 0) && <div className="card row between"><div><b>Hub console</b>
+      <div className="small mute">{hubs.hubs.map((h: any) => h.name).join(", ") || hubs.operators.map((o: any) => o.name).join(", ")} · scan parcels, manifests, hand-overs</div></div>
+      <button className="btn sm" onClick={() => setOpen({ kind: "hub" })}>Open</button></div>}
     {!applying ? <button className="btn out" onClick={() => setApplying(true)}>Open a corporate or courier account</button> : <Apply onDone={() => { setApplying(false); load(); }} />}
   </div></main>;
 }
@@ -88,7 +96,7 @@ const NAV: [string, string, string | null, ("corporate" | "courier")[]][] = [
   ["reports", "Overview", "reports.view", ["corporate", "courier"]], ["book", "Book", "shipments.book", ["corporate", "courier"]], ["shipments", "Shipments", null, ["corporate", "courier"]],
   ["bulk", "Bulk booking", "shipments.book", ["corporate", "courier"]], ["approvals", "Approvals", null, ["corporate"]], ["customers", "Customers", "customers.manage", ["courier"]],
   ["fleet", "Fleet", "fleet.manage", ["courier"]], ["pricing", "Pricing & support", "pricing.manage", ["courier"]], ["sites", "Sites & departments", "sites.manage", ["corporate", "courier"]],
-  ["team", "Team", "members.manage", ["corporate", "courier"]], ["billing", "Billing", "billing.view", ["corporate", "courier"]], ["settings", "Settings", null, ["corporate", "courier"]],
+  ["team", "Team", "members.manage", ["corporate", "courier"]], ["billing", "Billing", "billing.view", ["corporate", "courier"]], ["api", "API", "api.manage", ["corporate", "courier"]], ["settings", "Settings", null, ["corporate", "courier"]],
 ];
 
 function Workspace({ org, onSwitch }: { org: Org; onSwitch: () => void }) {
@@ -114,7 +122,7 @@ function Workspace({ org, onSwitch }: { org: Org; onSwitch: () => void }) {
       {cur === "shipments" && <Shipments {...ws} focus={focus} />}
       {cur === "bulk" && <Bulk {...ws} />}{cur === "approvals" && <Approvals {...ws} />}{cur === "customers" && <Customers {...ws} />}
       {cur === "fleet" && <Fleet {...ws} />}{cur === "pricing" && <Pricing {...ws} />}{cur === "sites" && <Sites {...ws} />}{cur === "team" && <Team {...ws} />}
-      {cur === "billing" && <Billing {...ws} />}{cur === "settings" && <Settings {...ws} />}
+      {cur === "billing" && <Billing {...ws} />}{cur === "api" && <Api {...ws} />}{cur === "settings" && <Settings {...ws} />}
     </section></div>;
 }
 

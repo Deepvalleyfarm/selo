@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { callAdmin } from "../lib/data";
 import { useSession } from "../lib/session";
 import { Page, Panel, Table, useAction } from "../lib/ui";
+import { IntertownPanel } from "./Intertown";
 
 const K = (n?: number) => `K ${((n ?? 0) / 100).toLocaleString("en-ZM", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const when = (ms?: number | null) => (ms ? new Date(ms).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—");
@@ -78,5 +79,6 @@ export default function LogisticsControl() {
       ]} />
       <p className="mute">Charges are recognised when shipments are booked on account; cash only counts when mobile money is confirmed or a bank transfer is recorded here.</p>
     </Panel>}
+    {["super_admin", "operations", "finance", "analyst"].includes(role) && <IntertownPanel ops={["super_admin", "operations"].includes(role)} fin={fin} />}
   </Page>;
 }
