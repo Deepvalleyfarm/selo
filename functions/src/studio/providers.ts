@@ -14,8 +14,13 @@ export const CLOUDINARY_URL = defineSecret("CLOUDINARY_URL");       // cloudinar
 export const DEEPGRAM_API_KEY = defineSecret("DEEPGRAM_API_KEY");
 export const ELEVENLABS_API_KEY = defineSecret("ELEVENLABS_API_KEY");
 export const RUNWAY_API_KEY = defineSecret("RUNWAY_API_KEY");
-export const REPLICATE_API_TOKEN = defineSecret("REPLICATE_API_TOKEN");
-export const STUDIO_SECRETS = [CLOUDINARY_URL, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, RUNWAY_API_KEY, REPLICATE_API_TOKEN];
+export const STUDIO_SECRETS = [CLOUDINARY_URL, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, RUNWAY_API_KEY];
+/**
+ * REPLICATE_API_TOKEN (video backgrounds) is read from the environment and is NOT declared with defineSecret yet:
+ * Firebase refuses every deploy while a declared secret has no value. Once it exists in Secret Manager, declare it
+ * here and add it to STUDIO_SECRETS; until then the optional background step is skipped as "not configured".
+ */
+const replicateToken = () => process.env.REPLICATE_API_TOKEN ?? "";
 /** Replicate model for video background removal, and its input names (kept as params so a model swap needs no code). */
 const REPLICATE_VIDEO_BG_MODEL = defineString("REPLICATE_VIDEO_BG_MODEL", { default: "bria/video-remove-background" });
 const RUNWAY_MODEL = defineString("RUNWAY_MODEL", { default: "gen4.5" });
@@ -106,11 +111,11 @@ export async function runwayTask(id: string): Promise<{ status: string; output?:
 /* ---------------------------------------------------------------- Replicate: video background removal */
 
 const REPLICATE = "https://api.replicate.com/v1";
-const replicateHeaders = () => ({ Authorization: `Bearer ${v(REPLICATE_API_TOKEN, "REPLICATE_API_TOKEN")}`, "Content-Type": "application/json" });
+const replicateHeaders = () => ({ Authorization: `Bearer ${replicateToken()}`, "Content-Type": "application/json" });
 
 /** Starts a transparent cut-out of the video (VP9 with alpha); the background is composited by us afterwards. */
 export async function videoBgStart(videoUrl: string): Promise<string> {
-  if (!v(REPLICATE_API_TOKEN, "REPLICATE_API_TOKEN")) throw new Error("REPLICATE_API_TOKEN is not configured");
+  if (!replicateToken()) throw new Error("REPLICATE_API_TOKEN is not configured");
   const model = v(REPLICATE_VIDEO_BG_MODEL, "REPLICATE_VIDEO_BG_MODEL", "bria/video-remove-background");
   const r = await json(await call(`${REPLICATE}/models/${model}/predictions`, { method: "POST", headers: replicateHeaders(),
     body: JSON.stringify({ input: { video: videoUrl, background_color: "Transparent", output_container_and_codec: "webm_vp9", preserve_audio: false } }) }), "Replicate");
