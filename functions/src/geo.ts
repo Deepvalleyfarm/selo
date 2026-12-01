@@ -147,8 +147,14 @@ export async function reverse(at: LL): Promise<Place> {
 }
 
 /** Road distance/duration (Routes API matrix, cached); falls back to straight line × 1.3 and says so. */
-export async function routeDistance(from: LL, to: LL): Promise<{ distanceKm: number; durationMin: number; approximate: boolean }> {
-  const r = await routeMatrix(from, to, await loadConfig());
+export async function routeDistance(from: LL, to: LL): Promise<{ distanceKm: number; durationMin: number; approximate: boolean; source?: string }> {
+  const cfg = await loadConfig();
+  // SeloNav first: streets our riders have driven, with their real travel times (free, no Google call).
+  if ((cfg as any).selonavRouting !== false) {
+    const own = await (await import("./nav/selonav")).learnedRouteBetween(from, to, Number((cfg as any).selonavMinConfidence ?? 0.6));
+    if (own) return { distanceKm: Math.round(own.distanceM / 100) / 10, durationMin: Math.max(1, Math.ceil(own.durationS / 60)), approximate: false, source: "selonav" };
+  }
+  const r = await routeMatrix(from, to, cfg);
   if (r) return { distanceKm: Math.round(r.distanceM / 100) / 10, durationMin: Math.max(1, Math.ceil(r.durationS / 60)), approximate: false };
   const km = Math.round(haversineKm(from, to) * ROAD_FACTOR * 10) / 10;
   return { distanceKm: km, durationMin: Math.max(1, Math.ceil((km / 25) * 60)), approximate: true };

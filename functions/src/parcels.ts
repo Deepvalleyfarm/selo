@@ -489,7 +489,12 @@ export const rider_ping = onCall(async (req) => {
   const b = db.batch();
   [...mine.docs, ...orders.docs].forEach((d) => b.update(d.ref, { riderGeo: { ...at, at: nowTs } }));
   await b.commit();
-  return { ok: true };
+  // SeloNav: while on a job, the GPS trail since the last ping teaches the platform the streets riders use.
+  let learned = 0;
+  if (mine.size + orders.size > 0 && Array.isArray(req.data?.trail) && req.data.trail.length)
+    learned = await (await import("./nav/selonav")).ingestTrail((req.data.trail as any[]).slice(0, 400).map((f) => ({ lat: Number(f?.lat), lng: Number(f?.lng), t: Number(f?.t), acc: f?.acc == null ? null : Number(f.acc) })))
+      .catch((e) => { logger.warn("selonav ingest", String(e)); return 0; });
+  return { ok: true, learned };
 });
 
 /* ------------------------------------------------------------------ sender actions */
@@ -499,7 +504,10 @@ export const parcel_cancel = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY] 
   const id = str(req.data?.parcelId, "parcel");
   const p = (await ref(id).get()).data();
   if (!p || p.senderUid !== uid) throw new HttpsError("not-found", "Parcel not found.");
-  if (!["PENDING_PAYMENT", "AWAITING_RIDER"].includes(p.status)) throw new HttpsError("failed-precondition", "A rider is already assigned. Contact support to cancel.");
+  if (p.status === "CANCELLED") return { refundedNgwee: p.refundedNgwee ?? 0, alreadyCancelled: true }; // repeated tap: same answer, nothing changes
+  if (!["PENDING_PAYMENT", "AWAITING_RIDER"].includes(p.status)) throw new HttpsError("failed-precondition",
+    ["DELIVERED", "COMPLETED"].includes(p.status) ? "This parcel has already been delivered." : p.status === "DELIVERY_FAILED" || p.status === "DISPUTED" ? "This parcel is with support. Contact support about it."
+      : "A rider has already collected or accepted this parcel. Contact support to stop it.");
   if (p.status === "PENDING_PAYMENT") {
     await db.runTransaction(async (tx) => move(tx, id, "PENDING_PAYMENT", "CANCELLED", { cancelReason: "Cancelled by sender" }));
     await releaseCoupon(p.pickupSms?.couponCode, id);

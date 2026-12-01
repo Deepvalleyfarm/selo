@@ -200,7 +200,7 @@ interface Backend {
     suspend fun confirmParcelPickup(id: String, pin: String)
     suspend fun setRiderAreas(cityId: String, neighbourhoods: List<String>, wholeCity: Boolean = false)
     suspend fun riderAreas(): RiderAreas?
-    suspend fun pingLocation(lat: Double, lng: Double, accuracy: Float?)
+    suspend fun pingLocation(lat: Double, lng: Double, accuracy: Float?, trail: List<Triple<Double, Double, Long>> = emptyList())
 
     // ------------------------------------------------ v6.4 delivery confirmation (parcels + orders). kind = "parcel" | "order"
     suspend fun requestDeliveryCode(kind: String, id: String, lat: Double?, lng: Double?, resend: Boolean = false, smsOnly: Boolean = false): CodeRequestResult

@@ -50,8 +50,24 @@ fun RiderShell(initialTab: String = "home", initialScreen: String? = null, initi
     var handled by remember { mutableStateOf(setOf<String>()) }
     val rc = rememberRouteController(active, profile?.vehicle ?: "Motorbike")
     // GPS every 30 s while online or on a delivery: geofence source of truth + live tracking for senders and receivers (§6, §9.1)
+    // SeloNav: while on a job, the path driven (a point every ~15 m) goes up with each ping so the platform learns the
+    // streets riders really use — its own map and travel times, independent of Google.
+    val trail = remember { mutableListOf<Triple<Double, Double, Long>>() }
+    LaunchedEffect(active.isNotEmpty()) {
+        while (active.isNotEmpty()) {
+            rc.position?.let { p -> val last = trail.lastOrNull()
+                if (last == null || selo.Nachipa01.domain.route.Geo.km(selo.Nachipa01.domain.route.LatLng(last.first, last.second), p) * 1000 >= 15)
+                    synchronized(trail) { trail.add(Triple(p.lat, p.lng, System.currentTimeMillis())); if (trail.size > 400) trail.removeAt(0) } }
+            kotlinx.coroutines.delay(3_000)
+        }
+    }
     LaunchedEffect(online, active.isNotEmpty()) {
-        while (online || active.isNotEmpty()) { rc.position?.let { runCatching { app.backend.pingLocation(it.lat, it.lng, null) } }; kotlinx.coroutines.delay(30_000) }
+        while (online || active.isNotEmpty()) {
+            rc.position?.let { val sent = synchronized(trail) { trail.toList().also { trail.clear() } }
+                runCatching { app.backend.pingLocation(it.lat, it.lng, null, if (active.isNotEmpty()) sent else emptyList()) }
+                    .onFailure { synchronized(trail) { if (trail.size < 300) trail.addAll(0, sent) } } }
+            kotlinx.coroutines.delay(30_000)
+        }
     }
     val offer = if (online) jobs.firstOrNull { it.id !in handled && active.none { a -> a.id == it.id } } else null
 

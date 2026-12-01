@@ -289,6 +289,7 @@ fun ParcelDetailScreen(id: String, onBack: () -> Unit, onOpenCode: (String) -> U
     val codes by DeliveryCodeStore.codes.collectAsState()
     val scope = rememberCoroutineScope()
     var sheet by remember { mutableStateOf<String?>(null) }
+    var cancelling by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
     val x = p ?: return Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Selo.Red) }
     val myCode = codes.firstOrNull { it.orderId == x.id }
@@ -359,7 +360,9 @@ fun ParcelDetailScreen(id: String, onBack: () -> Unit, onOpenCode: (String) -> U
     }
     when (sheet) {
         "cancel" -> AlertDialog({ sheet = null }, title = { Text("Cancel this parcel?") }, text = { Text(if (x.status == ParcelStatus.AWAITING_RIDER) "You'll get a full refund of ${k(x.totalNgwee)} to your wallet." else "Nothing has been charged yet.") },
-            confirmButton = { TextButton({ scope.launch { runCatching { app.backend.cancelParcel(x.id) }.onSuccess { r -> msg = if (r > 0) "Cancelled. ${k(r)} is on its way back to you." else "Cancelled." }.onFailure { msg = it.message }; sheet = null } }) { Text("Cancel parcel", color = Selo.Red) } },
+            confirmButton = { TextButton({ if (cancelling) return@TextButton; cancelling = true
+                scope.launch { runCatching { app.backend.cancelParcel(x.id) }.onSuccess { r -> msg = if (r > 0) "Cancelled. ${k(r)} is on its way back to you." else "Cancelled." }.onFailure { msg = it.message }; sheet = null; cancelling = false } },
+                enabled = !cancelling) { Text(if (cancelling) "Cancelling…" else "Cancel parcel", color = Selo.Red) } },
             dismissButton = { TextButton({ sheet = null }) { Text("Keep it") } }, containerColor = Color.White)
         "receiver" -> ReceiverDialog(x, { sheet = null }) { m -> msg = m; sheet = null }
         "rate" -> RateDialog("parcel", x.id, x.riderName ?: "the rider", { sheet = null }) { msg = "Thanks for rating."; sheet = null }

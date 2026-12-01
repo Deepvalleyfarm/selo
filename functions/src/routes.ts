@@ -132,6 +132,9 @@ export const route_directions = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY]
   const r = await computeRoute([toLL(origin), ...matched.map((m) => m!.at)], cfg, modes);
   if (!r) {
     if (cur?.response && cur.routeKey === routeKey) return { ...cur.response, cached: true, throttled: true };
+    // Google unavailable: SeloNav's own learned streets, leg by leg.
+    const own = await selonavDirections([toLL(origin), ...matched.map((m) => m!.at)], routeKey);
+    if (own) return own;
     throw new HttpsError("unavailable", "Road directions are unavailable right now.");
   }
   const res = shapeRoute(r, routeKey);
@@ -157,4 +160,18 @@ async function writeOrderNavigation(stops: { id: string; type: string; at: LL }[
     b.set(db.doc(`${id.startsWith("PCL-") ? "parcels" : "orders"}/${id}`), { navigation, trackingPolyline: encodePolyline(legPath.filter((_, i) => i % 2 === 0 || i === legPath.length - 1)) }, { merge: true });
   }
   await b.commit().catch(() => undefined);
+}
+
+/** Directions from SeloNav's learned graph (no turn instructions — a path and arrival per stop). */
+async function selonavDirections(points: LL[], routeKey: string): Promise<RouteResponse | null> {
+  const { learnedRouteBetween } = await import("./nav/selonav");
+  const path: LL[] = []; const steps: any[] = []; let distanceM = 0, durationS = 0;
+  for (let i = 1; i < points.length; i++) {
+    const leg = await learnedRouteBetween(points[i - 1], points[i], 0);
+    if (!leg) return null;
+    path.push(...(path.length ? leg.path.slice(1) : leg.path)); distanceM += leg.distanceM; durationS += leg.durationS;
+    steps.push({ instruction: "Follow the route riders use", maneuver: "straight", distanceM: leg.distanceM, durationS: leg.durationS, polyline: encodePolyline(leg.path), legIndex: i - 1 },
+      { instruction: "Arrive at your stop", maneuver: "arrive", distanceM: 0, durationS: 0, polyline: "", legIndex: i - 1 });
+  }
+  return { distanceM, durationS, steps, polyline: encodePolyline(path), source: "selonav", routeKey, traffic: { level: "unknown", delayS: 0, segments: [] }, alternatives: 0, computedAt: Date.now() };
 }

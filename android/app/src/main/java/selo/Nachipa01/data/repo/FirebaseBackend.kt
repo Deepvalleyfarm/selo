@@ -1061,7 +1061,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         if (!d.exists()) return null
         return RiderAreas(d.getString("cityId") ?: "", d.getString("cityName") ?: "", d.getBoolean("wholeCity") == true, (d.get("neighbourhoods") as? List<String>).orEmpty())
     }
-    override suspend fun pingLocation(lat: Double, lng: Double, accuracy: Float?) { runCatching { call("rider_ping", mapOf("lat" to lat, "lng" to lng, "accuracy" to accuracy?.toDouble())) } }
+    override suspend fun pingLocation(lat: Double, lng: Double, accuracy: Float?, trail: List<Triple<Double, Double, Long>>) { runCatching { call("rider_ping", mapOf("lat" to lat, "lng" to lng, "accuracy" to accuracy?.toDouble(),
+        "trail" to trail.map { (la, lo, t) -> mapOf("lat" to la, "lng" to lo, "t" to t) })) } }
 
     /* ======================================================== v6.4 delivery confirmation */
     private fun pos(lat: Double?, lng: Double?) = if (lat != null && lng != null) mapOf("lat" to lat, "lng" to lng) else null

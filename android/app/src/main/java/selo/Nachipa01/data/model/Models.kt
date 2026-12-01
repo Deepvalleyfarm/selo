@@ -63,6 +63,8 @@ data class PlatformConfig(
     /** Google Maps cost controls (server is authoritative; the app mirrors them to avoid wasted calls). */
     val mapsAutocompleteMinChars: Int = 3, val mapsAutocompleteDebounceMs: Int = 500, val mapsReversePerPickerSession: Int = 5,
     val rerouteMinIntervalSec: Int = 45, val rerouteMaxPerHour: Int = 12, val offRouteMeters: Int = 60, val offRouteFixes: Int = 3,
+    /** Map display engine: "osm" (OpenStreetMap, default, no key) or "google"; optional hosted tile URL with {z}/{x}/{y}. */
+    val mapEngine: String = "osm", val mapTileUrl: String = "",
     /** Listing Studio: server-side video backgrounds (paid per video, switched on in the back office). */
     val studioVideoBackground: Boolean = false,
 ) {
@@ -91,7 +93,8 @@ data class PlatformConfig(
                 rerouteMinIntervalSec = i("rerouteMinIntervalSec", x.rerouteMinIntervalSec), rerouteMaxPerHour = i("rerouteMaxPerHour", x.rerouteMaxPerHour),
                 offRouteMeters = i("offRouteMeters", x.offRouteMeters), offRouteFixes = i("offRouteFixes", x.offRouteFixes),
                 studioVideoBackground = m["studioVideoBackground"] == true,
-            )
+                mapEngine = m["mapEngine"] as? String ?: x.mapEngine, mapTileUrl = m["mapTileUrl"] as? String ?: x.mapTileUrl,
+            ).also { c -> selo.Nachipa01.ui.maps.Maps.useGoogle = c.mapEngine == "google"; selo.Nachipa01.ui.maps.SeloTiles.customUrl = c.mapTileUrl.ifBlank { null } }
         }
     }
 }

@@ -497,7 +497,7 @@ class DemoBackend : Backend {
         areas = RiderAreas(cityId, selo.Nachipa01.domain.Cities.byId(cityId)?.name ?: cityId, wholeCity, if (wholeCity) emptyList() else neighbourhoods)
     }
     override suspend fun riderAreas(): RiderAreas? { delay(150); return areas }
-    override suspend fun pingLocation(lat: Double, lng: Double, accuracy: Float?) { riderPos = lat to lng }
+    override suspend fun pingLocation(lat: Double, lng: Double, accuracy: Float?, trail: List<Triple<Double, Double, Long>>) { riderPos = lat to lng }
     private var riderPos: Pair<Double, Double>? = null
 
     override suspend fun requestDeliveryCode(kind: String, id: String, lat: Double?, lng: Double?, resend: Boolean, smsOnly: Boolean): CodeRequestResult {

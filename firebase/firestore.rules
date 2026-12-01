@@ -178,6 +178,8 @@ service cloud.firestore {
     match /transportOperators/{id} { allow read, write: if false; match /entries/{e} { allow read, write: if false; } }
     match /manifests/{id} { allow read, write: if false; }
     match /logisticsConfig/{id} { allow read, write: if false; }
+    // SeloNav learned road graph: aggregate counts only, read and written by the server.
+    match /navTiles/{id} { allow read, write: if false; }
     match /migrations/{id} { allow read: if adminIn([]); allow write: if false; }
     // Platform activity log (every app/back-office call), app-side events and the archive index: admins read; server writes.
     match /activityLogs/{id} { allow read: if adminIn(['operations', 'support', 'compliance', 'finance']); allow write: if false; }

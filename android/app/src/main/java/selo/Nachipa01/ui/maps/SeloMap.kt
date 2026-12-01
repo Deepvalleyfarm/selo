@@ -54,7 +54,14 @@ import com.google.android.gms.maps.model.LatLng as GLatLng
  * Builds without MAPS_ANDROID_API_KEY (and Robolectric tests) use the fallback composable instead.
  */
 object Maps {
-    val enabled: Boolean get() = BuildConfig.MAPS_ENABLED && Build.FINGERPRINT != "robolectric"
+    /**
+     * Which engine draws maps. OpenStreetMap (osmdroid) is the default: streets and names with no API key, tiles cached
+     * on the phone for offline use. Google display is used only when switched on (config mapEngine = "google") AND the
+     * build has a key whose release fingerprint is registered — otherwise Google shows a blank beige map.
+     */
+    @Volatile var useGoogle: Boolean = false
+    val testing: Boolean get() = Build.FINGERPRINT == "robolectric"
+    val enabled: Boolean get() = useGoogle && BuildConfig.MAPS_ENABLED && !testing
     private var initialized = false
     fun ensureInitialized(ctx: Context) {
         if (initialized) return
@@ -150,7 +157,8 @@ private tailrec fun Context.activity(): Activity? = when (this) { is Activity ->
  */
 @Composable
 fun SeloMap(scene: MapScene, modifier: Modifier = Modifier, callbacks: MapCallbacks = remember { MapCallbacks() }, fallback: @Composable () -> Unit) {
-    if (!Maps.enabled) { fallback(); return }
+    if (Maps.testing) { fallback(); return }
+    if (!Maps.enabled) { OsmSceneMap(scene, modifier, callbacks); return }
     val activity = LocalContext.current.activity() ?: run { fallback(); return }
     val pm = remember(activity) { MapViewPool.obtain(activity) }
     val claim = remember { Claim(FrameLayout(activity), scene, callbacks) }
@@ -268,9 +276,12 @@ private class SceneRenderer(private val ctx: Context) {
 }
 
 /** Marker bitmaps drawn once and cached (no image assets, crisp at any density). */
-private object Icons {
+internal object Icons {
     private val cache = HashMap<String, BitmapDescriptor>()
-    fun get(ctx: Context, kind: PinKind, label: String?): BitmapDescriptor = cache.getOrPut("$kind|$label") {
+    private val bitmaps = HashMap<String, Bitmap>()
+    fun get(ctx: Context, kind: PinKind, label: String?): BitmapDescriptor = cache.getOrPut("$kind|$label") { BitmapDescriptorFactory.fromBitmap(bitmap(ctx, kind, label)) }
+    /** The same marker art as a plain bitmap (OpenStreetMap renderer). */
+    fun bitmap(ctx: Context, kind: PinKind, label: String?): Bitmap = bitmaps.getOrPut("$kind|$label") {
         val d = ctx.resources.displayMetrics.density
         val bmp = when (kind) {
             PinKind.RIDER -> circle(d, 30, 0xFF1D6A45.toInt(), arrow = true)
@@ -281,7 +292,7 @@ private object Icons {
             else -> pin(d, when (kind) { PinKind.PICKUP -> 0xFFC8102E.toInt(); PinKind.DROPOFF -> 0xFF1F2937.toInt(); PinKind.STORE -> 0xFFC8102E.toInt(); else -> 0xFF9CA3AF.toInt() },
                 label ?: when (kind) { PinKind.PICKUP -> "P"; PinKind.DROPOFF -> "D"; PinKind.STORE -> "S"; else -> "✓" })
         }
-        BitmapDescriptorFactory.fromBitmap(bmp)
+        bmp
     }
     private fun pin(d: Float, color: Int, text: String): Bitmap {
         val w = (34 * d).toInt(); val h = (46 * d).toInt()
