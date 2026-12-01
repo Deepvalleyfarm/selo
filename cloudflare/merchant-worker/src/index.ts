@@ -47,7 +47,9 @@ export default {
     if (edge.kind === "redirect") return Response.redirect(`${edge.location}${url.pathname}${url.search}`, 301);
     if (edge.kind !== "hq" && edge.kind !== "portal") return notFound();
     // Serve the merchant portal; the browser keeps the restaurant's own address.
-    const upstream = new URL(`/merchant${url.pathname === "/" ? "/" : url.pathname}${url.search}`, env.PORTAL_ORIGIN);
+    // Built assets live at /assets/ on the platform; everything else is the portal page (hash-routed).
+    const path = url.pathname.startsWith("/assets/") ? url.pathname : "/merchant/";
+    const upstream = new URL(`${path}${url.search}`, env.PORTAL_ORIGIN);
     const res = await fetch(upstream.toString(), { method: req.method, headers: req.headers, body: ["GET", "HEAD"].includes(req.method) ? undefined : req.body, redirect: "manual" });
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(SECURITY)) out.headers.set(k, v);
