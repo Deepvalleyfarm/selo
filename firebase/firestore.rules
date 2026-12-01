@@ -153,6 +153,8 @@ service cloud.firestore {
     match /orgMembers/{id} { allow read: if (signedIn() && resource.data.uid == request.auth.uid) || headOffice(resource.data.orgId) || adminIn(['operations', 'compliance']); allow write: if false; }
     match /orgInvites/{id} { allow read: if adminIn(['operations']); allow write: if false; }
     match /orgAudit/{id} { allow read: if orgRoleIn(resource.data.orgId, ['owner', 'corporate_admin']) || adminIn(['operations', 'compliance']); allow write: if false; }
+    // Seller/agent applications held until the registration fee is paid: hashed PIN and answers, KYC numbers. Server only.
+    match /pendingRegistrations/{id} { allow read, write: if false; }
     match /domains/{slug} { allow read: if adminIn(['operations']); allow write: if false; }
     match /otp/{msisdn} { allow read, write: if false; }
     match /idIndex/{id} { allow read, write: if false; }

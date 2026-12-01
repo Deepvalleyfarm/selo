@@ -1,0 +1,110 @@
+/**
+ * Pay-first seller registration against the Firestore emulator: the application is held, the account is created only
+ * when Lipila confirms the K10 fee, a declined payment can be retried, the SMS-code pass survives a failed attempt,
+ * buyers are still created at once, and a paid application whose number was taken meanwhile is refunded.
+ */
+process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || "demo-selo";
+process.env.FIREBASE_AUTH_EMULATOR_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
+process.env.LIPILA_BASE_URL = "https://lipila.test";
+process.env.LIPILA_API_KEY = "test-key";
+process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook";
+process.env.LIPILA_WEBHOOK_SECRET = "whsec-test";
+import { createHash, randomBytes } from "node:crypto";
+import { beforeAll, describe, expect, it } from "vitest";
+
+let db: FirebaseFirestore.Firestore;
+let A: typeof import("../src/auth");
+let E: typeof import("../src/escrow");
+const run = Date.now() % 1_000_000;
+let n = 0;
+const msisdn = () => `+26097${String(run * 10 + ++n).padStart(7, "0").slice(-7)}`;
+const nrc = () => `${String(100000 + ((run * 7 + n) % 899999))}/${String(10 + (n % 89))}/1`;
+const call = <T = any>(fn: any, data: unknown): Promise<T> => fn.run({ data, rawRequest: { ip: "1.2.3.4" } });
+let lipila: { url: string; body: any }[] = [];
+
+async function otpFor(m: string) {
+  const token = randomBytes(16).toString("hex");
+  const { Timestamp } = await import("firebase-admin/firestore");
+  await db.doc(`otp/${m}`).set({ verified: true, tokenHash: createHash("sha256").update(token).digest("hex"), tokenExpiresAt: Timestamp.fromMillis(Date.now() + 3_600_000) });
+  return token;
+}
+const seller = (m: string, token: string, extra: Record<string, unknown> = {}) => ({ role: "SELLER", msisdn: m, pin: "24680", otpToken: token,
+  questions: [{ questionId: "q_mother_maiden_name", answer: "mango" }, { questionId: "q_first_school", answer: "lusaka" }, { questionId: "q_favourite_dish", answer: "nshima" }],
+  profile: { storeName: "Mabala Agritech", fullName: "Bwalya Test", idType: "NRC", idNumber: nrc(), businessType: "Individual" }, payoutWallet: m, ...extra });
+
+beforeAll(async () => {
+  db = (await import("../src/config")).db;
+  A = await import("../src/auth");
+  E = await import("../src/escrow");
+  const L = await import("../src/lipila");
+  L._setLipilaTransport((async (url: any, init: any) => { lipila.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null });
+    return new Response(JSON.stringify({ status: "Pending", identifier: "LIP-1" }), { status: 200 }); }) as typeof fetch, async () => undefined);
+});
+
+describe("seller registration: pay first, account on confirmation", () => {
+  it("holds the application and prompts for K10 — no account yet", async () => {
+    const m = msisdn(), t = await otpFor(m);
+    lipila = [];
+    const r = await call(A.auth_register, seller(m, t));
+    expect(r).toMatchObject({ pending: true, amountNgwee: 1000, walletMsisdn: m, status: "AWAITING_PAYMENT" });
+    expect((await db.doc(`msisdnIndex/${m}`).get()).exists).toBe(false);
+    expect(lipila.some((c) => c.body?.referenceId === `SELO-REG-${r.regId}` && c.body?.amount === 10)).toBe(true);
+    // the "number verified" pass is not spent until the account exists
+    expect((await db.doc(`otp/${m}`).get()).exists).toBe(true);
+    await expect(call(A.auth_registrationStatus, { regId: r.regId, pin: "11111" })).rejects.toThrow(/Incorrect PIN/);
+    expect((await call(A.auth_registrationStatus, { regId: r.regId, pin: "24680" })).status).toBe("AWAITING_PAYMENT");
+
+    await E.processLipilaEvent(`SELO-REG-${r.regId}`, "Successful", "ok", {});
+    const idx = (await db.doc(`msisdnIndex/${m}`).get()).data();
+    expect(idx?.role).toBe("SELLER");
+    const user = (await db.doc(`users/${idx!.uid}`).get()).data()!;
+    expect(user).toMatchObject({ storeName: "Mabala Agritech", accountStatus: "PENDING_KYC", registrationFeeRef: `SELO-REG-${r.regId}` });
+    expect((await db.doc(`otp/${m}`).get()).exists).toBe(false);
+    const pending = (await db.doc(`pendingRegistrations/${r.regId}`).get()).data()!;
+    expect(pending.status).toBe("COMPLETED"); expect(pending.pinHash).toBeUndefined();
+    const s = await call(A.auth_registrationStatus, { regId: r.regId, pin: "24680" });
+    expect(s.status).toBe("COMPLETED"); expect(s.uid).toBe(idx!.uid); expect(typeof s.token).toBe("string");
+    // a second success callback does nothing new
+    await E.processLipilaEvent(`SELO-REG-${r.regId}`, "Successful", "ok", {});
+    expect((await db.collection("users").where("msisdn", "==", m).get()).size).toBe(1);
+  });
+
+  it("a declined payment can be retried, also from another number", async () => {
+    const m = msisdn(), t = await otpFor(m);
+    const r = await call(A.auth_register, seller(m, t));
+    await E.processLipilaEvent(`SELO-REG-${r.regId}`, "Failed", "Insufficient balance", {});
+    const s = await call(A.auth_registrationStatus, { regId: r.regId, pin: "24680" });
+    expect(s.status).toBe("PAYMENT_FAILED"); expect(s.message).toBeTruthy();
+    expect((await db.doc(`msisdnIndex/${m}`).get()).exists).toBe(false);
+    const other = msisdn();
+    const again = await call(A.auth_retryRegistrationPayment, { regId: r.regId, pin: "24680", walletMsisdn: other });
+    expect(again).toMatchObject({ status: "AWAITING_PAYMENT", walletMsisdn: other });
+    await E.processLipilaEvent(`SELO-REG-${r.regId}-R1`, "Successful", "ok", {});
+    expect((await db.doc(`msisdnIndex/${m}`).get()).exists).toBe(true);
+  });
+
+  it("a failed attempt doesn't use up the SMS-code pass", async () => {
+    const m = msisdn(), t = await otpFor(m);
+    await expect(call(A.auth_register, { ...seller(m, t), questions: [] })).rejects.toThrow(/security questions/);
+    const r = await call(A.auth_register, seller(m, t));
+    expect(r.pending).toBe(true);
+  });
+
+  it("refunds the fee if the number was registered by someone else before payment arrived", async () => {
+    const m = msisdn(), t = await otpFor(m);
+    const r = await call(A.auth_register, seller(m, t));
+    await db.doc(`msisdnIndex/${m}`).set({ uid: "someone-else", role: "BUYER" });
+    lipila = [];
+    await E.processLipilaEvent(`SELO-REG-${r.regId}`, "Successful", "ok", {});
+    const p = (await db.doc(`pendingRegistrations/${r.regId}`).get()).data()!;
+    expect(p.status).toBe("FAILED"); expect(p.paymentMessage).toMatch(/refunded/);
+    expect((await db.doc(`payouts/SELO-REGREF-SELO-REG-${r.regId}`).get()).get("leg")).toBe("registration_refund");
+  });
+
+  it("buyers are still created at once", async () => {
+    const m = msisdn(), t = await otpFor(m);
+    const r = await call(A.auth_register, { ...seller(m, t), role: "BUYER" });
+    expect(typeof r.token).toBe("string");
+    expect((await db.doc(`msisdnIndex/${m}`).get()).get("role")).toBe("BUYER");
+  });
+});

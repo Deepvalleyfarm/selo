@@ -19,6 +19,8 @@ data class RegistrationRequest(
     val acceptedTermsVersion: String = "2026-11",
     /** Proof that the number received the sign-up SMS code (auth_verifyOtp). */
     val otpToken: String? = null,
+    /** Sellers/agents: an application already waiting for its registration fee (resume instead of submitting again). */
+    val pendingRegId: String? = null, val retryPayment: Boolean = false, val feeWallet: String? = null,
 )
 
 data class AiDraft(
@@ -255,7 +257,11 @@ data class PublishRequest(
     val studioEdit: Map<String, Any?>? = null,
 )
 
-class BackendException(message: String) : Exception(message)
+open class BackendException(message: String) : Exception(message)
+/** The application is held until the registration fee is paid; [canRetry] = the prompt failed and can be sent again. */
+class RegistrationPendingException(val regId: String, message: String, val canRetry: Boolean) : BackendException(message)
+/** The "number verified" pass is gone (expired or used): the person must confirm their number with a new SMS code. */
+class OtpRequiredException(message: String) : BackendException(message)
 /** Shown whenever a request fails for lack of connectivity (screens offer a retry). */
 const val NETWORK_ERROR = "No connection. Check your mobile data or Wi-Fi and try again."
 

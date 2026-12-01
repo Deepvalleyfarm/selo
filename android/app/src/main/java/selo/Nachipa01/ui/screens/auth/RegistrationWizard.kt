@@ -60,6 +60,8 @@ class RegState(val role: Role) {
     fun msisdn() = Validation.normaliseMsisdn(this["mobile"])
     /** Set when the SMS code for [otpFor] was verified; changing the number afterwards needs a new code. */
     var otpToken by mutableStateOf<String?>(null); var otpFor by mutableStateOf<String?>(null); var otpAt = 0L
+    /** Seller/agent application waiting for its fee (survives leaving the screen while the person approves the prompt). */
+    var pendingRegId by mutableStateOf<String?>(null); var paymentFailed by mutableStateOf(false)
     /** Set by the wizard: moves to the next step as soon as the number is verified. */
     var afterOtp: () -> Unit = {}
     /** Set by the wizard: writes the draft to private storage right away (photo picks, ID type changes). */
@@ -131,6 +133,7 @@ fun RegistrationWizard(role: Role, onExit: () -> Unit, onRegistered: (SessionUse
                     payoutWallet = Validation.normaliseMsisdn(state["wallet"]),
                     referralCode = state["referral"].ifBlank { null },
                     kycDocs = state.docs.filterKeys { k -> if (corporate(state)) k !in PERSONAL_DOCS else k !in CORPORATE_DOCS }, otpToken = state.otpToken,
+                    pendingRegId = state.pendingRegId, retryPayment = state.paymentFailed,
                 )) { submitting = it }
             }.onSuccess {
                 RegDraft.clear(ctx)
@@ -140,7 +143,21 @@ fun RegistrationWizard(role: Role, onExit: () -> Unit, onRegistered: (SessionUse
                         pacraNumber = state["regNumber"], tpin = state["tpin"], contactPhone = msisdn, address = state["address"].ifBlank { state["area"] },
                         city = state["district"], lat = state["lat"].toDoubleOrNull(), lng = state["lng"].toDoubleOrNull(), branchName = state["area"])
                 onRegistered(it)
-            }.onFailure { error = it.message ?: "We couldn't create your account. Check your connection and try again."; app.fail(error) }
+            }.onFailure { e ->
+                when (e) {
+                    is selo.Nachipa01.data.repo.RegistrationPendingException -> { state.pendingRegId = e.regId; state.paymentFailed = e.canRetry; state.autosave() }
+                    is selo.Nachipa01.data.repo.OtpRequiredException -> {
+                        // The verified-number pass expired or was used: confirm the number again, then come back here.
+                        state.otpToken = null; state.otpFor = null; state.pendingRegId = null; app.otpSent.remove(msisdn)
+                        pages.indexOfFirst { it.title == "Confirm your number" }.takeIf { it >= 0 }?.let { index = it }
+                    }
+                }
+                error = when (e) {
+                    is selo.Nachipa01.data.repo.OtpRequiredException -> "Please confirm your number again with a new SMS code."
+                    else -> e.message ?: "We couldn't create your account. Check your connection and try again."
+                }
+                app.fail(error)
+            }
             submitting = null
         }
     }
@@ -161,6 +178,8 @@ fun RegistrationWizard(role: Role, onExit: () -> Unit, onRegistered: (SessionUse
                 // Demo: no registration fee is charged, so sellers and agents just create the account.
                 val cta = when { role == Role.BUYER -> "Create my account"; role == Role.RIDER -> "Submit application"
                     app.backend is selo.Nachipa01.data.repo.DemoBackend -> "Create my account"
+                    state.pendingRegId != null && state.paymentFailed -> "Send the K ${app.config.collectAsState().value.sellerRegistrationFee.toInt()} prompt again"
+                    state.pendingRegId != null -> "Check payment"
                     else -> "Authorise K ${app.config.collectAsState().value.sellerRegistrationFee.toInt()} & submit" }
                 PrimaryButton(cta, loading = submitting != null, onClick = ::next)
                 if (submitting != null) Sub("$submitting…")

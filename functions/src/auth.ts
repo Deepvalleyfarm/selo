@@ -5,9 +5,9 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { LIPILA_API_KEY, db, loadConfig, SMS_SECRETS } from "./config";
 import { SECURITY_QUESTION_BANK } from "./domain-defaults";
-import { normaliseAnswer, normaliseMsisdn, pinProblem, kwachaToNgwee } from "./domain";
+import { collectionFailureReason, normaliseAnswer, normaliseMsisdn, operatorLabel, pinProblem, kwachaToNgwee } from "./domain";
 import { lipila } from "./lipila";
-import { consumeOtpToken } from "./account";
+import { peekOtpToken } from "./account";
 import { geohash } from "./maps/geo-math";
 import { sendTemplate } from "./sms";
 import { AppRole, requireUser, securityEvent, str } from "./util";
@@ -32,94 +32,234 @@ async function token(uid: string, role: AppRole) {
   return getAuth().createCustomToken(uid, { role });
 }
 
-export const auth_register = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY], enforceAppCheck: false }, async (req) => {
-  const d = req.data ?? {};
+/* ================================================================ registration */
+
+const FEE_ROLES: AppRole[] = ["SELLER", "AGENT"];
+const PENDING_HOURS = 24;
+const STATUS_POLL_CAP = 400;
+
+/** Everything a registration needs, validated and with the PIN and answers already hashed (never stored in clear). */
+interface Prepared {
+  role: AppRole; msisdn: string; pinHash: string; answerHashes: { questionId: string; answerHash: string }[];
+  profile: Record<string, any>; id: { key: string; idType: string; idNumber: string }; corporate: boolean; accountStatus: string; fullName: string;
+  payoutWallet: string | null; referredBy: string | null; acceptedTermsVersion: string | null; msisdnVerified: boolean;
+}
+
+async function prepareRegistration(d: Record<string, any>): Promise<Prepared> {
   const role = d.role as AppRole;
   if (!ROLES.includes(role)) throw new HttpsError("invalid-argument", "Choose a role.");
   const msisdn = normaliseMsisdn(d.msisdn);
   if (!msisdn) throw new HttpsError("invalid-argument", "Enter a valid Airtel, MTN or Zamtel number.");
   const pinErr = pinProblem(d.pin);
   if (pinErr) throw new HttpsError("invalid-argument", pinErr);
-  const msisdnVerified = await consumeOtpToken(msisdn, d.otpToken);
+  // Only checked here; the pass is spent when the account is actually created, so a failed attempt can be retried.
+  const msisdnVerified = await peekOtpToken(msisdn, d.otpToken);
   if ((await loadConfig()).signupOtpRequired && !msisdnVerified)
-    throw new HttpsError("failed-precondition", "Confirm your number with the SMS code first.");
+    throw new HttpsError("failed-precondition", "Confirm your number with the SMS code first.", { reason: "otp_required" });
   const qs = Array.isArray(d.questions) ? d.questions as { questionId: string; answer: string }[] : [];
   if (qs.length !== 3 || new Set(qs.map((q) => q.questionId)).size !== 3) throw new HttpsError("invalid-argument", "Choose 3 different security questions.");
   const valid = new Set((await questionBank()).map((q) => q.id));
   if (qs.some((q) => !valid.has(q.questionId))) throw new HttpsError("invalid-argument", "Unknown security question.");
   if (qs.some((q) => normaliseAnswer(String(q.answer ?? "")).length < 2)) throw new HttpsError("invalid-argument", "Answers must be at least 2 characters.");
-
-  const profile = (d.profile ?? {}) as Record<string, unknown>;
+  const profile = (d.profile ?? {}) as Record<string, any>;
   const id = identityOf(profile, role);
-  const corporate = (role === "SELLER" || role === "AGENT") && isCorporate(profile);
   if (typeof id === "string") throw new HttpsError("invalid-argument", id);
-  const uid = randomUUID();
-  const status = role === "BUYER" ? "ACTIVE" : role === "RIDER" ? "PENDING_VERIFICATION" : "PENDING_KYC";
-  const fullName = corporate ? String(profile.storeName ?? "").trim().slice(0, 120) : String(profile.fullName ?? [profile.firstName, profile.otherName, profile.surname].filter(Boolean).join(" ")).slice(0, 120);
-  const payoutWallet = normaliseMsisdn(d.payoutWallet);
-  const referralCode = randomBytes(4).toString("hex").toUpperCase();
+  const corporate = (role === "SELLER" || role === "AGENT") && isCorporate(profile);
+  // Fail early (before any payment) if the number or ID is already registered.
+  const [idx, idDoc] = await Promise.all([db.doc(`msisdnIndex/${msisdn}`).get(), db.doc(`idIndex/${id.key}`).get()]);
+  if (idx.exists) throw new HttpsError("already-exists", "This number is already registered. Log in or contact support.");
+  if (idDoc.exists) throw new HttpsError("already-exists", `This ${id.idType} number is already registered to another account. Contact support if this is you.`);
   let referredBy: string | null = null;
   if (typeof d.referralCode === "string" && d.referralCode.trim()) {
     const r = await db.collection("users").where("referralCode", "==", d.referralCode.trim().toUpperCase()).limit(1).get();
     referredBy = r.docs[0]?.id ?? null;
   }
-
   const [pinHash, answerHashes] = await Promise.all([
     bcrypt.hash(d.pin, 12),
     Promise.all(qs.map(async (q) => ({ questionId: q.questionId, answerHash: await bcrypt.hash(normaliseAnswer(q.answer), 12) }))),
   ]);
+  return { role, msisdn, pinHash, answerHashes, profile: JSON.parse(JSON.stringify(profile)), id, corporate,
+    accountStatus: role === "BUYER" ? "ACTIVE" : role === "RIDER" ? "PENDING_VERIFICATION" : "PENDING_KYC",
+    fullName: corporate ? String(profile.storeName ?? "").trim().slice(0, 120) : String(profile.fullName ?? [profile.firstName, profile.otherName, profile.surname].filter(Boolean).join(" ")).slice(0, 120),
+    payoutWallet: normaliseMsisdn(d.payoutWallet), referredBy, acceptedTermsVersion: d.acceptedTermsVersion ?? null, msisdnVerified };
+}
 
+/**
+ * Creates the account in one transaction: number and ID indexes, profile, KYC record, secrets, wallets — and spends
+ * the "number verified" pass in the same transaction. Throws already-exists if the number or ID was taken meanwhile.
+ */
+async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): Promise<string> {
+  const uid = randomUUID();
+  const profile = p.profile;
+  const referralCode = randomBytes(4).toString("hex").toUpperCase();
   await db.runTransaction(async (tx) => {
-    const idx = db.doc(`msisdnIndex/${msisdn}`);
-    const idRef = db.doc(`idIndex/${id.key}`);
+    const idx = db.doc(`msisdnIndex/${p.msisdn}`), idRef = db.doc(`idIndex/${p.id.key}`), otp = db.doc(`otp/${p.msisdn}`);
     const [idxSnap, idSnap] = await Promise.all([tx.get(idx), tx.get(idRef)]);
     if (idxSnap.exists) throw new HttpsError("already-exists", "This number is already registered. Log in or contact support.");
-    if (idSnap.exists) throw new HttpsError("already-exists", `This ${id.idType} number is already registered to another account. Contact support if this is you.`);
-    tx.create(idx, { uid, role, createdAt: FieldValue.serverTimestamp() });
-    tx.create(idRef, { uid, idType: id.idType, createdAt: FieldValue.serverTimestamp() });
-    tx.create(db.doc(`users/${uid}/private/kyc`), { idType: id.idType, idNumber: id.idNumber, tpin: profile.tpin && !tpinProblem(profile.tpin) ? String(profile.tpin).trim() : null,
-      corporate: corporate ? { regNumber: id.idNumber, regAddress: String(profile.regAddress ?? "").trim().slice(0, 200) } : null, createdAt: FieldValue.serverTimestamp() });
+    if (idSnap.exists) throw new HttpsError("already-exists", `This ${p.id.idType} number is already registered to another account. Contact support if this is you.`);
+    tx.delete(otp);
+    tx.create(idx, { uid, role: p.role, createdAt: FieldValue.serverTimestamp() });
+    tx.create(idRef, { uid, idType: p.id.idType, createdAt: FieldValue.serverTimestamp() });
+    tx.create(db.doc(`users/${uid}/private/kyc`), { idType: p.id.idType, idNumber: p.id.idNumber, tpin: profile.tpin && !tpinProblem(profile.tpin) ? String(profile.tpin).trim() : null,
+      corporate: p.corporate ? { regNumber: p.id.idNumber, regAddress: String(profile.regAddress ?? "").trim().slice(0, 200) } : null, createdAt: FieldValue.serverTimestamp() });
     tx.create(db.doc(`users/${uid}`), {
-      role, msisdn, msisdnVerified, fullName, firstName: corporate ? fullName : String(profile.firstName ?? fullName.split(" ")[0] ?? ""),
-      accountStatus: status, kycStatus: role === "BUYER" ? "NOT_REQUIRED" : "SUBMITTED",
+      role: p.role, msisdn: p.msisdn, msisdnVerified: p.msisdnVerified, fullName: p.fullName, firstName: p.corporate ? p.fullName : String(profile.firstName ?? p.fullName.split(" ")[0] ?? ""),
+      accountStatus: p.accountStatus, kycStatus: p.role === "BUYER" ? "NOT_REQUIRED" : "SUBMITTED",
       storeName: profile.storeName ?? null, area: profile.area ?? profile.hub ?? null, province: profile.province ?? null,
       district: profile.district ?? null, landmark: profile.landmark ?? null,
       geo: profile.lat ? { lat: Number(profile.lat), lng: Number(profile.lng) } : null,
       location: profile.lat ? { address: String(profile.address ?? profile.landmark ?? profile.area ?? "").slice(0, 200), latitude: Number(profile.lat), longitude: Number(profile.lng),
         placeId: typeof profile.placeId === "string" ? profile.placeId : null, source: "registration", updatedAt: FieldValue.serverTimestamp() } : null,
       categories: profile.categories ?? [], vehicle: profile.vehicleType ?? null,
-      vehicleDetails: role === "RIDER" ? { make: profile.make ?? null, model: profile.model ?? null, plate: profile.plate ?? null } : null,
+      vehicleDetails: p.role === "RIDER" ? { make: profile.make ?? null, model: profile.model ?? null, plate: profile.plate ?? null } : null,
       hub: profile.hub ?? null, workingDays: profile.workingDays ?? null, businessType: profile.businessType ?? null,
-      accountType: corporate ? "CORPORATE" : "INDIVIDUAL", registeredAddress: corporate ? String(profile.regAddress ?? "").trim().slice(0, 200) : null,
-      corporate: corporate ? { regNumber: id.idNumber, tpin: String(profile.tpin ?? "").trim() } : null,
-      payoutWallet, payoutWalletNetwork: profile.walletNetwork ?? null, referralCode, referredBy,
-      acceptedTermsVersion: d.acceptedTermsVersion ?? null, consentAt: FieldValue.serverTimestamp(),
-      memberSince: new Date().toLocaleString("en-GB", { month: "short", year: "numeric" }), createdAt: FieldValue.serverTimestamp(),
+      accountType: p.corporate ? "CORPORATE" : "INDIVIDUAL", registeredAddress: p.corporate ? String(profile.regAddress ?? "").trim().slice(0, 200) : null,
+      corporate: p.corporate ? { regNumber: p.id.idNumber, tpin: String(profile.tpin ?? "").trim() } : null,
+      payoutWallet: p.payoutWallet, payoutWalletNetwork: profile.walletNetwork ?? null, referralCode, referredBy: p.referredBy,
+      acceptedTermsVersion: p.acceptedTermsVersion, consentAt: FieldValue.serverTimestamp(),
+      memberSince: new Date().toLocaleString("en-GB", { month: "short", year: "numeric" }), createdAt: FieldValue.serverTimestamp(), ...extra,
     });
     tx.create(db.doc(`users/${uid}/private/security`), {
-      pinHash, securityQuestions: answerHashes, failedPinAttempts: 0, pinLockedUntil: null, sqAttempts: 0, sqWindowStart: null, sqLockedUntil: null,
+      pinHash: p.pinHash, securityQuestions: p.answerHashes, failedPinAttempts: 0, pinLockedUntil: null, sqAttempts: 0, sqWindowStart: null, sqLockedUntil: null,
     });
-    if (role === "RIDER") tx.create(db.doc(`riderWallets/${uid}`), { availableNgwee: 0, socialFundNgwee: 0, completedDeliveries: 0, activeCount: 0,
+    if (p.role === "RIDER") tx.create(db.doc(`riderWallets/${uid}`), { availableNgwee: 0, socialFundNgwee: 0, completedDeliveries: 0, activeCount: 0,
       acceptanceRate: 100, tier: "Starter", todayNetNgwee: 0, todayDeliveries: 0, weekFund: [0, 0, 0, 0, 0, 0, 0] });
-    if (role === "SELLER") tx.create(db.doc(`sellerStats/${uid}`), { earningsNgwee: 0, todayNgwee: 0, toPack: 0, liveListings: 0, lowStock: 0, monthNgwee: 0, monthOrders: 0 });
+    if (p.role === "SELLER") tx.create(db.doc(`sellerStats/${uid}`), { earningsNgwee: 0, todayNgwee: 0, toPack: 0, liveListings: 0, lowStock: 0, monthNgwee: 0, monthOrders: 0 });
   });
-
-  await sendTemplate("ACCOUNT_CREATED", msisdn, [corporate ? fullName : String(profile.firstName ?? fullName.split(" ")[0] ?? "there")], uid).catch(() => undefined);
-  if (role === "SELLER" && profile.lat) {
+  await sendTemplate("ACCOUNT_CREATED", p.msisdn, [p.corporate ? p.fullName : String(profile.firstName ?? p.fullName.split(" ")[0] ?? "there")], uid).catch(() => undefined);
+  if (p.role === "SELLER" && profile.lat) {
     const at = { lat: Number(profile.lat), lng: Number(profile.lng) };
-    await db.doc(`stores/${uid}`).set({ name: profile.storeName ?? fullName, address: String(profile.address ?? profile.landmark ?? profile.area ?? "").slice(0, 200),
+    await db.doc(`stores/${uid}`).set({ name: profile.storeName ?? p.fullName, address: String(profile.address ?? profile.landmark ?? profile.area ?? "").slice(0, 200),
       latitude: at.lat, longitude: at.lng, geohash: geohash(at), geohash5: geohash(at, 5), sellerUid: uid, active: false, updatedAt: FieldValue.serverTimestamp() });
   }
-  await getAuth().createUser({ uid, displayName: fullName });
-  await getAuth().setCustomUserClaims(uid, { role });
+  await getAuth().createUser({ uid, displayName: p.fullName });
+  await getAuth().setCustomUserClaims(uid, { role: p.role });
+  return uid;
+}
 
-  if ((role === "SELLER" || role === "AGENT") && payoutWallet) {
-    const cfg = await loadConfig();
-    const ref = `SELO-REG-${uid.slice(0, 8)}`;
-    await db.doc(`registrationFees/${ref}`).set({ uid, amountNgwee: kwachaToNgwee(cfg.sellerRegistrationFee), status: "PENDING", createdAt: FieldValue.serverTimestamp() });
-    await lipila.collect(ref, kwachaToNgwee(cfg.sellerRegistrationFee), payoutWallet, "SeloNaChipa registration fee").catch(() => undefined);
+/**
+ * Buyers and riders get their account straight away. Sellers and agents pay the one-time registration fee first:
+ * the application is held (validated, secrets hashed), the Lipila prompt goes to their wallet, and the account is
+ * created automatically when Lipila confirms the payment (completeRegistration). Returns { token } or { pending }.
+ */
+export const auth_register = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY], enforceAppCheck: false }, async (req) => {
+  const p = await prepareRegistration(req.data ?? {});
+  const cfg = await loadConfig();
+  const fee = kwachaToNgwee(cfg.sellerRegistrationFee);
+  if (!FEE_ROLES.includes(p.role) || fee <= 0) {
+    const uid = await createAccount(p);
+    return { token: await token(uid, p.role), uid };
   }
-  return { token: await token(uid, role), uid };
+  const wallet = normaliseMsisdn(req.data?.feeWallet) ?? p.payoutWallet ?? p.msisdn;
+  // One live application per number: an older unpaid one is replaced.
+  const old = await db.collection("pendingRegistrations").where("msisdn", "==", p.msisdn).where("status", "in", ["AWAITING_PAYMENT", "PAYMENT_FAILED"]).get();
+  await Promise.all(old.docs.map((o) => o.ref.update({ status: "SUPERSEDED", updatedAt: FieldValue.serverTimestamp() })));
+  const regId = `reg_${randomBytes(8).toString("hex")}`;
+  await db.doc(`pendingRegistrations/${regId}`).set({ ...p, status: "AWAITING_PAYMENT", amountNgwee: fee, walletMsisdn: wallet, attempt: 0, references: [], statusChecks: 0,
+    expiresAt: Timestamp.fromMillis(Date.now() + PENDING_HOURS * 3_600_000), createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+  const started = await chargeRegistration(regId, wallet, 0);
+  return { pending: true, regId, amountNgwee: fee, walletMsisdn: wallet, status: started.ok ? "AWAITING_PAYMENT" : "PAYMENT_FAILED", message: started.message };
+});
+
+async function chargeRegistration(regId: string, wallet: string, attempt: number): Promise<{ ok: boolean; message: string | null }> {
+  const r = (await db.doc(`pendingRegistrations/${regId}`).get()).data()!;
+  const ref = `SELO-REG-${regId}${attempt ? `-R${attempt}` : ""}`;
+  await db.doc(`registrationFees/${ref}`).set({ regId, uid: null, msisdn: r.msisdn, amountNgwee: r.amountNgwee, walletMsisdn: wallet, status: "PENDING", createdAt: FieldValue.serverTimestamp() });
+  const res = await lipila.collect(ref, r.amountNgwee, wallet, "SeloNaChipa registration fee").catch(() => ({ ok: false, status: 0 }));
+  const message = res.ok ? null : `${operatorLabel(wallet)} couldn't start the payment. Try again or pay with another number.`;
+  await db.doc(`pendingRegistrations/${regId}`).update({ status: res.ok ? "AWAITING_PAYMENT" : "PAYMENT_FAILED", attempt, walletMsisdn: wallet, currentRef: ref,
+    references: FieldValue.arrayUnion(ref), paymentMessage: message, updatedAt: FieldValue.serverTimestamp() });
+  return { ok: res.ok, message };
+}
+
+/** Lipila confirmed (or declined) a registration fee. Called from processLipilaEvent for SELO-REG-reg_… references. */
+export async function onRegistrationPayment(ref: string, ok: boolean, status: string, message?: string) {
+  const fee = (await db.doc(`registrationFees/${ref}`).get()).data();
+  if (!fee?.regId) return false;
+  const pref = db.doc(`pendingRegistrations/${fee.regId}`);
+  if (!ok) {
+    await db.doc(`registrationFees/${ref}`).update({ status: "FAILED" });
+    await db.runTransaction(async (tx) => {
+      const r = (await tx.get(pref)).data();
+      if (r?.status === "AWAITING_PAYMENT" && r.currentRef === ref)
+        tx.update(pref, { status: "PAYMENT_FAILED", paymentMessage: collectionFailureReason(status, message, r.walletMsisdn), updatedAt: FieldValue.serverTimestamp() });
+    });
+    return true;
+  }
+  // Claim the completion once, even if Lipila calls twice or the app's status check races the callback.
+  const claim = await db.runTransaction(async (tx) => {
+    const r = (await tx.get(pref)).data();
+    if (!r || !["AWAITING_PAYMENT", "PAYMENT_FAILED", "SUPERSEDED", "EXPIRED"].includes(r.status)) return null;
+    tx.update(pref, { status: "CREATING", paidRef: ref, updatedAt: FieldValue.serverTimestamp() });
+    return r as unknown as Prepared & { amountNgwee: number; walletMsisdn: string };
+  });
+  await db.doc(`registrationFees/${ref}`).update({ status: "PAID" });
+  if (!claim) {
+    // Paid twice (another attempt already created the account): send this payment back.
+    const { disburse } = await import("./escrow");
+    await disburse(`SELO-REGREF-${ref}`, "registration_refund", "", fee.amountNgwee, fee.walletMsisdn).catch(() => undefined);
+    return true;
+  }
+  try {
+    const uid = await createAccount(claim, { registrationFeeRef: ref, registrationFeePaidAt: FieldValue.serverTimestamp() });
+    await pref.update({ status: "COMPLETED", uid, pinHash: FieldValue.delete(), answerHashes: FieldValue.delete(), completedAt: FieldValue.serverTimestamp() });
+    await db.doc(`registrationFees/${ref}`).update({ uid });
+    await (await import("./payments/receipts")).issueReceipt({ reference: ref, kind: "registration", refId: ref, payerUid: uid, payerName: claim.profile.storeName ?? claim.fullName,
+      payerMsisdn: claim.msisdn, onBehalfOf: { type: "selonachipa", name: "SeloNaChipa" },
+      lines: [{ label: `${claim.role === "AGENT" ? "Agent" : "Seller"} registration fee (one-time)`, amountNgwee: claim.amountNgwee }],
+      totalNgwee: claim.amountNgwee, walletMsisdn: fee.walletMsisdn ?? "" }).catch(() => undefined);
+  } catch (e) {
+    // Number or ID registered by someone else after this application: refund the fee in full.
+    const why = e instanceof HttpsError ? e.message : "We couldn't create your account.";
+    await pref.update({ status: "FAILED", paymentMessage: `${why} Your K${(claim.amountNgwee / 100).toFixed(0)} is being refunded.`, updatedAt: FieldValue.serverTimestamp() });
+    const { disburse } = await import("./escrow");
+    await disburse(`SELO-REGREF-${ref}`, "registration_refund", "", claim.amountNgwee, fee.walletMsisdn).catch(() => undefined);
+  }
+  return true;
+}
+
+/** The app polls this while the buyer approves the prompt; the PIN proves it's the applicant. Returns a sign-in token once created. */
+export const auth_registrationStatus = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY], enforceAppCheck: false }, async (req) => {
+  const regId = str(req.data?.regId, "registration", 40);
+  const ref = db.doc(`pendingRegistrations/${regId}`);
+  const r = (await ref.get()).data();
+  if (!r) throw new HttpsError("not-found", "Registration not found. Start again.");
+  if ((r.statusChecks ?? 0) > STATUS_POLL_CAP) throw new HttpsError("resource-exhausted", "Too many checks. Log in once your payment is approved.");
+  await ref.update({ statusChecks: FieldValue.increment(1) });
+  if (r.status === "COMPLETED") {
+    const sec = (await db.doc(`users/${r.uid}/private/security`).get()).data();
+    if (!sec || !(await bcrypt.compare(String(req.data?.pin ?? ""), sec.pinHash))) throw new HttpsError("permission-denied", "Incorrect PIN.");
+    return { status: "COMPLETED", token: await token(r.uid, r.role), uid: r.uid };
+  }
+  if (!r.pinHash || !(await bcrypt.compare(String(req.data?.pin ?? ""), r.pinHash))) throw new HttpsError("permission-denied", "Incorrect PIN.");
+  if (r.status === "AWAITING_PAYMENT" && (r.expiresAt as Timestamp).toMillis() < Date.now()) {
+    await ref.update({ status: "EXPIRED" });
+    return { status: "EXPIRED", message: "This application expired. Submit again to get a new payment prompt." };
+  }
+  // No callback yet after 20 s: ask Lipila directly, so a missed callback never leaves the applicant waiting.
+  const age = Date.now() - ((r.updatedAt as Timestamp | undefined)?.toMillis() ?? Date.now());
+  if (r.status === "AWAITING_PAYMENT" && r.currentRef && age > 20_000) {
+    const st = await lipila.status("collection", r.currentRef).catch(() => null);
+    if (st) { const { processLipilaEvent } = await import("./escrow"); await processLipilaEvent(r.currentRef, st.status, st.message, st.raw).catch(() => undefined); }
+    const again = (await ref.get()).data()!;
+    if (again.status === "COMPLETED") return { status: "COMPLETED", token: await token(again.uid, again.role), uid: again.uid };
+    return { status: again.status, message: again.paymentMessage ?? null };
+  }
+  return { status: r.status, message: r.paymentMessage ?? null, walletMsisdn: r.walletMsisdn };
+});
+
+/** Payment declined, timed out or expired: send a new prompt, optionally to another number. */
+export const auth_retryRegistrationPayment = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY], enforceAppCheck: false }, async (req) => {
+  const regId = str(req.data?.regId, "registration", 40);
+  const ref = db.doc(`pendingRegistrations/${regId}`);
+  const r = (await ref.get()).data();
+  if (!r || !r.pinHash || !(await bcrypt.compare(String(req.data?.pin ?? ""), r.pinHash))) throw new HttpsError("permission-denied", "Incorrect PIN.");
+  if (!["PAYMENT_FAILED", "EXPIRED", "AWAITING_PAYMENT"].includes(r.status)) throw new HttpsError("failed-precondition", r.status === "COMPLETED" ? "Your account is already created. Log in." : "Start the registration again.");
+  if ((r.attempt ?? 0) >= 5) throw new HttpsError("resource-exhausted", "Too many payment attempts. Submit the registration again.");
+  const wallet = normaliseMsisdn(req.data?.walletMsisdn) ?? r.walletMsisdn;
+  await ref.update({ expiresAt: Timestamp.fromMillis(Date.now() + PENDING_HOURS * 3_600_000) });
+  const res = await chargeRegistration(regId, wallet, (r.attempt ?? 0) + 1);
+  return { status: res.ok ? "AWAITING_PAYMENT" : "PAYMENT_FAILED", message: res.message, walletMsisdn: wallet };
 });
 
 export const auth_loginWithPin = onCall(async (req) => {

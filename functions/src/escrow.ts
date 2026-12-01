@@ -275,6 +275,7 @@ export async function processLipilaEvent(referenceId: string, status: string, me
     else if (referenceId.startsWith("SELO-COL-PCL-")) { const { onParcelCollection } = await import("./parcels"); await onParcelCollection(referenceId, ok, status, message); }
     else if (referenceId.startsWith("SELO-COL-")) await onCollection(referenceId, ok, status, message);
     else if (referenceId.startsWith("SELO-BST-") || referenceId.startsWith("SELO-STY-")) await onPromoCollection(referenceId, ok, status, message);
+    else if (referenceId.startsWith("SELO-REG-reg_")) { const { onRegistrationPayment } = await import("./auth"); await onRegistrationPayment(referenceId, ok, status, message); }
     else if (referenceId.startsWith("SELO-REG-")) {
       await db.doc(`registrationFees/${referenceId}`).update({ status: ok ? "PAID" : "FAILED" });
       if (ok) {
@@ -367,7 +368,7 @@ async function onDisbursement(ref: string, ok: boolean) {
       if (o?.state === "PAYOUT_PENDING_RETRY") await orderRef(p.orderId).update({ state: "DELIVERED" });
     }
     if (p.withdrawalOf) await settleWithdrawal(p.withdrawalOf, p.grossNgwee, ref);
-    if (p.leg !== "withdrawal") await notify(p.uid, "Payment released", `K${(p.amountNgwee / 100).toFixed(2)} sent to ${p.msisdn}`, "PAYOUT_SETTLED");
+    if (p.leg !== "withdrawal" && p.uid) await notify(p.uid, "Payment released", `K${(p.amountNgwee / 100).toFixed(2)} sent to ${p.msisdn}`, "PAYOUT_SETTLED");
   } else {
     await failPayout(ref, p.attempts ?? 0);
   }

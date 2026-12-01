@@ -29,7 +29,7 @@ object RegDraft {
             .put("offered", JSONArray(s.offered.map { it.id })).put("questionIds", JSONArray(s.questionIds.toList()))
             .put("walletNetwork", s.walletNetwork).put("walletHolder", s.walletHolder ?: JSONObject.NULL)
             .put("ticks", JSONObject(s.ticks.toMap())).put("hours", JSONObject(s.hours.toMap())).put("biometric", s.biometric)
-            .put("otpToken", s.otpToken ?: JSONObject.NULL).put("otpFor", s.otpFor ?: JSONObject.NULL).put("otpAt", s.otpAt)
+            .put("otpToken", s.otpToken ?: JSONObject.NULL).put("otpFor", s.otpFor ?: JSONObject.NULL).put("otpAt", s.otpAt).put("pendingRegId", s.pendingRegId ?: JSONObject.NULL).put("paymentFailed", s.paymentFailed)
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("draft", o.toString()).apply()
     }
 
@@ -61,6 +61,7 @@ object RegDraft {
         o.optJSONObject("ticks")?.let { t -> t.keys().forEach { k -> s.ticks[k] = t.optBoolean(k) } }
         o.optJSONObject("hours")?.let { h -> h.keys().forEach { k -> s.hours[k] = h.optBoolean(k) } }
         s.biometric = o.optBoolean("biometric", true)
+        s.pendingRegId = o.optString("pendingRegId").takeIf { it.isNotBlank() && it != "null" }; s.paymentFailed = o.optBoolean("paymentFailed", false)
         val at = o.optLong("otpAt")
         if (System.currentTimeMillis() - at < OTP_TOKEN_MAX_AGE_MS) {
             s.otpToken = o.optString("otpToken").takeIf { it.isNotBlank() && it != "null" }; s.otpFor = o.optString("otpFor").takeIf { it.isNotBlank() && it != "null" }; s.otpAt = at

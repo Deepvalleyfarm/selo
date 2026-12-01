@@ -120,14 +120,33 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     }
 
     override suspend fun register(req: RegistrationRequest, onProgress: (String) -> Unit): SessionUser {
-        onProgress("Creating your account")
-        val res = call("auth_register", mapOf(
-            "role" to req.role.name, "msisdn" to req.msisdn, "pin" to req.pin, "otpToken" to req.otpToken,
-            "questions" to req.questions.map { mapOf("questionId" to it.questionId, "answer" to it.answer) },
-            "profile" to req.profile, "payoutWallet" to req.payoutWallet, "referralCode" to req.referralCode,
-            "acceptedTermsVersion" to req.acceptedTermsVersion,
-        ))
-        auth.signInWithCustomToken(res["token"] as String).await()
+        // Sellers and agents pay the registration fee first; the account is created when Lipila confirms it.
+        val token: String = if (req.pendingRegId != null) {
+            if (req.retryPayment) {
+                onProgress("Sending a new payment prompt")
+                val r = call("auth_retryRegistrationPayment", mapOf("regId" to req.pendingRegId, "pin" to req.pin, "walletMsisdn" to req.feeWallet))
+                if (r["status"] == "PAYMENT_FAILED") throw RegistrationPendingException(req.pendingRegId, r["message"] as? String ?: "The payment couldn't start. Try again.", true)
+            }
+            awaitRegistration(req.pendingRegId, req.pin, req.feeWallet ?: req.payoutWallet ?: req.msisdn, onProgress)
+        } else {
+            onProgress("Creating your account")
+            val res = try {
+                call("auth_register", mapOf(
+                    "role" to req.role.name, "msisdn" to req.msisdn, "pin" to req.pin, "otpToken" to req.otpToken,
+                    "questions" to req.questions.map { mapOf("questionId" to it.questionId, "answer" to it.answer) },
+                    "profile" to req.profile, "payoutWallet" to req.payoutWallet, "referralCode" to req.referralCode,
+                    "acceptedTermsVersion" to req.acceptedTermsVersion, "feeWallet" to req.feeWallet,
+                ))
+            } catch (e: BackendException) {
+                if (e.message?.contains("SMS code") == true) throw OtpRequiredException(e.message!!) else throw e
+            }
+            if (res["pending"] == true) {
+                val regId = res["regId"] as String
+                if (res["status"] == "PAYMENT_FAILED") throw RegistrationPendingException(regId, res["message"] as? String ?: "The payment couldn't start. Try again.", true)
+                awaitRegistration(regId, req.pin, res["walletMsisdn"] as? String ?: req.msisdn, onProgress)
+            } else res["token"] as String
+        }
+        auth.signInWithCustomToken(token).await()
         val uid = auth.currentUser!!.uid
         // Public images (profile picture, logo, shop banner) go to profiles/ and onto the account; the rest are private KYC.
         val public = setOf("profilePhoto", "logo", "shopBanner")
@@ -147,6 +166,23 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             call("auth_submitKyc", mapOf("documents" to paths))
         }
         return loadSession(uid)
+    }
+
+    /** Waits (up to 3 minutes) for the fee to be approved; returns a sign-in token once the account exists. */
+    private suspend fun awaitRegistration(regId: String, pin: String, wallet: String, onProgress: (String) -> Unit): String {
+        val shown = selo.Nachipa01.domain.Validation.maskMsisdn(selo.Nachipa01.domain.Validation.normaliseMsisdn(wallet) ?: wallet)
+        val until = System.currentTimeMillis() + 180_000
+        while (System.currentTimeMillis() < until) {
+            onProgress("Approve the registration fee prompt on $shown with your PIN")
+            kotlinx.coroutines.delay(3_000)
+            val r = runCatching { call("auth_registrationStatus", mapOf("regId" to regId, "pin" to pin)) }.getOrNull() ?: continue
+            when (r["status"]) {
+                "COMPLETED" -> { onProgress("Payment confirmed — creating your account"); return r["token"] as String }
+                "PAYMENT_FAILED", "EXPIRED" -> throw RegistrationPendingException(regId, r["message"] as? String ?: "The payment wasn't completed.", true)
+                "FAILED" -> throw BackendException(r["message"] as? String ?: "We couldn't create your account.")
+            }
+        }
+        throw RegistrationPendingException(regId, "We haven't received the payment confirmation yet. If you approved it, tap Check payment; otherwise send a new prompt.", false)
     }
 
     override suspend fun recoveryQuestions(msisdn: String): List<SecurityQuestion>? {
