@@ -125,6 +125,27 @@ service cloud.firestore {
     match /smsCoupons/{code} { allow read: if adminIn(['finance', 'support']); allow write: if false; }
     match /studioJobs/{id} { allow read: if adminIn(['moderator', 'operations']); allow write: if false; }
     match /studioUsage/{day} { allow read: if adminIn([]); allow write: if false; }
+    // Restaurant enterprise (Phase 2). Everything is written by Cloud Functions; reads need an active membership
+    // of THAT organisation (branch staff: their branches only) or an admin claim. Domains and invites are server-only.
+    function orgMember(orgId) { return signedIn() && exists(/databases/$(database)/documents/orgMembers/$(orgId + '_' + request.auth.uid))
+      && get(/databases/$(database)/documents/orgMembers/$(orgId + '_' + request.auth.uid)).data.status == 'active'; }
+    function orgRoleIn(orgId, roles) { return orgMember(orgId) && get(/databases/$(database)/documents/orgMembers/$(orgId + '_' + request.auth.uid)).data.role in roles; }
+    function headOffice(orgId) { return orgRoleIn(orgId, ['owner', 'corporate_admin', 'finance_admin', 'operations_admin', 'it_admin']); }
+    match /orgs/{orgId} {
+      allow read: if orgMember(orgId) || adminIn(['operations', 'compliance', 'finance', 'support']);
+      allow write: if false;
+      match /brands/{id} { allow read: if orgMember(orgId) || admin(); allow write: if false; }
+      match /branches/{id} {
+        allow read: if headOffice(orgId) || admin()
+          || (orgMember(orgId) && id in get(/databases/$(database)/documents/orgMembers/$(orgId + '_' + request.auth.uid)).data.branchIds);
+        allow write: if false;
+      }
+      match /contracts/{id} { allow read: if orgRoleIn(orgId, ['owner', 'finance_admin']) || adminIn(['finance']); allow write: if false; }
+    }
+    match /orgMembers/{id} { allow read: if (signedIn() && resource.data.uid == request.auth.uid) || headOffice(resource.data.orgId) || adminIn(['operations', 'compliance']); allow write: if false; }
+    match /orgInvites/{id} { allow read: if adminIn(['operations']); allow write: if false; }
+    match /orgAudit/{id} { allow read: if orgRoleIn(resource.data.orgId, ['owner', 'corporate_admin']) || adminIn(['operations', 'compliance']); allow write: if false; }
+    match /domains/{slug} { allow read: if adminIn(['operations']); allow write: if false; }
     match /otp/{msisdn} { allow read, write: if false; }
     match /idIndex/{id} { allow read, write: if false; }
     // Payment receipts: the payer and the party they were issued on behalf of

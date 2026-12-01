@@ -27,3 +27,4 @@ export * from "./adgen";
 export * from "./open";
 export { admin_issueSmsCoupon, admin_sendSmsCoupon, coupon_check, scheduled_smsCoupons } from "./pickupSms";
 export { listing_shareLink, well_known } from "./buyNow";
+export * from "./restaurants/orgs";
