@@ -70,6 +70,8 @@ service cloud.firestore {
     }
     // 🔒 Parcels v2 §9: delivery-code state (HMAC only) is never readable or writable by any client, admins included.
     match /orders/{id}/deliveryCode/{doc} { allow read, write: if false; }
+    // Collection pickup code: only the buyer sees it (the restaurant only holds its hash).
+    match /orders/{id}/buyerOnly/{doc} { allow read: if signedIn() && get(/databases/$(database)/documents/orders/$(id)).data.buyerUid == request.auth.uid; allow write: if false; }
     match /orders/{id}/timeline/{e} {
       allow read: if signedIn() && (get(/databases/$(database)/documents/orders/$(id)).data.buyerUid == request.auth.uid
         || get(/databases/$(database)/documents/orders/$(id)).data.sellerUid == request.auth.uid
@@ -141,6 +143,12 @@ service cloud.firestore {
         allow write: if false;
       }
       match /contracts/{id} { allow read: if orgRoleIn(orgId, ['owner', 'finance_admin']) || adminIn(['finance']); allow write: if false; }
+    }
+    // Kitchen tickets carry no money: staff of the order's branch (head office: every branch) read them live.
+    match /kitchenTickets/{id} {
+      allow read: if headOffice(resource.data.orgId) || admin()
+        || (orgMember(resource.data.orgId) && resource.data.branchId in get(/databases/$(database)/documents/orgMembers/$(resource.data.orgId + '_' + request.auth.uid)).data.branchIds);
+      allow write: if false;
     }
     match /orgMembers/{id} { allow read: if (signedIn() && resource.data.uid == request.auth.uid) || headOffice(resource.data.orgId) || adminIn(['operations', 'compliance']); allow write: if false; }
     match /orgInvites/{id} { allow read: if adminIn(['operations']); allow write: if false; }

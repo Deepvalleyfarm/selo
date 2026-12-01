@@ -44,7 +44,7 @@ async function orgAudit(orgId: string, actorUid: string, action: string, before:
 }
 
 /** The caller's active membership of this organisation, or a refusal that reveals nothing about the organisation. */
-async function requireMember(req: CallableRequest, orgId: unknown, perm?: Permission, branchId?: string | null) {
+export async function requireMember(req: CallableRequest, orgId: unknown, perm?: Permission, branchId?: string | null) {
   const { uid } = requireUser(req);
   const id = typeof orgId === "string" && /^org_[0-9a-f]{16}$/.test(orgId) ? orgId : "";
   const snap = id ? await member(id, uid).get() : null;

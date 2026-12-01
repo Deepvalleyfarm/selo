@@ -58,8 +58,8 @@ export function deliveryFee(distanceKm: number, c: FeeConfig) {
   return kwachaToNgwee(c.deliveryBaseFee + distanceKm * c.deliveryFeePerKm);
 }
 
-export function quote(goodsNgwee: number, distanceKm: number, c: FeeConfig, declaredValueNgwee = 0) {
-  const delivery = deliveryFee(distanceKm, c);
+export function quote(goodsNgwee: number, distanceKm: number, c: FeeConfig, declaredValueNgwee = 0, withDelivery = true) {
+  const delivery = withDelivery ? deliveryFee(distanceKm, c) : 0;
   const service = Math.round((goodsNgwee * c.buyerServiceFeePct) / 100);
   const capped = Math.min(declaredValueNgwee, kwachaToNgwee(c.insuranceMaxDeclaredValue));
   const premium = Math.round((capped * c.insurancePremiumPct) / 100);
@@ -88,7 +88,8 @@ export type OrderState = "INITIATED" | "ESCROW_LOCKED" | "BROADCASTING" | "RIDER
 
 const TRANSITIONS: Record<OrderState, OrderState[]> = {
   INITIATED: ["ESCROW_LOCKED", "CANCELLED"],
-  ESCROW_LOCKED: ["BROADCASTING", "REFUNDED"],
+  // Restaurant collection orders go straight to DELIVERED at the counter (verified pickup code, no rider).
+  ESCROW_LOCKED: ["BROADCASTING", "REFUNDED", "DELIVERED"],
   BROADCASTING: ["RIDER_ASSIGNED", "REFUNDED"],
   RIDER_ASSIGNED: ["PICKED_UP", "BROADCASTING", "REFUNDED"],
   PICKED_UP: ["IN_TRANSIT"],

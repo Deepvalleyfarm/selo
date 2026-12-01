@@ -147,6 +147,14 @@ export const auth_loginWithPin = onCall(async (req) => {
       : `${generic} ${cfg.pinMaxAttempts - failed} attempts left.`);
   }
   await secRef.update({ failedPinAttempts: 0, pinLockedUntil: null });
+  // Restaurant headquarters on the web: staff with an active restaurant membership sign in on a browser without
+  // signing their phone out. Everyone else keeps the one-device rule.
+  if (req.data?.surface === "merchant_web") {
+    const ms = await db.collection("orgMembers").where("uid", "==", uid).where("status", "==", "active").limit(1).get();
+    if (ms.empty) throw new HttpsError("permission-denied", "This number isn't staff of any restaurant on SeloNaChipa.");
+    await securityEvent("LOGIN_MERCHANT_WEB", { uid, ip: req.rawRequest.ip ?? null });
+    return { token: await token(uid, role) };
+  }
   await getAuth().revokeRefreshTokens(uid); // one active device session per account
   await db.doc(`users/${uid}`).update({ lastLoginAt: FieldValue.serverTimestamp() });
   await securityEvent("LOGIN", { uid, ip: req.rawRequest.ip ?? null });

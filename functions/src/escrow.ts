@@ -50,11 +50,12 @@ async function createCollection(orderId: string, totalNgwee: number, msisdn: str
 
 export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, MAPS_API_KEY] }, async (req) => {
   const { uid } = requireUser(req, "BUYER");
-  const items = (req.data?.items ?? []) as { listingId: string; qty: number }[];
+  const items = (req.data?.items ?? []) as { listingId: string; qty: number; mods?: Record<string, string[]> }[];
   if (!items.length || items.length > 20) throw new HttpsError("invalid-argument", "Your cart is empty.");
   const wallet = normaliseMsisdn(req.data?.walletMsisdn);
   if (!wallet) throw new HttpsError("invalid-argument", "Choose a mobile money wallet.");
-  const dropoff = str(req.data?.dropoff, "delivery address");
+  const collection = req.data?.fulfilment === "collection";
+  const dropoff = collection ? "Collection at the restaurant" : str(req.data?.dropoff, "delivery address");
   const cfg = await loadConfig();
   const listings = await Promise.all(items.map((i) => db.doc(`listings/${i.listingId}`).get()));
   if (listings.some((l) => !l.exists || l.get("status") !== "live")) throw new HttpsError("failed-precondition", "An item is no longer available.");
@@ -67,16 +68,24 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   const buyer = (await db.doc(`users/${uid}`).get()).data() ?? {};
   // Listing discounts and Marketing Centre deals (pricing.ts) — the same numbers the checkout quote showed.
   const priced = priceCart(items.map((i, k) => cartLine(i, listings[k])), await sellerCampaigns(sellerUid));
-  const lines = priced.lines.map((l) => ({ listingId: l.listingId, title: l.title, qty: l.qty, unitNgwee: l.unitNgwee, listNgwee: l.listNgwee,
-    freeQty: l.freeQty, lineNgwee: l.lineNgwee, promo: l.promo }));
-  const goods = priced.goodsNgwee;
   const buyerPoint = buyer.location && Number.isFinite(buyer.location.latitude) ? { lat: buyer.location.latitude, lng: buyer.location.longitude } : buyer.geo ?? null;
   const dropGeo = isGeo(req.data?.dropoffGeo) ? { lat: Number(req.data.dropoffGeo.lat), lng: Number(req.data.dropoffGeo.lng) } : buyerPoint;
-  const pickGeo = sellerPoint(seller);
-  const route = pickGeo && dropGeo ? await routeDistance(pickGeo, dropGeo) : null; // Routes API matrix, cached
-  const distanceKm = route?.distanceKm ?? 6;
-  const q = quote(goods, distanceKm, cfg);
+  // Restaurants (Phases 3–4): availability, server-priced options, delivery or collection, and the branch that makes it.
+  const { restaurantCheckout, newPickupCode, initialKitchen } = await import("./restaurants/orders");
+  const rest = await restaurantCheckout(sellerUid, listings, items, { mode: req.data?.fulfilment, branchId: req.data?.branchId, point: dropGeo });
+  const lines = priced.lines.map((l, k) => {
+    const modsNgwee = rest?.extras[k] ?? 0;
+    return { listingId: l.listingId, title: l.title, qty: l.qty, unitNgwee: l.unitNgwee, listNgwee: l.listNgwee, freeQty: l.freeQty,
+      lineNgwee: l.lineNgwee + modsNgwee * Math.max(0, l.qty - (l.freeQty ?? 0)), promo: l.promo,
+      ...(rest ? { mods: rest.modLabels[k], modPicks: rest.picks[k], modsNgwee } : {}) };
+  });
+  const goods = lines.reduce((a, l) => a + l.lineNgwee, 0) - (priced.lines.reduce((a, l) => a + l.lineNgwee, 0) - priced.goodsNgwee);
+  const pickGeo = rest?.branchGeo ?? sellerPoint(seller);
+  const route = !collection && pickGeo && dropGeo ? await routeDistance(pickGeo, dropGeo) : null; // Routes API matrix, cached
+  const distanceKm = collection ? 0 : route?.distanceKm ?? 6;
+  const q = quote(goods, distanceKm, cfg, 0, !collection);
   const id = shortId("SNC");
+  const pickup = rest?.mode === "collection" ? newPickupCode(id) : null;
   // WhatsApp "Buy now" attribution: only a share of one of these listings counts.
   const sid = cleanShareId(req.data?.shareId);
   const share = sid ? (await db.doc(`shareLinks/${sid}`).get()).data() : null;
@@ -99,12 +108,15 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
     etaMinutes: (route?.durationMin ?? 20) + 10, deliveryFee: q.deliveryNgwee / 100, distanceApproximate: route?.approximate ?? true, addressId: req.data?.addressId ?? null, zoneName: seller.area ?? "", walletMsisdn: wallet,
     state: "INITIATED", feeSnapshot: feeSnapshot(cfg), isParcel: false, riderUid: null, notifiedRiders: [],
     shareId: shareRef,
+    ...(rest ? { orgId: rest.orgId, branchId: rest.branchId, branchName: rest.branchName, fulfilment: rest.mode, kitchen: initialKitchen(rest, pickup?.hash ?? null),
+      instructions: typeof req.data?.instructions === "string" ? req.data.instructions.trim().slice(0, 200) || null : null } : {}),
     sellerPayoutStatus: "HELD", riderPayoutStatus: "HELD", timeline: { INITIATED: FieldValue.serverTimestamp() },
     createdAt: FieldValue.serverTimestamp(),
   };
   await db.runTransaction(async (tx) => {
     if (couponCode) await redeemCouponTx(tx, couponCode, { uid, msisdn: buyer.msisdn }, "order", id);
     tx.set(orderRef(id), orderDoc);
+    if (pickup) tx.set(orderRef(id).collection("buyerOnly").doc("pickup"), { code: pickup.code, createdAt: FieldValue.serverTimestamp() });
     if (shareRef) tx.update(db.doc(`shareLinks/${shareRef}`), { orders: FieldValue.increment(1), lastOrderAt: FieldValue.serverTimestamp() });
   });
   await createCollection(id, totalNgwee, wallet, `SeloNaChipa order ${id}`);
@@ -120,19 +132,23 @@ const sellerPoint = (s: any) => s?.location && Number.isFinite(s.location.latitu
 /** Checkout preview: delivery fee from the road distance between the seller and the chosen drop-off (§ address system). */
 export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, async (req) => {
   requireUser(req);
-  const items = (req.data?.items ?? []) as { listingId: string; qty: number }[];
+  const items = (req.data?.items ?? []) as { listingId: string; qty: number; mods?: Record<string, string[]> }[];
   if (!items.length) throw new HttpsError("invalid-argument", "Your cart is empty.");
-  if (!isGeo(req.data?.dropoffGeo)) throw new HttpsError("invalid-argument", "Choose a delivery address.");
-  const drop = { lat: Number(req.data.dropoffGeo.lat), lng: Number(req.data.dropoffGeo.lng) };
+  const collection = req.data?.fulfilment === "collection";
+  if (!collection && !isGeo(req.data?.dropoffGeo)) throw new HttpsError("invalid-argument", "Choose a delivery address.");
+  const drop = collection ? null : { lat: Number(req.data.dropoffGeo.lat), lng: Number(req.data.dropoffGeo.lng) };
   const cfg = await loadConfig();
   const listings = await Promise.all(items.map((i) => db.doc(`listings/${i.listingId}`).get()));
   const unavailable = listings.filter((l) => !l.exists || l.get("status") !== "live" || (l.get("stock") ?? 1) <= 0 || !!l.get("origin")).map((l) => l.id);
   const priced = priceCart(items.map((i, k) => cartLine(i, listings[k])), await sellerCampaigns(String(listings[0].get("sellerUid") ?? "")));
-  const goods = priced.goodsNgwee;
+  const { restaurantCheckout } = await import("./restaurants/orders");
+  const rest = await restaurantCheckout(String(listings[0].get("sellerUid") ?? ""), listings, items, { mode: req.data?.fulfilment, branchId: req.data?.branchId, point: drop });
+  const modsNgwee = rest ? priced.lines.reduce((a, l, k) => a + rest.extras[k] * Math.max(0, l.qty - (l.freeQty ?? 0)), 0) : 0;
+  const goods = priced.goodsNgwee + modsNgwee;
   const seller = (await db.doc(`users/${listings[0].get("sellerUid")}`).get()).data() ?? {};
-  const from = sellerPoint(seller);
-  const route = from ? await routeDistance(from, drop) : { distanceKm: 6, durationMin: 20, approximate: true };
-  const q0 = quote(goods, route.distanceKm, cfg);
+  const from = rest?.branchGeo ?? sellerPoint(seller);
+  const route = collection ? { distanceKm: 0, durationMin: 0, approximate: false } : from && drop ? await routeDistance(from, drop) : { distanceKm: 6, durationMin: 20, approximate: true };
+  const q0 = quote(goods, route.distanceKm, cfg, 0, !collection);
   // Pickup SMS lines as order_create will charge them; a coupon is checked here so checkout can show why it can't be used.
   const me = (await db.doc(`users/${req.auth!.uid}`).get()).data() ?? {};
   const code = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
@@ -140,6 +156,7 @@ export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, a
   const sms = pickupSmsLines(req.data?.pickupSms === true || (!!code && !couponIssue), Number((cfg as any).pickupSmsFeeNgwee ?? 150), !!code && !couponIssue);
   const q = { ...q0, pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, totalNgwee: q0.totalNgwee + sms.netNgwee };
   return { ...q, pickupSmsAvailableFeeNgwee: Number((cfg as any).pickupSmsFeeNgwee ?? 150), smsCouponProblem: couponIssue, fullGoodsNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, deals: priced.applied.map((a) => ({ title: a.title, type: a.type, savingNgwee: a.savingNgwee })),
+    restaurant: rest ? { branchId: rest.branchId, branchName: rest.branchName, mode: rest.mode, modsNgwee, modLabels: rest.modLabels } : null,
     freeItems: priced.lines.filter((l) => l.freeQty > 0).map((l) => ({ title: l.title, qty: l.freeQty })), distanceKm: route.distanceKm, approximate: route.approximate || !from, etaMin: route.durationMin + 10, unavailable,
     feeBreakdown: { baseFee: cfg.deliveryBaseFee, perKm: cfg.deliveryFeePerKm, km: route.distanceKm } };
 });
@@ -331,6 +348,8 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
   await recordCampaignSales(o.items ?? [], orderId);
   await sendTemplate("ORDER_CONFIRMED", o.buyerMsisdn, [orderId, o.sellerName ?? "your seller"], orderId);
   if (!o.isParcel) await notify(o.sellerUid, "New order", `${o.items.map((i: { title: string; qty: number }) => `${i.title} × ${i.qty}`).join(", ")} · escrow held`, "NEW_ORDER", `selo://seller/orders/${orderId}`);
+  // Restaurant orders wait for the kitchen to accept; a rider is called on acceptance (delivery) or never (collection).
+  if (o.orgId) { const { kitchenOnPaid } = await import("./restaurants/orders"); await kitchenOnPaid(orderId); return; }
   await db.runTransaction(async (tx) => move(tx, orderId, "ESCROW_LOCKED", "BROADCASTING"));
   await broadcast(orderId);
 }

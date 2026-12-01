@@ -18,7 +18,7 @@ export const DEFAULT_CONFIG = {
   withdrawalWebhookTimeoutSec: 300,
   // Listing Studio (Gemini + Deepgram + ElevenLabs + Cloudinary + Runway)
   studioEnabled: true, studioAutoStart: true, studioAutoApply: true, studioVoiceoverEnabled: true, studioRunwayEnabled: true, studioCaptionsEnabled: true,
-  studioBackgroundRemoval: false, studioVideoBackground: false, studioDailyCapVideoBackground: 30, studioVideoBgPerSellerPerDay: 2, studioMaxJobsPerSellerPerDay: 5, studioDailyCapRunway: 100, studioDailyCapVoiceover: 500,
+  studioBackgroundRemoval: false, studioVideoBackground: false, restaurantAcceptMinutes: 5, restaurantAutoCancelMinutes: 10, restaurantPrepMinutes: 20, studioDailyCapVideoBackground: 30, studioVideoBgPerSellerPerDay: 2, studioMaxJobsPerSellerPerDay: 5, studioDailyCapRunway: 100, studioDailyCapVoiceover: 500,
   // Open Network (partner API): Express premium on SeloNachipa's delivery fee; daily AI media caps per partner
   // Opt-in pickup SMS at checkout / parcel creation (ngwee). An SMS coupon waives it.
   pickupSmsFeeNgwee: 150,
