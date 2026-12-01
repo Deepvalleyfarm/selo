@@ -167,6 +167,20 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         call("auth_resetPin", mapOf("resetToken" to resetToken, "pin" to newPin))
     }
 
+    override suspend fun restaurantApply(payload: Map<String, Any?>): String = call("restaurant_apply", payload)["orgId"] as String
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun restaurantMine(): RestaurantMine = call("restaurant_mine", emptyMap()).let { r ->
+        RestaurantMine(
+            (r["orgs"] as? List<Map<String, Any?>> ?: emptyList()).map { o -> OrgSummary(o["orgId"] as String, o["name"] as? String ?: "", o["status"] as? String ?: "",
+                o["role"] as? String ?: "", o["hqUrl"] as? String, o["proposedSlug"] as? String, o["reviewNote"] as? String) },
+            (r["invites"] as? List<Map<String, Any?>> ?: emptyList()).map { i -> OrgInvite(i["inviteId"] as String, i["orgName"] as? String ?: "", i["role"] as? String ?: "") })
+    }
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun domainCheck(slug: String, city: String?): DomainCheck = call("domain_check", mapOf("slug" to slug, "city" to city)).let { r ->
+        DomainCheck(r["slug"] as? String ?: slug, r["available"] == true, r["problem"] as? String, (r["suggestions"] as? List<String>) ?: emptyList(), r["host"] as? String ?: "")
+    }
+    override suspend fun staffAccept(inviteId: String): String = call("staff_accept", mapOf("inviteId" to inviteId))["orgId"] as String
+
     override suspend fun lookupWallet(msisdn: String): selo.Nachipa01.domain.Payout.Lookup =
         call("wallet_lookup", mapOf("msisdn" to msisdn)).let { r ->
             val name = (r["holderName"] as? String)?.takeIf { it.isNotBlank() }

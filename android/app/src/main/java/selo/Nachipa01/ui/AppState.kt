@@ -47,6 +47,8 @@ class AppState(val backend: Backend) : ViewModel() {
 
     /** Clips recorded or picked for the video studio (Phase 2), mixed into one advert by the editor. */
     val videoClips = mutableStateListOf<selo.Nachipa01.domain.VideoEdit.Clip>()
+    /** Set when a new seller chose Restaurant / Fast food at sign-up: the restaurant form opens next, pre-filled. */
+    val restaurantPrefill = mutableStateOf<selo.Nachipa01.domain.RestaurantForm.State?>(null)
     /** Phase 3 studio styling: look, transition between clips, animated overlays, photo background. */
     val studioLook = mutableStateOf(selo.Nachipa01.domain.StudioEffects.LOOKS.first())
     val studioTransition = mutableStateOf(selo.Nachipa01.domain.StudioEffects.Transition.NONE)

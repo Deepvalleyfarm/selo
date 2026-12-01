@@ -86,7 +86,7 @@ fun SellerShell(nav: NavHostController, initialTab: String = "home", onLogout: (
                     }
                     "listings" -> dash?.let { ListingManager(it, onPromote = { id, t -> nav.navigate("promote/$id/$t") }) { reload++ } }
                     "orders" -> SellerOrderList(orders, scope, app)
-                    "more" -> SellerSettings(onLogout)
+                    "more" -> SellerSettings(onLogout, onRestaurant = { nav.navigate("restaurantHq") })
                 }
             }
         }
@@ -310,7 +310,7 @@ private fun EditListingDialog(c: SellerListingCard, onDismiss: () -> Unit, onSav
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SellerSettings(onLogout: () -> Unit) {
+private fun SellerSettings(onLogout: () -> Unit, onRestaurant: () -> Unit = {}) {
     val app = LocalAppState.current
     val u = app.session.value
     val scope = rememberCoroutineScope()
@@ -334,6 +334,13 @@ private fun SellerSettings(onLogout: () -> Unit) {
     }
     val pickPhoto = selo.Nachipa01.ui.screens.auth.rememberPhotoCapture { upload(it, "photoUrl") { photo = true } }
     val pickCover = selo.Nachipa01.ui.screens.auth.rememberPhotoCapture { upload(it, "coverUrl") { cover = true } }
+    SeloCard(Modifier.clickable { onRestaurant() }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Storefront, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) { Text("Restaurant headquarters", fontWeight = FontWeight.Bold); Sub("Register your restaurant, branches and staff, or accept a staff invitation") }
+            Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
+        }
+    }
     H("Business profile", 16)
     SeloCard {
         Box(Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(Selo.RedDeep, Selo.Red))).clickable { pickCover() }, contentAlignment = Alignment.Center) {

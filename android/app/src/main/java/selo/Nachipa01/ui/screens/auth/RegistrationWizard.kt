@@ -132,7 +132,15 @@ fun RegistrationWizard(role: Role, onExit: () -> Unit, onRegistered: (SessionUse
                     referralCode = state["referral"].ifBlank { null },
                     kycDocs = state.docs.filterKeys { k -> if (corporate(state)) k !in PERSONAL_DOCS else k !in CORPORATE_DOCS }, otpToken = state.otpToken,
                 )) { submitting = it }
-            }.onSuccess { RegDraft.clear(ctx); onRegistered(it) }.onFailure { error = it.message ?: "We couldn't create your account. Check your connection and try again."; app.fail(error) }
+            }.onSuccess {
+                RegDraft.clear(ctx)
+                if (role == Role.SELLER && state["businessCategory"] == selo.Nachipa01.domain.RestaurantForm.RESTAURANT)
+                    app.restaurantPrefill.value = selo.Nachipa01.domain.RestaurantForm.State(
+                        ownership = if (corporate(state)) "corporate" else "independent", brandName = state["storeName"], registeredName = state["storeName"],
+                        pacraNumber = state["regNumber"], tpin = state["tpin"], contactPhone = msisdn, address = state["address"].ifBlank { state["area"] },
+                        city = state["district"], lat = state["lat"].toDoubleOrNull(), lng = state["lng"].toDoubleOrNull(), branchName = state["area"])
+                onRegistered(it)
+            }.onFailure { error = it.message ?: "We couldn't create your account. Check your connection and try again."; app.fail(error) }
             submitting = null
         }
     }
@@ -176,7 +184,7 @@ private fun pagesFor(role: Role, bank: List<SecurityQuestion>): List<Page> {
             Page("Review & terms", 5, 6, { s -> terms(s, "terms", "privacy") }) { BuyerReview(it) },
         )
         Role.SELLER -> listOf(
-            Page("Your business", 1, 1, { s -> (if (corporate(s)) corporateProblem(s) else req(s, "storeName" to "shop or trading name", "fullName" to "your full name")) ?: mobileProblem(s)
+            Page("Your business", 1, 1, { s -> (if (s["businessCategory"].isBlank()) "Choose Restaurant / Fast food or Retail." else null) ?: (if (corporate(s)) corporateProblem(s) else req(s, "storeName" to "shop or trading name", "fullName" to "your full name")) ?: mobileProblem(s)
                 ?: if ("shopBanner" !in s.docs) "Add your shop banner — take a photo or choose one from your gallery." else null }) { BusinessPage(it, false) },
             Page("Location & categories", 2, 3, { s -> (if (s["lat"].isBlank()) "Set your store location on the map." else null) ?: if ((s.chips["categories"] ?: emptySet()).isEmpty()) "Pick at least one category." else null }) {
                 AddressPage(it, "What do you sell?", sellerCats, "Pickup landmark for riders") },
@@ -364,6 +372,15 @@ private fun BuyerReview(s: RegState) {
 
 @Composable
 private fun BusinessPage(s: RegState, agent: Boolean) {
+    if (!agent) {
+        // Business classification: restaurants get the restaurant onboarding (headquarters, branches) after sign-up.
+        Text("What do you sell? *", fontSize = 12.sp, color = Selo.Mute, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            selo.Nachipa01.domain.RestaurantForm.BUSINESS_CATEGORIES.forEach { t -> SeloChip(t, s["businessCategory"] == t) { s.set("businessCategory", t) } }
+        }
+        if (s["businessCategory"] == selo.Nachipa01.domain.RestaurantForm.RESTAURANT)
+            Sub("After your account is created we'll ask a few restaurant details: brand, branches, hours and your headquarters address.")
+    }
     Text("Business type", fontSize = 12.sp, color = Selo.Mute, fontWeight = FontWeight.Bold)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf("Individual", "Corporate").forEach { t -> SeloChip(t, (s["businessType"].ifBlank { "Individual" }) == t) { s.set("businessType", t) } }

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Restaurant Headquarters · SeloNaChipa</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { --ink:#1b1b1f; --mute:#5b5f6a; --bg:#fafafa; --card:#fff; --line:#e6e6ea; --red:#C8102E; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#f1f1f4; --mute:#a7abb5; --bg:#111214; --card:#1a1b1e; --line:#2b2d31; } }
+  * { box-sizing: border-box } body { margin:0; font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink) }
+  main { max-width:520px; margin:0 auto; padding:48px 16px } .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:24px }
+  .bar { width:44px; height:6px; border-radius:3px; background:var(--red); margin-bottom:16px } h1 { font-size:22px; margin:0 0 4px } p { color:var(--mute); margin:8px 0 }
+  code { font-size:14px; color:var(--ink) }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <div class="bar"></div>
+    <h1>Restaurant Headquarters</h1>
+    <p>This is your restaurant's SeloNaChipa headquarters address: <code id="host"></code></p>
+    <p>The web headquarters (live orders, kitchen display, menus, branches, staff and reconciliation) opens soon.
+       Until then, manage your restaurant in the SeloNaChipa app.</p>
+  </div>
+</main>
+<script>document.getElementById("host").textContent = location.hostname;</script>
+</body>
+</html>

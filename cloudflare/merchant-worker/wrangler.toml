@@ -1,0 +1,14 @@
+# Deploy only after selonachipa.com is registered and its DNS is on Cloudflare (see README.md).
+name = "selonachipa-merchant"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+routes = [
+  { pattern = "*.selonachipa.com/*", zone_name = "selonachipa.com" },
+]
+
+[vars]
+BASE_DOMAIN = "selonachipa.com"
+EDGE_URL = "https://mabala-f2d65.web.app/edge/merchant"
+PORTAL_ORIGIN = "https://mabala-f2d65.web.app"
+# MERCHANT_EDGE_SECRET is a secret: `npx wrangler secret put MERCHANT_EDGE_SECRET` (same value as in Google Secret Manager).

@@ -56,6 +56,13 @@
         }
       },
       {
+        "source": "/edge/merchant",
+        "function": {
+          "functionId": "merchant_edge",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/api/v1/**",
         "function": {
           "functionId": "openapi_v1",
@@ -86,6 +93,10 @@
       {
         "source": "/developers{,/**}",
         "destination": "/developers.html"
+      },
+      {
+        "source": "/merchant{,/**}",
+        "destination": "/merchant/index.html"
       },
       {
         "source": "**",

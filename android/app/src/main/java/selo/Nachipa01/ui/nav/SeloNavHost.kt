@@ -40,7 +40,7 @@ object R {
     const val TRACK = "track/{orderId}"; const val PARCEL = "parcel"; const val PARCEL_SEND = "parcelSend"; const val PARCEL_TRACK = "parcelTrack/{orderId}"; const val CODE = "code/{kind}/{id}"
     const val SELLER = "seller"; const val ADD_LISTING = "addListing"; const val CAMERA = "camera"; const val EDITOR = "videoEditor"; const val AI = "ai"
     const val REVIEW = "review"; const val RIDER = "rider"; const val AGENT = "agent"
-    const val PHOTOS = "photos"; const val PHOTO_BG = "photoBackground"; const val PREVIEW = "previewListing"; const val LISTING = "listing/{id}"
+    const val PHOTOS = "photos"; const val RESTAURANT = "restaurantHq"; const val PHOTO_BG = "photoBackground"; const val PREVIEW = "previewListing"; const val LISTING = "listing/{id}"
 }
 
 /** The one place that decides which portal a role may enter (PRD Part 8: never the wrong portal). */
@@ -108,6 +108,8 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
             val role = Role.from(e.arguments?.getString("role"))
             RegistrationWizard(role, onExit = { nav.popBackStack() }, onRegistered = { u ->
                 signedIn(u); nav.navigate(if (u.role == Role.BUYER) R.REG_DONE else portalFor(u)) { popUpTo(R.WELCOME) }
+                // A new restaurant seller continues straight into the restaurant details, pre-filled from sign-up.
+                if (app.restaurantPrefill.value != null) nav.navigate(R.RESTAURANT)
             })
         }
         composable(R.REG_DONE) { AccountCreatedScreen(onStart = { app.session.value?.let { nav.goHome(it) } }) }
@@ -142,6 +144,7 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
             onBack = { nav.popBackStack() }, onStarted = { id -> nav.navigate("promotion/$id") { popUpTo(R.SELLER) } }) }
         composable(R.PROMOTION) { e -> selo.Nachipa01.ui.screens.seller.PromotionStatusScreen(e.arguments?.getString("promoId") ?: "", onDone = { nav.popBackStack() }) }
         composable(R.SELLER) { SellerShell(nav = nav, onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }) }
+        composable(R.RESTAURANT) { RestaurantHqScreen(onBack = { nav.popBackStack() }) }
         composable(R.ADD_LISTING) { AddListingScreen(onClose = { nav.popBackStack() }, onCamera = { nav.navigate(R.CAMERA) }, onProcess = { nav.navigate(R.AI) },
             onPhotos = { nav.navigate(R.PHOTOS) }) }
         composable(R.PHOTOS) { PhotoPickScreen(onBack = { nav.popBackStack() }, onDone = { nav.navigate(R.AI) }, onBackground = { nav.navigate(R.PHOTO_BG) }) }

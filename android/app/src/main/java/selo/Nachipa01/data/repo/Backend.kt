@@ -55,6 +55,12 @@ interface Backend {
     /** Lipila account-holder lookup used before linking a payout wallet. */
     suspend fun lookupWallet(msisdn: String): selo.Nachipa01.domain.Payout.Lookup
 
+    /* ---- Restaurant enterprise (Phase 2) */
+    suspend fun restaurantApply(payload: Map<String, Any?>): String = throw BackendException("Restaurants aren't available in demo mode.")
+    suspend fun restaurantMine(): RestaurantMine = RestaurantMine(emptyList(), emptyList())
+    suspend fun domainCheck(slug: String, city: String?): DomainCheck = DomainCheck(slug, true, null, emptyList(), "$slug.selonachipa.com")
+    suspend fun staffAccept(inviteId: String): String = throw BackendException("Restaurants aren't available in demo mode.")
+
     fun listings(category: String? = null): Flow<List<Listing>>
     fun buyerOrders(): Flow<List<Order>>
     fun order(id: String): Flow<Order?>
@@ -248,3 +254,10 @@ data class PublishRequest(
 class BackendException(message: String) : Exception(message)
 /** Shown whenever a request fails for lack of connectivity (screens offer a retry). */
 const val NETWORK_ERROR = "No connection. Check your mobile data or Wi-Fi and try again."
+
+/** A restaurant organisation the signed-in person belongs to (Phase 2). */
+data class OrgSummary(val orgId: String, val name: String, val status: String, val role: String, val hqUrl: String?,
+                      val proposedSlug: String?, val reviewNote: String?)
+data class OrgInvite(val inviteId: String, val orgName: String, val role: String)
+data class RestaurantMine(val orgs: List<OrgSummary>, val invites: List<OrgInvite>)
+data class DomainCheck(val slug: String, val available: Boolean, val problem: String?, val suggestions: List<String>, val host: String)
