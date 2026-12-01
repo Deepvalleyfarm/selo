@@ -1,10 +1,9 @@
-import { GoogleGenAI } from "@google/genai";
 import { logger } from "firebase-functions/v2";
 import { getStorage } from "firebase-admin/storage";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "./activity";
-import { GEMINI_API_KEY, GEMINI_MODEL, db, SMS_SECRETS } from "./config";
+import { GEMINI_API_KEY, db, SMS_SECRETS } from "./config";
 import { compositeKey, suggestPrice, uuidv7 } from "./algorithm";
 import { requireUser, str } from "./util";
 
@@ -39,30 +38,15 @@ export const evenly = <T>(xs: T[], n: number): T[] => xs.length <= n ? xs : Arra
  * Gemini call for auto-fill with retries: overloaded (503), rate-limited (429) and transient network errors are
  * retried with back-off, then a lighter fallback model is tried. JSON that comes back wrapped in a code fence is accepted.
  */
-const transient = (e: unknown) => /\b(429|500|502|503|504)\b|overloaded|unavailable|RESOURCE_EXHAUSTED|deadline|ECONNRESET|ETIMEDOUT|fetch failed|socket/i.test(String((e as Error)?.message ?? e));
 export function parseModelJson(text: string | undefined) {
   const t = String(text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
   const start = t.indexOf("{"), end = t.lastIndexOf("}");
   return JSON.parse(start >= 0 && end > start ? t.slice(start, end + 1) : t);
 }
 async function autofillModel(parts: { inlineData?: { mimeType: string; data: string }; text?: string }[]) {
-  const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY.value() });
-  const models = [...new Set([GEMINI_MODEL.value(), "gemini-2.5-flash", "gemini-2.5-flash-lite"])];
-  let last: unknown = null;
-  for (const [mi, model] of models.entries()) {
-    for (let attempt = 0; attempt < (mi === 0 ? 3 : 2); attempt++) {
-      try {
-        const res = await ai.models.generateContent({ model, contents: [{ role: "user", parts }], config: { responseMimeType: "application/json", temperature: 0.4 } });
-        try { return parseModelJson(res.text); } catch { last = new Error("unparseable model output"); break; }
-      } catch (e) {
-        last = e;
-        if (!transient(e) && !/not found|404|unsupported|invalid model/i.test(String((e as Error)?.message ?? e))) throw e;
-        if (/not found|404|unsupported|invalid model/i.test(String((e as Error)?.message ?? e))) break; // try the next model
-        await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
-      }
-    }
-  }
-  throw last ?? new Error("auto-fill failed");
+  const { generate } = await import("./gemini");
+  const res = await generate({ contents: [{ role: "user", parts }], config: { responseMimeType: "application/json", temperature: 0.4 } });
+  try { return parseModelJson(res.text); } catch { throw new HttpsError("unavailable", "Auto-fill couldn't read your media. Tap \"Try auto-fill again\" or fill in the details yourself."); }
 }
 
 export const listing_runAiPipeline = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 90, memory: "1GiB" }, async (req) => {

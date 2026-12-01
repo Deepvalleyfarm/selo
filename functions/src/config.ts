@@ -42,7 +42,7 @@ export const TRACKING_BASE_URL = defineString("TRACKING_BASE_URL", { default: "h
 // Production host must be set explicitly in functions/.env.<project> (no default: never fall back to the sandbox).
 export const LIPILA_BASE_URL = defineString("LIPILA_BASE_URL", { default: "" });
 export const LIPILA_CALLBACK_URL = defineString("LIPILA_CALLBACK_URL", { default: "" });
-export const GEMINI_MODEL = defineString("GEMINI_MODEL", { default: "gemini-2.5-flash" });
+export const GEMINI_MODEL = defineString("GEMINI_MODEL", { default: "gemini-3.8-flash" });
 
 import { DEFAULT_CONFIG, PlatformConfig } from "./domain-defaults";
 export { DEFAULT_CONFIG };

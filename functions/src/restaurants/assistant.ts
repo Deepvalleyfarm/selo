@@ -4,11 +4,10 @@
  * person (their branches; money only with finance.view), and must answer from them. Insights are computed by rules,
  * so they work without the model. Up to 40 questions per person per day.
  */
-import { GoogleGenAI } from "@google/genai";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
-import { GEMINI_API_KEY, GEMINI_MODEL, db, loadConfig, SMS_SECRETS } from "../config";
+import { GEMINI_API_KEY, db, loadConfig, SMS_SECRETS } from "../config";
 import { kwachaToNgwee } from "../domain";
 import { buildFacts, insights, type OrderFact } from "./assistant-rules";
 import { restaurantDeduction } from "./finance-rules";
@@ -89,8 +88,7 @@ Return JSON only: {"answer": string (2-5 sentences, plain English), "figures": [
 FACTS: ${JSON.stringify(facts)}
 QUESTION: ${question}`;
   try {
-    const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY.value() });
-    const res = await ai.models.generateContent({ model: GEMINI_MODEL.value(), contents: [{ role: "user", parts: [{ text: prompt }] }], config: { responseMimeType: "application/json", temperature: 0.2 } });
+    const res = await (await import("../gemini")).generate({ contents: [{ role: "user", parts: [{ text: prompt }] }], config: { responseMimeType: "application/json", temperature: 0.2 } });
     const out = JSON.parse(res.text ?? "{}");
     await db.collection("assistantLog").add({ orgId, uid, question, at: FieldValue.serverTimestamp(), expireAt: Timestamp.fromMillis(Date.now() + 90 * DAY) });
     return { facts, insights: ins, answer: { text: String(out.answer ?? ""), figures: (out.figures ?? []).slice(0, 6), recommendations: (out.recommendations ?? []).slice(0, 3), forecast: out.forecast ?? null } };

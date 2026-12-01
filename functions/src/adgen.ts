@@ -9,12 +9,11 @@
  * guarantees or features it can't see.
  */
 import { createHash } from "node:crypto";
-import { GoogleGenAI } from "@google/genai";
 import { getStorage } from "firebase-admin/storage";
 import { FieldValue } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "./activity";
-import { GEMINI_API_KEY, GEMINI_MODEL, db, SMS_SECRETS } from "./config";
+import { GEMINI_API_KEY, db, SMS_SECRETS } from "./config";
 import { CLOUDINARY_URL, cloudinaryCreds, cloudinaryUpload } from "./studio/providers";
 import { requireUser } from "./util";
 
@@ -65,8 +64,7 @@ Return JSON only:
  "whatsapp": "WhatsApp Status text, max 180 characters, 1-3 emojis, include the price if given and '${cta}'",
  "facebook": "Facebook post, 2 short paragraphs, max 600 characters, ends with a call to action",
  "tiktok": "TikTok caption, max 150 characters, punchy", "hashtags": ["5 to 8 hashtags without #, e.g. Lusaka, ZambiaBusiness"]}`;
-  const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY.value() });
-  const r = await ai.models.generateContent({ model: GEMINI_MODEL.value(), config: { responseMimeType: "application/json", temperature: 0.7 },
+  const r = await (await import("./gemini")).generate({ config: { responseMimeType: "application/json", temperature: 0.7 },
     contents: [{ role: "user", parts: [{ inlineData: { mimeType: "image/jpeg", data: a.bytes.toString("base64") } }, { text: prompt }] }] })
     .catch(() => { throw new HttpsError("unavailable", "The AI writer is busy. Try again in a minute."); });
   let copy: AdCopy;

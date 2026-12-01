@@ -11,14 +11,13 @@
  * Optional steps degrade gracefully (no voiceover/captions/motion) — the listing always keeps its original media.
  * Results are applied automatically (configurable) and labelled AI-enhanced; the seller can revert in one tap.
  */
-import { GoogleGenAI } from "@google/genai";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
 import { onSchedule } from "firebase-functions/v2/scheduler";
-import { DB_ID, GEMINI_API_KEY, GEMINI_MODEL, db, loadConfig, SMS_SECRETS } from "../config";
+import { DB_ID, GEMINI_API_KEY, db, loadConfig, SMS_SECRETS } from "../config";
 import { requireUser } from "../util";
 import { cleanScript, deliveryUrl, photoTransformation, planSteps, posterTransformation, replicateOutputUrl, videoBackgroundSupported, videoTransformation, wordsToVtt, type StudioBackground, type StudioScript, type StudioStep } from "./edit";
 import { OPEN_SECRETS } from "../open/model";
@@ -76,8 +75,7 @@ Never invent features, sizes, brands, warranties or discounts that are not in th
 Listing title: ${j.title}\nCategory: ${j.category}\nDescription: ${j.description}\nPrice: ${price}${j.discountPct ? ` (${j.discountPct}% off)` : ""}
 ${transcript ? `What the seller says in the video: "${transcript.slice(0, 1200)}"` : ""}`;
   try {
-    const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY.value() });
-    const r = await ai.models.generateContent({ model: GEMINI_MODEL.value(), contents: [{ role: "user", parts: [{ text: prompt }] }],
+    const r = await (await import("../gemini")).generate({ contents: [{ role: "user", parts: [{ text: prompt }] }],
       config: { responseMimeType: "application/json", temperature: 0.6 } });
     return cleanScript(JSON.parse(r.text ?? "{}"), j.title);
   } catch (e) {

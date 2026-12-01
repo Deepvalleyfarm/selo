@@ -1,0 +1,46 @@
+/**
+ * One way to call Gemini for every feature (listing auto-fill, ad generator, Listing Studio scripts, restaurant assistant).
+ * - Model from GEMINI_MODEL (default gemini-3.8-flash).
+ * - If Google retires a model ("no longer available … use models/<new>"), the replacement it names is used at once and
+ *   remembered for this server instance, so features keep working until the config is updated.
+ * - Overloaded / rate-limited / network errors are retried with back-off.
+ */
+import { GoogleGenAI } from "@google/genai";
+import { logger } from "firebase-functions/v2";
+import { GEMINI_API_KEY, GEMINI_MODEL } from "./config";
+
+type Params = Omit<Parameters<GoogleGenAI["models"]["generateContent"]>[0], "model">;
+let replacement: string | null = null;
+
+const msg = (e: unknown) => String((e as Error)?.message ?? e);
+export const isTransient = (e: unknown) => /\b(429|500|502|503|504)\b|overloaded|UNAVAILABLE|RESOURCE_EXHAUSTED|deadline|ECONNRESET|ETIMEDOUT|fetch failed|socket hang up/i.test(msg(e));
+export const isRetired = (e: unknown) => /\b404\b|NOT_FOUND|no longer available|not found for API version|is not supported/i.test(msg(e));
+/** The model Google tells us to use instead, e.g. "…use models/gemini-3.8-flash for…" → "gemini-3.8-flash". */
+export const suggestedModel = (e: unknown) => /use (?:models\/)?(gemini-[a-z0-9.\-]+)/i.exec(msg(e))?.[1]?.replace(/[.\-]+$/, "") ?? null;
+
+export function configuredModel() { try { return GEMINI_MODEL.value() || "gemini-3.8-flash"; } catch { return "gemini-3.8-flash"; } }
+
+export async function generate(params: Params, opts: { retries?: number } = {}) {
+  const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY.value() });
+  const tried = new Set<string>();
+  let model = replacement ?? configuredModel();
+  let last: unknown = null;
+  for (let hop = 0; hop < 4; hop++) {
+    tried.add(model);
+    for (let attempt = 0; attempt <= (opts.retries ?? 2); attempt++) {
+      try { return await ai.models.generateContent({ ...params, model }); }
+      catch (e) {
+        last = e;
+        if (isRetired(e)) break;
+        if (!isTransient(e)) throw e;
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      }
+    }
+    if (!isRetired(last)) break;
+    const next = suggestedModel(last) ?? ["gemini-3.8-flash", "gemini-flash-latest"].find((m) => !tried.has(m));
+    if (!next || tried.has(next)) break;
+    logger.warn("gemini model retired, switching", { from: model, to: next });
+    replacement = next; model = next;
+  }
+  throw last ?? new Error("AI request failed");
+}
