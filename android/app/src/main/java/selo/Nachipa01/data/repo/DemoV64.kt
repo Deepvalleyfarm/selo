@@ -226,7 +226,7 @@ class DemoV64(private val scope: CoroutineScope, private val session: () -> Sess
     fun sendOtp(msisdn: String): OtpChallenge {
         if (Validation.normaliseMsisdn(msisdn) == null) throw BackendException("That number is not valid. Please check and try again.")
         lastOtp = "%06d".format((0..999_999).random()); lastPinId = java.util.UUID.randomUUID().toString()
-        return OtpChallenge(lastPinId!!, 60)
+        return OtpChallenge(lastPinId!!, 600, 60)
     }
     fun verifyOtp(pinId: String, code: String): String {
         if (pinId != lastPinId) throw BackendException("Verification session expired. Please restart.")

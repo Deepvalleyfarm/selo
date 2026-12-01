@@ -16,7 +16,7 @@ import java.io.File
 object RegDraft {
     private const val PREFS = "selo_reg_draft"
     private const val MAX_AGE_MS = 14 * 86_400_000L
-    private const val OTP_TOKEN_MAX_AGE_MS = 25 * 60_000L // server tokens last 30 min
+    private const val OTP_TOKEN_MAX_AGE_MS = 23 * 3_600_000L // server tokens last 24 h
 
     data class Summary(val role: Role, val step: Int, val savedAt: Long, val name: String)
 

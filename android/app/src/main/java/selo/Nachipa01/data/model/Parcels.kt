@@ -12,7 +12,8 @@ data class ActiveWithdrawal(val id: String, val status: String, val amountNgwee:
 data class WalletStatus(val availableNgwee: Long, val lockedNgwee: Long, val minNgwee: Long, val block: String?, val active: ActiveWithdrawal?)
 
 /** Beem OTP challenge: Beem's pinId for this number and how long the PIN is valid. */
-data class OtpChallenge(val pinId: String, val expiresInSec: Int)
+/** expiresInSec: how long the code works; resendAfterSec: when "Resend code" unlocks (much sooner). */
+data class OtpChallenge(val pinId: String, val expiresInSec: Int, val resendAfterSec: Int = 60)
 
 /** A receipt issued by SeloNaChipa on behalf of a seller, agent or rider (see functions/src/payments/receipts.ts). */
 data class ReceiptLine(val label: String, val amountNgwee: Long, val onBehalfOf: String?)

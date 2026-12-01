@@ -521,7 +521,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "durationMs" to req.durationMs, "title" to req.title, "description" to req.description, "priceNgwee" to req.priceNgwee,
         "category" to req.category, "condition" to req.condition, "availability" to req.availability, "province" to req.province,
         "district" to req.district, "location" to req.location, "tags" to req.tags, "discountPct" to req.discountPct, "aiUsed" to req.aiUsed,
-        "asDraft" to req.asDraft,
+        "asDraft" to req.asDraft, "studioEdit" to req.studioEdit,
     ))["listingId"] as String
 
     /* ======================================================= v6.2 payments + promotions */
@@ -915,7 +915,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     /* ======================================================== v6.4 account + support */
     override suspend fun sendSignupOtp(msisdn: String, appContext: String): OtpChallenge {
         val r = call("auth_sendOtp", mapOf("msisdn" to msisdn, "appContext" to appContext))
-        return OtpChallenge(r["pinId"] as String, (r["expiresInSeconds"] as? Number)?.toInt() ?: 60)
+        return OtpChallenge(r["pinId"] as String, (r["expiresInSeconds"] as? Number)?.toInt() ?: 600, (r["resendAfterSeconds"] as? Number)?.toInt() ?: 60)
     }
     override suspend fun verifySignupOtp(msisdn: String, pinId: String, pin: String) =
         call("auth_verifyOtp", mapOf("msisdn" to msisdn, "pinId" to pinId, "pin" to pin))["otpToken"] as String

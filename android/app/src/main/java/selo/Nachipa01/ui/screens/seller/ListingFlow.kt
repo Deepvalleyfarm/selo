@@ -121,7 +121,7 @@ private fun ChoiceCard(icon: androidx.compose.ui.graphics.vector.ImageVector, ti
 
 /** Up to 4 photos from the camera or the gallery; long-press and drag to reorder (first photo is the cover). */
 @Composable
-fun PhotoPickScreen(onBack: () -> Unit, onDone: () -> Unit) {
+fun PhotoPickScreen(onBack: () -> Unit, onDone: () -> Unit, onBackground: () -> Unit = {}) {
     val app = LocalAppState.current
     val cfg by app.config.collectAsState()
     val max = cfg.maxPhotos
@@ -137,6 +137,7 @@ fun PhotoPickScreen(onBack: () -> Unit, onDone: () -> Unit) {
             }
             ReorderableThumbs(photos)
             if (photos.size > 1) Sub("Long-press a photo and drag it left or right to change the order.")
+            if (photos.isNotEmpty()) OutlineButton(if (app.photoBackground.value != null) "Background: ${app.photoBackground.value!!.label} — change" else "Change background") { onBackground() }
             PrimaryButton("Continue", whyDisabled = "Add at least one photo first.", enabled = photos.isNotEmpty()) { app.listingMediaType.value = "photo"; onDone() }
         }
     }
@@ -367,7 +368,9 @@ fun PreviewListingScreen(onBack: () -> Unit, onPosted: () -> Unit) {
                 // photos in the seller's final order (they may have been reordered on the review screen)
                 if (video) emptyList() else app.capturedMedia.mapNotNull { up?.photoByUri?.get(it.toString()) },
                 if (video) up?.thumbPath else app.capturedMedia.firstOrNull()?.let { up?.photoByUri?.get(it.toString()) }, app.videoDurationMs.value, f.title, f.description, price, f.category, f.condition, f.availability, f.province, f.district, f.location, f.tags,
-                f.discountPct.toDoubleOrNull() ?: 0.0, f.aiUsed, asDraft)) }.onSuccess { app.resetListingFlow(); app.listingForm.value = null; onPosted() }.onFailure { error = it.message }
+                f.discountPct.toDoubleOrNull() ?: 0.0, f.aiUsed, asDraft,
+                studioEdit = if (video) app.studioEditMeta.value else app.photoBackground.value?.let { selo.Nachipa01.domain.StudioEffects.meta(emptyList(),
+                    selo.Nachipa01.domain.StudioEffects.LOOKS.first(), selo.Nachipa01.domain.StudioEffects.Transition.NONE, selo.Nachipa01.domain.StudioEffects.Overlays(), it) })) }.onSuccess { app.resetListingFlow(); app.listingForm.value = null; onPosted() }.onFailure { error = it.message }
             busy = false
         }
     }

@@ -51,10 +51,41 @@ export function videoTransformation(e: VideoEdit): string {
   return parts.join("/");
 }
 
-/** Product photo: smart square crop, auto-improve, light sharpen, optional background removal onto white. */
-export function photoTransformation(o: { backgroundRemoval?: boolean; size?: number } = {}): string {
+/**
+ * Product photo: smart square crop, auto-improve, light sharpen, optional background removal.
+ * The cut-out goes onto the seller's chosen colour (white by default). A blur or scene was already composited on
+ * the phone, so the server leaves that background alone.
+ */
+export function photoTransformation(o: { backgroundRemoval?: boolean; size?: number; background?: StudioBackground | null } = {}): string {
   const s = o.size ?? 1080;
-  return [...(o.backgroundRemoval ? ["e_background_removal", `b_white`] : []), `c_auto,g_auto,w_${s},h_${s}`, "e_improve", "e_sharpen:60", "f_auto,q_auto"].join("/");
+  const bg = o.background;
+  const remove = !!o.backgroundRemoval && (!bg || bg.kind === "color");
+  const fill = bg?.kind === "color" && bg.hex ? `b_rgb:${bg.hex}` : "b_white";
+  return [...(remove ? ["e_background_removal", fill] : []), `c_auto,g_auto,w_${s},h_${s}`, "e_improve", "e_sharpen:60", "f_auto,q_auto"].join("/");
+}
+
+export type StudioBackground = { kind: "color" | "blur" | "scene"; id: string; hex: string | null };
+export type StudioEdit = { clips: number; totalMs: number; speeds: number[]; look: string; transition: string; overlays: string[]; background: StudioBackground | null };
+
+const SPEEDS = [0.3, 0.5, 1, 1.5, 2, 3];
+const slug = (v: unknown, max = 24) => String(v ?? "").toLowerCase().replace(/[^a-z0-9_:-]/g, "").slice(0, max);
+
+/** Cleans the app's studio summary before it's stored on the listing; anything unexpected is dropped. */
+export function sanitizeStudioEdit(raw: unknown): StudioEdit | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const b = r.background as Record<string, unknown> | null | undefined;
+  const kind = b && ["color", "blur", "scene"].includes(String(b.kind)) ? (String(b.kind) as StudioBackground["kind"]) : null;
+  const hex = b && typeof b.hex === "string" && /^[0-9a-fA-F]{6}$/.test(b.hex) ? b.hex.toUpperCase() : null;
+  return {
+    clips: Math.min(10, Math.max(0, Math.round(Number(r.clips) || 0))),
+    totalMs: Math.min(120_000, Math.max(0, Math.round(Number(r.totalMs) || 0))),
+    speeds: (Array.isArray(r.speeds) ? r.speeds : []).slice(0, 10).map(Number).filter((x) => SPEEDS.includes(x)),
+    look: slug(r.look) || "none",
+    transition: ["none", "fade", "zoom"].includes(String(r.transition)) ? String(r.transition) : "none",
+    overlays: (Array.isArray(r.overlays) ? r.overlays : []).slice(0, 8).map((x) => slug(x)).filter(Boolean),
+    background: kind ? { kind, id: slug(b!.id) || kind, hex: kind === "color" ? hex : null } : null,
+  };
 }
 
 /** Poster frame for the feed card. */

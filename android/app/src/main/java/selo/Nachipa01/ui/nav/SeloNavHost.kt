@@ -40,7 +40,7 @@ object R {
     const val TRACK = "track/{orderId}"; const val PARCEL = "parcel"; const val PARCEL_SEND = "parcelSend"; const val PARCEL_TRACK = "parcelTrack/{orderId}"; const val CODE = "code/{kind}/{id}"
     const val SELLER = "seller"; const val ADD_LISTING = "addListing"; const val CAMERA = "camera"; const val EDITOR = "videoEditor"; const val AI = "ai"
     const val REVIEW = "review"; const val RIDER = "rider"; const val AGENT = "agent"
-    const val PHOTOS = "photos"; const val PREVIEW = "previewListing"; const val LISTING = "listing/{id}"
+    const val PHOTOS = "photos"; const val PHOTO_BG = "photoBackground"; const val PREVIEW = "previewListing"; const val LISTING = "listing/{id}"
 }
 
 /** The one place that decides which portal a role may enter (PRD Part 8: never the wrong portal). */
@@ -144,7 +144,8 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable(R.SELLER) { SellerShell(nav = nav, onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }) }
         composable(R.ADD_LISTING) { AddListingScreen(onClose = { nav.popBackStack() }, onCamera = { nav.navigate(R.CAMERA) }, onProcess = { nav.navigate(R.AI) },
             onPhotos = { nav.navigate(R.PHOTOS) }) }
-        composable(R.PHOTOS) { PhotoPickScreen(onBack = { nav.popBackStack() }, onDone = { nav.navigate(R.AI) }) }
+        composable(R.PHOTOS) { PhotoPickScreen(onBack = { nav.popBackStack() }, onDone = { nav.navigate(R.AI) }, onBackground = { nav.navigate(R.PHOTO_BG) }) }
+        composable(R.PHOTO_BG) { PhotoBackgroundScreen(onBack = { nav.popBackStack() }) }
         composable(R.PREVIEW) { PreviewListingScreen(onBack = { nav.popBackStack() }, onPosted = { app.session.value?.let { nav.goHome(it) } }) }
         composable(R.LISTING) { e -> selo.Nachipa01.ui.screens.discover.ListingDeepLinkScreen(e.arguments?.getString("id") ?: "",
             onBuy = { nav.navigate("checkout/${it.id}") }, onBack = { if (!nav.popBackStack()) app.session.value?.let { nav.goHome(it) } }) }

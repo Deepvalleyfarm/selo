@@ -31,6 +31,8 @@
         android:theme="@style/Theme.Selo">
         <!-- Maps SDK for Android key (empty in builds without MAPS_ANDROID_API_KEY; the app then uses the fallback map) -->
         <meta-data android:name="com.google.android.geo.API_KEY" android:value="${mapsApiKey}" />
+        <!-- Download the on-device subject segmentation model at install time (photo backgrounds). -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="subject_segment" />
 
 
         <!-- Camera output for proof-of-delivery, claim and incident photos -->

@@ -58,6 +58,7 @@ export async function startStudio(listingId: string, by: string, opt: StudioOpti
     title: l.title ?? "", description: String(l.description ?? "").slice(0, 600), category: l.category ?? "", priceNgwee: l.priceNgwee ?? 0, discountPct: l.discountPct ?? 0,
     sources: { video: mediaType === "video" ? l.videoUrl : null, photos: (l.photoUrls ?? []).slice(0, 4) }, out: {}, log: [], error: null,
     partnerId: opt.partnerId ?? null, env: opt.env ?? null, autoApply: opt.autoApply ?? null,
+    background: l.studioEdit?.background ?? null,
     createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
   await db.doc(`listings/${listingId}`).set({ studio: { status: "processing", startedAt: FieldValue.serverTimestamp() } }, { merge: true });
   return { started: true, steps };
@@ -113,7 +114,7 @@ async function runStep(id: string, j: any, step: StudioStep, cfg: Record<string,
         return "wait";
       }
       if (!(await underCap("runway", Number(cfg.studioDailyCapRunway ?? 100)))) throw new Error("Runway daily cap reached");
-      const hero = deliveryUrl(c.cloud, "image", photoTransformation({ backgroundRemoval: cfg.studioBackgroundRemoval === true, size: 1280 }).replace("f_auto,q_auto", "f_jpg,q_auto"), j.out.photoPublicIds[0]);
+      const hero = deliveryUrl(c.cloud, "image", photoTransformation({ backgroundRemoval: cfg.studioBackgroundRemoval === true, background: j.background ?? null, size: 1280 }).replace("f_auto,q_auto", "f_jpg,q_auto"), j.out.photoPublicIds[0]);
       await job(id).update({ "out.runwayTaskId": await runwayStart(hero, j.out.script?.runwayPrompt ?? "") });
       return "wait";
     }
@@ -125,7 +126,7 @@ async function runStep(id: string, j: any, step: StudioStep, cfg: Record<string,
     }
     case "render": {
       const c = cloudinaryCreds()!;
-      const photos = ((j.out.photoPublicIds ?? []) as string[]).map((p) => deliveryUrl(c.cloud, "image", photoTransformation({ backgroundRemoval: cfg.studioBackgroundRemoval === true }), p));
+      const photos = ((j.out.photoPublicIds ?? []) as string[]).map((p) => deliveryUrl(c.cloud, "image", photoTransformation({ backgroundRemoval: cfg.studioBackgroundRemoval === true, background: j.background ?? null }), p));
       const clip = j.out.videoPublicId ?? j.out.runwayPublicId;
       const out: Record<string, unknown> = { photoUrls: photos };
       if (clip) {

@@ -74,3 +74,23 @@ describe("providers (mocked HTTP)", () => {
     expect(calls.at(-1)!.init.headers["X-Runway-Version"]).toBe("2024-11-06");
   });
 });
+
+import { sanitizeStudioEdit } from "../src/studio/edit";
+describe("Phase 3: studio edit summary and chosen background", () => {
+  it("colour background → Cloudinary cut-out onto that colour", () => {
+    expect(photoTransformation({ backgroundRemoval: true, background: { kind: "color", id: "red", hex: "C8102E" } })).toMatch(/^e_background_removal\/b_rgb:C8102E\//);
+  });
+  it("blur or scene was composited on the phone → server keeps it", () => {
+    expect(photoTransformation({ backgroundRemoval: true, background: { kind: "scene", id: "ocean", hex: null } })).not.toContain("e_background_removal");
+    expect(photoTransformation({ backgroundRemoval: true, background: { kind: "blur", id: "blur", hex: null } })).not.toContain("e_background_removal");
+    expect(photoTransformation({ backgroundRemoval: false, background: { kind: "color", id: "red", hex: "C8102E" } })).not.toContain("e_background_removal");
+  });
+  it("sanitises the app's summary", () => {
+    expect(sanitizeStudioEdit(null)).toBeNull();
+    const s = sanitizeStudioEdit({ clips: 99, totalMs: 45_000.4, speeds: [0.3, 7, 2], look: "Vivid<script>", transition: "spin",
+      overlays: ["price", "badge:percent_off", "<b>"], background: { kind: "color", id: "red", hex: "zzz" } })!;
+    expect(s).toEqual({ clips: 10, totalMs: 45_000, speeds: [0.3, 2], look: "vividscript", transition: "none", overlays: ["price", "badge:percent_off", "b"],
+      background: { kind: "color", id: "red", hex: null } });
+    expect(sanitizeStudioEdit({ background: { kind: "paint" } })!.background).toBeNull();
+  });
+});

@@ -59,6 +59,8 @@ class RegState(val role: Role) {
     fun msisdn() = Validation.normaliseMsisdn(this["mobile"])
     /** Set when the SMS code for [otpFor] was verified; changing the number afterwards needs a new code. */
     var otpToken by mutableStateOf<String?>(null); var otpFor by mutableStateOf<String?>(null); var otpAt = 0L
+    /** Set by the wizard: moves to the next step as soon as the number is verified. */
+    var afterOtp: () -> Unit = {}
     /** Set by the wizard: writes the draft to private storage right away (photo picks, ID type changes). */
     var saver: (() -> Unit)? = null
     fun autosave() { saver?.invoke() }
@@ -134,6 +136,9 @@ fun RegistrationWizard(role: Role, onExit: () -> Unit, onRegistered: (SessionUse
         }
     }
 
+    // A freshly verified number opens the next step on its own; no extra tap on Next.
+    state.afterOtp = { scope.launch { kotlinx.coroutines.delay(600); if (pages[index].title == "Confirm your number") next() } }
+
     val label = if (page.from == page.to) "Step ${page.from} of ${total(role)}" else "Steps ${page.from}–${page.to} of ${total(role)}"
     val titles = mapOf(Role.BUYER to "Buyer profile", Role.SELLER to "Seller profile", Role.AGENT to "Agent profile", Role.RIDER to "Rider application")
     Column(Modifier.fillMaxSize()) {
@@ -208,7 +213,7 @@ private fun OtpPage(s: RegState) {
     val app = LocalAppState.current
     val m = s.msisdn() ?: run { ErrorText("Go back and enter a valid mobile number."); return }
     OtpVerification(m, verified = s.otpToken != null && s.otpFor == m) { token -> s.otpToken = token; s.otpFor = m; s.otpAt = System.currentTimeMillis(); app.backend.setPreAuth(m, token)
-        s.autosave(); app.ok("Number verified") }
+        s.autosave(); app.ok("Number verified"); s.afterOtp() }
 }
 
 /* ============================================================ validation */

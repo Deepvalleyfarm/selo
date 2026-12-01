@@ -73,7 +73,7 @@ private fun rememberSmsCodeListener(active: Boolean, key: Any?, onCode: (String)
 
 /**
  * BEEM-OTP-001 OTP screen: sends the PIN, auto-detects it from the SMS (WhatsApp-style) and verifies immediately,
- * or lets the user type it into six boxes. 60-second countdown; "Resend code" unlocks when it reaches zero.
+ * or lets the user type it into six boxes. Shows how long the code works; "Resend code" unlocks after a minute.
  */
 @Composable
 fun OtpVerification(msisdn: String, verified: Boolean, onVerified: (token: String) -> Unit) {
@@ -88,6 +88,10 @@ fun OtpVerification(msisdn: String, verified: Boolean, onVerified: (token: Strin
     var verifying by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     var left by remember(msisdn) { mutableIntStateOf(earlier?.let { (c, at) -> (c.expiresInSec - ((now() - at) / 1000).toInt()).coerceAtLeast(0) } ?: 0) }
+    // "Resend code" unlocks after resendAfterSec; the code itself keeps working until `left` runs out.
+    var resendIn by remember(msisdn) { mutableIntStateOf(earlier?.let { (c, at) -> (c.resendAfterSec - ((now() - at) / 1000).toInt()).coerceAtLeast(0) } ?: 0) }
+    // Once a code is accepted, late SMS reads and repeat taps must not verify again (the server would say "already used").
+    var done by remember(msisdn) { mutableStateOf(verified) }
     // Seconds "Resend code" stays paused after a refused/failed request, so taps can't use up the SMS allowance.
     var pause by remember(msisdn) { mutableIntStateOf(((app.otpResendPausedUntil[msisdn] ?: 0L) - now()).div(1000).toInt().coerceAtLeast(0)) }
     var listening by remember { mutableStateOf(false) }
@@ -95,11 +99,11 @@ fun OtpVerification(msisdn: String, verified: Boolean, onVerified: (token: Strin
 
     fun verify(pin: String) {
         val c = challenge ?: return
-        if (verifying) return
+        if (verifying || done) return
         verifying = true; err = null
         scope.launch {
             runCatching { app.backend.verifySignupOtp(msisdn, c.pinId, pin) }
-                .onSuccess { listening = false; onVerified(it) }
+                .onSuccess { listening = false; done = true; onVerified(it) }
                 .onFailure { err = it.message ?: "That code is incorrect. Please try again."; code = "" }
             verifying = false
         }
@@ -108,7 +112,7 @@ fun OtpVerification(msisdn: String, verified: Boolean, onVerified: (token: Strin
         if (sending) return@launch
         sending = true; err = null; code = ""
         runCatching { app.backend.sendSignupOtp(msisdn) }
-            .onSuccess { challenge = it; left = it.expiresInSec; listening = true; listenLeft = 30; app.otpSent[msisdn] = it to now() }
+            .onSuccess { challenge = it; left = it.expiresInSec; resendIn = it.resendAfterSec; listening = true; listenLeft = 30; app.otpSent[msisdn] = it to now() }
             .onFailure { e ->
                 val msg = e.message ?: "We couldn't send an SMS right now. Please try again."
                 err = msg
@@ -122,15 +126,15 @@ fun OtpVerification(msisdn: String, verified: Boolean, onVerified: (token: Strin
         if (!verified && challenge == null && pause == 0) send()
         else if (!verified && challenge != null && left > 0) { listening = true; listenLeft = minOf(30, left) }
     }
-    LaunchedEffect(challenge) { while (left > 0) { delay(1_000); left-- } }
+    LaunchedEffect(challenge) { while (left > 0) { delay(1_000); left--; if (resendIn > 0) resendIn-- } }
     LaunchedEffect(pause > 0) { while (pause > 0) { delay(1_000); pause-- } }
     LaunchedEffect(listening, challenge) { while (listening && listenLeft > 0) { delay(1_000); listenLeft-- }; listening = false }
     // Listen whenever a code is pending — including a code reused after re-opening this step — not only while the
     // 30-second spinner shows. Restarts for each new code (key = pinId).
-    rememberSmsCodeListener(active = challenge != null && !verified, key = challenge?.pinId) { pin -> if (!verifying) { code = pin; verify(pin) } }
+    rememberSmsCodeListener(active = challenge != null && !verified && !done, key = challenge?.pinId) { pin -> if (!verifying && !done) { code = pin; verify(pin) } }
 
     H("Verify your number", 18)
-    if (verified) { NoteBox("Number verified.", Tone.OK, Icons.Outlined.CheckCircle); return }
+    if (verified || done) { NoteBox("Number verified.", Tone.OK, Icons.Outlined.CheckCircle); return }
     Sub("We sent a 6-digit code to ${Validation.maskMsisdn(msisdn).let { formatIntl(msisdn) }}")
     PinInput(code, { v -> code = v; err = null; if (v.length == 6) verify(v) }, length = 6, reveal = true, error = err != null)
     if (listening && !verifying) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -145,9 +149,9 @@ fun OtpVerification(msisdn: String, verified: Boolean, onVerified: (token: Strin
     PrimaryButton("Verify →", loading = verifying, whyDisabled = if (challenge == null) "We're still sending your code…" else "Enter all 6 digits from the SMS.", enabled = code.length == 6 && challenge != null) { verify(code) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Didn't receive it?", color = Selo.Mute, fontSize = 13.sp)
-        val canResend = !sending && left == 0 && pause == 0
+        val canResend = !sending && (resendIn == 0 || left == 0) && pause == 0
         TextButton({ send() }, enabled = canResend) {
-            Text(when { sending -> "Sending…"; pause > 0 -> "Resend in %d:%02d".format(pause / 60, pause % 60); else -> "Resend code" },
+            Text(when { sending -> "Sending…"; pause > 0 -> "Resend in %d:%02d".format(pause / 60, pause % 60); resendIn > 0 && left > 0 -> "Resend in 0:%02d".format(resendIn); else -> "Resend code" },
                 color = if (canResend) Selo.Red else Selo.Mute, fontWeight = FontWeight.Bold)
         }
     }

@@ -132,6 +132,7 @@ export const listing_publish = onCall({ timeoutSeconds: 120 }, async (req) => {
     tags: ((d.tags ?? []) as string[]).slice(0, 8).map((t) => String(t).toLowerCase().slice(0, 30)),
     mediaType, videoUrl: videoDest ? url(videoDest) : null, photoUrls: photoDests.map(url), thumbUrl: thumbDest ? url(thumbDest) : null,
     durationMs: Number(d.durationMs) || null, aiUsed: !!d.aiUsed, aiSafe: d.aiSafe !== false,
+    studioEdit: (await import("./studio/edit")).sanitizeStudioEdit(d.studioEdit),
     stats: { views: 0, likes: 0, shares: 0, enquiries: 0, saves: 0, notInterested: 0, watchMs: 0, watchTotalMs: 0, taps: 0, skips: 0 },
     sellerEngagementRate: 0, viralityScore: 0, status, stock: Math.max(0, Number(d.stock) || 0),
     createdAt: FieldValue.serverTimestamp(), publishedAt: null,

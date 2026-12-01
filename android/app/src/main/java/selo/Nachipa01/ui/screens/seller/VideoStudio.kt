@@ -69,6 +69,7 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import selo.Nachipa01.domain.StudioEffects
 import selo.Nachipa01.domain.VideoEdit
 import selo.Nachipa01.domain.VideoEdit.Clip
 import selo.Nachipa01.ui.LocalAppState
@@ -268,11 +269,18 @@ fun VideoEditorScreen(onBack: () -> Unit, onRecordMore: () -> Unit, onDone: () -
     }
     if (sel !in clips.indices) sel = (clips.size - 1).coerceAtLeast(0)
     val cur = clips.getOrNull(sel)
+    var look by app.studioLook
+    var transition by app.studioTransition
+    var overlays by app.studioOverlays
+    var tab by remember { mutableIntStateOf(0) }
 
     val player = remember { ExoPlayer.Builder(ctx).build().apply { repeatMode = Player.REPEAT_MODE_ONE } }
     DisposableEffect(player) { onDispose { player.release() } }
-    LaunchedEffect(cur) {
+    // Live preview of the selected clip with the chosen look, transition and overlays (same effects as the export).
+    LaunchedEffect(cur, look, transition, overlays) {
         if (cur == null) { player.stop(); return@LaunchedEffect }
+        player.stop()
+        runCatching { player.setVideoEffects(StudioRender.transition(transition) + StudioRender.look(look) + StudioRender.overlays(overlays)) }
         player.setMediaItem(mediaItem(cur)); player.playbackParameters = PlaybackParameters(cur.speed)
         player.volume = if (cur.muted) 0f else 1f; player.prepare(); player.playWhenReady = exporting == null
     }
@@ -285,7 +293,9 @@ fun VideoEditorScreen(onBack: () -> Unit, onRecordMore: () -> Unit, onDone: () -
         val list = clips.toList()
         // A single untouched camera clip is already a portrait MP4: skip the re-encode.
         val single = list.singleOrNull()
-        if (single != null && single.startMs == 0L && single.endMs == single.sourceMs && single.speed == 1f && single.uri.startsWith("file:")) {
+        val styled = !look.isNone || transition != StudioEffects.Transition.NONE || !overlays.isEmpty
+        app.studioEditMeta.value = StudioEffects.meta(list, look, transition, overlays, null)
+        if (!styled && single != null && single.startMs == 0L && single.endMs == single.sourceMs && single.speed == 1f && single.uri.startsWith("file:")) {
             finish(app, Uri.parse(single.uri), single.outMs); onDone(); return
         }
         exporting = 0f; player.pause()
@@ -294,10 +304,12 @@ fun VideoEditorScreen(onBack: () -> Unit, onRecordMore: () -> Unit, onDone: () -
             val (audio, video) = Effects.createExperimentalSpeedChangingEffect(ConstantSpeed(c.speed)).let { it.first to it.second }
             val fit = Presentation.createForWidthAndHeight(VideoEdit.OUT_WIDTH, VideoEdit.OUT_HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
             EditedMediaItem.Builder(mediaItem(c)).setRemoveAudio(c.muted)
-                .setEffects(if (c.speed == 1f) Effects(emptyList(), listOf(fit)) else Effects(listOf(audio), listOf(video, fit))).build()
+                .setEffects(if (c.speed == 1f) Effects(emptyList(), listOf(fit) + StudioRender.transition(transition))
+                    else Effects(listOf(audio), listOf(video, fit) + StudioRender.transition(transition))).build()
         }
         val seq = EditedMediaItemSequence.Builder(items).experimentalSetForceAudioTrack(list.any { it.muted }).build()
-        val composition = Composition.Builder(listOf(seq)).build()
+        val composition = Composition.Builder(listOf(seq))
+            .setEffects(Effects(emptyList(), StudioRender.look(look) + StudioRender.overlays(overlays))).build()
         val result = suspendCancellableCoroutine<String?> { cont ->
             val t = Transformer.Builder(ctx).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
                 .addListener(object : Transformer.Listener {
@@ -364,8 +376,13 @@ fun VideoEditorScreen(onBack: () -> Unit, onRecordMore: () -> Unit, onDone: () -
                 }
             }
         }
-        // selected clip tools
-        if (cur != null) Column(Modifier.fillMaxWidth().background(Color(0xFF1C1C1C)).padding(horizontal = 14.dp, vertical = 8.dp).verticalScroll(rememberScrollState())) {
+        // tools: the selected clip, or the advert's style
+        TabRow(tab, containerColor = Color(0xFF1C1C1C), contentColor = Color.White) {
+            listOf("Clip", "Look", "Text & badges", "Transition").forEachIndexed { i, t ->
+                Tab(tab == i, { tab = i }, text = { Text(t, fontSize = 12.sp, maxLines = 1) }, enabled = exporting == null)
+            }
+        }
+        if (tab == 0 && cur != null) Column(Modifier.fillMaxWidth().background(Color(0xFF1C1C1C)).padding(horizontal = 14.dp, vertical = 8.dp).verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Clip ${sel + 1}", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 IconButton({ clips.setAll(VideoEdit.move(clips.toList(), sel, sel - 1)); sel-- }, enabled = sel > 0 && exporting == null) {
@@ -387,10 +404,61 @@ fun VideoEditorScreen(onBack: () -> Unit, onRecordMore: () -> Unit, onDone: () -
                 }
             }
         }
+        if (tab == 1) ChipRow("Look", StudioEffects.LOOKS, { it.label }, look, exporting == null) { look = it }
+        if (tab == 2) OverlayTools(overlays, app.session.value?.fullName, exporting == null) { overlays = it }
+        if (tab == 3) ChipRow("Between clips", StudioEffects.Transition.entries, { it.label }, transition, exporting == null) { transition = it }
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp)) {
             (error ?: problem)?.let { Text(it, color = Color(0xFFFFB4BE), fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
             Button({ scope.launch { export() } }, Modifier.fillMaxWidth().height(50.dp), enabled = problem == null && exporting == null,
                 colors = ButtonDefaults.buttonColors(containerColor = Selo.Red)) { Text("Next — let AI write the listing", fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable
+private fun <T> ChipRow(label: String, items: List<T>, text: (T) -> String, value: T, enabled: Boolean, onPick: (T) -> Unit) {
+    Row(Modifier.fillMaxWidth().background(Color(0xFF1C1C1C)).horizontalScroll(rememberScrollState()).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 6.dp))
+        items.forEach { o ->
+            val on = o == value
+            Text(text(o), color = if (on) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 3.dp).clip(RoundedCornerShape(12.dp)).background(if (on) Color.White else Color(0xFF333333))
+                    .clickable(enabled = enabled) { onPick(o) }.padding(horizontal = 10.dp, vertical = 6.dp))
+        }
+    }
+}
+
+/** Price tag, badge, seller name and up to 3 stickers; each pops in on its own beat in the advert. */
+@Composable
+private fun OverlayTools(o: StudioEffects.Overlays, sellerName: String?, enabled: Boolean, onChange: (StudioEffects.Overlays) -> Unit) {
+    var priceRaw by remember { mutableStateOf(o.price?.removePrefix("K ") ?: "") }
+    var pctRaw by remember { mutableStateOf(if (o.pct > 0) o.pct.toString() else "") }
+    val field = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White, focusedBorderColor = Selo.Red,
+        unfocusedBorderColor = Color(0xFF555555), focusedLabelColor = Color.White, unfocusedLabelColor = Color(0xFFBBBBBB))
+    Column(Modifier.fillMaxWidth().background(Color(0xFF1C1C1C)).padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(priceRaw, { v -> priceRaw = v.take(12); onChange(o.copy(price = StudioEffects.priceText(priceRaw))) }, Modifier.weight(1f),
+                label = { Text("Price tag (K)") }, singleLine = true, enabled = enabled, colors = field,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+            Spacer(Modifier.width(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable(enabled = enabled && !sellerName.isNullOrBlank()) {
+                onChange(o.copy(sellerName = if (o.sellerName.isNullOrBlank()) sellerName else null)) }) {
+                Checkbox(!o.sellerName.isNullOrBlank(), null, enabled = enabled && !sellerName.isNullOrBlank())
+                Text("Show my name", color = Color.White, fontSize = 12.sp)
+            }
+        }
+        ChipRow("Badge", StudioEffects.Badge.entries, { it.label }, o.badge, enabled) { onChange(o.copy(badge = it)) }
+        if (o.badge == StudioEffects.Badge.PERCENT_OFF) OutlinedTextField(pctRaw, { v -> pctRaw = v.filter(Char::isDigit).take(2)
+                onChange(o.copy(pct = pctRaw.toIntOrNull() ?: 0)) }, Modifier.fillMaxWidth(), label = { Text("Discount %") }, singleLine = true, enabled = enabled, colors = field,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Stickers", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 6.dp))
+            StudioEffects.STICKERS.forEach { s ->
+                val on = s in o.stickers
+                Text(s, fontSize = 22.sp, modifier = Modifier.padding(horizontal = 3.dp).clip(RoundedCornerShape(10.dp)).background(if (on) Color.White else Color(0xFF333333))
+                    .clickable(enabled = enabled && (on || o.stickers.size < StudioEffects.MAX_STICKERS)) {
+                        onChange(o.copy(stickers = if (on) o.stickers - s else o.stickers + s)) }.padding(6.dp))
+            }
         }
     }
 }

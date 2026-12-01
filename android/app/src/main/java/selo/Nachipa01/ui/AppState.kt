@@ -47,8 +47,15 @@ class AppState(val backend: Backend) : ViewModel() {
 
     /** Clips recorded or picked for the video studio (Phase 2), mixed into one advert by the editor. */
     val videoClips = mutableStateListOf<selo.Nachipa01.domain.VideoEdit.Clip>()
+    /** Phase 3 studio styling: look, transition between clips, animated overlays, photo background. */
+    val studioLook = mutableStateOf(selo.Nachipa01.domain.StudioEffects.LOOKS.first())
+    val studioTransition = mutableStateOf(selo.Nachipa01.domain.StudioEffects.Transition.NONE)
+    val studioOverlays = mutableStateOf(selo.Nachipa01.domain.StudioEffects.Overlays())
+    val photoBackground = mutableStateOf<selo.Nachipa01.domain.StudioEffects.Background?>(null)
+    /** What the studio did, sent with the listing (analytics + the server's background pass). */
+    val studioEditMeta = mutableStateOf<Map<String, Any?>?>(null)
 
-    fun resetListingFlow() { capturedMedia.clear(); videoClips.clear(); listingPrompt.value = null; aiDraft.value = null; listingMediaType.value = "video"; videoDurationMs.value = 0 }
+    fun resetListingFlow() { capturedMedia.clear(); videoClips.clear(); studioLook.value = selo.Nachipa01.domain.StudioEffects.LOOKS.first(); studioTransition.value = selo.Nachipa01.domain.StudioEffects.Transition.NONE; studioOverlays.value = selo.Nachipa01.domain.StudioEffects.Overlays(); photoBackground.value = null; studioEditMeta.value = null; listingPrompt.value = null; aiDraft.value = null; listingMediaType.value = "video"; videoDurationMs.value = 0 }
 
     // ---------------- v6.1 discovery
     /** Behaviour events flow to the append-only log, tagged with the A/B variant the feed was served with. */
