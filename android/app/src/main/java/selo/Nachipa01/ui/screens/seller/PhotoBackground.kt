@@ -161,7 +161,7 @@ fun PhotoBackgroundScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun BgRow(label: String, items: List<Background>, value: Background, onPick: (Background) -> Unit) {
+internal fun BgRow(label: String, items: List<Background>, value: Background?, onPick: (Background) -> Unit) {
     Text(label, fontWeight = FontWeight.Bold, fontSize = 13.sp)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items.forEach { b ->

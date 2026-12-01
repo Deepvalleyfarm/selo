@@ -514,9 +514,12 @@ export const rider_setPresence = onCall(async (req) => {
 export const wallet_lookup = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async (req) => {
   const m = normaliseMsisdn(req.data?.msisdn);
   if (!m) throw new HttpsError("invalid-argument", "Enter a valid wallet number.");
-  const name = await lipila.lookup(m);
-  if (!name) throw new HttpsError("not-found", "We couldn't find a wallet on that number.");
-  return { holderName: name };
+  // Never blocks sign-up: when the name can't be checked, the app asks the person to confirm the number instead.
+  const r = await lipila.lookupDetailed(m);
+  if (r.status !== "found") logger.warn("wallet lookup", { status: r.status, reason: r.reason, attempts: r.attempts });
+  return { holderName: r.name, status: r.status,
+    message: r.status === "found" ? null : r.status === "not_found" ? "Lipila couldn't find a mobile money wallet on that number. Check the number and network."
+      : "We couldn't check the name on this wallet right now. You can try again, or confirm the number and carry on." };
 });
 
 /** Rider / seller / agent withdrawal. Balance is deducted only when the Lipila webhook confirms. */

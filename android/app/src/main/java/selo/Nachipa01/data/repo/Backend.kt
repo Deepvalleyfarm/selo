@@ -53,7 +53,7 @@ interface Backend {
     suspend fun resetPin(resetToken: String, newPin: String)
     suspend fun logout()
     /** Lipila account-holder lookup used before linking a payout wallet. */
-    suspend fun lookupWallet(msisdn: String): String
+    suspend fun lookupWallet(msisdn: String): selo.Nachipa01.domain.Payout.Lookup
 
     fun listings(category: String? = null): Flow<List<Listing>>
     fun buyerOrders(): Flow<List<Order>>

@@ -52,10 +52,12 @@ class AppState(val backend: Backend) : ViewModel() {
     val studioTransition = mutableStateOf(selo.Nachipa01.domain.StudioEffects.Transition.NONE)
     val studioOverlays = mutableStateOf(selo.Nachipa01.domain.StudioEffects.Overlays())
     val photoBackground = mutableStateOf<selo.Nachipa01.domain.StudioEffects.Background?>(null)
+    /** Background for a video advert; applied on the server after posting (Listing Studio). */
+    val videoBackground = mutableStateOf<selo.Nachipa01.domain.StudioEffects.Background?>(null)
     /** What the studio did, sent with the listing (analytics + the server's background pass). */
     val studioEditMeta = mutableStateOf<Map<String, Any?>?>(null)
 
-    fun resetListingFlow() { capturedMedia.clear(); videoClips.clear(); studioLook.value = selo.Nachipa01.domain.StudioEffects.LOOKS.first(); studioTransition.value = selo.Nachipa01.domain.StudioEffects.Transition.NONE; studioOverlays.value = selo.Nachipa01.domain.StudioEffects.Overlays(); photoBackground.value = null; studioEditMeta.value = null; listingPrompt.value = null; aiDraft.value = null; listingMediaType.value = "video"; videoDurationMs.value = 0 }
+    fun resetListingFlow() { capturedMedia.clear(); videoClips.clear(); studioLook.value = selo.Nachipa01.domain.StudioEffects.LOOKS.first(); studioTransition.value = selo.Nachipa01.domain.StudioEffects.Transition.NONE; studioOverlays.value = selo.Nachipa01.domain.StudioEffects.Overlays(); photoBackground.value = null; videoBackground.value = null; studioEditMeta.value = null; listingPrompt.value = null; aiDraft.value = null; listingMediaType.value = "video"; videoDurationMs.value = 0 }
 
     // ---------------- v6.1 discovery
     /** Behaviour events flow to the append-only log, tagged with the A/B variant the feed was served with. */

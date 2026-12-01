@@ -4,6 +4,7 @@
  *   Deepgram    – speech-to-text (nova-3) of the seller's own voice in the video → captions + copy context
  *   ElevenLabs  – voiceover from the Gemini script (eleven_multilingual_v2)
  *   Runway      – image-to-video product motion for photo-only listings
+ *   Replicate   – video background removal (Bria) for the seller's chosen background; composited here with ffmpeg
  * Gemini (creative brief) uses the existing @google/genai client in studio.ts.
  */
 import { defineSecret, defineString } from "firebase-functions/params";
@@ -13,7 +14,10 @@ export const CLOUDINARY_URL = defineSecret("CLOUDINARY_URL");       // cloudinar
 export const DEEPGRAM_API_KEY = defineSecret("DEEPGRAM_API_KEY");
 export const ELEVENLABS_API_KEY = defineSecret("ELEVENLABS_API_KEY");
 export const RUNWAY_API_KEY = defineSecret("RUNWAY_API_KEY");
-export const STUDIO_SECRETS = [CLOUDINARY_URL, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, RUNWAY_API_KEY];
+export const REPLICATE_API_TOKEN = defineSecret("REPLICATE_API_TOKEN");
+export const STUDIO_SECRETS = [CLOUDINARY_URL, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, RUNWAY_API_KEY, REPLICATE_API_TOKEN];
+/** Replicate model for video background removal, and its input names (kept as params so a model swap needs no code). */
+const REPLICATE_VIDEO_BG_MODEL = defineString("REPLICATE_VIDEO_BG_MODEL", { default: "bria/video-remove-background" });
 const RUNWAY_MODEL = defineString("RUNWAY_MODEL", { default: "gen4.5" });
 const ELEVENLABS_VOICE_ID = defineString("ELEVENLABS_VOICE_ID", { default: "JBFqnCBsd6RMkjVDRZzb" });
 
@@ -40,12 +44,12 @@ export function cloudinaryCreds() {
 }
 
 /** Signed upload from a URL or data URI. */
-export async function cloudinaryUpload(file: string, o: { publicId: string; resourceType: "image" | "video" | "raw"; overwrite?: boolean }) {
+export async function cloudinaryUpload(file: string | Blob, o: { publicId: string; resourceType: "image" | "video" | "raw"; overwrite?: boolean }) {
   const c = cloudinaryCreds(); if (!c) throw new Error("CLOUDINARY_URL is not configured");
   const params = { public_id: o.publicId, overwrite: o.overwrite ?? true, timestamp: Math.floor(Date.now() / 1000) };
   const form = new FormData();
   Object.entries(params).forEach(([k, val]) => form.append(k, String(val)));
-  form.append("api_key", c.apiKey); form.append("signature", cloudinarySignature(params, c.apiSecret)); form.append("file", file);
+  form.append("api_key", c.apiKey); form.append("signature", cloudinarySignature(params, c.apiSecret)); if (typeof file === "string") form.append("file", file); else form.append("file", file, `${o.publicId.split("/").pop()}.mp4`);
   const r = await json(await call(`https://api.cloudinary.com/v1_1/${c.cloud}/${o.resourceType}/upload`, { method: "POST", body: form }, 120_000), "Cloudinary upload");
   return { publicId: String(r.public_id), secureUrl: String(r.secure_url), duration: Number(r.duration ?? 0) || null, width: r.width, height: r.height };
 }
@@ -97,4 +101,23 @@ export async function runwayStart(imageUrl: string, promptText: string): Promise
 export async function runwayTask(id: string): Promise<{ status: string; output?: string[]; failure?: string }> {
   const r = await json(await call(`${RUNWAY}/tasks/${encodeURIComponent(id)}`, { method: "GET", headers: runwayHeaders() }), "Runway task");
   return { status: String(r.status), output: r.output, failure: r.failure ?? r.failureCode };
+}
+
+/* ---------------------------------------------------------------- Replicate: video background removal */
+
+const REPLICATE = "https://api.replicate.com/v1";
+const replicateHeaders = () => ({ Authorization: `Bearer ${v(REPLICATE_API_TOKEN, "REPLICATE_API_TOKEN")}`, "Content-Type": "application/json" });
+
+/** Starts a transparent cut-out of the video (VP9 with alpha); the background is composited by us afterwards. */
+export async function videoBgStart(videoUrl: string): Promise<string> {
+  if (!v(REPLICATE_API_TOKEN, "REPLICATE_API_TOKEN")) throw new Error("REPLICATE_API_TOKEN is not configured");
+  const model = v(REPLICATE_VIDEO_BG_MODEL, "REPLICATE_VIDEO_BG_MODEL", "bria/video-remove-background");
+  const r = await json(await call(`${REPLICATE}/models/${model}/predictions`, { method: "POST", headers: replicateHeaders(),
+    body: JSON.stringify({ input: { video: videoUrl, background_color: "Transparent", output_container_and_codec: "webm_vp9", preserve_audio: false } }) }), "Replicate");
+  return String(r.id);
+}
+
+export async function videoBgPrediction(id: string): Promise<{ status: string; output?: unknown; error?: string }> {
+  const r = await json(await call(`${REPLICATE}/predictions/${encodeURIComponent(id)}`, { method: "GET", headers: replicateHeaders() }), "Replicate prediction");
+  return { status: String(r.status), output: r.output, error: r.error ? String(r.error).slice(0, 200) : undefined };
 }

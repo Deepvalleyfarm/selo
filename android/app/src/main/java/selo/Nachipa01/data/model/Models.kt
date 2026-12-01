@@ -63,6 +63,8 @@ data class PlatformConfig(
     /** Google Maps cost controls (server is authoritative; the app mirrors them to avoid wasted calls). */
     val mapsAutocompleteMinChars: Int = 3, val mapsAutocompleteDebounceMs: Int = 500, val mapsReversePerPickerSession: Int = 5,
     val rerouteMinIntervalSec: Int = 45, val rerouteMaxPerHour: Int = 12, val offRouteMeters: Int = 60, val offRouteFixes: Int = 3,
+    /** Listing Studio: server-side video backgrounds (paid per video, switched on in the back office). */
+    val studioVideoBackground: Boolean = false,
 ) {
     companion object {
         fun fromMap(m: Map<String, Any?>): PlatformConfig {
@@ -88,6 +90,7 @@ data class PlatformConfig(
                 mapsReversePerPickerSession = i("mapsReversePerPickerSession", x.mapsReversePerPickerSession),
                 rerouteMinIntervalSec = i("rerouteMinIntervalSec", x.rerouteMinIntervalSec), rerouteMaxPerHour = i("rerouteMaxPerHour", x.rerouteMaxPerHour),
                 offRouteMeters = i("offRouteMeters", x.offRouteMeters), offRouteFixes = i("offRouteFixes", x.offRouteFixes),
+                studioVideoBackground = m["studioVideoBackground"] == true,
             )
         }
     }

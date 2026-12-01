@@ -19,15 +19,15 @@ import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { DB_ID, GEMINI_API_KEY, GEMINI_MODEL, db, loadConfig, SMS_SECRETS } from "../config";
 import { requireUser } from "../util";
-import { cleanScript, deliveryUrl, photoTransformation, planSteps, posterTransformation, videoTransformation, wordsToVtt, type StudioScript, type StudioStep } from "./edit";
+import { cleanScript, deliveryUrl, photoTransformation, planSteps, posterTransformation, replicateOutputUrl, videoBackgroundSupported, videoTransformation, wordsToVtt, type StudioBackground, type StudioScript, type StudioStep } from "./edit";
 import { OPEN_SECRETS } from "../open/model";
-import { STUDIO_SECRETS, cloudinaryCreds, cloudinaryEager, cloudinaryUpload, runwayStart, runwayTask, transcribe, voiceover } from "./providers";
+import { STUDIO_SECRETS, cloudinaryCreds, cloudinaryEager, cloudinaryUpload, runwayStart, runwayTask, transcribe, videoBgPrediction, videoBgStart, voiceover } from "./providers";
 
 const job = (id: string) => db.doc(`studioJobs/${id}`);
-const OPTIONAL: StudioStep[] = ["transcribe", "voiceover", "animate"];
+const OPTIONAL: StudioStep[] = ["transcribe", "voiceover", "animate", "background"];
 const day = () => new Date().toISOString().slice(0, 10);
 
-async function underCap(kind: "runway" | "voiceover", cap: number) {
+async function underCap(kind: string, cap: number) {
   if (!cap) return true;
   const ref = db.doc(`studioUsage/${day()}`);
   return db.runTransaction(async (tx) => { const n = ((await tx.get(ref)).get(kind) as number | undefined) ?? 0; if (n >= cap) return false; tx.set(ref, { [kind]: n + 1 }, { merge: true }); return true; });
@@ -53,7 +53,8 @@ export async function startStudio(listingId: string, by: string, opt: StudioOpti
     if (n.data().count >= Number(cfg.openStudioDailyCap ?? 50)) return { started: false, reason: "Daily video limit reached for your platform. Try again tomorrow." };
   }
   const steps = planSteps(mediaType, { voiceover: cfg.studioVoiceoverEnabled !== false && opt.voiceover !== false, runway: cfg.studioRunwayEnabled !== false,
-    captions: cfg.studioCaptionsEnabled !== false, backgroundRemoval: cfg.studioBackgroundRemoval === true });
+    captions: cfg.studioCaptionsEnabled !== false, backgroundRemoval: cfg.studioBackgroundRemoval === true,
+    videoBackground: cfg.studioVideoBackground === true && videoBackgroundSupported(l.studioEdit?.background) });
   await job(listingId).set({ listingId, sellerUid: l.sellerUid, by, mediaType, steps, index: 0, status: "queued", attempts: 0, day: day(),
     title: l.title ?? "", description: String(l.description ?? "").slice(0, 600), category: l.category ?? "", priceNgwee: l.priceNgwee ?? 0, discountPct: l.discountPct ?? 0,
     sources: { video: mediaType === "video" ? l.videoUrl : null, photos: (l.photoUrls ?? []).slice(0, 4) }, out: {}, log: [], error: null,
@@ -95,6 +96,28 @@ async function runStep(id: string, j: any, step: StudioStep, cfg: Record<string,
       for (const [i, u] of (j.sources.photos as string[]).entries()) photos.push((await cloudinaryUpload(u, { publicId: `${base}/photo-${i + 1}`, resourceType: "image" })).publicId);
       out.photoPublicIds = photos;
       return out;
+    }
+    case "background": {
+      // Seller-chosen background for a video: Replicate cuts the product out, ffmpeg composites the background here.
+      if (j.out.backgroundApplied !== undefined) return {};
+      const c = cloudinaryCreds(); if (!c) throw new Error("CLOUDINARY_URL is not configured");
+      const bg = j.background as StudioBackground;
+      const source = deliveryUrl(c.cloud, "video", "du_60,q_auto", j.out.videoPublicId, "mp4");
+      if (!j.out.bgPredictionId) {
+        if (!(await underCap("videoBackground", Number(cfg.studioDailyCapVideoBackground ?? 30)))) throw new Error("Video background daily cap reached");
+        if (!(await underCap(`videoBackground_${j.sellerUid}`, Number(cfg.studioVideoBgPerSellerPerDay ?? 2)))) throw new Error("Video background cap reached for this shop today");
+        await job(id).update({ "out.bgPredictionId": await videoBgStart(source) });
+        return "wait";
+      }
+      const p = await videoBgPrediction(j.out.bgPredictionId);
+      if (p.status === "starting" || p.status === "processing") return "wait";
+      if (p.status !== "succeeded") throw new Error(`Replicate ${p.status}: ${p.error ?? ""}`);
+      const cutout = replicateOutputUrl(p.output); if (!cutout) throw new Error("Replicate returned no video");
+      const { compositeVideoBackground } = await import("./videobg");
+      const r = await compositeVideoBackground(source, cutout, bg);
+      if (!r.file) return { backgroundApplied: false, backgroundCoverage: r.coverage, backgroundNote: "The product couldn't be cut out cleanly, so the original background was kept." };
+      const up = await cloudinaryUpload(new Blob([new Uint8Array(r.file)], { type: "video/mp4" }), { publicId: `${base}/background`, resourceType: "video" });
+      return { videoPublicId: up.publicId, originalVideoPublicId: j.out.videoPublicId, backgroundApplied: true, backgroundCoverage: r.coverage };
     }
     case "transcribe": {
       const t = await transcribe(j.sources.video);
@@ -181,7 +204,8 @@ async function advance(id: string) {
       const o = { ...claimed.out, ...res } as Record<string, any>;
       await db.doc(`listings/${id}`).set({ studio: { status: "ready", videoUrl: o.videoUrl ?? null, posterUrl: o.posterUrl ?? null, photoUrls: o.photoUrls ?? [],
         headline: o.script?.headline ?? null, hashtags: o.script?.hashtags ?? [], voiceover: !!o.voicePublicId, captions: !!o.captionsPublicId,
-        generativeMotion: !!o.runwayPublicId, finishedAt: FieldValue.serverTimestamp(), applied: false } }, { merge: true });
+        generativeMotion: !!o.runwayPublicId, background: o.backgroundApplied === true ? (claimed.background?.id ?? null) : null,
+        backgroundNote: o.backgroundNote ?? null, finishedAt: FieldValue.serverTimestamp(), applied: false } }, { merge: true });
       if (claimed.autoApply ?? cfg.studioAutoApply !== false) await applyStudio(id, true);
       if (claimed.partnerId) await partnerStudioDone(id, claimed, "ready");
     }
@@ -218,7 +242,7 @@ async function partnerStudioDone(id: string, j: any, outcome: "ready" | "failed"
   }
 }
 
-export const onStudioJob = onDocumentWritten({ document: "studioJobs/{id}", database: DB_ID, secrets: [...SMS_SECRETS, ...STUDIO_SECRETS, GEMINI_API_KEY, ...OPEN_SECRETS], timeoutSeconds: 540, memory: "1GiB" }, async (e) => {
+export const onStudioJob = onDocumentWritten({ document: "studioJobs/{id}", database: DB_ID, secrets: [...SMS_SECRETS, ...STUDIO_SECRETS, GEMINI_API_KEY, ...OPEN_SECRETS], timeoutSeconds: 540, memory: "4GiB", cpu: 2 }, async (e) => {
   const after = e.data?.after.data();
   if (after?.status === "queued") await advance(e.params.id);
 });
@@ -228,7 +252,7 @@ export const studio_poll = onSchedule({ schedule: "every 1 minutes", secrets: [.
   const waiting = await db.collection("studioJobs").where("status", "==", "waiting").limit(50).get();
   for (const d of waiting.docs) {
     const since = (d.get("waitingSince") as Timestamp | undefined)?.toMillis() ?? Date.now();
-    if (Date.now() - since > 20 * 60_000) { await d.ref.update({ status: "queued", attempts: 3, lastError: "Runway timed out" }); continue; } // → skipped as optional
+    if (Date.now() - since > 20 * 60_000) { await d.ref.update({ status: "queued", attempts: 3, lastError: "Provider timed out (Runway or video background)" }); continue; } // → skipped as optional
     await d.ref.update({ status: "queued", updatedAt: FieldValue.serverTimestamp() });
   }
   const stuck = await db.collection("studioJobs").where("status", "==", "running").where("leaseUntil", "<", Timestamp.now()).limit(20).get();

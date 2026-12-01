@@ -294,7 +294,7 @@ fun VideoEditorScreen(onBack: () -> Unit, onRecordMore: () -> Unit, onDone: () -
         // A single untouched camera clip is already a portrait MP4: skip the re-encode.
         val single = list.singleOrNull()
         val styled = !look.isNone || transition != StudioEffects.Transition.NONE || !overlays.isEmpty
-        app.studioEditMeta.value = StudioEffects.meta(list, look, transition, overlays, null)
+        app.studioEditMeta.value = StudioEffects.meta(list, look, transition, overlays, app.videoBackground.value.takeIf { cfg.studioVideoBackground })
         if (!styled && single != null && single.startMs == 0L && single.endMs == single.sourceMs && single.speed == 1f && single.uri.startsWith("file:")) {
             finish(app, Uri.parse(single.uri), single.outMs); onDone(); return
         }
@@ -378,7 +378,7 @@ fun VideoEditorScreen(onBack: () -> Unit, onRecordMore: () -> Unit, onDone: () -
         }
         // tools: the selected clip, or the advert's style
         TabRow(tab, containerColor = Color(0xFF1C1C1C), contentColor = Color.White) {
-            listOf("Clip", "Look", "Text & badges", "Transition").forEachIndexed { i, t ->
+            (listOf("Clip", "Look", "Text & badges", "Transition") + if (cfg.studioVideoBackground) listOf("Background") else emptyList()).forEachIndexed { i, t ->
                 Tab(tab == i, { tab = i }, text = { Text(t, fontSize = 12.sp, maxLines = 1) }, enabled = exporting == null)
             }
         }
@@ -407,11 +407,28 @@ fun VideoEditorScreen(onBack: () -> Unit, onRecordMore: () -> Unit, onDone: () -
         if (tab == 1) ChipRow("Look", StudioEffects.LOOKS, { it.label }, look, exporting == null) { look = it }
         if (tab == 2) OverlayTools(overlays, app.session.value?.fullName, exporting == null) { overlays = it }
         if (tab == 3) ChipRow("Between clips", StudioEffects.Transition.entries, { it.label }, transition, exporting == null) { transition = it }
+        if (tab == 4) VideoBackgroundTools(app.videoBackground.value) { app.videoBackground.value = it }
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp)) {
             (error ?: problem)?.let { Text(it, color = Color(0xFFFFB4BE), fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
             Button({ scope.launch { export() } }, Modifier.fillMaxWidth().height(50.dp), enabled = problem == null && exporting == null,
                 colors = ButtonDefaults.buttonColors(containerColor = Selo.Red)) { Text("Next — let AI write the listing", fontWeight = FontWeight.Bold) }
         }
+    }
+}
+
+/** Video background: chosen here, produced on our servers after posting (it can't be previewed live on the phone). */
+@Composable
+private fun VideoBackgroundTools(value: StudioEffects.Background?, onPick: (StudioEffects.Background?) -> Unit) {
+    Column(Modifier.fillMaxWidth().background(Color.White).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(value?.let { "Background: ${it.label}" } ?: "Original background", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (value != null) TextButton({ onPick(null) }) { Text("Keep original", color = Selo.Red) }
+        }
+        BgRow("Colours", StudioEffects.COLOURS, value) { onPick(it) }
+        BgRow("Scenes", StudioEffects.SCENES, value) { onPick(it) }
+        BgRow("Soft focus", listOf(StudioEffects.Blur), value) { onPick(it) }
+        Text("We cut the product out and add this background on our servers after you post. It takes a few minutes; " +
+            "if the product can't be cut out cleanly, your video keeps its original background.", color = Selo.Mute, fontSize = 11.sp)
     }
 }
 

@@ -44,7 +44,9 @@ const GROUPS: Record<string, Def[]> = {
     ["studioEnabled", "Listing Studio", "on/off", "off = no AI video or photo edits"], ["studioAutoStart", "Start automatically", "on/off", "when a listing is published"],
     ["studioAutoApply", "Apply results automatically", "on/off", "sellers can revert in one tap"], ["studioRunwayEnabled", "AI product motion (Runway)", "on/off", "photo-only listings"],
     ["studioVoiceoverEnabled", "Voiceover (ElevenLabs)", "on/off", ""], ["studioCaptionsEnabled", "Captions (Deepgram)", "on/off", "from the seller's own voice"],
-    ["studioBackgroundRemoval", "Background removal", "on/off", "Cloudinary add-on"], ["studioMaxJobsPerSellerPerDay", "Jobs per seller per day", "#", ""],
+    ["studioBackgroundRemoval", "Background removal", "on/off", "Cloudinary add-on"],
+    ["studioVideoBackground", "Video backgrounds", "on/off", "Replicate cut-out + server composite · paid per video"],
+    ["studioDailyCapVideoBackground", "Daily cap · video backgrounds", "#", "whole platform · 0 = no cap"], ["studioVideoBgPerSellerPerDay", "Video backgrounds per shop per day", "#", "0 = no cap"], ["studioMaxJobsPerSellerPerDay", "Jobs per seller per day", "#", ""],
     ["studioDailyCapRunway", "Daily cap · Runway clips", "#", "whole platform · 0 = no cap"], ["studioDailyCapVoiceover", "Daily cap · voiceovers", "#", ""],
   ],
   "Open Network (partner API)": [

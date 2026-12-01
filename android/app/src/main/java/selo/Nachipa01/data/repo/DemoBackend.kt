@@ -151,7 +151,7 @@ class DemoBackend : Backend {
     }
     override suspend fun resetPin(resetToken: String, newPin: String) { delay(400) }
     override suspend fun logout() { session = null }
-    override suspend fun lookupWallet(msisdn: String): String { delay(700); return "BUPE MWANZA" }
+    override suspend fun lookupWallet(msisdn: String) = run { delay(700); selo.Nachipa01.domain.Payout.Lookup("BUPE MWANZA", "found", null) }
 
     override fun listings(category: String?) = flowOf(DemoData.listings.filter { category == null || it.category == category })
     override fun buyerOrders(): Flow<List<Order>> = orders.map { it.values.filter { o -> !o.isParcel }.toList() }

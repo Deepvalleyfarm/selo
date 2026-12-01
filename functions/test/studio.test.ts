@@ -94,3 +94,72 @@ describe("Phase 3: studio edit summary and chosen background", () => {
     expect(sanitizeStudioEdit({ background: { kind: "paint" } })!.background).toBeNull();
   });
 });
+
+import { alphaCoverage, alphaSampleArgs, maskUsable, replicateOutputUrl, scenePng, VIDEO_SCENES, videoBackgroundArgs, videoBackgroundSupported } from "../src/studio/edit";
+import { inflateSync } from "node:zlib";
+describe("video backgrounds on the server", () => {
+  it("adds the background step right after upload, only when asked", () => {
+    const f = { voiceover: true, runway: true, captions: true, backgroundRemoval: false };
+    expect(planSteps("video", { ...f, videoBackground: true })).toEqual(["upload", "background", "transcribe", "script", "voiceover", "render"]);
+    expect(planSteps("video", f)).not.toContain("background");
+    expect(planSteps("photo", { ...f, videoBackground: true })).not.toContain("background");
+  });
+  it("knows which backgrounds video supports", () => {
+    expect(videoBackgroundSupported({ kind: "color", id: "red", hex: "C8102E" })).toBe(true);
+    expect(videoBackgroundSupported({ kind: "color", id: "red", hex: null })).toBe(false);
+    expect(videoBackgroundSupported({ kind: "scene", id: "ocean", hex: null })).toBe(true);
+    expect(videoBackgroundSupported({ kind: "scene", id: "moon", hex: null })).toBe(false);
+    expect(videoBackgroundSupported({ kind: "blur", id: "blur", hex: null })).toBe(true);
+    expect(videoBackgroundSupported(null)).toBe(false);
+    expect(Object.keys(VIDEO_SCENES)).toHaveLength(12);
+  });
+  it("draws a scene as a valid 1080×1920 gradient PNG", () => {
+    const png = scenePng("sunset");
+    expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    expect(png.readUInt32BE(16)).toBe(1080); expect(png.readUInt32BE(20)).toBe(1920);
+    const small = scenePng("studio", 4, 10);
+    const idatLen = small.readUInt32BE(33); const raw = inflateSync(small.subarray(41, 41 + idatLen));
+    expect(raw.length).toBe((4 * 3 + 1) * 10);
+    expect([raw[1], raw[2], raw[3]]).toEqual([255, 255, 255]);                // top colour
+    const last = 9 * 13; expect(raw[last + 1]).toBeLessThan(0xe3);            // bottom row darkened by the floor band
+    expect(() => scenePng("nope")).toThrow();
+  });
+  it("builds ffmpeg composites that keep the seller's sound", () => {
+    const p = { source: "s.mp4", cutout: "c.webm", scene: "sc.png", out: "o.mp4" };
+    const colour = videoBackgroundArgs({ kind: "color", id: "red", hex: "C8102E" }, p).join(" ");
+    expect(colour).toContain("color=0xC8102E:t=fill"); expect(colour).toContain("-c:v libvpx-vp9 -i c.webm"); expect(colour).toContain("-map 0:a?");
+    expect(colour).not.toContain("sc.png");
+    expect(videoBackgroundArgs({ kind: "blur", id: "blur", hex: null }, p).join(" ")).toContain("boxblur");
+    const scene = videoBackgroundArgs({ kind: "scene", id: "ocean", hex: null }, p);
+    expect(scene.join(" ")).toContain("-loop 1 -i sc.png"); expect(scene.at(-1)).toBe("o.mp4");
+    expect(alphaSampleArgs("c.webm", 3).join(" ")).toContain("alphaextract");
+  });
+  it("rejects masks that missed the product or found no background", () => {
+    expect(alphaCoverage(new Uint8Array([255, 255, 0, 0]))).toBe(0.5);
+    expect(maskUsable(alphaCoverage(new Uint8Array(100).fill(255)))).toBe(false);
+    expect(maskUsable(alphaCoverage(new Uint8Array(100)))).toBe(false);
+    expect(maskUsable(0.4)).toBe(true);
+  });
+  it("reads Replicate output in any shape", () => {
+    expect(replicateOutputUrl("https://r/x.webm")).toBe("https://r/x.webm");
+    expect(replicateOutputUrl(["https://r/y.webm"])).toBe("https://r/y.webm");
+    expect(replicateOutputUrl({ video: "https://r/z.webm" })).toBe("https://r/z.webm");
+    expect(replicateOutputUrl("not a url")).toBeNull(); expect(replicateOutputUrl(null)).toBeNull();
+  });
+});
+
+import { videoBgPrediction, videoBgStart } from "../src/studio/providers";
+describe("Replicate video background calls", () => {
+  it("asks for a transparent VP9 cut-out and reads the prediction", async () => {
+    process.env.REPLICATE_API_TOKEN = "r8_test";
+    const seen: { url: string; init: any }[] = [];
+    _setStudioTransport((async (url: any, init: any) => { seen.push({ url: String(url), init });
+      return new Response(JSON.stringify(init.method === "POST" ? { id: "pred1" } : { status: "succeeded", output: "https://r/o.webm" }), { status: 200 }); }) as any);
+    expect(await videoBgStart("https://cdn/v.mp4")).toBe("pred1");
+    expect(seen[0].url).toBe("https://api.replicate.com/v1/models/bria/video-remove-background/predictions");
+    expect(JSON.parse(seen[0].init.body).input).toEqual({ video: "https://cdn/v.mp4", background_color: "Transparent", output_container_and_codec: "webm_vp9", preserve_audio: false });
+    expect(seen[0].init.headers.Authorization).toBe("Bearer r8_test");
+    expect(await videoBgPrediction("pred1")).toMatchObject({ status: "succeeded", output: "https://r/o.webm" });
+    delete process.env.REPLICATE_API_TOKEN;
+  });
+});

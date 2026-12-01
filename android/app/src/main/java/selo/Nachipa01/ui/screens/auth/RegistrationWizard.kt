@@ -35,6 +35,7 @@ import selo.Nachipa01.domain.Fees
 import selo.Nachipa01.domain.SecurityQuestions
 import selo.Nachipa01.domain.Validation
 import selo.Nachipa01.ui.LocalAppState
+import selo.Nachipa01.domain.Payout
 import selo.Nachipa01.ui.components.*
 import selo.Nachipa01.ui.theme.Selo
 
@@ -222,12 +223,9 @@ private fun req(s: RegState, vararg f: Pair<String, String>): String? = f.firstO
 private fun mobileProblem(s: RegState) = if (s.msisdn() == null) "Enter a valid Airtel, MTN or Zamtel number." else null
 private fun docs(s: RegState, vararg keys: String) = keys.firstOrNull { it !in s.docs }?.let { "Add a photo of your ${docLabel(it)}." }
 private fun terms(s: RegState, vararg keys: String) = if (keys.any { s.ticks[it] != true }) "Tick each agreement to continue." else null
-private fun validateWallet(s: RegState): String? = when {
-    Validation.normaliseMsisdn(s["wallet"]) == null -> "Enter a valid wallet number."
-    s["wallet"].filter { it.isDigit() } != s["walletConfirm"].filter { it.isDigit() } -> "Wallet numbers don't match."
-    s.walletHolder == null -> "Look up and confirm the wallet holder."
-    else -> null
-}
+private fun walletMode(s: RegState) = s["walletMode"].ifBlank { Payout.REGISTERED }
+private fun validateWallet(s: RegState): String? =
+    Payout.problem(walletMode(s), s.msisdn(), s["walletOther"], s["walletOtherConfirm"], s.walletNetwork, s["walletLookup"], s.ticks["walletConfirmed"] == true)
 private fun validateSecurity(s: RegState): String? {
     if (s.questionIds.toSet().size != SecurityQuestions.REQUIRED) return "Choose ${SecurityQuestions.REQUIRED} of the ${SecurityQuestions.OFFERED} questions."
     s.questionIds.forEach { id -> Validation.answerProblem(s.answers[id].orEmpty())?.let { return "Answer \"${SecurityQuestions.textFor(id)}\": $it" } }
@@ -430,7 +428,9 @@ private fun DocGrid(s: RegState, items: List<Pair<String, String>>) {
     items.chunked(2).forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             row.forEach { (key, label) ->
-                val pick = rememberPhotoSource(label) { s.docs[key] = it; s.autosave() }
+                // The portrait is a live selfie: front camera only, never the gallery.
+                val pick = if (key == "portrait") rememberSelfieCapture { s.docs[key] = it; s.autosave() }
+                    else rememberPhotoSource(label) { s.docs[key] = it; s.autosave() }
                 DocTile(label, key in s.docs, Modifier.weight(1f)) { pick() }
             }
             if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -463,38 +463,99 @@ private fun KycPage(s: RegState) {
     }
 }
 
+/**
+ * Payout wallet: the registered (verified) number on its own network is selected by default; the person can
+ * switch to another number and provider. Either way Lipila looks up the name on the wallet and the person
+ * confirms this is where they want to be paid.
+ */
 @Composable
 private fun WalletPage(s: RegState, title: String) {
     val app = LocalAppState.current
     val scope = rememberCoroutineScope()
     var looking by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+    val registered = s.msisdn()
+    val mode = walletMode(s)
+    fun reset() { s.walletHolder = null; s.set("walletLookup", ""); s.ticks["walletConfirmed"] = false }
+    // Keep "wallet" (sent to the server) in step with the chosen option.
+    LaunchedEffect(mode, registered, s["walletOther"]) {
+        val n = Payout.walletNumber(mode, registered, s["walletOther"]) ?: ""
+        if (s["wallet"] != n) { s.set("wallet", n); s.set("walletConfirm", n) }
+        if (mode == Payout.REGISTERED) registered?.let { Payout.networkFor(it) }?.let { if (s.walletNetwork != it) s.walletNetwork = it }
+        else Payout.networkFor(s["walletOther"])?.let { if (s.walletNetwork != it) { s.walletNetwork = it; reset() } }
+    }
     H(title, 14)
-    listOf("Airtel Money" to selo.Nachipa01.domain.Operator.AIRTEL, "MTN MoMo" to selo.Nachipa01.domain.Operator.MTN, "Zamtel Kwacha" to selo.Nachipa01.domain.Operator.ZAMTEL).forEach { (n, op) ->
-        val on = s.walletNetwork == n
+    Sub("We pay your earnings to this mobile money number.")
+    @Composable fun Option(key: String, head: String, sub: String) {
+        val on = mode == key
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) Selo.RedTint else Color.White).border(1.4.dp, if (on) Selo.Red else Selo.Line, RoundedCornerShape(12.dp))
-            .clickable { s.walletNetwork = n; s.walletHolder = null }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            selo.Nachipa01.ui.payments.OperatorMark(op, 34.dp)
-            Text("  $n", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            RadioButton(on, { s.walletNetwork = n; s.walletHolder = null }, colors = RadioButtonDefaults.colors(selectedColor = Selo.Red))
+            .clickable { if (!on) { s.set("walletMode", key); reset() } }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text(head, fontWeight = FontWeight.Bold); Text(sub, color = Selo.Mute, fontSize = 12.sp) }
+            RadioButton(on, { s.set("walletMode", key); reset() }, colors = RadioButtonDefaults.colors(selectedColor = Selo.Red))
         }
     }
-    F(s, "wallet", "Wallet number", KeyboardType.Phone)
-    F(s, "walletConfirm", "Confirm wallet number", KeyboardType.Phone)
-    val holder = s.walletHolder
-    if (holder == null) {
-        OutlineButton(if (looking) "Looking up…" else "Look up wallet") {
-            val m = Validation.normaliseMsisdn(s["wallet"])
-            if (m == null || s["wallet"].filter { it.isDigit() } != s["walletConfirm"].filter { it.isDigit() }) { err = "Enter and confirm a valid wallet number."; return@OutlineButton }
-            looking = true; err = null
-            scope.launch { runCatching { app.backend.lookupWallet(m) }.onSuccess { s.walletHolder = it }.onFailure { err = it.message }; looking = false }
+    val regNet = registered?.let { Payout.networkFor(it) }
+    Option(Payout.REGISTERED, "My registered number", registered?.let { "${Payout.display(it)} · ${regNet ?: "not a mobile money network"}" } ?: "Enter your mobile number first")
+    Option(Payout.OTHER, "Another number", "A different number or provider")
+    if (mode == Payout.OTHER) {
+        Payout.NETWORKS.forEach { (n, op) ->
+            val on = s.walletNetwork == n
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) Selo.RedTint else Color.White).border(1.4.dp, if (on) Selo.Red else Selo.Line, RoundedCornerShape(12.dp))
+                .clickable { s.walletNetwork = n; reset() }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                selo.Nachipa01.ui.payments.OperatorMark(op, 34.dp)
+                Text("  $n", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                RadioButton(on, { s.walletNetwork = n; reset() }, colors = RadioButtonDefaults.colors(selectedColor = Selo.Red))
+            }
         }
-        ErrorText(err)
-    } else Column(Modifier.fillMaxWidth().background(Selo.GreenTint, RoundedCornerShape(12.dp)).border(1.4.dp, Color(0xFFA7F0D2), RoundedCornerShape(12.dp)).padding(12.dp)) {
-        Text("Lipila found this wallet:", color = Selo.GreenDark, fontSize = 12.sp)
-        Text(holder, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-        Text("Is this you? Tap No if it isn't.", color = Selo.GreenDark, fontSize = 12.sp)
-        TextButton({ s.walletHolder = null }) { Text("No, change number", color = Selo.Red) }
+        SeloField("Payout number", s["walletOther"], { s.set("walletOther", it.take(16)); reset() }, keyboard = KeyboardType.Phone, placeholder = "e.g. 0971 234 567")
+        SeloField("Confirm payout number", s["walletOtherConfirm"], { s.set("walletOtherConfirm", it.take(16)); reset() }, keyboard = KeyboardType.Phone)
+    } else regNet?.let { n ->
+        Payout.NETWORKS.firstOrNull { it.first == n }?.let { (_, op) ->
+            Row(verticalAlignment = Alignment.CenterVertically) { selo.Nachipa01.ui.payments.OperatorMark(op, 28.dp); Text("  Paid via $n", fontWeight = FontWeight.Bold) }
+        }
+    }
+    // Look the name up automatically once the number is complete; retried, and never a dead end.
+    val number = Payout.walletNumber(mode, registered, s["walletOther"])
+    val ready = number != null && Payout.problem(mode, registered, s["walletOther"], s["walletOtherConfirm"], s.walletNetwork, "x", true) == null
+    suspend fun lookUp() {
+        val m = number ?: return
+        looking = true; err = null
+        var res: Payout.Lookup? = null
+        for (i in 1..Payout.APP_TRIES) {
+            res = runCatching { app.backend.lookupWallet(m) }.getOrElse { e -> Payout.Lookup(null, "failed", e.message) }
+            if (res.status != "failed") break
+            kotlinx.coroutines.delay(1_500)
+        }
+        val r = res!!
+        s.walletHolder = r.name; s.set("walletLookup", r.status); err = if (r.found) null else r.message
+        looking = false; s.autosave()
+    }
+    LaunchedEffect(number, ready, s.walletNetwork) { if (ready && s["walletLookup"].isBlank() && !looking) lookUp() }
+    val status = s["walletLookup"]
+    val holder = s.walletHolder
+    when {
+        !ready -> {}
+        looking || status.isBlank() -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Selo.Red)
+            Text("  Checking the name on this wallet…", color = Selo.Mute, fontSize = 13.sp)
+        }
+        else -> Column(Modifier.fillMaxWidth().background(if (holder != null) Selo.GreenTint else Selo.AmberTint, RoundedCornerShape(12.dp))
+            .border(1.4.dp, if (holder != null) Color(0xFFA7F0D2) else Selo.Amber, RoundedCornerShape(12.dp)).padding(12.dp)) {
+            if (holder != null) {
+                Text("This wallet is registered to:", color = Selo.GreenDark, fontSize = 12.sp)
+                Text(holder, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+            } else {
+                Text("We couldn't confirm the name", fontWeight = FontWeight.Bold)
+                Text(err ?: "The name check isn't available right now. You can try again, or confirm the number and carry on.", fontSize = 12.sp)
+                TextButton({ scope.launch { lookUp() } }) { Text("Try again", color = Selo.Red, fontWeight = FontWeight.Bold) }
+            }
+            Text("${s.walletNetwork} · ${Payout.display(number)}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { s.ticks["walletConfirmed"] = s.ticks["walletConfirmed"] != true; s.autosave() }) {
+                Checkbox(s.ticks["walletConfirmed"] == true, { s.ticks["walletConfirmed"] = it; s.autosave() }, colors = CheckboxDefaults.colors(checkedColor = Selo.Red))
+                Text(if (holder != null) "Yes, this is me — pay me on this number" else "Yes, pay me on this number", fontWeight = FontWeight.Bold)
+            }
+            if (holder != null) TextButton({ s.set("walletMode", Payout.OTHER); reset() }) { Text("No, use a different number", color = Selo.Red) }
+        }
     }
 }
 
@@ -503,7 +564,7 @@ private fun SellerReview(s: RegState) {
     val cfg by LocalAppState.current.config.collectAsState()
     ReviewCard(listOf("Store" to s["storeName"], "Type" to (if (corporate(s)) "Corporate · reg. ${s["regNumber"]} · TPIN ${s["tpin"]}" else "Individual"), "Location" to s["area"],
         "Documents" to (if (corporate(s)) "Certificate of incorporation" else "${s["idType"].ifBlank { "NRC" }}, portrait"),
-        "Payout" to "${s.walletNetwork} · ${s.walletHolder ?: ""}", "Security" to "3 questions · PIN set"))
+        "Payout" to "${s.walletNetwork} · ${Payout.display(s["wallet"])} · ${s.walletHolder ?: ""}", "Security" to "3 questions · PIN set"))
     selo.Nachipa01.ui.screens.account.LegalLinks(listOf(selo.Nachipa01.ui.screens.account.LegalDoc.TERMS, selo.Nachipa01.ui.screens.account.LegalDoc.SELLER, selo.Nachipa01.ui.screens.account.LegalDoc.PRIVACY))
     Tick(s, "terms", "I accept the Terms of Use, Seller Terms and Privacy Policy")
     Tick(s, "fee", "I understand a K ${cfg.flatPlatformFeeKwacha.toInt()} platform fee is deducted from each order when the rider collects")
@@ -571,7 +632,7 @@ private fun RiderLicence(s: RegState) {
     H("Driver's licence", 14)
     DocGrid(s, listOf("licenceFront" to "Licence front", "licenceBack" to "Licence back"))
     H("Profile photo", 14)
-    val pick = rememberPhotoSource("Profile photo") { s.docs["portrait"] = it; s.autosave() }
+    val pick = rememberSelfieCapture { s.docs["portrait"] = it; s.autosave() }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(80.dp).background(if ("portrait" in s.docs) Selo.Green else Color(0xFFE9E3DC), CircleShape)
             .border(2.5.dp, Selo.Red, CircleShape).clickable { pick() }, contentAlignment = Alignment.Center) {

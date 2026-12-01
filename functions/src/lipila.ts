@@ -92,14 +92,42 @@ export const lipila = {
 
   /** Account-holder name lookup ("Wallet found: NAME. Is this you?"). null when not configured or not found. */
   async lookup(msisdn: string): Promise<string | null> {
+    const r = await this.lookupDetailed(msisdn);
+    return r.status === "found" ? r.name : null;
+  },
+
+  /**
+   * Name lookup with retries: network errors, 429 and 5xx are retried (3 tries, short backoff). "unavailable" means
+   * the name couldn't be checked (not configured or Lipila unreachable) — the caller lets the user carry on and
+   * confirm the number instead; "not_found" means Lipila answered that there is no wallet on the number.
+   */
+  async lookupDetailed(msisdn: string, waits: number[] = [800, 2_000]): Promise<WalletLookup> {
     const c = lipilaConfig();
-    if (!c.lookupPath || lipilaConfigProblem()) return null;
-    const r = await request("POST", `${c.baseUrl}${c.lookupPath}`, { accountNumber: toAccountNumber(msisdn) });
-    const raw = r.raw as { accountName?: string; name?: string; data?: { accountName?: string; name?: string } } | undefined;
-    const name = raw?.data?.accountName ?? raw?.data?.name ?? raw?.accountName ?? raw?.name;
-    return r.ok && name ? String(name).toUpperCase() : null;
+    if (!c.lookupPath || lipilaConfigProblem()) return { status: "unavailable", name: null, attempts: 0, reason: "not_configured" };
+    const url = `${c.baseUrl}${c.lookupPath}`;
+    let attempts = 0;
+    let r = await request("POST", url, { accountNumber: toAccountNumber(msisdn) }); attempts++;
+    for (const wait of waits) {
+      if (!(r.network || r.status === 429 || r.status >= 500)) break;
+      await sleep(wait); r = await request("POST", url, { accountNumber: toAccountNumber(msisdn) }); attempts++;
+    }
+    const name = holderName(r.raw);
+    if (r.ok && name) return { status: "found", name, attempts };
+    if (r.network || r.status === 429 || r.status >= 500 || r.status === 401 || r.status === 403) return { status: "unavailable", name: null, attempts, reason: r.network ? "network" : `http_${r.status}` };
+    return { status: "not_found", name: null, attempts, reason: r.message ? String(r.message).slice(0, 120) : `http_${r.status}` };
   },
 };
+
+export type WalletLookup = { status: "found" | "not_found" | "unavailable"; name: string | null; attempts: number; reason?: string };
+
+/** The holder's name in whichever shape the lookup answers with; blank or placeholder names don't count. */
+export function holderName(raw: unknown): string | null {
+  const r = raw as Record<string, any> | undefined;
+  const d = (r?.data ?? {}) as Record<string, any>;
+  const v = d.accountName ?? d.name ?? d.fullName ?? d.customerName ?? r?.accountName ?? r?.name ?? r?.fullName ?? r?.customerName;
+  const s = typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
+  return s.length >= 2 && !/^(n\/?a|null|unknown|-)$/i.test(s) ? s.toUpperCase().slice(0, 80) : null;
+}
 
 export { isSuccessStatus as isSuccessful, isFinalFailure as isFailed } from "./payments/lipila-webhook";
 

@@ -167,8 +167,11 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         call("auth_resetPin", mapOf("resetToken" to resetToken, "pin" to newPin))
     }
 
-    override suspend fun lookupWallet(msisdn: String): String =
-        call("wallet_lookup", mapOf("msisdn" to msisdn))["holderName"] as? String ?: throw BackendException("Wallet not found.")
+    override suspend fun lookupWallet(msisdn: String): selo.Nachipa01.domain.Payout.Lookup =
+        call("wallet_lookup", mapOf("msisdn" to msisdn)).let { r ->
+            val name = (r["holderName"] as? String)?.takeIf { it.isNotBlank() }
+            selo.Nachipa01.domain.Payout.Lookup(name, r["status"] as? String ?: if (name != null) "found" else "unavailable", r["message"] as? String)
+        }
 
     override suspend fun logout() {
         // Stop this phone receiving the previous user's pushes (delivery codes, orders, payouts).

@@ -4,13 +4,19 @@
  * and WebVTT captions from Deepgram word timings.
  */
 import { createHash } from "node:crypto";
+import { deflateSync } from "node:zlib";
 
-export type StudioStep = "upload" | "transcribe" | "script" | "animate" | "voiceover" | "render";
-export interface StudioFlags { voiceover: boolean; runway: boolean; captions: boolean; backgroundRemoval: boolean }
+export type StudioStep = "upload" | "background" | "transcribe" | "script" | "animate" | "voiceover" | "render";
+export interface StudioFlags { voiceover: boolean; runway: boolean; captions: boolean; backgroundRemoval: boolean; videoBackground?: boolean }
 
-/** Video listings are edited (no generative video); photo-only listings get a Runway product-motion clip. */
+/**
+ * Video listings are edited (no generative video); photo-only listings get a Runway product-motion clip.
+ * A video whose seller chose a background gets the "background" step right after upload, so every later step
+ * (captions, render) works on the new version.
+ */
 export function planSteps(mediaType: "video" | "photo", f: StudioFlags): StudioStep[] {
-  if (mediaType === "video") return ["upload", ...(f.captions ? ["transcribe" as const] : []), "script", ...(f.voiceover ? ["voiceover" as const] : []), "render"];
+  if (mediaType === "video") return ["upload", ...(f.videoBackground ? ["background" as const] : []), ...(f.captions ? ["transcribe" as const] : []), "script",
+    ...(f.voiceover ? ["voiceover" as const] : []), "render"];
   return ["upload", "script", ...(f.runway ? ["animate" as const] : []), ...(f.voiceover && f.runway ? ["voiceover" as const] : []), "render"];
 }
 
@@ -116,4 +122,87 @@ export function cleanScript(raw: any, fallbackTitle: string): StudioScript {
   return { headline: s(raw?.headline, 40) || fallbackTitle.slice(0, 40), voiceover: words,
     runwayPrompt: s(raw?.runwayPrompt, 400) || "Slow, smooth cinematic push-in on the product, soft studio lighting, shallow depth of field. The product stays exactly as shown. No text, no people.",
     hashtags: Array.isArray(raw?.hashtags) ? raw.hashtags.slice(0, 5).map((h: unknown) => s(h, 30).replace(/^#?/, "#")) : [] };
+}
+
+
+/* ---------------------------------------------------------------- video backgrounds (server) */
+
+/** The 12 scenes offered in the app (StudioEffects.SCENES): top and bottom colour, and a darker floor band. */
+export const VIDEO_SCENES: Record<string, { top: string; bottom: string; floor?: boolean }> = {
+  studio: { top: "FFFFFF", bottom: "E3E5E8", floor: true }, sunset: { top: "FFB36B", bottom: "E4572E" }, ocean: { top: "7FD3F2", bottom: "1D6FA3" },
+  forest: { top: "A6D785", bottom: "2E6B34" }, desert: { top: "F7DFAE", bottom: "C98A4B", floor: true }, night: { top: "2B2E4A", bottom: "0E0F1A" },
+  rose: { top: "FFD1DC", bottom: "E57A9A" }, mint: { top: "E0F7EF", bottom: "7ACFAE" }, gold: { top: "FFF1B8", bottom: "D4A017", floor: true },
+  wood: { top: "D9B48F", bottom: "7A4E2D", floor: true }, lavender: { top: "EDE4FF", bottom: "9C83D8" }, concrete: { top: "D7D7D2", bottom: "8E8E88", floor: true },
+};
+
+/** Whether a listing's chosen background can be produced for video. */
+export function videoBackgroundSupported(bg: StudioBackground | null | undefined): boolean {
+  if (!bg) return false;
+  if (bg.kind === "color") return !!bg.hex && /^[0-9A-F]{6}$/i.test(bg.hex);
+  if (bg.kind === "scene") return !!VIDEO_SCENES[bg.id];
+  return bg.kind === "blur";
+}
+
+const crcTable = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b: Buffer): number { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+function chunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+  const td = Buffer.concat([Buffer.from(type, "ascii"), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
+  return Buffer.concat([len, td, crc]);
+}
+
+/** A vertical-gradient scene as a PNG (no image library needed), the same look as the app's scene preview. */
+export function scenePng(id: string, w = 1080, h = 1920): Buffer {
+  const sc = VIDEO_SCENES[id]; if (!sc) throw new Error(`unknown scene ${id}`);
+  const rgb = (hex: string) => [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const a = rgb(sc.top), b = rgb(sc.bottom);
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const t = h > 1 ? y / (h - 1) : 0; const dark = sc.floor && y >= h * 0.72 ? 0.87 : 1;
+    const px = a.map((v, i) => Math.round((v + (b[i] - v) * t) * dark));
+    const row = y * (w * 3 + 1); raw[row] = 0;
+    for (let x = 0; x < w; x++) { raw[row + 1 + x * 3] = px[0]; raw[row + 2 + x * 3] = px[1]; raw[row + 3 + x * 3] = px[2]; }
+  }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+const FIT = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1";
+
+/**
+ * ffmpeg arguments that put the cut-out (VP9 with alpha) over the chosen background, keeping the seller's original
+ * sound: a colour fill or a blur of the original video itself (so timing matches exactly), or a looped scene image.
+ */
+export function videoBackgroundArgs(bg: StudioBackground, p: { source: string; cutout: string; scene?: string; out: string; maxSeconds?: number }): string[] {
+  const inputs = ["-i", p.source, "-c:v", "libvpx-vp9", "-i", p.cutout, ...(bg.kind === "scene" ? ["-loop", "1", "-i", p.scene ?? ""] : [])];
+  const base = bg.kind === "color" ? `[0:v]${FIT},drawbox=x=0:y=0:w=iw:h=ih:color=0x${bg.hex}:t=fill[bg]`
+    : bg.kind === "blur" ? `[0:v]${FIT},boxblur=40:3[bg]`
+    : `[0:v]${FIT}[base];[2:v]scale=1080:1920,setsar=1,format=yuv420p[sc];[base][sc]overlay=shortest=1[bg]`;
+  const filter = `${base};[1:v]${FIT},format=yuva420p[fg];[bg][fg]overlay=shortest=1:format=auto,format=yuv420p[v]`;
+  return ["-y", "-hide_banner", "-loglevel", "error", ...inputs, "-filter_complex", filter, "-map", "[v]", "-map", "0:a?",
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+    "-t", String(Math.min(60, Math.max(1, p.maxSeconds ?? 60))), p.out];
+}
+
+/** ffmpeg arguments that dump the cut-out's alpha at one moment as a tiny grey image, to check the mask. */
+export function alphaSampleArgs(cutout: string, atSeconds: number): string[] {
+  return ["-hide_banner", "-loglevel", "error", "-ss", String(Math.max(0, atSeconds)), "-c:v", "libvpx-vp9", "-i", cutout, "-frames:v", "1",
+    "-vf", "alphaextract,scale=64:114", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"];
+}
+
+/** Share of pixels the product covers in a grey alpha sample. */
+export function alphaCoverage(gray: Uint8Array): number {
+  if (!gray.length) return 0;
+  let hit = 0; for (const v of gray) if (v > 128) hit++;
+  return hit / gray.length;
+}
+/** Same gate as the phone: a cut-out covering under 5% or over 95% missed the product (or found no background). */
+export const maskUsable = (coverage: number) => coverage >= 0.05 && coverage <= 0.95;
+
+/** Replicate returns the file as a string, a list or an object depending on the model version. */
+export function replicateOutputUrl(output: unknown): string | null {
+  if (typeof output === "string") return /^https?:\/\//.test(output) ? output : null;
+  if (Array.isArray(output)) return replicateOutputUrl(output[0]);
+  if (output && typeof output === "object") { const o = output as Record<string, unknown>; return replicateOutputUrl(o.video ?? o.output ?? o.url ?? null); }
+  return null;
 }
