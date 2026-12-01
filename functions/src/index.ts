@@ -36,3 +36,7 @@ export * from "./restaurants/delivery";
 export * from "./restaurants/assistant";
 export * from "./restaurants/reports";
 export * from "./activity";
+export * from "./logistics/orgs";
+export * from "./logistics/accounts";
+export * from "./logistics/shipments";
+export * from "./logistics/courier";

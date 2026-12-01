@@ -317,6 +317,13 @@ export const auth_loginWithPin = onCall(async (req) => {
   await ensureAuthUser(uid, role, user.fullName, user.accountStatus !== "SUSPENDED");
   // Restaurant headquarters on the web: staff with an active restaurant membership sign in on a browser without
   // signing their phone out. Everyone else keeps the one-device rule.
+  // Business portal (corporate logistics, courier companies, courier customers): any account may sign in on the web
+  // without signing the phone out — applicants and invited staff aren't members yet. Access to each organisation
+  // is still checked on every call.
+  if (req.data?.surface === "business_web") {
+    await securityEvent("LOGIN_BUSINESS_WEB", { uid, ip: req.rawRequest.ip ?? null }).catch(() => undefined);
+    return { token: await token(uid, role) };
+  }
   if (req.data?.surface === "merchant_web") {
     const ms = await db.collection("orgMembers").where("uid", "==", uid).where("status", "==", "active").limit(1).get();
     if (ms.empty) throw new HttpsError("permission-denied", "This number isn't staff of any restaurant on SeloNaChipa.");

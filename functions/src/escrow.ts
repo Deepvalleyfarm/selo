@@ -195,8 +195,9 @@ async function eligibleRiders(o: Record<string, any>) {
   if (zone) q = q.where("zoneIds", "array-contains", zone.id);
   const candidates = (await q.limit(50).get()).docs.filter((r) => (r.get("activeCount") ?? 0) < cfg.maxConcurrentDeliveries).map((r) => r.id)
     .filter((u) => !(o.declinedBy ?? []).includes(u));
-  const hours = candidates.length ? await db.getAll(...candidates.map((id) => db.doc(`riderZones/${id}`))) : [];
-  return { zone, cfg, riders: candidates.filter((_, i) => withinWorkingHours(hours[i]?.get("workingHours"))) };
+  const [hours, users] = candidates.length ? await Promise.all([db.getAll(...candidates.map((id) => db.doc(`riderZones/${id}`))), db.getAll(...candidates.map((id) => db.doc(`users/${id}`)))]) : [[], []];
+  // Riders in a courier company's own fleet only take that company's shipments (Logistics Phase 4).
+  return { zone, cfg, riders: candidates.filter((_, i) => withinWorkingHours(hours[i]?.get("workingHours")) && !(users[i]?.get("fleetOrgId") && users[i]?.get("fleetExclusive") !== false)) };
 }
 
 /** Smart dispatch (dispatch.ts): the best-scoring riders are offered the order first, more riders each wave. */
@@ -279,6 +280,8 @@ export async function processLipilaEvent(referenceId: string, status: string, me
   try {
     if (referenceId.startsWith("SELO-WD-")) { const { applyLipilaStatus } = await import("./payments/withdrawals"); await applyLipilaStatus(referenceId, status, message, body, "lipila", lipilaRef); }
     else if (referenceId.startsWith("SELO-COL-PCL-")) { const { onParcelCollection } = await import("./parcels"); await onParcelCollection(referenceId, ok, status, message); }
+    else if (referenceId.startsWith("SELO-BULK-")) { const { onBulkCollection } = await import("./logistics/shipments"); await onBulkCollection(referenceId, ok, message); }
+    else if (referenceId.startsWith("SELO-INV-")) { const { onInvoicePayment } = await import("./logistics/accounts"); await onInvoicePayment(referenceId, ok); }
     else if (referenceId.startsWith("SELO-COL-")) await onCollection(referenceId, ok, status, message);
     else if (referenceId.startsWith("SELO-BST-") || referenceId.startsWith("SELO-STY-")) await onPromoCollection(referenceId, ok, status, message);
     else if (referenceId.startsWith("SELO-REG-reg_")) { const { onRegistrationPayment } = await import("./auth"); await onRegistrationPayment(referenceId, ok, status, message); }
@@ -448,6 +451,7 @@ export const rider_acceptOrder = onCall(async (req) => {
   const cfg = await loadConfig();
   const rider = (await db.doc(`users/${uid}`).get()).data()!;
   if (rider.accountStatus !== "ACTIVE") throw new HttpsError("permission-denied", "Your account isn't verified yet.");
+  if (rider.fleetOrgId && rider.fleetExclusive !== false) throw new HttpsError("failed-precondition", "Riders in a courier company's fleet take that company's shipments only.");
   const o = await db.runTransaction(async (tx) => {
     const snap = await tx.get(orderRef(id));
     const wallet = await tx.get(db.doc(`riderWallets/${uid}`));

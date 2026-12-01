@@ -77,6 +77,14 @@ export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, 
 export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, MAPS_API_KEY] }, async (req) => {
   const { uid, role } = requireUser(req); // any registered user
   const d = req.data ?? {};
+  if (d.payment === "account") {
+    // Personal postpaid account (approved by SeloNaChipa finance): booked on account, same parcel engine.
+    const me = (await db.doc(`users/${uid}`).get()).data() ?? {};
+    const r = await createParcelFor({ sender: { uid, name: me.fullName ?? "", msisdn: me.msisdn ?? null, role }, pickup: d.pickup, dropoff: d.dropoff, weightBand: d.weightBand,
+      description: d.description, category: d.category, handlingNotes: d.handlingNotes, instructions: d.deliveryInstructions, receiver: d.receiver, scheduledFor: d.scheduledFor,
+      declaredValueNgwee: d.insured ? d.declaredValueNgwee : 0, payment: { mode: "account", accountId: `u_${uid}` } });
+    return { parcelId: r.parcelId, totalNgwee: r.payableNgwee, onAccount: true };
+  }
   const cfg = await loadConfig();
   if (!weightOk(d.weightBand, cfg.parcelMaxWeightKg)) throw new HttpsError("invalid-argument", `Parcels must be ${Math.max(5, cfg.parcelMaxWeightKg)} kg or less.`);
   const description = str(d.description, "description", 200);
@@ -127,6 +135,87 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
   return { parcelId: id, totalNgwee: total };
 });
 
+/**
+ * One way to create a parcel for organisations, courier companies and their customers (Logistics Phases 3–4), on the
+ * same parcel record, lifecycle, dispatch and confirmation as app parcels:
+ *   payment "mobile_money" — waits for the payer's Lipila approval (like parcel_create)
+ *   payment "account"      — charged to an approved postpaid account at booking, escrow recorded as held against
+ *                            the account, goes straight to dispatch (like partner deliveries)
+ *   payment "batch"        — waits for one Lipila payment covering a bulk batch (SELO-BULK-…)
+ * `id` makes it idempotent: the same id never creates a second shipment.
+ */
+export interface ParcelFor {
+  id?: string;
+  sender: { uid: string; name: string; msisdn: string | null; role: string };
+  pickup: any; dropoff: any; weightBand: string; description: string; category?: string; handlingNotes?: string; instructions?: string;
+  receiver: { name: string; msisdn: unknown };
+  scheduledFor?: number | null; declaredValueNgwee?: number;
+  payment: { mode: "mobile_money"; wallet: unknown } | { mode: "account"; accountId: string } | { mode: "batch"; batchId: string };
+  org?: { orgId: string; kind: string; siteId?: string | null; departmentId?: string | null; bookedBy: string; reference?: string | null; batchId?: string | null; requestId?: string | null };
+  courier?: { orgId: string; name: string; customerId?: string | null; fleetMode: "shared" | "own"; marginNgwee: number; customerPriceNgwee?: number | null };
+}
+export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string; payableNgwee: number; status: string; duplicate: boolean }> {
+  const cfg = await loadConfig();
+  if (d.id) { const ex = (await ref(d.id).get()).data(); if (ex) return { parcelId: d.id, payableNgwee: payable(ex), status: ex.status, duplicate: true }; }
+  if (!weightOk(d.weightBand, cfg.parcelMaxWeightKg)) throw new HttpsError("invalid-argument", `Parcels must be ${Math.max(5, cfg.parcelMaxWeightKg)} kg or less.`);
+  const description = String(d.description ?? "").trim().slice(0, 200);
+  if (description.length < 2) throw new HttpsError("invalid-argument", "Describe what's being sent.");
+  const receiverMsisdn = normaliseMsisdn(d.receiver?.msisdn);
+  if (!receiverMsisdn) throw new HttpsError("invalid-argument", "Enter the receiver's Airtel, MTN or Zamtel number — the delivery code is sent to it.");
+  const receiverName = String(d.receiver?.name ?? "").trim().slice(0, 60);
+  if (receiverName.length < 2) throw new HttpsError("invalid-argument", "Enter the receiver's name.");
+  const wallet = d.payment.mode === "mobile_money" ? normaliseMsisdn(d.payment.wallet) : null;
+  if (d.payment.mode === "mobile_money" && !wallet) throw new HttpsError("invalid-argument", "Choose a mobile money number to pay with.");
+  const pickup = stop(d.pickup, "pickup"), dropoff = stop(d.dropoff, "delivery address");
+  const declared = Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0));
+  const q = await quote(pickup, dropoff, declared, cfg, d.weightBand);
+  const scheduledFor = d.scheduledFor ? Number(d.scheduledFor) : null;
+  if (scheduledFor && (scheduledFor < Date.now() + 30 * 60_000 || scheduledFor > Date.now() + 30 * 86_400_000)) throw new HttpsError("invalid-argument", "Schedule between 30 minutes and 30 days from now.");
+  const margin = Math.max(0, Math.round(d.courier?.marginNgwee ?? 0));
+  if (margin && d.payment.mode === "account") throw new HttpsError("invalid-argument", "A courier margin is only collected when the customer pays.");
+  const id = d.id ?? shortId(), pin = generatePickupPin(), trackingToken = randomBytes(12).toString("base64url");
+  const receiverIdx = await db.doc(`msisdnIndex/${receiverMsisdn}`).get();
+  const onAccount = d.payment.mode === "account";
+  const total = q.totalNgwee;
+  await db.runTransaction(async (tx) => {
+    if (onAccount) await (await import("./logistics/accounts")).chargeAccountTx(tx, (d.payment as any).accountId, id, total,
+      { siteId: d.org?.siteId ?? null, departmentId: d.org?.departmentId ?? null, reference: d.org?.reference ?? null, bookedBy: d.org?.bookedBy ?? d.sender.uid });
+    tx.create(ref(id), {
+      senderUid: d.sender.uid, senderRole: d.sender.role, senderName: d.sender.name, senderMsisdn: d.sender.msisdn, cityId: q.cityId, cityName: q.cityName,
+      pickup, dropoff, weightBand: d.weightBand, description, category: d.category && (PARCEL_CATEGORIES as readonly string[]).includes(d.category) ? d.category : suggestCategory(description),
+      handlingNotes: String(d.handlingNotes ?? "").slice(0, 200), receiver: { name: receiverName, msisdn: receiverMsisdn, uid: receiverIdx.get("uid") ?? null },
+      deliveryInstructions: String(d.instructions ?? "").slice(0, 300), distanceKm: q.distanceKm, distanceApproximate: q.approximate, etaMin: q.etaMin, declaredValueNgwee: declared,
+      creditAppliedNgwee: 0, pickupSms: { optIn: false, feeNgwee: 0, discountNgwee: 0, couponCode: null, status: null },
+      fees: { deliveryNgwee: q.deliveryNgwee, sendingNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee, pickupSmsNgwee: 0, smsCouponDiscountNgwee: 0, totalNgwee: total,
+        riderEarningsNgwee: q.riderEarningsNgwee, platformFeeNgwee: q.platformFeeNgwee, socialFundNgwee: q.socialFundNgwee, courierMarginNgwee: margin,
+        rates: { base: cfg.parcelBaseFee, perKm: cfg.parcelPerKmRate, sendingPct: cfg.sendingFeeRate, platformPct: cfg.parcelPlatformFeePct, fundPct: cfg.parcelSocialFundPct, heavyPerKg: cfg.parcelHeavyPerKgFee } },
+      payment: d.payment.mode === "account" ? { mode: "account", accountId: d.payment.accountId } : d.payment.mode === "batch" ? { mode: "batch", batchId: d.payment.batchId } : { mode: "mobile_money" },
+      ...(d.org ? { orgId: d.org.orgId, orgKind: d.org.kind, siteId: d.org.siteId ?? null, departmentId: d.org.departmentId ?? null, bookedBy: d.org.bookedBy, reference: d.org.reference ?? null,
+        batchId: d.org.batchId ?? null, requestId: d.org.requestId ?? null } : {}),
+      ...(d.courier ? { courier: { orgId: d.courier.orgId, name: d.courier.name, customerId: d.courier.customerId ?? null, fleetMode: d.courier.fleetMode, customerPriceNgwee: d.courier.customerPriceNgwee ?? null } } : {}),
+      status: onAccount ? "AWAITING_RIDER" : "PENDING_PAYMENT", paymentStatus: onAccount ? "ACCOUNT" : "PENDING", escrowStatus: onAccount ? "HELD" : null,
+      ...(onAccount ? { paidAt: FieldValue.serverTimestamp(), paidRef: `account:${(d.payment as any).accountId}` } : {}),
+      walletMsisdn: wallet, riderUid: null, notifiedRiders: [], broadcastRound: 0, scheduledFor: scheduledFor ? Timestamp.fromMillis(scheduledFor) : null, trackingToken, codeSummary: null,
+      timeline: { [onAccount ? "AWAITING_RIDER" : "PENDING_PAYMENT"]: FieldValue.serverTimestamp() }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    });
+    tx.set(db.doc(`parcels/${id}/private/pickup`), { senderUid: d.sender.uid, pin, attempts: 0 });
+    tx.set(db.collection(`parcels/${id}/timeline`).doc(), { event: "CREATED", by: d.org?.bookedBy ?? d.sender.uid, at: FieldValue.serverTimestamp() });
+    if (onAccount) {
+      const accRef = `account:${(d.payment as any).accountId}`;
+      tx.set(db.collection(`parcels/${id}/timeline`).doc(), { event: "PAYMENT_CONFIRMED", note: "Booked on account", at: FieldValue.serverTimestamp() });
+      const H = (leg: "delivery_fee" | "sending_fee" | "insurance", amount: number) => amount > 0 && writeLedger(tx, { kind: "parcel", orderId: id, type: "HELD", leg, party: "escrow", amountNgwee: amount, ref: accRef });
+      H("delivery_fee", q.deliveryNgwee); H("sending_fee", q.sendingNgwee); H("insurance", q.insuranceNgwee);
+    }
+  });
+  if (d.payment.mode === "mobile_money") await collect(id, total + margin, wallet!, 0);
+  if (onAccount && !scheduledFor) await broadcastParcel(id);
+  return { parcelId: id, payableNgwee: total + margin, status: onAccount ? "AWAITING_RIDER" : "PENDING_PAYMENT", duplicate: false };
+}
+
+/** Pickup PIN for an organisation's shipment (shown to whoever hands the parcel over at the site). */
+export async function pickupPin(id: string) { return (await db.doc(`parcels/${id}/private/pickup`).get()).get("pin") as string | undefined; }
+export { quote as parcelQuote, stop as parcelStop };
+
 async function collect(id: string, amountNgwee: number, msisdn: string, attempt: number) {
   const reference = `SELO-COL-${id}${attempt ? `-R${attempt}` : ""}`;
   const r = await lipila.collect(reference, amountNgwee, msisdn, `SeloNaChipa parcel ${id}`).catch(() => ({ ok: false, status: 0 }));
@@ -162,19 +251,32 @@ export async function onParcelCollection(reference: string, ok: boolean, status:
     return;
   }
   if (p.status !== "PENDING_PAYMENT") { // duplicate or late approval → give it back
-    if (p.paidRef !== reference) await disburse(`SELO-REF-${reference}`, "duplicate_refund", p.senderUid, p.fees.totalNgwee, p.attemptWallets?.[reference] ?? p.walletMsisdn);
+    if (p.paidRef !== reference) await disburse(`SELO-REF-${reference}`, "duplicate_refund", p.senderUid, payable(p), p.attemptWallets?.[reference] ?? p.walletMsisdn);
     return;
   }
-  await db.runTransaction(async (tx) => {
-    const fresh = (await tx.get(ref(id))).data();
-    if (fresh?.status !== "PENDING_PAYMENT") return;
+  await markParcelPaid(id, reference, true);
+}
+
+/** What the payer pays for a parcel: SeloNaChipa's charge plus, for a courier company's customer, the courier's margin. */
+export const payable = (p: any) => (p.fees?.totalNgwee ?? 0) + (p.fees?.courierMarginNgwee ?? 0);
+
+/** Confirmed payment → escrow held per fee leg, awaiting rider, receipt, dispatch (shared by single and bulk payments). */
+export async function markParcelPaid(id: string, reference: string, single: boolean) {
+  const p = (await ref(id).get()).data();
+  if (!p) return;
+  const fresh = await db.runTransaction(async (tx) => {
+    const cur = (await tx.get(ref(id))).data();
+    if (cur?.status !== "PENDING_PAYMENT") return false;
     move(tx, id, "PENDING_PAYMENT", "AWAITING_RIDER", { paymentStatus: "PAID", paidRef: reference, paidAt: FieldValue.serverTimestamp(), escrowStatus: "HELD" }, "PAYMENT_CONFIRMED");
     const H = (leg: "delivery_fee" | "sending_fee" | "insurance" | "sms_fee", amount: number) => amount > 0 &&
       writeLedger(tx, { kind: "parcel", orderId: id, type: "HELD", leg, party: "escrow", amountNgwee: amount, ref: reference });
     H("delivery_fee", p.fees.deliveryNgwee); H("sending_fee", p.fees.sendingNgwee - (p.creditAppliedNgwee ?? 0)); H("insurance", p.fees.insuranceNgwee);
     H("sms_fee", Math.max(0, (p.fees.pickupSmsNgwee ?? 0) - (p.fees.smsCouponDiscountNgwee ?? 0)));
+    if (p.fees.courierMarginNgwee > 0) writeLedger(tx, { kind: "parcel", orderId: id, type: "HELD", leg: "courier_margin", party: "escrow", amountNgwee: p.fees.courierMarginNgwee, ref: reference });
+    return true;
   });
-  {
+  if (!fresh) return; // already paid (repeated callback or batch)
+  if (single) {
     const { issueReceipt } = await import("./payments/receipts");
     await issueReceipt({ reference, kind: "parcel", refId: id, payerUid: p.senderUid, payerName: p.senderName ?? "", payerMsisdn: p.senderMsisdn ?? "",
       onBehalfOf: { type: "rider", name: "your SeloNaChipa delivery rider" },
@@ -182,8 +284,9 @@ export async function onParcelCollection(reference: string, ok: boolean, status:
         { label: "Sending fee", amountNgwee: p.fees.sendingNgwee - (p.creditAppliedNgwee ?? 0), onBehalfOf: "SeloNaChipa" },
         ...(p.fees.insuranceNgwee ? [{ label: "Parcel insurance", amountNgwee: p.fees.insuranceNgwee, onBehalfOf: "SeloNaChipa" }] : []),
         ...(p.fees.pickupSmsNgwee ? [{ label: "Pickup SMS to receiver", amountNgwee: p.fees.pickupSmsNgwee, onBehalfOf: "SeloNaChipa" }] : []),
-        ...(p.fees.smsCouponDiscountNgwee ? [{ label: `SMS coupon ${p.pickupSms?.couponCode ?? ""}`.trim(), amountNgwee: -p.fees.smsCouponDiscountNgwee, onBehalfOf: "SeloNaChipa" }] : [])],
-      totalNgwee: p.fees.totalNgwee, walletMsisdn: p.attemptWallets?.[reference] ?? p.walletMsisdn ?? "" }).catch(() => undefined);
+        ...(p.fees.smsCouponDiscountNgwee ? [{ label: `SMS coupon ${p.pickupSms?.couponCode ?? ""}`.trim(), amountNgwee: -p.fees.smsCouponDiscountNgwee, onBehalfOf: "SeloNaChipa" }] : []),
+        ...(p.fees.courierMarginNgwee ? [{ label: `${p.courier?.name ?? "Courier"} service charge`, amountNgwee: p.fees.courierMarginNgwee, onBehalfOf: p.courier?.name ?? "the courier company" }] : [])],
+      totalNgwee: payable(p), walletMsisdn: p.attemptWallets?.[reference] ?? p.walletMsisdn ?? "" }).catch(() => undefined);
   }
   await notify(p.senderUid, "Payment received", `K${(p.fees.totalNgwee / 100).toFixed(2)} is held safely in escrow. ${p.scheduledFor ? "We'll find a rider 30 minutes before your scheduled time." : "Finding a rider now."}`,
     "PAYMENT_CONFIRMED", `selo://parcels/${id}`);
@@ -191,6 +294,16 @@ export async function onParcelCollection(reference: string, ok: boolean, status:
 }
 
 /* ------------------------------------------------------------------ broadcast (§6) */
+
+/**
+ * Courier fleets (Logistics Phase 4): a rider in a courier company's own fleet only takes that company's shipments;
+ * a courier shipment marked "own fleet" only goes to its riders; everything else uses the shared SeloNaChipa network.
+ */
+export function fleetAllows(rider: Record<string, any> | undefined, job: { courier?: { orgId: string; fleetMode?: string } | null }) {
+  const fleet = rider?.fleetOrgId && rider?.fleetExclusive !== false ? String(rider.fleetOrgId) : null;
+  if (job.courier?.fleetMode === "own") return !!rider?.fleetOrgId && rider.fleetOrgId === job.courier.orgId;
+  return !fleet || fleet === job.courier?.orgId;
+}
 
 export async function broadcastParcel(id: string) {
   const p = (await ref(id).get()).data();
@@ -201,13 +314,14 @@ export async function broadcastParcel(id: string) {
   const [areas, zones] = ids.length ? await Promise.all([db.getAll(...ids.map((u) => db.doc(`riderAreas/${u}`))), db.getAll(...ids.map((u) => db.doc(`riderZones/${u}`)))]) : [[], []];
   // Heavier parcels only go to riders whose vehicle can carry them (≤ 5 kg: every rider, exactly as before).
   const heavy = bandMaxKg(p.weightBand ?? "") > 5;
-  const users = heavy && ids.length ? await db.getAll(...ids.map((u) => db.doc(`users/${u}`))) : [];
+  const users = ids.length ? await db.getAll(...ids.map((u) => db.doc(`users/${u}`))) : [];
   const widen = (p.broadcastRound ?? 0) >= 2; // after the neighbourhood waves, any rider in the city may see it
   const riders = ids.filter((_, i) => {
     const a = areas[i]?.data();
     if (!a || a.cityId !== p.cityId) return false; // hard city lock (§11)
     if (!widen && !a.wholeCity && !(a.neighbourhoods ?? []).includes(p.pickup.neighbourhood)) return false;
     if (heavy && !vehicleCanCarry(users[i]?.get("vehicle"), p.weightBand)) return false;
+    if (!fleetAllows(users[i]?.data(), p)) return false;
     if (ids[i] === p.senderUid) return false; // never offer riders their own parcel
     return withinWorkingHours(zones[i]?.get("workingHours"));
   });
@@ -277,6 +391,7 @@ export const rider_acceptParcel = onCall(async (req) => {
     const p = snap.data();
     if (!p || p.status !== "AWAITING_RIDER" || p.riderUid) throw new HttpsError("already-exists", "This job was taken by another rider.");
     if (p.senderUid === uid) throw new HttpsError("failed-precondition", "You can't deliver your own parcel.");
+    if (!fleetAllows(rider, p)) throw new HttpsError("failed-precondition", "This job isn't available to your fleet.");
     if (!vehicleCanCarry(rider.vehicle, p.weightBand ?? "Under 1 kg") && bandMaxKg(p.weightBand ?? "") > 5)
       throw new HttpsError("failed-precondition", `This parcel is ${p.weightBand}; your vehicle (${rider.vehicle ?? "not set"}) can't carry it.`);
     if (area?.cityId && area.cityId !== p.cityId) throw new HttpsError("failed-precondition", INTERCITY_MESSAGE);
@@ -376,15 +491,21 @@ export async function refundParcel(id: string, reason: string, by: string, amoun
   await db.runTransaction(async (tx) => {
     p = (await tx.get(ref(id))).data();
     if (!p || p.escrowStatus === "REFUNDED" || p.escrowStatus === "RELEASED") return;
-    amount = Math.min(amountNgwee ?? p.fees.totalNgwee, p.fees.totalNgwee);
+    const full = payable(p);
+    amount = Math.min(amountNgwee ?? full, full);
     const to: ParcelStatus = ["AWAITING_RIDER", "RIDER_ASSIGNED"].includes(p.status) ? "CANCELLED" : p.status;
     if (to !== p.status) move(tx, id, p.status, to, { cancelReason: reason });
-    tx.update(ref(id), { escrowStatus: amount >= p.fees.totalNgwee ? "REFUNDED" : "PARTIALLY_REFUNDED", refundedNgwee: amount, refundReason: reason });
+    tx.update(ref(id), { escrowStatus: amount >= full ? "REFUNDED" : "PARTIALLY_REFUNDED", refundedNgwee: amount, refundReason: reason });
     writeLedger(tx, { kind: "parcel", orderId: id, type: "REFUNDED", leg: "refund", party: "payer", partyUid: p.senderUid, amountNgwee: amount, by, note: reason });
     if (p.riderUid && ["RIDER_ASSIGNED"].includes(p.status))
       tx.set(db.doc(`riderWallets/${p.riderUid}`), { pendingNgwee: FieldValue.increment(-p.fees.riderEarningsNgwee), activeCount: FieldValue.increment(-1) }, { merge: true });
   });
-  if (amount > 0 && p.partnerId) {
+  if (amount > 0 && p.payment?.mode === "account") {
+    // Booked on a postpaid account: the charge is reversed on the account; no money moves.
+    const { reverseCharge } = await import("./logistics/accounts");
+    await reverseCharge(p.payment.accountId, id, amount, reason);
+    await notify(p.senderUid, "Shipment cancelled", `${reason}. K${(amount / 100).toFixed(2)} was taken off the account.`, "REFUND", `selo://parcels/${id}`).catch(() => undefined);
+  } else if (amount > 0 && p.partnerId) {
     const { post } = await import("./open/settlement");
     await post(p.partnerId, { type: "DELIVERY_REVERSAL", amountNgwee: amount, refType: "delivery", refId: id, env: p.env ?? "production", note: reason });
   } else if (amount > 0) {

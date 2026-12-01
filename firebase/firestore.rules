@@ -164,6 +164,14 @@ service cloud.firestore {
     match /assistantUsage/{id} { allow read, write: if false; }
     match /assistantLog/{id} { allow read, write: if false; }
     match /trackLookups/{id} { allow read, write: if false; }
+    // Logistics & Courier Enterprise: read and written only by server functions that check organisation membership,
+    // role scope and approval limits. Finance admins can read postpaid accounts and invoices.
+    match /postpaidAccounts/{id} { allow read: if adminIn(['finance']); allow write: if false;
+      match /entries/{e} { allow read: if adminIn(['finance']); allow write: if false; } }
+    match /postpaidInvoices/{id} { allow read: if adminIn(['finance']); allow write: if false; }
+    match /bookingRequests/{id} { allow read, write: if false; }
+    match /shipmentBatches/{id} { allow read, write: if false; }
+    match /courierTickets/{id} { allow read, write: if false; }
     match /migrations/{id} { allow read: if adminIn([]); allow write: if false; }
     // Platform activity log (every app/back-office call), app-side events and the archive index: admins read; server writes.
     match /activityLogs/{id} { allow read: if adminIn(['operations', 'support', 'compliance', 'finance']); allow write: if false; }

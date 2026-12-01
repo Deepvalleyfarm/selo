@@ -49,8 +49,9 @@ export async function requireMember(req: CallableRequest, orgId: unknown, perm?:
   const { uid } = requireUser(req);
   const id = typeof orgId === "string" && /^org_[0-9a-f]{16}$/.test(orgId) ? orgId : "";
   const snap = id ? await member(id, uid).get() : null;
-  const m = snap?.exists ? (snap.data() as Membership) : null;
-  if (!m || m.status !== "active") throw new HttpsError("permission-denied", "You don't have access to this restaurant.");
+  const m = snap?.exists ? (snap.data() as Membership & { kind?: string }) : null;
+  // Logistics organisations (corporate, courier) share the membership collection; their members never reach restaurant functions.
+  if (!m || m.status !== "active" || (m.kind && m.kind !== "restaurant")) throw new HttpsError("permission-denied", "You don't have access to this restaurant.");
   if (perm && !can(m, perm, branchId)) throw new HttpsError("permission-denied", "Your role can't do this.");
   return { uid, orgId: id, m };
 }
@@ -113,15 +114,16 @@ export const restaurant_mine = onCall(async (req) => {
   const ms = await db.collection("orgMembers").where("uid", "==", uid).where("status", "==", "active").limit(50).get();
   const out = [];
   for (const d of ms.docs) {
-    const m = d.data() as Membership;
+    const m = d.data() as Membership & { kind?: string };
+    if (m.kind && m.kind !== "restaurant") continue; // logistics organisations appear in the business portal instead
     const o = (await org(m.orgId).get()).data();
-    if (!o) continue;
+    if (!o || (o.kind && o.kind !== "restaurant")) continue;
     out.push({ orgId: m.orgId, name: o.name, status: o.status, ownership: o.ownership, role: m.role, branchIds: m.branchIds ?? [],
       permissions: [...permissions(m)], slug: o.slug ?? null, hqUrl: o.slug && o.status === "active" ? hqUrl(o.slug) : null,
       proposedSlug: o.proposedSlug ?? null, reviewNote: o.status === "rejected" ? o.reviewNote ?? null : null });
   }
   const invites = await db.collection("orgInvites").where("msisdn", "==", ((await db.doc(`users/${uid}`).get()).get("msisdn") ?? "-")).where("status", "==", "pending").limit(20).get();
-  return { orgs: out, invites: invites.docs.filter((i) => (i.get("expiresAt") as Timestamp).toMillis() > Date.now())
+  return { orgs: out, invites: invites.docs.filter((i) => (i.get("expiresAt") as Timestamp).toMillis() > Date.now() && !i.get("kind"))
     .map((i) => ({ inviteId: i.id, orgName: i.get("orgName"), role: i.get("role") })) };
 });
 
@@ -208,7 +210,7 @@ export const staff_accept = onCall(async (req) => {
   const user = (await db.doc(`users/${uid}`).get()).data() ?? {};
   return db.runTransaction(async (tx) => {
     const ref = db.doc(`orgInvites/${id}`), inv = (await tx.get(ref)).data();
-    if (!inv || inv.status !== "pending" || inv.msisdn !== user.msisdn) throw new HttpsError("not-found", "This invitation isn't for this account.");
+    if (!inv || inv.status !== "pending" || inv.msisdn !== user.msisdn || inv.kind) throw new HttpsError("not-found", "This invitation isn't for this account.");
     if ((inv.expiresAt as Timestamp).toMillis() < Date.now()) throw new HttpsError("deadline-exceeded", "This invitation has expired. Ask for a new one.");
     const mRef = member(inv.orgId, uid), cur = (await tx.get(mRef)).data();
     if (cur?.role === "owner") throw new HttpsError("failed-precondition", "You already own this restaurant.");
