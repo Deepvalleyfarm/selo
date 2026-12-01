@@ -109,6 +109,29 @@ describe("seller registration: pay first, account on confirmation", () => {
   });
 });
 
+describe("login repairs a half-created account", () => {
+  it("a paid seller whose sign-in user is missing can still log in (PENDING_KYC) and upload documents", async () => {
+    const m = msisdn(), t = await otpFor(m);
+    const r = await call(A.auth_register, seller(m, t));
+    await E.processLipilaEvent(`SELO-REG-${r.regId}`, "Successful", "ok", {});
+    const uid = (await db.doc(`msisdnIndex/${m}`).get()).get("uid");
+    const { getAuth } = await import("firebase-admin/auth");
+    await getAuth().deleteUser(uid); // as if creating the sign-in user never completed
+    await expect(call(A.auth_loginWithPin, { msisdn: m, pin: "11111" })).rejects.toThrow(/Incorrect/);
+    const res = await call(A.auth_loginWithPin, { msisdn: m, pin: "24680" });
+    expect(typeof res.token).toBe("string");
+    expect((await getAuth().getUser(uid)).customClaims?.role).toBe("SELLER");
+    expect((await db.doc(`users/${uid}`).get()).get("accountStatus")).toBe("PENDING_KYC");
+    await (A.auth_submitKyc as any).run({ data: { documents: { idFront: `kyc/${uid}/idFront-1.jpg`, idBack: `kyc/${uid}/idBack-1.jpg`, portrait: `kyc/${uid}/portrait-1.jpg` } }, auth: { uid, token: { role: "SELLER" } }, rawRequest: {} });
+    expect((await db.doc(`kycQueue/${uid}`).get()).get("status")).toBe("PENDING");
+  });
+  it("incomplete records give a clear message, not an internal error", async () => {
+    const m = msisdn();
+    await db.doc(`msisdnIndex/${m}`).set({ uid: `ghost_${run}`, role: "SELLER" });
+    await expect(call(A.auth_loginWithPin, { msisdn: m, pin: "24680" })).rejects.toThrow(/setup didn't finish/);
+  });
+});
+
 describe("KYC: every applicant is reviewable", () => {
   const adm = (role: string, data: unknown) => ({ data, auth: { uid: "adm", token: { admin: role, email: "kyc@selo.test" } }, rawRequest: { ip: "1.1.1.1" } }) as any;
   it("queue entry at creation, documents move it to review, compliance sees the ID, approval activates", async () => {

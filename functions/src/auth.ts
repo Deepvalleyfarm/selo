@@ -1,3 +1,4 @@
+import { logger } from "firebase-functions/v2";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { getAuth } from "firebase-admin/auth";
@@ -30,6 +31,21 @@ const minutes = (m: number) => Timestamp.fromMillis(Date.now() + m * 60_000);
 
 async function token(uid: string, role: AppRole) {
   return getAuth().createCustomToken(uid, { role });
+}
+
+/**
+ * Makes sure the Firebase sign-in user exists with the right role claim. Accounts are written to Firestore first; if
+ * the sign-in user wasn't created afterwards (a timeout, a retried webhook), login would otherwise fail for good.
+ */
+export async function ensureAuthUser(uid: string, role: AppRole, displayName?: string | null) {
+  const auth = getAuth();
+  const u = await auth.getUser(uid).catch((e) => { if (e?.code === "auth/user-not-found") return null; throw e; });
+  if (!u) {
+    await auth.createUser({ uid, ...(displayName ? { displayName: String(displayName).slice(0, 100) } : {}) })
+      .catch((e) => { if (e?.code !== "auth/uid-already-exists") throw e; });
+    logger.warn("auth user was missing; created", { uid });
+  }
+  if (role && u?.customClaims?.role !== role) await auth.setCustomUserClaims(uid, { ...(u?.customClaims ?? {}), role });
 }
 
 /* ================================================================ registration */
@@ -128,14 +144,13 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
       acceptanceRate: 100, tier: "Starter", todayNetNgwee: 0, todayDeliveries: 0, weekFund: [0, 0, 0, 0, 0, 0, 0] });
     if (p.role === "SELLER") tx.create(db.doc(`sellerStats/${uid}`), { earningsNgwee: 0, todayNgwee: 0, toPack: 0, liveListings: 0, lowStock: 0, monthNgwee: 0, monthOrders: 0 });
   });
+  await ensureAuthUser(uid, p.role, p.fullName);
   await sendTemplate("ACCOUNT_CREATED", p.msisdn, [p.corporate ? p.fullName : String(profile.firstName ?? p.fullName.split(" ")[0] ?? "there")], uid).catch(() => undefined);
   if (p.role === "SELLER" && profile.lat) {
     const at = { lat: Number(profile.lat), lng: Number(profile.lng) };
     await db.doc(`stores/${uid}`).set({ name: profile.storeName ?? p.fullName, address: String(profile.address ?? profile.landmark ?? profile.area ?? "").slice(0, 200),
       latitude: at.lat, longitude: at.lng, geohash: geohash(at), geohash5: geohash(at, 5), sellerUid: uid, active: false, updatedAt: FieldValue.serverTimestamp() });
   }
-  await getAuth().createUser({ uid, displayName: p.fullName });
-  await getAuth().setCustomUserClaims(uid, { role: p.role });
   return uid;
 }
 
@@ -273,11 +288,16 @@ export const auth_loginWithPin = onCall(async (req) => {
   const { uid, role } = idx.data() as { uid: string; role: AppRole };
   const cfg = await loadConfig();
   const secRef = db.doc(`users/${uid}/private/security`);
-  const sec = (await secRef.get()).data()!;
+  const [secSnap, userSnap] = await Promise.all([secRef.get(), db.doc(`users/${uid}`).get()]);
+  const sec = secSnap.data();
+  if (!sec?.pinHash || !userSnap.exists) {
+    logger.error("login: account records incomplete", { uid, security: !!sec, pin: !!sec?.pinHash, profile: userSnap.exists });
+    throw new HttpsError("failed-precondition", "Your account setup didn't finish. Contact SeloNaChipa support and we'll fix it.");
+  }
   const locked = sec.pinLockedUntil as Timestamp | null;
   if (locked && locked.toMillis() > Date.now())
     throw new HttpsError("resource-exhausted", `Too many attempts. Locked until ${locked.toDate().toLocaleTimeString("en-GB", { timeZone: "Africa/Lusaka", hour: "2-digit", minute: "2-digit" })}.`);
-  const user = (await db.doc(`users/${uid}`).get()).data()!;
+  const user = userSnap.data()!;
   if (user.accountStatus === "SUSPENDED") throw new HttpsError("permission-denied", "This account is suspended. Contact support.");
 
   if (!(await bcrypt.compare(req.data.pin, sec.pinHash))) {
@@ -289,6 +309,7 @@ export const auth_loginWithPin = onCall(async (req) => {
       : `${generic} ${cfg.pinMaxAttempts - failed} attempts left.`);
   }
   await secRef.update({ failedPinAttempts: 0, pinLockedUntil: null });
+  await ensureAuthUser(uid, role, user.fullName);
   // Restaurant headquarters on the web: staff with an active restaurant membership sign in on a browser without
   // signing their phone out. Everyone else keeps the one-device rule.
   if (req.data?.surface === "merchant_web") {
@@ -370,6 +391,7 @@ export const auth_resetPin = onCall(async (req) => {
     tx.update(secRef, { pinHash: await bcrypt.hash(req.data.pin, 12), resetTokenHash: FieldValue.delete(), resetTokenExpires: FieldValue.delete(),
       failedPinAttempts: 0, pinLockedUntil: null });
   });
+  await ensureAuthUser(uid, (await db.doc(`users/${uid}`).get()).get("role"));
   await getAuth().revokeRefreshTokens(uid);
   await securityEvent("PIN_RESET", { uid });
   return { ok: true };
