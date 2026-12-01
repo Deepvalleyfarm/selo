@@ -254,3 +254,14 @@ describe("health check", () => {
     expect((await checkBeemHealth(() => cfg)).state).toBe("OFFLINE");
   });
 });
+
+import { appHashes, localOtpText } from "../src/beem/beem-otp.service";
+describe("SMS auto-read hashes across signing keys", () => {
+  it("puts both hashes on the last line and stays one SMS", () => {
+    expect(appHashes("e27Mp0YhnTV, iG9m3JgxsP3")).toEqual(["e27Mp0YhnTV", "iG9m3JgxsP3"]);
+    expect(appHashes("bad,")).toEqual([]);
+    const t = localOtpText("123456", "e27Mp0YhnTV,iG9m3JgxsP3");
+    expect(t.endsWith("\n\ne27Mp0YhnTV iG9m3JgxsP3")).toBe(true);
+    expect(t.length).toBeLessThanOrEqual(160);
+  });
+});

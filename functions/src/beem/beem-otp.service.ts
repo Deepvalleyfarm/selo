@@ -22,8 +22,12 @@ export const RESEND_AFTER_SECONDS = 60;
 /** Fallback codes (generated here when Beem's OTP service can't send): same life and attempts as Beem app 4513. */
 export const LOCAL_CODE_MINUTES = 10, LOCAL_MAX_ATTEMPTS = 3;
 const hashCode = (salt: string, code: string) => createHash("sha256").update(`${salt}:${code}`).digest("hex");
-export const localOtpText = (code: string, appHash?: string) =>
-  `Your Selonachipa verification code is ${code}. It expires in ${LOCAL_CODE_MINUTES} minutes. Don't share it with anyone.${appHash ? `\n\n${appHash}` : ""}`;
+/** OTP_SMS_APP_HASH may list several hashes (comma-separated) while installs signed with an older key still exist. */
+export const appHashes = (raw?: string) => (raw ?? "").split(",").map((h) => h.trim()).filter((h) => /^[A-Za-z0-9+/]{11}$/.test(h)).slice(0, 2);
+export const localOtpText = (code: string, appHash?: string) => {
+  const hashes = appHashes(appHash);
+  return `Your Selonachipa verification code is ${code}. It expires in ${LOCAL_CODE_MINUTES} minutes. Don't share it with anyone.${hashes.length ? `\n\n${hashes.join(" ")}` : ""}`;
+};
 /** Beem OTP failures where a code sent through Beem SMS still reaches the user (not bad numbers or bad keys). */
 export const shouldFallback = (failKey: string | null, code: number | null, hasPinId: boolean) =>
   failKey === "NETWORK" || failKey === "SERVER" || (!failKey && !hasPinId && (code == null || [100, 101, 104, 106, 107, 108].includes(code)));
