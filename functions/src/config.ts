@@ -15,7 +15,10 @@ if (!getApps().length) initializeApp();
  * secret it declares. Functions with their own `secrets` must include SMS_SECRETS too: their list replaces this one.
  */
 export const SMS_SECRETS = BEEM_SECRETS;
-setGlobalOptions({ region: REGION, maxInstances: 20, secrets: SMS_SECRETS });
+// Cloud Run reserves max instances × CPU per function against one regional CPU quota shared with Mabala.
+// ~200 functions at 20 × 1 vCPU exceeded it, so each function gets the classic fractional CPU (ample for these
+// short calls) and at most 10 instances; heavy work (video studio) sets its own size.
+setGlobalOptions({ region: REGION, maxInstances: 10, cpu: "gcf_gen1", secrets: SMS_SECRETS });
 
 export const db = getFirestore(DB_ID);
 

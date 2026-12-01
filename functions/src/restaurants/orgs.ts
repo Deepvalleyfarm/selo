@@ -376,7 +376,7 @@ export const admin_restaurantDomain = onCall(async (req) => {
  * shared secret. Answers which headquarters the host belongs to — or 404 / redirect — and nothing else; all data
  * calls still check the signed-in user's membership. Off (503) until MERCHANT_EDGE_SECRET exists.
  */
-export const merchant_edge = onRequest({ cors: false, maxInstances: 20 }, async (req, res) => {
+export const merchant_edge = onRequest({ cors: false, maxInstances: 10 }, async (req, res) => {
   res.set("Cache-Control", "private, max-age=30");
   const secret = edgeSecret();
   if (!secret) { res.status(503).json({ error: "not_configured" }); return; }

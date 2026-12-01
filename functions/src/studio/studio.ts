@@ -242,7 +242,7 @@ async function partnerStudioDone(id: string, j: any, outcome: "ready" | "failed"
   }
 }
 
-export const onStudioJob = onDocumentWritten({ document: "studioJobs/{id}", database: DB_ID, secrets: [...SMS_SECRETS, ...STUDIO_SECRETS, GEMINI_API_KEY, ...OPEN_SECRETS], timeoutSeconds: 540, memory: "4GiB", cpu: 2 }, async (e) => {
+export const onStudioJob = onDocumentWritten({ document: "studioJobs/{id}", database: DB_ID, secrets: [...SMS_SECRETS, ...STUDIO_SECRETS, GEMINI_API_KEY, ...OPEN_SECRETS], timeoutSeconds: 540, memory: "4GiB", cpu: 2, maxInstances: 3 }, async (e) => {
   const after = e.data?.after.data();
   if (after?.status === "queued") await advance(e.params.id);
 });
