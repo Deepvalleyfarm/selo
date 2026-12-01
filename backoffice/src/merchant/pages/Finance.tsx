@@ -108,7 +108,10 @@ export function Finance({ orgId, branchId, perms }: Ctx) {
         <div className="kpis">{[["Paid out", K(sett.paidNgwee)], ["In progress", K(sett.inProgressNgwee)], ["Failed — being retried", K(sett.failedNgwee)]].map(([l, v]) => <div className="kpi" key={l}><span>{l}</span><b>{v}</b></div>)}</div>
         <table className="tbl"><thead><tr><th>Reference</th><th>Order</th><th>Branch</th><th>Amount</th><th>Status</th></tr></thead>
           <tbody>{sett.settlements.map((p: any) => <tr key={p.ref}><td><code>{p.ref}</code></td><td>#{p.orderId.slice(-6).toUpperCase()}</td><td>{p.branchName ?? "—"}</td><td>{K(p.amountNgwee)}</td>
-            <td><span className={`pill ${p.status === "DISBURSED" ? "collected" : p.status === "PENDING" ? "" : "cancelled"}`}>{p.status.toLowerCase().replace(/_/g, " ")}</span></td></tr>)}</tbody></table>
+            <td><span className={`pill ${p.status === "DISBURSED" ? "collected" : p.status === "PENDING" ? "" : "cancelled"}`}>{p.status.toLowerCase().replace(/_/g, " ")}</span>
+              {perms.has("finance.reconcile") && ["FAILED_RETRY", "ESCALATED"].includes(p.status) && <button className="link small" onClick={async () => {
+                const note = prompt("Anything SeloNaChipa should know? (optional)") ?? "";
+                try { await call("merchant_settlementRequest", { orgId, orderId: p.orderId, note }); setMsg("Request sent to SeloNaChipa finance."); } catch (e) { setErr((e as Error).message); } }}> Ask SeloNaChipa to chase</button>}</td></tr>)}</tbody></table>
         <p className="mute small">Each order is paid to your payout wallet as soon as it's delivered or collected.</p></>)}
     </>}
 

@@ -166,12 +166,14 @@ export const merchant_order = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY]
         to("accepted");
         const branch = (await tx.get(db.doc(`orgs/${orgId}/branches/${o.branchId}`))).data() ?? {};
         const prep = Number(branch.prepMinutes ?? s.prepMin);
+        // Delivery: call a rider so they arrive about when the food is ready (readyBy − lead time), not before.
+        const { dispatchAt, riderLeadMinutes } = await import("./delivery");
+        const readyByMs = Date.now() + minutes(prep);
+        const callAt = o.fulfilment !== "collection" ? dispatchAt(readyByMs, Date.now(), await riderLeadMinutes()) : null;
         tx.update(orderRef(orderId), { ...base, "kitchen.status": "accepted", "kitchen.acceptedAt": FieldValue.serverTimestamp(), "kitchen.acceptedBy": uid,
-          "kitchen.readyBy": Timestamp.fromMillis(Date.now() + minutes(prep)) });
-        // Delivery: call a rider now so they arrive around the time the food is ready.
-        if (o.fulfilment !== "collection" && o.state === "ESCROW_LOCKED") moveState(tx, orderId, "ESCROW_LOCKED", "BROADCASTING");
+          "kitchen.readyBy": Timestamp.fromMillis(readyByMs), "kitchen.dispatchAt": callAt ? Timestamp.fromMillis(callAt) : null });
         after.notify = async () => {
-          if (o.fulfilment !== "collection") { const { broadcast } = await import("../escrow"); await broadcast(orderId); }
+          if (callAt && callAt <= Date.now() + 30_000) { const { dispatchNow } = await import("./delivery"); await dispatchNow(orderId); }
           await notify(o.buyerUid, "Order accepted", `${o.sellerName} is preparing your order (about ${prep} min).`, "KITCHEN_ACCEPTED", `selo://orders/${orderId}`);
         };
         return { status: "accepted" };
@@ -214,6 +216,7 @@ export const merchant_order = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY]
             await notify(o.buyerUid, "Ready for collection", `Your order is ready at ${o.branchName}. Show your pickup code at the counter.`, "KITCHEN_READY", `selo://orders/${orderId}`);
             if (code) await sendTemplate("ORDER_READY_FOR_COLLECTION", o.buyerMsisdn, [o.sellerName ?? "the restaurant", o.branchName ?? "the counter", code], orderId);
           } else if (o.riderUid) await notify(o.riderUid, "Order ready", `${orderId} is packed and ready at ${o.branchName}.`, "KITCHEN_READY");
+          else { const { dispatchNow } = await import("./delivery"); await dispatchNow(orderId); } // food ready before the planned call: call now
         };
         return { status: "ready" };
       }
@@ -277,10 +280,22 @@ async function releaseCollectionInTx(tx: Transaction, orderId: string, o: Docume
 /* ================================================================ kitchen ticket projection */
 
 /** Keeps the money-free kitchen ticket in step with the order, and follows the rider hand-over and refunds. */
-export const onRestaurantOrder = onDocumentWritten({ document: "orders/{id}", database: DB_ID }, async (e) => {
+export const onRestaurantOrder = onDocumentWritten({ document: "orders/{id}", database: DB_ID, secrets: [...SMS_SECRETS] }, async (e) => {
   const o = e.data?.after.data();
   const id = e.params.id;
   if (!o?.orgId) return;
+  // Integration events (outbox, deterministic ids) and restaurant notifications for this change, decided in one place.
+  const { orderChanges } = await import("./order-events");
+  const changes = orderChanges(id, e.data?.before?.data?.(), o);
+  if (changes.length) {
+    const { emitIntegrationEvents } = await import("./integrations");
+    const { orgNotify } = await import("./notifications");
+    const createdMs = o.createdAt?.toMillis?.() ?? Date.now();
+    for (const c of changes) {
+      if (c.event) await emitIntegrationEvents(o.orgId, c.event, id, { ...o, createdMs }, c.key).catch((err) => logger.error("integration emit", id, String(err)));
+      if (c.notify) await orgNotify(o.orgId, o.branchId ?? null, c.notify.type, c.notify.title, c.notify.body, "#orders", `${id}_${c.key}`).catch((err) => logger.error("org notify", id, String(err)));
+    }
+  }
   const k = o.kitchen ?? {};
   // Rider picked the food up → handed over; the order was refunded/cancelled elsewhere → cancelled.
   if (["PICKED_UP", "IN_TRANSIT"].includes(o.state) && ["ready", "preparing", "accepted"].includes(k.status)) {
@@ -308,6 +323,18 @@ export const onRestaurantOrder = onDocumentWritten({ document: "orders/{id}", da
 /** Every minute: remind on orders not accepted in time, then cancel and refund the ones left too long. */
 export const scheduled_kitchenEscalation = onSchedule({ schedule: "every 1 minutes", secrets: [...SMS_SECRETS, LIPILA_API_KEY], timeoutSeconds: 120 }, async () => {
   const s = await orgSettings();
+  // Timed rider dispatch: accepted delivery orders whose call time has come.
+  const due = await db.collection("orders").where("kitchen.dispatchAt", "<=", Timestamp.now()).limit(100).get();
+  const { dispatchNow } = await import("./delivery");
+  for (const d of due.docs) await dispatchNow(d.id).catch((e) => logger.error("timed dispatch", d.id, String(e)));
+  // Ready but still no rider after 10 minutes: tell dispatch (once).
+  const waiting = await db.collection("orders").where("kitchen.status", "==", "ready").where("state", "==", "BROADCASTING").limit(100).get();
+  const { orgNotify } = await import("./notifications");
+  for (const d of waiting.docs) {
+    const readyAt = d.get("kitchen.readyAt")?.toMillis?.() ?? Date.now();
+    if (Date.now() - readyAt > 10 * 60_000) await orgNotify(d.get("orgId"), d.get("branchId") ?? null, "rider_waiting", `No rider yet for #${d.id.slice(-6).toUpperCase()}`,
+      "The food has been ready for 10 minutes. Offer it to more riders from Deliveries.", "#deliveries", `${d.id}_rider_waiting`).catch(() => undefined);
+  }
   const late = await db.collection("orders").where("kitchen.status", "==", "awaiting_acceptance").where("kitchen.acceptBy", "<", Timestamp.now()).limit(100).get();
   for (const d of late.docs) {
     const o = d.data(), k = o.kitchen;
@@ -438,6 +465,12 @@ export const merchant_menuUpdate = onCall(async (req) => {
   upd.restaurant = next;
   upd.updatedAt = FieldValue.serverTimestamp();
   await ref.update(upd);
+  // Tell connected systems (not the integration that made the change — that would echo back).
+  if (!uid.startsWith("integration_")) {
+    const { emitIntegrationEvents } = await import("./integrations");
+    await emitIntegrationEvents(orgId, "menu.updated", listingId, { listingId, title: cur.title, priceNgwee: upd.priceNgwee ?? cur.priceNgwee,
+      availability: next.availability ?? "available", branchAvailability: next.branchAvailability ?? {} }, Date.now()).catch(() => undefined);
+  }
   await db.collection("orgAudit").add({ orgId, actorUid: uid, action: "menu.updated", before: { listingId, priceNgwee: cur.priceNgwee, restaurant: before },
     after: { listingId, priceNgwee: upd.priceNgwee ?? cur.priceNgwee, restaurant: next }, at: FieldValue.serverTimestamp() });
   return { ok: true };

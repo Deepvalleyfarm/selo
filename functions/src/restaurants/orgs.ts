@@ -227,7 +227,7 @@ export const staff_update = onCall(async (req) => {
   const target = str(req.data?.uid, "staff member", 128);
   return db.runTransaction(async (tx) => {
     const ref = member(orgId, target), cur = (await tx.get(ref)).data() as Membership | undefined;
-    if (!cur) throw new HttpsError("not-found", "Staff member not found.");
+    if (!cur || (cur as any).system) throw new HttpsError("not-found", "Staff member not found.");
     const role = (req.data?.role ?? cur.role) as string;
     if (!isStaffRole(role)) throw new HttpsError("invalid-argument", "Unknown role.");
     const branchIds = isOrgRole(role) ? [] : ((req.data?.branchIds ?? cur.branchIds ?? []) as string[]);
@@ -253,7 +253,8 @@ export const staff_list = onCall(async (req) => {
   const { orgId, m } = await requireMember(req, req.data?.orgId, "staff.manage");
   const all = await db.collection("orgMembers").where("orgId", "==", orgId).limit(500).get();
   const mine = (x: Membership) => isOrgRole(m.role) || (!isOrgRole(x.role) && (x.branchIds ?? []).some((b) => (m.branchIds ?? []).includes(b)));
-  return { staff: all.docs.map((d) => d.data() as Membership & { name?: string; msisdn?: string }).filter(mine)
+  // Integrations act as restricted system members (Integrations Centre); they're managed there, not here.
+  return { staff: all.docs.map((d) => d.data() as Membership & { name?: string; msisdn?: string; system?: boolean }).filter((x) => !x.system && mine(x))
     .map((x) => ({ uid: x.uid, name: x.name ?? "", msisdn: x.msisdn ?? null, role: x.role, status: x.status, branchIds: x.branchIds ?? [] })),
     roles: isOrgRole(m.role) ? undefined : BRANCH_ROLES.filter((r) => r !== "branch_manager") };
 });

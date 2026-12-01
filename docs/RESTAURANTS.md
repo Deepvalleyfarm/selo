@@ -89,3 +89,90 @@ drill-down (items, ledger, payouts), exceptions with resolve, settlement history
 
 Settlement is per order and immediate (paid to the payout wallet on delivery or collection); the contract's
 `settlementSchedule` is recorded but batching isn't implemented yet.
+
+## Phase 6 — Enterprise Integrations Centre (portal → Integrations, `integrations.manage`)
+
+One standard contract; no per-vendor order engine. Connectors that exist and are tested:
+
+| Connector | For | How |
+|---|---|---|
+| SeloNaChipa POS contract | POS vendors that can send/receive webhooks | signed order events out; signed menu/stock/order-status in |
+| Custom REST API | any HTTPS JSON API | endpoints, auth, field/product/branch/status mapping — no code |
+| Menu file import (CSV) | systems without an API | `external_id,name,price,available`, dry run then apply |
+
+Named POS products (Lightspeed, Square, Toast, Loyverse, Odoo, Sage, QuickBooks, Xero, Uber Eats, Bolt Food) are
+shown as **not yet supported**, with the route that works today — they're only listed once an adapter is tested.
+
+**Wizard (10 steps):** system → events → authentication (none / API-key header / bearer / basic / OAuth2 client
+credentials, encrypted with `OPEN_API_ENC_KEY`, never returned — only `••••last4`) → endpoints (+ extra headers) →
+product, branch and field mapping (`their.field ← data.our.field`, `=TEXT` constants) → order-status and
+payment-status maps, retries → **test connection** → **sample payload** from the latest real order with mapping gaps,
+plus "send a test order" → **activate** → monitor.
+
+**Outbound:** `integrationEvents` outbox; deterministic ids (no duplicates); `idempotency-key` and
+`webhook-id/-timestamp/-signature` (Standard Webhooks HMAC) on every call; back-off retries up to the configured
+attempts, 4xx (except 408/429) fail at once; FAILED = dead letter until "Retry failed events"; failures notify the
+restaurant. **SSRF protection:** HTTPS only, ports 443/8443, no credentials in URLs, no local names, the resolved
+address of every connection is checked against private/loopback/link-local/CGNAT/metadata ranges (no DNS-rebinding
+gap), no redirects, 10 s timeout, 8 KB response read. No custom code ever runs on our servers.
+
+**Inbound:** `POST https://us-central1-mabala-f2d65.cloudfunctions.net/integration_inbound?i=<id>` with
+`{type: menu.upsert | stock.update | order.status, data}`, signed with the integration's inbound secret; each
+`webhook-id` processed once. The integration acts as a restricted system member (`orgMembers/{org}_integration_{id}`,
+supervisor + menu.price) and goes through the same kitchen and menu functions as staff, so permissions, audit and
+notifications all apply. Pausing or disconnecting suspends it.
+
+**Monitor:** status, health (healthy / degraded / down), last success, last received, failed in 24 h, waiting,
+credential expiry warnings (daily), events with retry history, in/out log; test, pause, resume, retry failed, edit,
+revoke credentials, disconnect. Super admins see every integration and can block integrations per restaurant
+(Back office → Restaurant operations). Global switch: config `restaurantIntegrations`.
+
+## Phase 7 — Delivery and AI
+
+**Delivery (existing rider network):** riders are called at *ready-by − lead time* (`restaurantRiderLeadMinutes`,
+default 12) instead of at acceptance; "ready" calls one at once if not yet called. Deliveries page: preparing →
+awaiting rider → rider assigned → approaching (≤1.5 km) → at the branch (≤150 m) → collected → delivered / failed,
+with rider distance. Actions (`delivery.manage`, audited): call a rider now, offer to more riders, replace a rider
+who hasn't collected after 10 minutes (they're told and won't be offered it again). Ready orders still without a
+rider after 10 minutes notify dispatch.
+
+**AI Restaurant Assistant (Assistant page, `reports.view`):** facts are built only from the person's branches, and
+money only with `finance.view`; the model answers only from those facts and labels figures, recommendations and
+estimates separately. Rule-based insights (rising cancellations per branch, slow preparation, best sellers, peak
+hour, repeated sell-outs, open exceptions, outstanding settlements, quiet hours to promote, falling volume) work
+without the model. 40 questions per person per day. Switch: config `restaurantAssistant`.
+
+## Notifications, reports, settlements, super admin
+
+- **Notification centre** (`orgNotifications`, 90-day TTL): new order, accepted, cancelled/rejected, payment failed,
+  ready, rider assigned, no rider for a ready order, delivered, refund request/dispute, settlement paid/failed,
+  integration failure, reconciliation exception. Owners/corporate admins choose the roles told for each, and SMS.
+  Push goes to staff phones; the portal shows unread counts. New orders keep the sound alarm and SMS escalation.
+  Email is not connected to SeloNaChipa yet (the setting says so).
+- **Reports** (Reports page): sales by day/week/month, branches, products, meal combinations, payment methods
+  (mobile money network), cancellations, refunds, commission, settlements, preparation, delivery, staff — filters for
+  brand, branch, staff, dates, product; CSV and print/PDF. Money reports need `finance.view` and use the same
+  statements as Sales & reconciliation.
+- **Settlements:** still per order and immediate; a settlement is "paid" only on the provider's confirmation.
+  Restaurants can ask SeloNaChipa to chase a failed payout (settlement request → Back office → Restaurant operations).
+- **Super admin** (Restaurant operations): per-restaurant 24 h orders, cancellations, overdue acceptances, failed
+  payouts, open exceptions, integrations, settlement requests; read-only figures behind a reason (audited); block or
+  allow integrations; link older orders (below). Nothing there edits historical financial records.
+
+## Phase 8 — Production readiness
+
+- **Tests:** unit (rules for contracts, statements, exceptions, reports, integrations, SSRF, mapping, notifications,
+  delivery, assistant; 3,000-order performance) and emulator (end-to-end integrations incl. signatures, retries,
+  dead letter, inbound, CSV; tenant-isolation sweep across every merchant endpoint; privileged-view audit; ledger
+  integrity: released + refunded ≤ held for every order; migration dry run/apply/rollback; Firestore rules for every
+  new collection).
+- **Migration:** `admin_restaurantBackfill` (super admin): dry run with counts, duplicate payment references and a
+  sample; apply never overwrites an existing `orgId`, records the run in `migrations/` for rollback, and verifies.
+- **Controlled rollout:** `restaurantIntegrations` and `restaurantAssistant` switches, per-restaurant
+  `integrationsAllowed`, connectors marked by environment (test/production). Suggested order: one pilot restaurant
+  with the POS contract in *test*, then production, then more restaurants.
+- **Service targets to watch** (Back office → Activity log and Restaurant operations; not guarantees): order
+  accepted within the acceptance window ≥ 95%; integration events delivered within 5 minutes ≥ 99%; settlement
+  confirmations within 1 hour of release ≥ 95%; zero open reconciliation exceptions older than 48 hours.
+- **Backups:** Firestore point-in-time recovery / scheduled exports are configured in Google Cloud, not in code —
+  confirm they're on for the named database before go-live.

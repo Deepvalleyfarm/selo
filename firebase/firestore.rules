@@ -153,6 +153,17 @@ service cloud.firestore {
     match /orgMembers/{id} { allow read: if (signedIn() && resource.data.uid == request.auth.uid) || headOffice(resource.data.orgId) || adminIn(['operations', 'compliance']); allow write: if false; }
     match /orgInvites/{id} { allow read: if adminIn(['operations']); allow write: if false; }
     match /orgAudit/{id} { allow read: if orgRoleIn(resource.data.orgId, ['owner', 'corporate_admin']) || adminIn(['operations', 'compliance']); allow write: if false; }
+    // Restaurant integrations, notifications, settlement requests and assistant usage: read and written only by
+    // server functions that check the person's membership and permissions (and encrypt integration secrets).
+    match /integrationSecrets/{id} { allow read, write: if false; }
+    match /integrationEvents/{id} { allow read, write: if false; }
+    match /integrationLogs/{id} { allow read, write: if false; }
+    match /integrationInbound/{id} { allow read, write: if false; }
+    match /orgNotifications/{id} { allow read, write: if false; }
+    match /settlementRequests/{id} { allow read: if adminIn(['finance']); allow write: if false; }
+    match /assistantUsage/{id} { allow read, write: if false; }
+    match /assistantLog/{id} { allow read, write: if false; }
+    match /migrations/{id} { allow read: if adminIn([]); allow write: if false; }
     // Platform activity log (every app/back-office call), app-side events and the archive index: admins read; server writes.
     match /activityLogs/{id} { allow read: if adminIn(['operations', 'support', 'compliance', 'finance']); allow write: if false; }
     match /appEvents/{id} { allow read: if adminIn(['operations', 'support', 'compliance']); allow write: if false; }

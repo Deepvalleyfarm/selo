@@ -9,7 +9,8 @@ import { logger } from "firebase-functions/v2";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
 import { onSchedule } from "firebase-functions/v2/scheduler";
-import { db } from "../config";
+import { onDocumentWritten } from "firebase-functions/v2/firestore";
+import { DB_ID, db, SMS_SECRETS } from "../config";
 import { kwachaToNgwee } from "../domain";
 import { str } from "../util";
 import { EXCEPTION_LABEL, findExceptions, statement, summarise, toCsv, type ExceptionType, type LedgerRow, type OrderRow, type PayoutRow, type Statement } from "./finance-rules";
@@ -39,7 +40,7 @@ function orderRow(id: string, o: FirebaseFirestore.DocumentData): OrderRow {
 }
 
 /** Orders of one organisation in a period, with their ledger entries and payouts (branch staff: their branches). */
-async function load(orgId: string, m: Membership | null, from: number, to: number, branchId?: unknown) {
+export async function load(orgId: string, m: Membership | null, from: number, to: number, branchId?: unknown) {
   const snap = await db.collection("orders").where("orgId", "==", orgId).where("createdAt", ">=", Timestamp.fromMillis(from)).where("createdAt", "<=", Timestamp.fromMillis(to))
     .orderBy("createdAt", "desc").limit(3000).get();
   const b = typeof branchId === "string" && branchId ? branchId : null;
@@ -51,7 +52,7 @@ async function load(orgId: string, m: Membership | null, from: number, to: numbe
     for (const e of l.docs) if (e.get("kind") === "order") ledger.set(e.get("orderId"), [...(ledger.get(e.get("orderId")) ?? []), { type: e.get("type"), leg: e.get("leg"), party: e.get("party"), amountNgwee: e.get("amountNgwee") }]);
     for (const e of p.docs) payouts.set(e.get("orderId"), [...(payouts.get(e.get("orderId")) ?? []), { ref: e.get("ref") ?? e.id, leg: e.get("leg"), amountNgwee: e.get("amountNgwee"), status: e.get("status") }]);
   }
-  return docs.map((d) => ({ order: orderRow(d.id, d.data()), ledger: ledger.get(d.id) ?? [], payouts: payouts.get(d.id) ?? [] }));
+  return docs.map((d) => ({ order: orderRow(d.id, d.data()), ledger: ledger.get(d.id) ?? [], payouts: payouts.get(d.id) ?? [], raw: d.data() }));
 }
 
 /** Runs the comparison for a period and stores new or changed exceptions (resolved ones stay resolved unless the amount changes). */
@@ -75,6 +76,11 @@ export async function reconcile(orgId: string, from: number, to: number) {
   const inRange = new Set(rows.map((r) => r.order.id));
   for (const d of stillOpen.docs) if (inRange.has(d.get("orderId")) && !now.has(d.id))
     await d.ref.update({ status: "resolved", resolution: "Records now agree (closed automatically).", resolvedBy: "system", resolvedAt: FieldValue.serverTimestamp() });
+  if (opened > 0) {
+    const { orgNotify } = await import("./notifications");
+    await orgNotify(orgId, null, "recon_exception", `${opened} new reconciliation exception${opened === 1 ? "" : "s"}`,
+      "Orders, payments, refunds and payouts disagree. Review them in Sales & reconciliation → Exceptions.", "#finance", `recon_${new Date().toISOString().slice(0, 13)}`).catch(() => undefined);
+  }
   await db.collection("reconRuns").add({ orgId, from: Timestamp.fromMillis(from), to: Timestamp.fromMillis(to), orders: rows.length, exceptions: found.length, opened, at: FieldValue.serverTimestamp() });
   return { orders: rows.length, exceptions: found.length, opened };
 }
@@ -157,3 +163,15 @@ export const scheduled_reconcileRestaurants = onSchedule({ schedule: "30 2 * * *
 });
 
 export type { ExceptionType };
+
+/** Settlement status to the restaurant: confirmed only on the payment provider's confirmation (DISBURSED), failures at once. */
+export const onRestaurantPayout = onDocumentWritten({ document: "payouts/{ref}", database: DB_ID, secrets: [...SMS_SECRETS] }, async (e) => {
+  const a = e.data?.after.data(), b = e.data?.before.data();
+  if (!a || a.leg !== "seller" || !a.orderId || a.status === b?.status) return;
+  const o = (await db.doc(`orders/${a.orderId}`).get()).data();
+  if (!o?.orgId) return;
+  const { orgNotify } = await import("./notifications");
+  const K = (n: number) => `K${(n / 100).toFixed(2)}`;
+  if (a.status === "DISBURSED") await orgNotify(o.orgId, o.branchId ?? null, "settlement_confirmed", `Settlement paid: ${K(a.amountNgwee)}`, `Order #${String(a.orderId).slice(-6).toUpperCase()} · reference ${e.params.ref}.`, "#finance", `pay_${e.params.ref}_ok`);
+  if (["FAILED_RETRY", "ESCALATED"].includes(a.status)) await orgNotify(o.orgId, o.branchId ?? null, "settlement_failed", `Settlement failed: ${K(a.amountNgwee)}`, `Order #${String(a.orderId).slice(-6).toUpperCase()} · ${a.lastError ?? "the mobile money transfer failed"}. It's being retried; check your payout wallet.`, "#finance", `pay_${e.params.ref}_${a.status}`);
+});

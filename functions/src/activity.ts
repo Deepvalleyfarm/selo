@@ -126,6 +126,9 @@ export const RETENTION: { collection: string; field: string; days: number; milli
   { collection: "auditLogs", field: "at", days: 365 },
   { collection: "admin_audit_log", field: "at", days: 365 },
   { collection: "orgAudit", field: "at", days: 365 },
+  { collection: "integrationLogs", field: "at", days: 90 },
+  { collection: "integrationEvents", field: "createdAt", days: 90 },
+  { collection: "integrationInbound", field: "at", days: 30 },
 ];
 
 const plain = (v: any): any => v instanceof Timestamp ? v.toDate().toISOString() : Array.isArray(v) ? v.map(plain)

@@ -10,6 +10,11 @@ import { Menu } from "./pages/Menu";
 import { Branches } from "./pages/Branches";
 import { Staff } from "./pages/Staff";
 import { Finance } from "./pages/Finance";
+import { Integrations } from "./pages/Integrations";
+import { Deliveries } from "./pages/Deliveries";
+import { Assistant } from "./pages/Assistant";
+import { Reports } from "./pages/Reports";
+import { Notifications } from "./pages/Notifications";
 import "./merchant.css";
 
 /**
@@ -23,6 +28,9 @@ const PAGES: { id: string; label: string; perm: Perm | null }[] = [
   { id: "kitchen", label: "Kitchen display", perm: "kitchen.update" }, { id: "menu", label: "Menu", perm: null },
   { id: "branches", label: "Branches", perm: null }, { id: "staff", label: "Staff", perm: "staff.manage" },
   { id: "finance", label: "Sales & reconciliation", perm: "finance.view" },
+  { id: "deliveries", label: "Deliveries", perm: "orders.view" }, { id: "reports", label: "Reports", perm: "reports.view" },
+  { id: "assistant", label: "Assistant", perm: "reports.view" }, { id: "integrations", label: "Integrations", perm: "integrations.manage" },
+  { id: "notifications", label: "Notifications", perm: null },
 ];
 const hostSlug = () => { const h = location.hostname.toLowerCase(); return h.endsWith(`.${BASE}`) && h.split(".").length === 3 ? h.split(".")[0] : null; };
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
@@ -87,6 +95,10 @@ function Hq({ orgId, many, onSwitch }: { orgId: string; many: boolean; onSwitch:
   const { tickets, state, error } = useTickets(detail ? orgId : null, branchId);
   const waiting = useMemo(() => tickets.filter((t) => t.status === "awaiting_acceptance"), [tickets]);
   const [sound, setSound] = useState(store.get("merchant.sound") !== "off");
+  // Unread notifications (polled; the order alarm above is live and doesn't depend on this).
+  const [unread, setUnread] = useState(0);
+  const pollUnread = () => detail && call<{ unread: number }>("merchant_notifications", { orgId }).then((r) => setUnread(r.unread)).catch(() => undefined);
+  useEffect(() => { pollUnread(); const t = setInterval(pollUnread, 60_000); return () => clearInterval(t); }, [orgId, !!detail]);
   const alarm = useAlarm(perms.has("orders.process") ? waiting : [], sound);
   if (err) return <Centered><p className="banner err">{err}</p><button className="btn out" onClick={signOutNow}>Sign out</button></Centered>;
   if (!detail) return <Centered><p>Loading headquarters…</p></Centered>;
@@ -94,7 +106,7 @@ function Hq({ orgId, many, onSwitch }: { orgId: string; many: boolean; onSwitch:
   return <div className="shell" onClick={alarm.unlock}>
     <aside className="side">
       <div className="brand"><span className="dot" style={{ background: detail.org.colours?.primary ?? "var(--red)" }} /><div><b>{detail.org.name}</b><small>{detail.me.role.replace("_", " ")}</small></div></div>
-      <nav>{pages.map((p) => <a key={p.id} href={`#${p.id}`} className={current?.id === p.id ? "on" : ""}>{p.label}{p.id === "orders" && waiting.length ? <em>{waiting.length}</em> : null}</a>)}</nav>
+      <nav>{pages.map((p) => <a key={p.id} href={`#${p.id}`} className={current?.id === p.id ? "on" : ""}>{p.label}{p.id === "orders" && waiting.length ? <em>{waiting.length}</em> : null}{p.id === "notifications" && unread ? <em>{unread}</em> : null}</a>)}</nav>
       <div className="side-foot">
         {many && <button className="link" onClick={onSwitch}>Switch restaurant</button>}
         <button className="link" onClick={signOutNow}>Sign out</button>
@@ -121,6 +133,11 @@ function Hq({ orgId, many, onSwitch }: { orgId: string; many: boolean; onSwitch:
       {current?.id === "branches" && <Branches {...ctx} />}
       {current?.id === "staff" && <Staff {...ctx} />}
       {current?.id === "finance" && <Finance {...ctx} />}
+      {current?.id === "deliveries" && <Deliveries {...ctx} />}
+      {current?.id === "reports" && <Reports {...ctx} />}
+      {current?.id === "assistant" && <Assistant {...ctx} />}
+      {current?.id === "integrations" && <Integrations {...ctx} />}
+      {current?.id === "notifications" && <Notifications {...ctx} onRead={pollUnread} />}
     </section>
   </div>;
 }

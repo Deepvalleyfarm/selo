@@ -13,6 +13,7 @@ export const SMS_TEMPLATES = {
     `Your order #${clip(orderId, 20)} from ${clip(sellerName)} has been confirmed on Selonachipa.`,
   RIDER_ASSIGNED: (riderName: string, phone: string) =>
     `A rider has been assigned to your order. ${clip(riderName)} will contact you on ${clip(phone, 16)}.`,
+  RESTAURANT_ALERT: (title: string, body: string) => `SeloNaChipa: ${clip(title, 60)}. ${clip(body, 200)}`,
   KITCHEN_WAITING: (orderId: string, minutes: number) =>
     `SeloNaChipa: order ${clip(orderId, 20)} has waited ${Math.max(1, Math.round(minutes))} min for acceptance. Open your restaurant headquarters now or it will be cancelled.`,
   ORDER_READY_FOR_COLLECTION: (restaurant: string, branch: string, code: string) =>

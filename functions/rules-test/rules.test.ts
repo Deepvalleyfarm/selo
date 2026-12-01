@@ -122,3 +122,26 @@ describe("Parcels v2 security (QA 10 · QA 11)", () => {
     await assertFails(setDoc(doc(s, "chats/PCL-R2_rs/messages/m6"), { senderUid: "s1", text: "Hello?" }));
   });
 });
+
+describe("restaurant enterprise collections (Phases 5–7): server only, tenant-isolated", () => {
+  const owner = () => as("own1", { role: "SELLER" });
+  it("integration secrets, events, logs and inbound records can't be read or written by anyone, even the restaurant owner", async () => {
+    await env.withSecurityRulesDisabled(async (c) => {
+      await setDoc(doc(c.firestore(), "orgMembers/org_aaaaaaaaaaaaaaaa_own1"), { orgId: "org_aaaaaaaaaaaaaaaa", uid: "own1", role: "owner", status: "active" });
+      await setDoc(doc(c.firestore(), "integrationSecrets/int_000000000001"), { orgId: "org_aaaaaaaaaaaaaaaa", credEnc: "v1.x" });
+      await setDoc(doc(c.firestore(), "orgNotifications/n1"), { orgId: "org_aaaaaaaaaaaaaaaa", title: "x" });
+      await setDoc(doc(c.firestore(), "orgs/org_aaaaaaaaaaaaaaaa/integrations/int_000000000001"), { config: {} });
+    });
+    for (const p of ["integrationSecrets/int_000000000001", "integrationEvents/e1", "integrationLogs/l1", "integrationInbound/i1", "orgNotifications/n1", "assistantUsage/u", "assistantLog/a",
+      "orgs/org_aaaaaaaaaaaaaaaa/integrations/int_000000000001"]) {
+      await assertFails(getDoc(doc(owner(), p)));
+      await assertFails(setDoc(doc(owner(), p), { orgId: "org_aaaaaaaaaaaaaaaa" }));
+    }
+  });
+  it("settlement requests: finance admins read; restaurants and other admins don't", async () => {
+    await env.withSecurityRulesDisabled(async (c) => { await setDoc(doc(c.firestore(), "settlementRequests/s1"), { orgId: "org_aaaaaaaaaaaaaaaa" }); });
+    await assertSucceeds(getDoc(doc(as("f1", { admin: "finance" }), "settlementRequests/s1")));
+    await assertFails(getDoc(doc(as("s1", { admin: "support" }), "settlementRequests/s1")));
+    await assertFails(getDoc(doc(owner(), "settlementRequests/s1")));
+  });
+});
