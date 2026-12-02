@@ -3,6 +3,7 @@
  * Money: sender pays delivery fee + sending (service) fee (+ insurance) into escrow; the rider's share is released only by
  * a verified 5-digit delivery code (deliveryConfirmation.ts). Only Cloud Functions change `status`.
  */
+import { pickupDescription, roadFromAddress } from "./shop-location";
 import { normaliseCode, pickupSmsLines, previewCoupon, redeemCouponTx, releaseCoupon, sendPickupSms } from "./pickupSms";
 import { createHash, randomBytes } from "node:crypto";
 import { FieldValue, Timestamp, type Transaction } from "firebase-admin/firestore";
@@ -34,16 +35,23 @@ function move(tx: Transaction, id: string, from: ParcelStatus, to: ParcelStatus,
   tx.set(db.collection(`parcels/${id}/timeline`).doc(), { event: event ?? to, from, to, at: FieldValue.serverTimestamp() });
 }
 
-interface Stop { label: string; address: string; lat: number; lng: number; neighbourhood: string; addressId?: string | null; landmark?: string | null }
+interface Stop { label: string; address: string; lat: number; lng: number; neighbourhood: string; addressId?: string | null; landmark?: string | null;
+  unit?: string | null; road?: string | null; directions?: string }
 function stop(v: any, field: string): Stop {
   if (!v || !isLL(v)) throw new HttpsError("invalid-argument", `Choose the ${field} on the map or from the suggestions.`);
   const at = { lat: Number(v.lat), lng: Number(v.lng) };
   const city = cityOf(at);
   if (!city) throw new HttpsError("failed-precondition", `That ${field} is outside the cities we serve.`);
   const nb = typeof v.neighbourhood === "string" && city.neighbourhoods.includes(v.neighbourhood) ? v.neighbourhood : null;
-  return { label: String(v.label ?? "").slice(0, 80), address: String(v.address ?? v.label ?? "").slice(0, 200), ...at,
-    neighbourhood: nb ?? nearestNb(at), addressId: typeof v.addressId === "string" ? v.addressId : null,
-    landmark: typeof v.landmark === "string" && v.landmark.trim() ? v.landmark.trim().slice(0, 80) : null };
+  const label = String(v.label ?? "").slice(0, 80), address = String(v.address ?? v.label ?? "").slice(0, 200);
+  const landmark = typeof v.landmark === "string" && v.landmark.trim() ? v.landmark.trim().slice(0, 80) : null;
+  const unit = typeof v.unit === "string" && v.unit.trim() ? v.unit.trim().slice(0, 30) : null;   // house / plot / shop / stand number
+  const road = (typeof v.road === "string" && v.road.trim() ? v.road.trim().slice(0, 80) : null) ?? (roadFromAddress(address) || null);
+  const neighbourhood = nb ?? nearestNb(at);
+  // The words a rider follows to the exact door: "Kabwata Market, Stand 14 · on Burma Road · near Shoprite".
+  const place = label && label !== road && !/^pinned location/i.test(label) && !/^-?\d/.test(label) ? label : neighbourhood;
+  const directions = pickupDescription({ area: place, standNo: unit, road, landmark }) || address;
+  return { label, address, ...at, neighbourhood, addressId: typeof v.addressId === "string" ? v.addressId : null, landmark, unit, road, directions };
 }
 function nearestNb(at: LL) { return nearestNeighbourhood(at)?.name ?? cityOf(at)!.name; }
 
@@ -820,4 +828,43 @@ export const scheduled_sandboxDeliveries = onSchedule({ schedule: "every 1 minut
       ...(to === "RIDER_ASSIGNED" ? { riderUid: "sandbox-rider", riderName: "Test Rider", riderPlate: "SBX 0001" } : {}),
       ...(to === "COMPLETED" ? { escrowStatus: "RELEASED", deliveredAt: FieldValue.serverTimestamp() } : {}) });
   }
+});
+
+
+/**
+ * Places this person can send a parcel straight from, each with the words a rider follows: a seller's pinned shop,
+ * their own pinned location (buyers, agents, riders), the branches of restaurants they work for, and the sites of
+ * corporate / courier accounts they belong to. Branches are limited to the ones a scoped member works at.
+ */
+export const parcel_myPlaces = onCall(async (req) => {
+  const { uid } = requireUser(req);
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  const out: Record<string, unknown>[] = [];
+  const add = (id: string, kind: string, label: string, address: string, lat: unknown, lng: unknown, extra: { unit?: string | null; road?: string | null; landmark?: string | null } = {}) => {
+    const at = { lat: Number(lat), lng: Number(lng) };
+    if (!isLL(at) || !cityOf(at)) return;
+    const road = extra.road ?? (roadFromAddress(address) || null);
+    out.push({ id, kind, label: label.slice(0, 80), address: address.slice(0, 200), ...at, unit: extra.unit ?? null, road, landmark: extra.landmark ?? null,
+      directions: pickupDescription({ area: label, standNo: extra.unit ?? null, road, landmark: extra.landmark ?? null }) || address });
+  };
+  const sl = u.storeLocation;
+  if (sl?.geo) add("shop", "shop", [sl.area, sl.standNo ? (/^\d/.test(sl.standNo) ? `Stand ${sl.standNo}` : sl.standNo) : ""].filter(Boolean).join(", ") || (u.storeName ?? "My shop"),
+    u.location?.address ?? sl.area ?? "", sl.geo.lat, sl.geo.lng, { unit: sl.standNo, road: sl.road, landmark: sl.landmark });
+  if (u.location?.latitude != null && !(sl?.geo && Math.abs(sl.geo.lat - u.location.latitude) < 1e-5))
+    add("me", u.role === "SELLER" ? "shop" : "home", u.role === "SELLER" ? (u.storeName ?? "My shop") : "My pinned location", u.location.address ?? "", u.location.latitude, u.location.longitude,
+      { landmark: u.landmark ?? null });
+  const ms = await db.collection("orgMembers").where("uid", "==", uid).where("status", "==", "active").limit(20).get();
+  for (const m of ms.docs) {
+    const mm = m.data(); const o = (await db.doc(`orgs/${mm.orgId}`).get()).data();
+    if (!o || o.status !== "active") continue;
+    const branches = await db.collection(`orgs/${mm.orgId}/branches`).limit(50).get();
+    const scoped = (mm.branchIds ?? mm.siteIds ?? []) as string[];
+    for (const b of branches.docs) {
+      if (b.get("status") === "closed" || (scoped.length && !scoped.includes(b.id))) continue;
+      const kind = (o.kind ?? "restaurant") === "restaurant" ? "branch" : "site";
+      add(`${mm.orgId}:${b.id}`, kind, `${o.tradingName ?? o.name} · ${b.get("name") ?? "Branch"}`, b.get("address") ?? "", b.get("lat"), b.get("lng"),
+        { landmark: b.get("landmark") ?? null, unit: b.get("unit") ?? null, road: b.get("road") ?? null });
+    }
+  }
+  return { places: out.slice(0, 40) };
 });

@@ -103,6 +103,9 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
     var rName by rememberSaveable { mutableStateOf("") }
     var rPhone by rememberSaveable { mutableStateOf("") }
     var instructions by rememberSaveable { mutableStateOf("") }
+    // Exact points: house / shop / stand number, road and landmark at both ends, so the rider finds the door.
+    var pUnit by rememberSaveable { mutableStateOf("") }; var pRoad by rememberSaveable { mutableStateOf("") }; var pMark by rememberSaveable { mutableStateOf("") }
+    var dUnit by rememberSaveable { mutableStateOf("") }; var dRoad by rememberSaveable { mutableStateOf("") }; var dMark by rememberSaveable { mutableStateOf("") }
     var insured by rememberSaveable { mutableStateOf(false) }
     var declared by rememberSaveable { mutableStateOf("") }
     var schedule by rememberSaveable { mutableStateOf(false) }
@@ -162,6 +165,7 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                     if (locating && pickup == null) Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Selo.Red); Text("  Finding your current location…", color = Selo.Mute, fontSize = 13.sp) }
                     // Route card: From (your GPS by default — tap to change) → To, ride-hailing style.
+                    SendFromPlaces(pickup?.id, onPick = { p -> pickupAuto = false; pickup = p; pUnit = p.unit ?: ""; pRoad = p.road ?: ""; pMark = p.landmark ?: "" })
                     RouteAddressCard(pickup, dropoff, onFrom = { pickupAuto = false; pickup = it }, onTo = { dropoff = it },
                         fromHint = "Pickup point", toHint = "Where should it go?", toCityId = toCity, problem = sameCity)
                     if (route != null) IntertownChoice(route, hubCollect) { hubCollect = it }
@@ -187,6 +191,19 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                     if (d != null && me != null) Text("≈ %.1f km from where you are now · the fee uses the road distance From → To".format(
                         selo.Nachipa01.domain.route.Geo.km(selo.Nachipa01.domain.route.LatLng(me.first, me.second), selo.Nachipa01.domain.route.LatLng(d.lat, d.lng))),
                         color = Selo.Mute, fontSize = 12.sp)
+                    LaunchedEffect(pickup) { pickup?.let { if (pRoad.isBlank()) pRoad = selo.Nachipa01.ui.screens.seller.roadFromAddress(it.address); if (pMark.isBlank()) pMark = it.landmark ?: "" } }
+                    LaunchedEffect(dropoff) { dropoff?.let { dRoad = selo.Nachipa01.ui.screens.seller.roadFromAddress(it.address).ifBlank { dRoad }; if (dMark.isBlank()) dMark = it.landmark ?: "" } }
+                    Text("Exact collection point", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SeloField("House / shop / stand no.", pUnit, { pUnit = it.take(30) }, Modifier.weight(1f), placeholder = "e.g. Stand 14")
+                        SeloField("Road", pRoad, { pRoad = it.take(80) }, Modifier.weight(1.2f), placeholder = "e.g. Burma Road") }
+                    SeloField("Landmark near the collection point", pMark, { pMark = it.take(80) }, placeholder = "e.g. Opposite Shoprite")
+                    Text("Exact delivery point", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SeloField("House / plot / shop no.", dUnit, { dUnit = it.take(30) }, Modifier.weight(1f), placeholder = "e.g. Plot 9")
+                        SeloField("Road", dRoad, { dRoad = it.take(80) }, Modifier.weight(1.2f), placeholder = "e.g. Alick Nkhata Rd") }
+                    SeloField("Landmark near the delivery point", dMark, { dMark = it.take(80) }, placeholder = "e.g. Blue gate next to the clinic")
+                    Text("Riders see these with the pin on their map, so they don't get lost.", color = Selo.Mute, fontSize = 12.sp)
                     SeloField("Delivery instructions (optional)", instructions, { instructions = it.take(300) }, placeholder = "e.g. Blue gate, call on arrival")
                     NoteBox(if (route != null && hubCollect) "The receiver gets a 5-digit collection code by SMS when the parcel reaches ${route.toHub}. They show it at the counter to collect."
                         else "The receiver will get a 5-digit delivery code. They must give it to the rider to complete delivery.", Tone.WARN, Icons.Outlined.Pin)
@@ -250,7 +267,8 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                 busy = true; error = null
                 val cal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, scheduleDay); set(java.util.Calendar.HOUR_OF_DAY, scheduleHour); set(java.util.Calendar.MINUTE, 0) }
                 scope.launch {
-                    runCatching { app.backend.createParcel(NewParcel(pickup!!, dropoff!!, weight, desc.trim(), category.ifEmpty { suggested }, notes, rName.trim(), rPhone, instructions,
+                    runCatching { app.backend.createParcel(NewParcel(pickup!!.copy(unit = pUnit.trim().ifBlank { null }, road = pRoad.trim().ifBlank { null }, landmark = pMark.trim().ifBlank { pickup!!.landmark }),
+                        dropoff!!.copy(unit = dUnit.trim().ifBlank { null }, road = dRoad.trim().ifBlank { null }, landmark = dMark.trim().ifBlank { dropoff!!.landmark }), weight, desc.trim(), category.ifEmpty { suggested }, notes, rName.trim(), rPhone, instructions,
                         insured, ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong(), choice.msisdn!!, if (schedule) cal.timeInMillis.takeIf { it > System.currentTimeMillis() + 30 * 60_000 } else null,
                         notifyReceiverOnPickup = notifyReceiver || (smsCoupon != null && quote?.smsCouponProblem == null), smsCouponCode = smsCoupon?.takeIf { quote?.smsCouponProblem == null },
                         intertownRouteId = route?.routeId, intertownMode = if (hubCollect) "hub_collect" else "door")) }
@@ -258,6 +276,54 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                     busy = false
                 }
             }
+        }
+    }
+}
+
+/**
+ * "Send from": the places this person has pinned — a seller's shop, a restaurant branch, a business site, their own
+ * pinned spot, saved addresses — plus pinning the exact spot now (GPS, then confirm the pin on the street map).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SendFromPlaces(selectedId: String?, onPick: (Place) -> Unit) {
+    val app = LocalAppState.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var places by remember { mutableStateOf<List<Pair<String, Place>>>(emptyList()) }
+    val saved by app.backend.savedAddresses().collectAsState(emptyList())
+    LaunchedEffect(Unit) {
+        val local = selo.Nachipa01.ui.screens.seller.StoreLocation.shopPlace(ctx, app.session.value?.uid)?.let { listOf("shop" to it) }.orEmpty()
+        places = runCatching { app.backend.myPinnedPlaces() }.getOrDefault(emptyList()).ifEmpty { local }
+    }
+    val locator = selo.Nachipa01.ui.components.rememberLocator()
+    var locating by remember { mutableStateOf(false) }
+    var picker by remember { mutableStateOf<Place?>(null) }
+    var justPinned by remember { mutableStateOf<Place?>(null) }
+    val icon = { k: String -> when (k) { "shop" -> "🏪"; "branch" -> "🍽"; "site" -> "🏢"; else -> "🏠" } }
+    Text("Send from", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        places.forEach { (k, p) -> SeloChip("${icon(k)} ${p.label}", selectedId == p.id) { onPick(p) } }
+        saved.filter { s -> places.none { it.second.id == s.id } }.take(4).forEach { a -> SeloChip("📌 ${a.nickname}", selectedId == a.place.id) { onPick(a.place) } }
+        SeloChip(if (locating) "Getting an exact fix…" else "📍 Pin my exact spot", false) {
+            if (locating) return@SeloChip
+            locating = true
+            locator.locate { at, problem ->
+                locating = false
+                if (at == null) { app.info(problem ?: "Couldn't find your location."); return@locate }
+                scope.launch { picker = runCatching { app.backend.reverseGeocode(at.lat, at.lng).copy(lat = at.lat, lng = at.lng) }.getOrElse {
+                    val c = selo.Nachipa01.domain.Cities.cityOf(at.lat, at.lng)
+                    Place("pin", "Pinned spot", "%.5f, %.5f".format(at.lat, at.lng), at.lat, at.lng, c?.id, c?.name, selo.Nachipa01.domain.Cities.nearestNeighbourhood(at.lat, at.lng), c != null) } }
+            }
+        }
+    }
+    picker?.let { start -> selo.Nachipa01.ui.components.MapPicker(start, start.cityId, onDismiss = { picker = null },
+        note = "Move the map so the pin is exactly where the rider should collect the parcel.", onConfirm = { p -> picker = null; onPick(p); justPinned = p }) }
+    justPinned?.let { p ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Save this spot for next time?", fontSize = 12.sp, color = Selo.Mute, modifier = Modifier.weight(1f))
+            TextButton({ scope.launch { runCatching { app.backend.saveMyAddress("My pinned spot", p, makeDefault = true) }
+                .onSuccess { app.ok("Saved. It's under Send from next time.") }.onFailure { app.info(it.message ?: "Couldn't save it.") }; justPinned = null } }) { Text("Save", color = Selo.Red, fontWeight = FontWeight.Bold) }
         }
     }
 }

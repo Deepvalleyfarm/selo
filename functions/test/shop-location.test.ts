@@ -17,3 +17,9 @@ describe("shop location for riders", () => {
     expect(pickupDescription(null)).toBe("");
   });
 });
+describe("no repeated stand number", () => {
+  it("doesn't say the stand twice", () => {
+    expect(pickupDescription({ area: "Kabwata Market, Stand 14", standNo: "Stand 14", road: "Burma Road" })).toBe("Kabwata Market, Stand 14 · on Burma Road");
+    expect(pickupDescription({ area: "Kabwata Market, Stand 14", standNo: "14" })).toBe("Kabwata Market, Stand 14");
+  });
+});

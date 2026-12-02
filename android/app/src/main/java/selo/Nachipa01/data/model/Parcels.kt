@@ -36,6 +36,10 @@ data class Place(
     val placeId: String? = null,
     /** A building or named place within 10 m of the point — shown to riders. */
     val landmark: String? = null,
+    /** House / plot / shop / stand number and the road — so a rider finds the exact door. */
+    val unit: String? = null, val road: String? = null,
+    /** Server-built line a rider follows ("Kabwata Market, Stand 14 · on Burma Road · near Shoprite"). */
+    val directions: String? = null,
 ) {
     val short get() = label.ifBlank { address }
 }

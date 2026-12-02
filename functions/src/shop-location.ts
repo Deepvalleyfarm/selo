@@ -21,7 +21,9 @@ export function cleanSpot(d: any): ShopSpot {
 /** The rider's pickup line. Falls back to whatever is known (address, then nothing). */
 export function pickupDescription(s: ShopSpot | null | undefined, shopName?: string | null): string {
   if (!s) return "";
-  const stand = s.standNo ? (/^\d/.test(s.standNo) ? `Stand ${s.standNo}` : s.standNo) : "";
+  let stand = s.standNo ? (/^\d/.test(s.standNo) ? `Stand ${s.standNo}` : s.standNo) : "";
+  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (stand && s.area && norm(s.area).includes(norm(stand))) stand = ""; // the place name already says it
   const place = [s.area, stand].filter(Boolean).join(", ");
   const parts = [place || (shopName ?? ""), s.road ? `on ${s.road}` : "", s.landmark && s.landmark !== s.area ? `near ${s.landmark}` : ""].filter(Boolean);
   return parts.length ? parts.join(" · ") : (s.address ?? "");

@@ -431,6 +431,7 @@ fun PreviewListingScreen(onBack: () -> Unit, onPosted: () -> Unit) {
 @Composable
 private fun StoreLocationFields(f: ListingForm, edit: (ListingForm.() -> ListingForm) -> Unit) {
     val app = LocalAppState.current
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val locator = selo.Nachipa01.ui.components.rememberLocator()
     var locating by remember { mutableStateOf(false) }
@@ -473,7 +474,7 @@ private fun StoreLocationFields(f: ListingForm, edit: (ListingForm.() -> Listing
         selo.Nachipa01.ui.components.MapPicker(start, start.cityId, onDismiss = { picker = null }, note = "Move the map so the pin sits exactly on your shop's entrance" +
             (acc?.let { " (GPS accurate to about ${it.toInt()} m)" } ?: "") + ". Riders will come to this exact spot.", onConfirm = { place ->
             picker = null
-            val road = roadFrom(place.address).ifBlank { f.road }
+            val road = roadFromAddress(place.address).ifBlank { f.road }
             val landmark = f.location.ifBlank { place.landmark ?: "" }
             edit { copy(district = place.cityName ?: district, area = area.ifBlank { place.neighbourhood ?: "" }, road = road, location = landmark, shopPinned = true) }
             app.listingGeo.value = place.lat to place.lng
@@ -481,7 +482,8 @@ private fun StoreLocationFields(f: ListingForm, edit: (ListingForm.() -> Listing
             scope.launch {
                 val cur = app.listingForm.value ?: f
                 runCatching { app.backend.saveShopSpot(place, acc, cur.area, cur.standNo, road, landmark) }
-                    .onSuccess { line -> app.ok(line?.let { "Shop pinned. Riders will see: $it" } ?: "Shop pinned.") }
+                    .onSuccess { line -> StoreLocation.save(ctx, app.session.value?.uid, app.listingForm.value ?: cur); StoreLocation.savePin(ctx, app.session.value?.uid, place.lat, place.lng, line)
+                        app.ok(line?.let { "Shop pinned. Riders will see: $it" } ?: "Shop pinned.") }
                     .onFailure { app.info("Pinned for this listing. We couldn't save it to your shop: ${it.message}") }
                 saving = false
             }
@@ -490,12 +492,6 @@ private fun StoreLocationFields(f: ListingForm, edit: (ListingForm.() -> Listing
     SeloField("Road / street the shop is on", f.road, { v -> edit { copy(road = v.take(80)) } }, placeholder = "e.g. Burma Road")
     if (shopSaved) Text("📍 Exact shop spot saved — riders are guided to this pin.", color = Selo.GreenDark, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     if (f.area.isNotBlank()) Text("Buyers see: ${StoreLocation.label(f)}", color = Selo.Mute, fontSize = 12.sp)
-}
-
-/** "34774 Alick Nkhata Rd, Lusaka, Zambia" → "Alick Nkhata Rd" (same rule as the server). */
-private fun roadFrom(address: String): String {
-    val first = address.split(",").firstOrNull()?.trim().orEmpty().replace(Regex("^(?i)(plot|stand|house|no\\.?)?\\s*[\\d/-]+[a-z]?\\s+"), "").trim()
-    return if (Regex("(?i)\\b(rd|road|street|st|avenue|ave|drive|dr|way|close|crescent|lane|ln|highway|hwy|boulevard|blvd)\\b").containsMatchIn(first)) first else ""
 }
 
 /** Well-known trading places, so sellers in markets can pick theirs quickly. */

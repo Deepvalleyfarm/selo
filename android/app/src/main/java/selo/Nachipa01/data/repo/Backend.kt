@@ -186,6 +186,8 @@ interface Backend {
     // ------------------------------------------------ v6.4 parcels
     suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean = false, smsCouponCode: String? = null): ParcelQuoteResult
     suspend fun createParcel(r: NewParcel): String
+    /** Places this person can send a parcel from: pinned shop, own pinned location, restaurant branches, business sites. */
+    suspend fun myPinnedPlaces(): List<Pair<String, Place>> = emptyList()
     /** Seller at their shop: exact confirmed spot + words for riders (area, stand, road, landmark). Returns the rider's pickup line. */
     suspend fun saveShopSpot(p: Place, accuracyM: Float?, area: String, standNo: String, road: String, landmark: String): String? { saveMyLocation(p); return null }
     /** Inter-town routes open for booking (none until SeloNaChipa switches the service on). */

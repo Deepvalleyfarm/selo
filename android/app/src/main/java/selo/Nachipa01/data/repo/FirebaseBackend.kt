@@ -488,7 +488,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val earn = ((get("fees") as? Map<String, Any?>)?.get("riderEarningsNgwee") as? Number)?.toLong()
         return Order(id, getString("senderUid") ?: "", getString("senderUid") ?: "", p.senderName.ifBlank { "Sender" }, getString("riderUid"), p.riderName,
             listOf(OrderItem("", p.description.ifBlank { p.category }, 1, 0)), 0, p.deliveryNgwee, p.totalNgwee, st, getString("cityName") ?: "",
-            p.dropoff.address.ifBlank { p.dropoff.label }, p.pickup.address.ifBlank { p.pickup.label }, distanceKm = p.distanceKm, isParcel = true,
+            p.dropoff.directions ?: p.dropoff.address.ifBlank { p.dropoff.label }, p.pickup.directions ?: p.pickup.address.ifBlank { p.pickup.label }, distanceKm = p.distanceKm, isParcel = true,
             buyerName = p.receiverName, buyerMsisdn = p.receiverMsisdn, itemsSummary = "${p.description} · ${p.weightBand}",
             pickupLat = p.pickup.lat, pickupLng = p.pickup.lng, dropLat = p.dropoff.lat, dropLng = p.dropoff.lng, kind = "parcel", codeState = p.codeState,
             arrivedAt = getTimestamp("arrivedAt")?.toDate()?.time, riderEarningsNgwee = earn, weightBand = p.weightBand, distanceApproximate = p.approximate,
@@ -890,7 +890,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     private fun Map<*, *>.toPlace(): Place = Place(this["id"] as? String ?: "", this["label"] as? String ?: "", this["address"] as? String ?: "",
         (this["lat"] as Number).toDouble(), (this["lng"] as Number).toDouble(), this["cityId"] as? String, this["cityName"] as? String, this["neighbourhood"] as? String,
         this["inServiceArea"] != false, this["approximate"] == true, (this["id"] as? String)?.takeIf { it.startsWith("addr:") }, this["placeId"] as? String, this["landmark"] as? String)
-    private fun Place.wire() = mapOf("label" to label, "address" to address, "lat" to lat, "lng" to lng, "neighbourhood" to neighbourhood, "addressId" to addressId, "landmark" to landmark)
+    private fun Place.wire() = mapOf("label" to label, "address" to address, "lat" to lat, "lng" to lng, "neighbourhood" to neighbourhood, "addressId" to addressId, "landmark" to landmark,
+        "unit" to unit, "road" to road)
 
     private var preAuth: Map<String, String>? = null
     override fun setPreAuth(msisdn: String?, otpToken: String?) { preAuth = if (msisdn != null && otpToken != null) mapOf("msisdn" to msisdn, "otpToken" to otpToken) else null }
@@ -910,6 +911,15 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun reverseGeocode(lat: Double, lng: Double) = call("geo_reverse", geo(mapOf("lat" to lat, "lng" to lng))).toPlace()
     override suspend fun saveMyLocation(p: Place) { call("location_save", mapOf("address" to p.address, "label" to p.label, "latitude" to p.lat, "longitude" to p.lng,
         "placeId" to p.placeId, "source" to "user")) }
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun myPinnedPlaces(): List<Pair<String, Place>> =
+        (call("parcel_myPlaces", emptyMap())["places"] as? List<Map<String, Any?>> ?: emptyList()).mapNotNull { m ->
+            val lat = (m["lat"] as? Number)?.toDouble() ?: return@mapNotNull null; val lng = (m["lng"] as? Number)?.toDouble() ?: return@mapNotNull null
+            val c = selo.Nachipa01.domain.Cities.cityOf(lat, lng)
+            (m["kind"] as? String ?: "home") to Place(m["id"] as? String ?: "pin", m["label"] as? String ?: "", m["address"] as? String ?: "", lat, lng, c?.id, c?.name,
+                selo.Nachipa01.domain.Cities.nearestNeighbourhood(lat, lng), c != null, landmark = m["landmark"] as? String, unit = m["unit"] as? String,
+                road = m["road"] as? String, directions = m["directions"] as? String)
+        }
     override suspend fun saveShopSpot(p: Place, accuracyM: Float?, area: String, standNo: String, road: String, landmark: String): String? =
         call("location_save", mapOf("address" to p.address, "label" to p.label, "latitude" to p.lat, "longitude" to p.lng, "placeId" to p.placeId, "source" to "shop_pin",
             "accuracyM" to accuracyM?.toDouble(), "shop" to mapOf("area" to area, "standNo" to standNo, "road" to road, "landmark" to landmark, "confirmedOnMap" to true)))["directions"] as? String
@@ -1026,7 +1036,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     private fun DocumentSnapshot.toParcel(me: String?): Parcel {
         fun pl(k: String): Place { val m = get(k) as? Map<String, Any?> ?: emptyMap()
             return Place(k, m["label"] as? String ?: "", m["address"] as? String ?: "", (m["lat"] as? Number)?.toDouble() ?: 0.0, (m["lng"] as? Number)?.toDouble() ?: 0.0,
-                getString("cityId"), getString("cityName"), m["neighbourhood"] as? String) }
+                getString("cityId"), getString("cityName"), m["neighbourhood"] as? String, landmark = m["landmark"] as? String, unit = m["unit"] as? String,
+                road = m["road"] as? String, directions = m["directions"] as? String) }
         val f = get("fees") as? Map<String, Any?> ?: emptyMap(); fun fl(k: String) = (f[k] as? Number)?.toLong() ?: 0
         val r = (get("codeRecipient") ?: get("receiver")) as? Map<String, Any?> ?: emptyMap()
         val geo = get("riderGeo") as? Map<String, Any?>

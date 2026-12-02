@@ -122,7 +122,8 @@ fun MiniStat(value: String, label: String, modifier: Modifier = Modifier, color:
 
 /* ------------------------------------------------------------------ route map */
 
-data class MapStop(val at: LatLng, val type: StopType, val number: Int, val done: Boolean = false)
+/** [label] = where exactly (e.g. "Kabwata Market, Stand 14 · on Burma Road · near Shoprite"); [shop] = a seller's pinned shop. */
+data class MapStop(val at: LatLng, val type: StopType, val number: Int, val done: Boolean = false, val label: String? = null, val shop: Boolean = false)
 
 /**
  * Vector route map (no Maps SDK key needed): street grid backdrop, route as a red dashed line through every stop,
@@ -132,7 +133,8 @@ data class MapStop(val at: LatLng, val type: StopType, val number: Int, val done
 @Composable
 fun RouteMap(path: List<LatLng>, stops: List<MapStop>, rider: LatLng?, modifier: Modifier = Modifier, follow: Boolean = false, heading: Double? = null, schematic: Boolean = false,
              traffic: List<TrafficSegment> = emptyList(), etaMin: Int? = null) {
-    if (schematic || !selo.Nachipa01.ui.maps.Maps.enabled) { SchematicRouteMap(path, stops, rider, modifier, follow, heading, traffic, etaMin); return }
+    // Real streets (OpenStreetMap, or Google when switched on); the schematic sketch only in tests or when asked for.
+    if (schematic || selo.Nachipa01.ui.maps.Maps.testing) { SchematicRouteMap(path, stops, rider, modifier, follow, heading, traffic, etaMin); return }
     val g = { p: LatLng -> com.google.android.gms.maps.model.LatLng(p.lat, p.lng) }
     val open = stops.filter { !it.done }
     val dest = open.maxByOrNull { it.number }?.at ?: path.lastOrNull()
@@ -140,11 +142,14 @@ fun RouteMap(path: List<LatLng>, stops: List<MapStop>, rider: LatLng?, modifier:
     // the rider as a car, and the route coloured by live traffic (green free-flowing · yellow slow · red jam).
     val pins = buildList {
         (rider ?: path.firstOrNull())?.let { if (rider == null) add(selo.Nachipa01.ui.maps.MapPin("start", g(it), selo.Nachipa01.ui.maps.PinKind.RING)) }
-        stops.filter { it.at != dest || it.done }.forEach { s -> add(selo.Nachipa01.ui.maps.MapPin("${s.type}:${s.number}:${s.at.lat}", g(s.at),
-            if (s.done) selo.Nachipa01.ui.maps.PinKind.DONE else if (s.type == StopType.PICKUP) selo.Nachipa01.ui.maps.PinKind.PICKUP else selo.Nachipa01.ui.maps.PinKind.DROPOFF,
-            label = s.number.takeIf { it > 0 }?.toString())) }
-        dest?.let { add(selo.Nachipa01.ui.maps.MapPin("end", g(it), selo.Nachipa01.ui.maps.PinKind.RING))
-            if (etaMin != null) add(selo.Nachipa01.ui.maps.MapPin("eta", g(it), selo.Nachipa01.ui.maps.PinKind.ETA, label = etaMin.coerceAtLeast(1).toString())) }
+        // Every stop is a pin (a shop pin for a seller's pinned shop), so the rider sees exactly where to go.
+        stops.forEach { s -> add(selo.Nachipa01.ui.maps.MapPin("${s.type}:${s.number}:${s.at.lat}", g(s.at),
+            when { s.done -> selo.Nachipa01.ui.maps.PinKind.DONE; s.shop -> selo.Nachipa01.ui.maps.PinKind.STORE
+                s.type == StopType.PICKUP -> selo.Nachipa01.ui.maps.PinKind.PICKUP; else -> selo.Nachipa01.ui.maps.PinKind.DROPOFF },
+            label = if (s.shop && !s.done) null else s.number.takeIf { it > 0 }?.toString(), title = s.label)) }
+        val destLabelled = stops.any { !it.done && it.at == dest && it.label != null }
+        dest?.let { if (!destLabelled) { add(selo.Nachipa01.ui.maps.MapPin("end", g(it), selo.Nachipa01.ui.maps.PinKind.RING))
+            if (etaMin != null) add(selo.Nachipa01.ui.maps.MapPin("eta", g(it), selo.Nachipa01.ui.maps.PinKind.ETA, label = etaMin.coerceAtLeast(1).toString())) } }
         rider?.let { add(selo.Nachipa01.ui.maps.MapPin("rider", g(it), selo.Nachipa01.ui.maps.PinKind.CAR, rotation = (heading ?: 0.0).toFloat())) }
     }
     val lines = buildList {
@@ -154,8 +159,24 @@ fun RouteMap(path: List<LatLng>, stops: List<MapStop>, rider: LatLng?, modifier:
     val fitKey = "${stops.size}:${path.size}:${path.firstOrNull()}:${path.lastOrNull()}"
     val camera = if (follow && rider != null) selo.Nachipa01.ui.maps.MapCamera.Follow(g(rider), (heading ?: 0.0).toFloat())
         else selo.Nachipa01.ui.maps.MapCamera.Fit((path.ifEmpty { stops.map { it.at } } + listOfNotNull(rider)).map(g), fitKey, paddingDp = 64)
-    selo.Nachipa01.ui.maps.SeloMap(selo.Nachipa01.ui.maps.MapScene(pins, lines, camera), modifier.clip(RoundedCornerShape(if (follow) 0.dp else 14.dp))) {
-        SchematicRouteMap(path, stops, rider, modifier, follow, heading, traffic, etaMin)
+    // The next stop's exact place in words, always on top of the map; tapping any pin shows that stop's.
+    var tapped by remember { mutableStateOf<String?>(null) }
+    val next = stops.filter { !it.done }.minByOrNull { if (it.number > 0) it.number else Int.MAX_VALUE }
+    val callbacks = remember { selo.Nachipa01.ui.maps.MapCallbacks(onPinClick = { p -> tapped = p.title }) }
+    Box(modifier.clip(RoundedCornerShape(if (follow) 0.dp else 14.dp))) {
+        selo.Nachipa01.ui.maps.SeloMap(selo.Nachipa01.ui.maps.MapScene(pins, lines, camera), Modifier.fillMaxSize(), callbacks) {
+            SchematicRouteMap(path, stops, rider, Modifier.fillMaxSize(), follow, heading, traffic, etaMin)
+        }
+        (tapped ?: next?.label)?.let { text ->
+            val icon = if (tapped == null && next?.shop == true) "🏪" else if (tapped == null && next?.type == StopType.DROPOFF) "🏁" else "📍"
+            Row(Modifier.align(Alignment.TopStart).padding(top = if (follow) 96.dp else 8.dp, start = 8.dp, end = 8.dp)
+                .background(Color.White, RoundedCornerShape(12.dp)).border(1.dp, Selo.Line, RoundedCornerShape(12.dp)).clickable { tapped = null }.padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("$icon ", fontSize = 15.sp)
+                Column { Text(if (tapped != null) "Stop" else if (next?.type == StopType.PICKUP) "Collect at" else "Deliver to", color = Selo.Mute, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    Text(text, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2) }
+            }
+        }
     }
 }
 

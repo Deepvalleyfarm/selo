@@ -120,7 +120,8 @@ fun rememberRouteController(active: List<Order>, vehicle: String): RouteControll
 
 private fun mapStops(plan: PlannedRoute?, all: List<Stop>): List<MapStop> {
     val order = plan?.stops.orEmpty()
-    return all.filter { it.at != null }.map { s -> MapStop(s.at!!, s.type, order.indexOfFirst { it.id == s.id } + 1, s.done) }
+    return all.filter { it.at != null }.map { s -> MapStop(s.at!!, s.type, order.indexOfFirst { it.id == s.id } + 1, s.done,
+        label = s.address.ifBlank { s.label }.ifBlank { null }, shop = s.type == StopType.PICKUP && !s.orderId.startsWith("PCL-")) }
 }
 
 /* =================================================================== DISPATCH CARD (6.4) */
@@ -166,7 +167,8 @@ fun DispatchOverlay(o: Order, active: List<Order>, profile: RiderProfile?, rc: R
                         Text(o.pickup, color = Selo.Mute, fontSize = 13.sp)
                         away?.let { Text("${km(it)} away", color = Selo.Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                     }
-                    RouteMap(listOfNotNull(me, pickup, drop), listOfNotNull(pickup?.let { MapStop(it, StopType.PICKUP, 1) }, drop?.let { MapStop(it, StopType.DROPOFF, 2) }), me,
+                    RouteMap(listOfNotNull(me, pickup, drop), listOfNotNull(pickup?.let { MapStop(it, StopType.PICKUP, 1, label = o.pickup.ifBlank { null }, shop = !o.isParcel) },
+                        drop?.let { MapStop(it, StopType.DROPOFF, 2, label = o.dropoff.ifBlank { null }) }), me,
                         Modifier.size(120.dp, 96.dp), schematic = true)
                 }
                 Column(Modifier.fillMaxWidth().background(Selo.Surface, RoundedCornerShape(14.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
