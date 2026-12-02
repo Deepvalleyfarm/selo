@@ -54,7 +54,7 @@ export default function Promotions() {
     </div>
     <div className="grid2">
       <Panel title="Revenue per day · last 14 days">
-        <div className="stack">{perDay.map((x) => <div className="sb" key={x.d} title={`${x.d}: Boost ${k(x.boost)} · Story ${k(x.story)} · Fees ${k(x.fees)}`}>
+        <div className="bar-stack">{perDay.map((x) => <div className="sb" key={x.d} title={`${x.d}: Boost ${k(x.boost)} · Story ${k(x.story)} · Fees ${k(x.fees)}`}>
           <div className="col" style={{ height: `${((x.boost + x.story + x.fees) / maxDay) * 100}%` }}>
             <i style={{ flex: x.fees, background: "var(--rev-fees)" }} /><i style={{ flex: x.story, background: "var(--rev-story)" }} /><i style={{ flex: x.boost, background: "var(--brand)" }} />
           </div><span>{x.d.slice(8)}</span></div>)}</div>

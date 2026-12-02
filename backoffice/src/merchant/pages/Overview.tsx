@@ -35,7 +35,7 @@ export function Overview({ orgId, branchId, headOffice }: Ctx) {
       </div>
       <p className="mute small">{d.note}</p>
       <div className="two">
-        <div className="card"><h3>Orders by hour</h3><div className="hours">{d.ordersByHour.map((n: number, h: number) =>
+        <div className="card"><h3>Orders by hour</h3><div className="hour-chart">{d.ordersByHour.map((n: number, h: number) =>
           <div key={h} title={`${h}:00 · ${n} orders`}><span style={{ height: `${(n / max) * 100}%` }} /><small>{h % 3 === 0 ? h : ""}</small></div>)}</div></div>
         <div className="card"><h3>Best sellers</h3>{d.topItems.length ? <ol className="best">{d.topItems.map((i: any) => <li key={i.title}><span>{i.title}</span><b>{i.qty}</b></li>)}</ol> : <p className="mute small">No sales yet.</p>}</div>
       </div>

@@ -80,9 +80,9 @@ label.inline { flex-direction: row; align-items: center; gap: 6px; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 10px; }
 .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; } .kpi span { display: block; color: var(--mute); font-size: 12.5px; } .kpi b { font-size: 22px; }
 .two { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; } @media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
-.hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; height: 140px; align-items: end; }
-.hours div { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; } .hours span { background: var(--red); border-radius: 3px 3px 0 0; min-height: 1px; }
-.hours small { font-size: 10px; color: var(--mute); text-align: center; height: 14px; }
+.hour-chart { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; height: 140px; align-items: end; }
+.hour-chart div { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; } .hour-chart span { background: var(--red); border-radius: 3px 3px 0 0; min-height: 1px; }
+.hour-chart small { font-size: 10px; color: var(--mute); text-align: center; height: 14px; }
 .best { padding-left: 18px; } ol.best li { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip { background: var(--chip); border: 1px solid transparent; border-radius: 18px; padding: 6px 12px; cursor: pointer; font-weight: 600; min-height: 36px; }
@@ -108,7 +108,8 @@ label.inline { flex-direction: row; align-items: center; gap: 6px; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 .group { border: 1px dashed var(--line); border-radius: 10px; padding: 10px; } .opt { margin: 6px 0 0 12px; }
 .tiny { width: 80px; } select[multiple] { min-height: 90px; }
-table.hours td:first-child { text-transform: capitalize; width: 60px; }
+table.week-hours td:first-child { text-transform: capitalize; width: 60px; }
+table.week-hours td { vertical-align: middle; white-space: nowrap; } table.week-hours input[type=time] { min-width: 108px; }
 .kitems small { display: block; }
 .code::placeholder { letter-spacing: normal; font-size: 14px; }
 

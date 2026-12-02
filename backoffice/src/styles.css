@@ -104,11 +104,11 @@ tr.click { cursor: pointer; } tr.click:hover td { background: #faf9fb; }
 /* ---- v6.2 Boosts & revenue */
 :root { --rev-story: #7c3aed; --rev-fees: #0d9488; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
-.stack { display: flex; align-items: flex-end; gap: 6px; height: 170px; padding-top: 6px; }
-.stack .sb { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; min-width: 0; }
-.stack .col { width: 100%; max-width: 26px; display: flex; flex-direction: column; border-radius: 4px 4px 0 0; overflow: hidden; min-height: 2px; background: #f1eff4; }
-.stack .col i { display: block; min-height: 0; }
-.stack span { font-size: 10px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.bar-stack { display: flex; align-items: flex-end; gap: 6px; height: 170px; padding-top: 6px; }
+.bar-stack .sb { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; min-width: 0; }
+.bar-stack .col { width: 100%; max-width: 26px; display: flex; flex-direction: column; border-radius: 4px 4px 0 0; overflow: hidden; min-height: 2px; background: #f1eff4; }
+.bar-stack .col i { display: block; min-height: 0; }
+.bar-stack span { font-size: 10px; color: var(--mute); font-variant-numeric: tabular-nums; }
 .legend { display: flex; gap: 14px; margin-top: 10px; font-size: 11.5px; color: var(--mute); }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 .oprows { display: grid; gap: 14px; padding: 4px 0; }
@@ -128,3 +128,26 @@ tr.click { cursor: pointer; } tr.click:hover td { background: #faf9fb; }
 .bubble { background: #f1eff4; border-radius: 12px; padding: 9px 11px; max-width: 85%; font-size: 12.5px; }
 .bubble.me { background: var(--brand); color: #fff; justify-self: end; }
 .bubble small { display: block; opacity: .7; font-size: 10.5px; margin-top: 3px; }
+
+/* ---- Layout kit for operational forms inside panels (logistics, inter-town, providers, KYC, restaurants) ---- */
+.row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 8px 0; min-width: 0; }
+.stack, .card.stack { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.panel label, .card label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; font-weight: 700; color: var(--mute); min-width: 0; }
+.panel label.row, .card label.row { flex-direction: row; align-items: center; }
+.panel input:not([type=checkbox]):not([type=radio]), .panel select, .panel textarea, .card input:not([type=checkbox]):not([type=radio]), .card select, .card textarea {
+  border: 1.3px solid #dcd8e0; border-radius: 8px; padding: 7px 10px; background: #fff; color: var(--ink); font-weight: 500; font-size: 13px; min-width: 0; max-width: 100%; }
+.panel input:focus, .panel select:focus, .panel textarea:focus { border-color: var(--brand); outline: none; }
+.btn.sm { padding: 5px 10px; font-size: 11.5px; }
+.link.danger, .btn.danger { color: var(--brand); }
+.btn.out.danger { border-color: var(--brand); }
+pre.code, textarea.code { background: #f7f6f9; border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px; white-space: pre-wrap; word-break: break-word; overflow: auto; max-height: 420px; width: 100%; box-sizing: border-box; }
+.kpi { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.kpi span { color: var(--mute); font-size: 11.5px; } .kpi b { display: block; font-size: 21px; font-weight: 800; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.pill.collected { background: var(--ok-bg); color: var(--green); }
+.bad { color: var(--brand); font-weight: 700; }
+.panel h4 { margin: 12px 0 6px; font-size: 12.5px; }
+.tablewrap { overflow-x: auto; max-width: 100%; }
+.panel .inp input:not([type=checkbox]):not([type=radio]), .card .inp input:not([type=checkbox]):not([type=radio]) { border: 0; border-radius: 0; padding: 7px 10px; font-weight: 700; font-size: 14px; }
