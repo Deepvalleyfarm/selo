@@ -48,7 +48,10 @@ export default function LogisticsControl() {
     <Panel title="Accounts" right={<select value={filter} onChange={(e) => setFilter(e.target.value)}>{["pending_review", "active", "suspended", "rejected", "all"].map((s) => <option key={s} value={s}>{s.replace("_", " ")}</option>)}</select>}>
       <Table<any> rows={shown} empty={acc ? "Nothing here." : "Loading…"} cols={[
         { h: "Account", r: (o) => <><b>{o.tradingName ?? o.name}</b><div className="mute">{o.name}{o.registrationNumber ? ` · ${o.registrationNumber}` : ""}{o.tpin ? ` · TPIN ${o.tpin}` : ""}</div></> },
-        { h: "Type", r: (o) => o.kind === "courier" ? `Courier${o.courier?.fleet ? ` · ${o.courier.fleet.riders} riders` : ""}` : `Corporate · ${o.orgType}` },
+        { h: "Type", r: (o) => o.kind === "courier" ? <>Courier{o.courier?.fleet ? ` · ${o.courier.fleet.riders} riders, ${o.courier.fleet.vehicles} vehicles` : ""}
+          {o.courier?.services?.length ? <div className="mute">{o.courier.services.map((x: string) => x.replace(/_/g, " ")).join(", ")}</div> : null}
+          {o.courier?.localCoverage?.length ? <div className="mute">Local: {o.courier.localCoverage.join(", ")}</div> : null}
+          {o.courier?.interTownCoverage?.length ? <div className="mute">Routes: {o.courier.interTownCoverage.join(" · ")}</div> : null}</> : `Corporate · ${o.orgType}` },
         { h: "Contact", r: (o) => <>{o.contact?.name}<div className="mute">{o.contact?.phone} {o.contact?.email ?? ""}</div></> },
         { h: "Towns", r: (o) => (o.towns ?? []).join(", ") }, { h: "Payment", r: (o) => o.preferredPayment },
         { h: "Documents", r: (o) => o.documents.length ? o.documents.map((d: any) => <button key={d.name} className="link" onClick={() => doc(o, d.name)}>{d.name.replace(/_/g, " ")}</button>) : <span className="mute">none</span> },

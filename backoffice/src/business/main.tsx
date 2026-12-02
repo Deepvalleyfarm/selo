@@ -4,7 +4,7 @@ import { PageGuard } from "../lib/PageGuard";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { auth, isDemo } from "../lib/firebase";
 import { call, signIn, signOutNow, type Org } from "./api";
-import { Msg, useMsg } from "./components";
+import { Msg, RoutePicker, TownPicker, useMsg } from "./components";
 import { Book } from "./pages/Book";
 import { Shipments } from "./pages/Shipments";
 import { Bulk } from "./pages/Bulk";
@@ -71,25 +71,32 @@ function Home() {
 }
 
 function Apply({ onDone }: { onDone: () => void }) {
-  const [f, setF] = useState<any>({ kind: "corporate", name: "", tradingName: "", registrationNumber: "", tpin: "", orgType: "bank", address: "", towns: "", contactName: "", email: "", phone: "", preferredPayment: "prepaid",
-    services: [] as string[], fleetRiders: "", fleetVehicles: "", localCoverage: "", interTownCoverage: "" });
+  const [f, setF] = useState<any>({ kind: "corporate", name: "", tradingName: "", registrationNumber: "", tpin: "", orgType: "bank", address: "", towns: [] as string[], contactName: "", email: "", phone: "", preferredPayment: "prepaid",
+    services: [] as string[], fleetRiders: "", fleetVehicles: "", localCoverage: [] as string[], interTownCoverage: [] as string[] });
   const { m, run } = useMsg();
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
-  const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
+  const SERVICES: [string, string][] = [["same_day", "Same-day delivery"], ["express", "Express"], ["scheduled", "Scheduled collections"], ["documents", "Documents"], ["heavy", "Heavy parcels"], ["inter_town", "Inter-town"]];
   return <div className="card stack"><h3>Apply</h3><Msg m={m} />
     <label>Account type<select value={f.kind} onChange={set("kind")}><option value="corporate">Corporate logistics (send parcels for your organisation)</option><option value="courier">Courier company (deliver for your own customers)</option></select></label>
     <div className="grid3"><label>Registered name<input value={f.name} onChange={set("name")} /></label><label>Trading name<input value={f.tradingName} onChange={set("tradingName")} /></label>
       <label>Registration number<input value={f.registrationNumber} onChange={set("registrationNumber")} /></label><label>TPIN<input value={f.tpin} onChange={set("tpin")} /></label>
       {f.kind === "corporate" && <label>Type<select value={f.orgType} onChange={set("orgType")}>{["bank", "insurance", "retail", "pharmacy", "healthcare", "legal", "accounting", "government", "education", "ecommerce", "wholesale", "sme", "ngo", "other"].map((t) => <option key={t}>{t}</option>)}</select></label>}
-      <label>Business address<input value={f.address} onChange={set("address")} /></label><label>Towns you operate in<input value={f.towns} onChange={set("towns")} placeholder="Lusaka, Ndola, Kitwe" /></label>
+      <label>Business address<input value={f.address} onChange={set("address")} /></label>
       <label>Contact person<input value={f.contactName} onChange={set("contactName")} /></label><label>Business email<input value={f.email} onChange={set("email")} /></label><label>Business phone<input value={f.phone} onChange={set("phone")} /></label>
       <label>Payment<select value={f.preferredPayment} onChange={set("preferredPayment")}><option value="prepaid">Prepaid (mobile money)</option><option value="postpaid">Postpaid (invoice)</option><option value="hybrid">Both</option></select></label></div>
-    {f.kind === "courier" && <div className="grid3">
-      <label>Services<select multiple value={f.services} onChange={(e) => setF({ ...f, services: [...e.target.selectedOptions].map((o) => o.value) })}>{["same_day", "express", "scheduled", "documents", "heavy", "inter_town"].map((s) => <option key={s} value={s}>{s.replace("_", " ")}</option>)}</select></label>
-      <label>Riders<input inputMode="numeric" value={f.fleetRiders} onChange={set("fleetRiders")} /></label><label>Vehicles<input inputMode="numeric" value={f.fleetVehicles} onChange={set("fleetVehicles")} /></label>
-      <label>Local coverage<input value={f.localCoverage} onChange={set("localCoverage")} placeholder="Lusaka, Kabwe" /></label><label>Inter-town coverage<input value={f.interTownCoverage} onChange={set("interTownCoverage")} placeholder="Lusaka–Kitwe" /></label></div>}
+    <div className="field-block"><b>Towns you operate in</b><TownPicker value={f.towns} onChange={(v) => setF({ ...f, towns: v })} /></div>
+    {f.kind === "courier" && <>
+      <div className="field-block"><b>Services</b><div className="checks-grid">{SERVICES.map(([k, l]) => <label key={k} className={`check ${f.services.includes(k) ? "on" : ""}`}>
+        <input type="checkbox" checked={f.services.includes(k)} onChange={(e) => setF({ ...f, services: e.target.checked ? [...f.services, k] : f.services.filter((x: string) => x !== k) })} />{l}</label>)}</div></div>
+      <div className="grid3"><label>Riders<input inputMode="numeric" value={f.fleetRiders} onChange={(e) => setF({ ...f, fleetRiders: e.target.value.replace(/\D/g, "") })} /></label>
+        <label>Vehicles<input inputMode="numeric" value={f.fleetVehicles} onChange={(e) => setF({ ...f, fleetVehicles: e.target.value.replace(/\D/g, "") })} /></label></div>
+      <div className="field-block"><b>Local coverage <span className="small mute">(towns where you deliver within the town)</span></b><TownPicker value={f.localCoverage} onChange={(v) => setF({ ...f, localCoverage: v })} /></div>
+      {(f.services.includes("inter_town") || f.interTownCoverage.length > 0) && <div className="field-block"><b>Inter-town coverage <span className="small mute">(routes you carry between towns)</span></b>
+        <RoutePicker value={f.interTownCoverage} onChange={(v) => setF({ ...f, interTownCoverage: v })} /></div>}
+      {!f.services.includes("inter_town") && f.interTownCoverage.length === 0 && <p className="small mute">Tick “Inter-town” under Services to add the routes you carry between towns.</p>}
+    </>}
     <p className="small mute">After applying, upload your documents under Settings. SeloNaChipa reviews and approves the account.</p>
-    <div className="row"><button className="btn" onClick={() => run(async () => { await call("logistics_apply", { kind: f.kind, details: { ...f, towns: list(f.towns), localCoverage: list(f.localCoverage), interTownCoverage: list(f.interTownCoverage),
+    <div className="row"><button className="btn" onClick={() => run(async () => { await call("logistics_apply", { kind: f.kind, details: { ...f,
       fleetRiders: Number(f.fleetRiders || 0), fleetVehicles: Number(f.fleetVehicles || 0) } }); onDone(); }, "Application sent.")}>Submit application</button><button className="btn out" onClick={onDone}>Cancel</button></div></div>;
 }
 
