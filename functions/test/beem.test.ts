@@ -9,7 +9,7 @@ import { SMS_TEMPLATES } from "../src/beem/sms-templates";
 
 const cfg: BeemConfig = { apiKey: "k", secretKey: "s", appId: 226405, senderId: "Mabala", appName: "Selonachipa", application: "selonachipa",
   otpBaseUrl: "https://apiotp.beem.africa/v1", smsBaseUrl: "https://apisms.beem.africa/v1", balanceUrl: "https://apisms.beem.africa/public/v1/vendors/balance",
-  countryCodes: ["260"], healthMode: "probe", healthMsisdn: "" };
+  countryCodes: ["260"], healthMode: "probe", healthMsisdn: "", otpPrimary: "otp" }; // these tests cover the Beem OTP route; SMS-first is tested below
 type Call = { url: string; body: any; auth: string };
 let calls: Call[] = [];
 function transport(responder: (url: string, body: any) => { status: number; json?: unknown } | "network") {
@@ -77,7 +77,8 @@ describe("OTP request / verify", () => {
     let n = 0; transport(() => ({ status: 200, json: { data: { pinId: `p${++n}`, message: { code: 100 } } } }));
     await svc.request("260977001001", "signup"); age("260977001001", 61);
     const r = await svc.request("260977001001", "signup");
-    expect(r.success && r.pinId).toBe("p2"); expect(calls).toHaveLength(2);
+    // a resend switches route: Beem OTP first time → our own code by Beem SMS now
+    expect(r.success && r.pinId).toMatch(/^local-/); expect(calls).toHaveLength(2); expect(calls[1].url).toContain("apisms");
   });
   it("failed sends don't use up the number's allowance", async () => {
     transport(() => ({ status: 200, json: { data: { message: { code: 101, message: "Failed to send SMS" } } } }));
@@ -158,7 +159,7 @@ describe("fallback: Beem OTP can't send, so the code goes through Beem SMS", () 
     expect(texts[0].text).toMatch(/^Your Selonachipa verification code is \d{6}\. It expires in 10 minutes\./);
     expect(texts[0].text.endsWith("\n\niG9m3JgxsP3")).toBe(true);
     expect(JSON.stringify(store.otp)).not.toContain(code());
-    expect(store.otp.at(-1)).toMatchObject({ success: true, beem_message: "Sent via Beem SMS (fallback)" });
+    expect(store.otp.at(-1)).toMatchObject({ success: true, beem_message: "Sent via Beem SMS" });
   });
   it("invalid numbers and bad keys don't fall back", async () => {
     transport(() => ({ status: 403, json: { data: { message: { code: 102 } } } }));
@@ -206,7 +207,7 @@ describe("fallback: Beem OTP can't send, so the code goes through Beem SMS", () 
     const failing = new BeemOtpService(store, () => cfg, async () => ({ success: false, error: "rejected" }));
     transport(() => ({ status: 403, json: { data: { message: { code: 101 } } } }));
     for (let i = 0; i < 4; i++) { const r = await failing.request("260977001001", "signup"); expect(r.success).toBe(false); if (!r.success) expect(r.reason).toBe("sms_failed"); }
-    expect(store.otp.at(-1)?.error_detail).toMatch(/fallback SMS failed: rejected/);
+    expect(store.otp.at(-1)?.error_detail).toMatch(/OTP service fallback.*SMS failed: rejected/);
   });
 });
 describe("Beem answer codes arrive with HTTP 403 (as production does)", () => {
@@ -263,5 +264,41 @@ describe("SMS auto-read hashes across signing keys", () => {
     const t = localOtpText("123456", "e27Mp0YhnTV,iG9m3JgxsP3");
     expect(t.endsWith("\n\ne27Mp0YhnTV iG9m3JgxsP3")).toBe(true);
     expect(t.length).toBeLessThanOrEqual(160);
+  });
+});
+
+describe("OTP routes: SMS first, resend switches route", () => {
+  const smsCfg = { ...cfg, otpPrimary: "sms" as const, appHash: "e27Mp0YhnTV" };
+  it("the first code goes by Beem SMS with the app hash; Beem's OTP service isn't called", async () => {
+    const store = memoryStore(); const texts: { to: string; text: string }[] = [];
+    transport(() => ({ status: 200, json: { data: { pinId: "p-1", message: { code: 100 } } } }));
+    const svc = new BeemOtpService(store, () => smsCfg, async (to, text) => { texts.push({ to, text }); return { success: true }; });
+    const r = await svc.request("0961665483", "signup");
+    expect(r.success).toBe(true);
+    expect(texts).toHaveLength(1);
+    expect(texts[0].to).toBe("260961665483");
+    expect(texts[0].text).toMatch(/verification code is \d{6}/); expect(texts[0].text).toMatch(/e27Mp0YhnTV$/);
+    expect(calls.filter((c) => c.url.includes("apiotp"))).toHaveLength(0);
+    const code = /code is (\d{6})/.exec(texts[0].text)![1];
+    expect((await svc.verify((r as any).pinId, code, "0961665483")).success).toBe(true);
+  });
+  it("resend after a minute uses Beem's OTP service; the next resend goes back to SMS", async () => {
+    const store = memoryStore(); const texts: string[] = [];
+    transport(() => ({ status: 200, json: { data: { pinId: "p-otp", message: { code: 100 } } } }));
+    const svc = new BeemOtpService(store, () => smsCfg, async (_to, text) => { texts.push(text); return { success: true }; });
+    await svc.request("0961665483", "signup");
+    const s1 = await store.getSession("260961665483"); await store.saveSession({ ...s1!, requestedAt: Date.now() - 61_000 });
+    const r2 = await svc.request("0961665483", "signup");
+    expect((r2 as any).pinId).toBe("p-otp"); expect(calls.some((c) => c.url.includes("apiotp"))).toBe(true); expect(texts).toHaveLength(1);
+    const s2 = await store.getSession("260961665483"); await store.saveSession({ ...s2!, requestedAt: Date.now() - 61_000 });
+    const r3 = await svc.request("0961665483", "signup");
+    expect(String((r3 as any).pinId)).toMatch(/^local-/); expect(texts).toHaveLength(2);
+  });
+  it("if SMS fails, Beem's OTP service still sends a code", async () => {
+    const store = memoryStore();
+    transport(() => ({ status: 200, json: { data: { pinId: "p-2", message: { code: 100 } } } }));
+    const svc = new BeemOtpService(store, () => smsCfg, async () => ({ success: false, error: "rejected" }));
+    const r = await svc.request("0977001001", "signup");
+    expect(r).toMatchObject({ success: true, pinId: "p-2" });
   });
 });

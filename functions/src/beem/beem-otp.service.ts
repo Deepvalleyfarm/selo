@@ -97,29 +97,26 @@ export class BeemOtpService {
       return { success: false, reason: "rate_limited", message: `Too many codes requested for this number. Try again in ${minutesText(wait)}.`, retryAfterSeconds: wait };
     }
 
+    // Route: the configured first channel for a new code; a resend uses the other one, so a number one route can't
+    // reach still gets a code by the other.
+    const prev = existing && !existing.verified && existing.appContext === ctx ? (existing.mode === "local" ? "sms" : "otp") : null;
+    const channel: "sms" | "otp" = prev ? (prev === "sms" ? "otp" : "sms") : (cfg.otpPrimary ?? "sms");
+    if (channel === "sms") {
+      const viaSms = await this.sendOwnCode(msisdn, ctx, meta, base, "primary");
+      if (viaSms.success) return viaSms;
+    }
     const r = await beemRequest("POST", `${cfg.otpBaseUrl}/request`, cfg, { appId: cfg.appId, msisdn });
     const { code, message } = beemCode(r.body);
     const fail = httpFailure(r, code);
     const pinId: string | undefined = r.body?.data?.pinId ?? r.body?.pinId ?? r.body?.data?.data?.pinId ?? r.body?.data?.pin_id ?? undefined;
-    if ((fail || !pinId) && shouldFallback(fail?.key ?? null, code, !!pinId)) {
-      // Beem's OTP channel didn't deliver: generate the code here and send it through Beem SMS (works on the same account).
-      const otp = String(randomInt(0, 1_000_000)).padStart(6, "0");
-      const salt = randomBytes(8).toString("hex");
-      const localId = `local-${randomBytes(12).toString("hex")}`;
+    if ((fail || !pinId) && shouldFallback(fail?.key ?? null, code, !!pinId) && channel !== "sms") {
+      // Beem's OTP channel didn't deliver: our own code through Beem SMS (works on the same account).
       const raw = r.body ? JSON.stringify(r.body).slice(0, 200) : "";
       const why = `${fail?.detail ?? `Beem OTP code ${code ?? "none"}${pinId ? "" : ", no pinId"}`}${raw ? ` · Beem said: ${raw}` : ""}`;
-      const sent = await this.sms(msisdn, localOtpText(otp, cfg.appHash), localId);
-      if (sent.success) {
-        const now = Date.now();
-        await this.store.saveSession({ msisdn, pinId: localId, appContext: ctx, requestedAt: now, attempts: 0, verified: false, uid: meta.uid ?? null,
-          mode: "local", codeSalt: salt, codeHash: hashCode(salt, otp), codeExpiresAt: now + LOCAL_CODE_MINUTES * 60_000 });
-        await this.store.logOtp({ ...base, pin_id: localId, beem_code: 100, beem_message: "Sent via Beem SMS (fallback)", success: true, error_detail: `OTP service fallback: ${why}` });
-        return { success: true, pinId: localId, expiresInSeconds: LOCAL_CODE_MINUTES * 60, resendAfterSeconds: RESEND_AFTER_SECONDS, msisdn };
-      }
+      const viaSms = await this.sendOwnCode(msisdn, ctx, meta, base, `OTP service fallback: ${why}`);
+      if (viaSms.success) return viaSms;
       await this.store.unhit(nKey); if (ipKey) await this.store.unhit(ipKey);
-      await this.store.logOtp({ ...base, beem_code: code, beem_message: message || "OTP and SMS both failed", success: false,
-        error_detail: `${why} · fallback SMS failed: ${sent.error ?? "unknown"}` });
-      return { success: false, reason: "sms_failed", message: "We couldn't send an SMS right now. Please try again in a minute.", beemCode: code };
+      return { ...viaSms, beemCode: code } as RequestResult;
     }
     if (fail || !pinId) {
       // No SMS went out: don't let this attempt use up the number's allowance.
@@ -133,6 +130,24 @@ export class BeemOtpService {
     await this.store.saveSession({ msisdn, pinId, appContext: ctx, requestedAt: Date.now(), attempts: 0, verified: false, uid: meta.uid ?? null });
     await this.store.logOtp({ ...base, pin_id: pinId, beem_code: code ?? 100, beem_message: message || "SMS sent successfully", success: true, error_detail: null });
     return { success: true, pinId, expiresInSeconds: OTP_EXPIRES_IN_SECONDS, resendAfterSeconds: RESEND_AFTER_SECONDS, msisdn };
+  }
+
+  /** Our own 6-digit code by Beem SMS (sender ID, delivery reported per message, app hash for auto-fill). */
+  private async sendOwnCode(msisdn: string, ctx: string, meta: Meta, base: Record<string, unknown>, note: string): Promise<RequestResult> {
+    const cfg = this.cfg();
+    const otp = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    const salt = randomBytes(8).toString("hex");
+    const localId = `local-${randomBytes(12).toString("hex")}`;
+    const sent = await this.sms(msisdn, localOtpText(otp, cfg.appHash), localId);
+    if (sent.success) {
+      const now = Date.now();
+      await this.store.saveSession({ msisdn, pinId: localId, appContext: ctx, requestedAt: now, attempts: 0, verified: false, uid: meta.uid ?? null,
+        mode: "local", codeSalt: salt, codeHash: hashCode(salt, otp), codeExpiresAt: now + LOCAL_CODE_MINUTES * 60_000 });
+      await this.store.logOtp({ ...(base as any), pin_id: localId, beem_code: 100, beem_message: "Sent via Beem SMS", success: true, error_detail: note === "primary" ? null : note });
+      return { success: true, pinId: localId, expiresInSeconds: LOCAL_CODE_MINUTES * 60, resendAfterSeconds: RESEND_AFTER_SECONDS, msisdn };
+    }
+    await this.store.logOtp({ ...(base as any), beem_code: null, beem_message: "Beem SMS failed", success: false, error_detail: `${note} · SMS failed: ${sent.error ?? "unknown"}` });
+    return { success: false, reason: "sms_failed", message: "We couldn't send an SMS right now. Please try again in a minute." };
   }
 
   async verify(pinId: unknown, pin: unknown, rawMsisdn: unknown, meta: Meta = {}): Promise<VerifyResult> {
