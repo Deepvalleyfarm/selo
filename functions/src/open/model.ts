@@ -11,8 +11,10 @@
 import { defineSecret } from "firebase-functions/params";
 
 export const OPEN_API_JWT_SECRET = defineSecret("OPEN_API_JWT_SECRET");
-export const OPEN_API_ENC_KEY = defineSecret("OPEN_API_ENC_KEY");
-export const OPEN_SECRETS = [OPEN_API_JWT_SECRET, OPEN_API_ENC_KEY];
+import { OPEN_API_ENC_KEY } from "../beem/beem.config";
+export { OPEN_API_ENC_KEY };
+/** OPEN_API_ENC_KEY is in SMS_SECRETS (every function), so only the JWT key is listed here. */
+export const OPEN_SECRETS = [OPEN_API_JWT_SECRET];
 /** Read a secret, falling back to env for tests/emulators. */
 export const secretValue = (p: { value(): string }, env: string) => { try { return p.value() || process.env[env] || ""; } catch { return process.env[env] ?? ""; } };
 

@@ -180,6 +180,11 @@ service cloud.firestore {
     match /logisticsConfig/{id} { allow read, write: if false; }
     // SeloNav learned road graph: aggregate counts only, read and written by the server.
     match /navTiles/{id} { allow read, write: if false; }
+    // Payment & SMS provider rails: credentials (encrypted), routing, health, provider per transaction — server only.
+    match /railProviders/{id} { allow read, write: if false; }
+    match /railsConfig/{id} { allow read, write: if false; }
+    match /railHealth/{id} { allow read, write: if false; }
+    match /railsTx/{id} { allow read, write: if false; }
     match /migrations/{id} { allow read: if adminIn([]); allow write: if false; }
     // Platform activity log (every app/back-office call), app-side events and the archive index: admins read; server writes.
     match /activityLogs/{id} { allow read: if adminIn(['operations', 'support', 'compliance', 'finance']); allow write: if false; }

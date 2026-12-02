@@ -29,8 +29,13 @@ const P = {
   // "otp" (Beem's OTP service). A resend always switches to the other route.
   otpPrimary: defineString("OTP_PRIMARY_CHANNEL", { default: "sms" }),
 };
+/**
+ * Key that encrypts provider credentials saved from the back office (payment and SMS rails) and Open Network secrets.
+ * In the shared list so every function can use the active provider.
+ */
+export const OPEN_API_ENC_KEY = defineSecret("OPEN_API_ENC_KEY");
 /** Secrets that every Beem-calling function must declare. */
-export const BEEM_SECRETS = [BEEM_API_KEY, BEEM_SECRET_KEY];
+export const BEEM_SECRETS = [BEEM_API_KEY, BEEM_SECRET_KEY, OPEN_API_ENC_KEY];
 
 export interface BeemConfig {
   apiKey: string; secretKey: string; appId: number; senderId: string; appName: string; application: string;

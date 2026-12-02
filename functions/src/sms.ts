@@ -25,6 +25,9 @@ export async function sendSms(to: string, text: string, meta: SmsMeta = {}): Pro
     logger.info("sms (log provider)", { to: to.slice(0, 7) + "•••", eventType: meta.eventType, text: redact(text) });
     return { ok: true, provider: "log" };
   }
+  // The SMS provider chosen in the back office (with its fallback); deployment Beem when none is chosen.
+  const routed = await (await import("./rails/sms")).railSendSms({ to, text, eventType: meta.eventType, referenceId: meta.referenceId, sensitive: meta.sensitive }).catch(() => null);
+  if (routed) return routed;
   const r = await smsService.send({ to, message: text, eventType: meta.eventType ?? "NOTICE", referenceId: meta.referenceId, sensitive: meta.sensitive });
   return { ok: r.success, provider: "beem", error: r.error };
 }

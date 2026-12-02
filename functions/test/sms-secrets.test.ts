@@ -8,7 +8,7 @@ describe("Beem secrets on every function", () => {
     expect(fns.length).toBeGreaterThan(150);
     const problems = fns.flatMap(([name, f]) => {
       const keys: string[] = (f.__endpoint.secretEnvironmentVariables ?? []).map((s: { key: string }) => s.key);
-      const bad = !keys.includes("BEEM_API_KEY") || !keys.includes("BEEM_SECRET_KEY") || new Set(keys).size !== keys.length;
+      const bad = !keys.includes("BEEM_API_KEY") || !keys.includes("BEEM_SECRET_KEY") || !keys.includes("OPEN_API_ENC_KEY") || new Set(keys).size !== keys.length;
       return bad ? [`${name}: ${keys.join(",") || "(none)"}`] : [];
     });
     expect(problems).toEqual([]);

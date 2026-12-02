@@ -34,7 +34,7 @@ import {
 import { isOrgRole } from "./model";
 import { requireMember } from "./orgs";
 
-const SECRETS = [...SMS_SECRETS, OPEN_API_ENC_KEY];
+const SECRETS = [...SMS_SECRETS]; // OPEN_API_ENC_KEY is part of SMS_SECRETS
 const encKey = () => process.env.OPEN_API_ENC_KEY || OPEN_API_ENC_KEY.value();
 const intRef = (orgId: string, id: string) => db.doc(`orgs/${orgId}/integrations/${id}`);
 const secRef = (id: string) => db.doc(`integrationSecrets/${id}`);

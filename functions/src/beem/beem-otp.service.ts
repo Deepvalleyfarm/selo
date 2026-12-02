@@ -56,7 +56,12 @@ export class BeemOtpService {
   private sms: SmsSender;
   constructor(private store: BeemStore, private cfg: () => BeemConfig = beemConfig, sms?: SmsSender) {
     const svc = new BeemSmsService(store, cfg);
-    this.sms = sms ?? ((to, text, ref) => svc.send({ to, message: text, eventType: "OTP_REQUESTED", referenceId: ref, sensitive: true }));
+    // Sign-up codes follow the SMS provider chosen in the back office; deployment Beem when none is chosen.
+    this.sms = sms ?? (async (to, text, ref) => {
+      const routed = await (await import("../rails/sms")).railSendSms({ to, text, eventType: "OTP_REQUESTED", referenceId: ref, sensitive: true }).catch(() => null);
+      if (routed) return { success: routed.ok, error: routed.error };
+      return svc.send({ to, message: text, eventType: "OTP_REQUESTED", referenceId: ref, sensitive: true });
+    });
   }
 
   async request(rawMsisdn: unknown, appContext: string, meta: Meta = {}): Promise<RequestResult> {
@@ -70,7 +75,9 @@ export class BeemOtpService {
       return { success: false, reason: "invalid_number", message: BEEM_OTP_CODES[102].user };
     }
     const problem = configProblem(cfg);
-    if (problem) {
+    // Beem not configured but another SMS provider is chosen in the back office: codes go out by SMS only.
+    const railOnly = problem ? await import("../rails/sms").then((m) => m.smsRailActive()).catch(() => false) : false;
+    if (problem && !railOnly) {
       await this.store.logOtp({ ...base, beem_code: null, beem_message: null, success: false, error_detail: `config: ${problem}` });
       return { success: false, reason: "config", message: HTTP_ERRORS.CONFIG.user };
     }
@@ -100,10 +107,10 @@ export class BeemOtpService {
     // Route: the configured first channel for a new code; a resend uses the other one, so a number one route can't
     // reach still gets a code by the other.
     const prev = existing && !existing.verified && existing.appContext === ctx ? (existing.mode === "local" ? "sms" : "otp") : null;
-    const channel: "sms" | "otp" = prev ? (prev === "sms" ? "otp" : "sms") : (cfg.otpPrimary ?? "sms");
+    const channel: "sms" | "otp" = railOnly ? "sms" : prev ? (prev === "sms" ? "otp" : "sms") : (cfg.otpPrimary ?? "sms");
     if (channel === "sms") {
       const viaSms = await this.sendOwnCode(msisdn, ctx, meta, base, "primary");
-      if (viaSms.success) return viaSms;
+      if (viaSms.success || railOnly) { if (!viaSms.success) { await this.store.unhit(nKey); if (ipKey) await this.store.unhit(ipKey); } return viaSms; }
     }
     const r = await beemRequest("POST", `${cfg.otpBaseUrl}/request`, cfg, { appId: cfg.appId, msisdn });
     const { code, message } = beemCode(r.body);
