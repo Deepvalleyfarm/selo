@@ -50,7 +50,14 @@ export type Pick = RailProvider | "env";
 export interface Route { active: Pick; backup: Pick | null; autoFailover: boolean }
 /** The service's active provider and backup. "env" = deployment settings (the default until one is chosen). */
 export async function routeFor(kind: RailKind): Promise<Route> {
-  const r = await cached(`r:${kind}`, async () => (await db.doc(`railsConfig/${kind}`).get()).data() ?? {}) as Record<string, any>;
+  if (process.env.SELO_RAILS_OFF === "1") return { active: "env", backup: null, autoFailover: false };
+  // Never hold up a payment or an SMS on a slow read: after 1.5 s use the deployment default (and retry next time).
+  const r = await cached(`r:${kind}`, async () => {
+    const timeout = new Promise<null>((res) => setTimeout(() => res(null), 1_500));
+    const d = await Promise.race([db.doc(`railsConfig/${kind}`).get().then((x) => x.data() ?? {}).catch(() => null), timeout]);
+    if (d === null) { setTimeout(() => cache.delete(`r:${kind}`), 0); return {}; }
+    return d;
+  }) as Record<string, any>;
   const pick = async (id: unknown): Promise<Pick | null> => (!id ? null : id === "env" ? "env" : await getProvider(String(id)));
   const active = (await pick(r.active)) ?? "env";
   const backup = await pick(r.backup);
@@ -78,6 +85,7 @@ export async function rememberTx(reference: string, providerId: string, kind: "c
   await db.doc(`railsTx/${reference}`).set({ providerId, kind, at: FieldValue.serverTimestamp(), expireAt: Timestamp.fromMillis(Date.now() + 90 * 86_400_000) }).catch(() => undefined);
 }
 export async function providerForTx(reference: string): Promise<RailProvider | null | "env"> {
+  if (process.env.SELO_RAILS_OFF === "1") return "env";
   const d = (await db.doc(`railsTx/${reference.replace(/-R\d+$/, "")}`).get().catch(() => null))?.data() ?? (await db.doc(`railsTx/${reference}`).get().catch(() => null))?.data();
   if (!d) return "env";
   return getProvider(d.providerId);
