@@ -20,10 +20,12 @@ export const suggestedModel = (e: unknown) => /use (?:models\/)?(gemini-[a-z0-9.
 
 export function configuredModel() { try { return GEMINI_MODEL.value() || "gemini-3.8-flash"; } catch { return "gemini-3.8-flash"; } }
 
-export async function generate(params: Params, opts: { retries?: number } = {}) {
+export async function generate(params: Params, opts: { retries?: number; model?: string; fallbacks?: string[] } = {}) {
   const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY.value() });
   const tried = new Set<string>();
-  let model = replacement ?? configuredModel();
+  // A specific model (e.g. an image model) keeps its own fallback chain and never changes the shared text model.
+  const own = !!opts.model;
+  let model = opts.model ?? replacement ?? configuredModel();
   let last: unknown = null;
   for (let hop = 0; hop < 4; hop++) {
     tried.add(model);
@@ -37,10 +39,11 @@ export async function generate(params: Params, opts: { retries?: number } = {}) 
       }
     }
     if (!isRetired(last)) break;
-    const next = suggestedModel(last) ?? ["gemini-3.8-flash", "gemini-flash-latest"].find((m) => !tried.has(m));
+    const next = suggestedModel(last) ?? (own ? opts.fallbacks ?? [] : ["gemini-3.8-flash", "gemini-flash-latest"]).find((m) => !tried.has(m));
     if (!next || tried.has(next)) break;
     logger.warn("gemini model retired, switching", { from: model, to: next });
-    replacement = next; model = next;
+    if (!own) replacement = next;
+    model = next;
   }
   throw last ?? new Error("AI request failed");
 }

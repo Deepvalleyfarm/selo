@@ -183,6 +183,9 @@ service cloud.firestore {
     // Payment & SMS provider rails: credentials (encrypted), routing, health, provider per transaction — server only.
     match /railProviders/{id} { allow read, write: if false; }
     // Growth Network: all reads and writes go through Cloud Functions (attribution, commissions and rewards are server-only)
+    // Motion Studio jobs and usage: server only (clients use motion_* callables / the Open Network API)
+    match /motionJobs/{id} { allow read, write: if false; }
+    match /motionUsage/{id} { allow read, write: if false; }
     match /growthConfig/{id} { allow read, write: if false; }
     match /growthProfiles/{id} { allow read, write: if false; }
     match /growthCodes/{id} { allow read, write: if false; }

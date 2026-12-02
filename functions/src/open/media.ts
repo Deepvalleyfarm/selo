@@ -158,3 +158,26 @@ route("GET", "/ads", "media:read", async (c) => {
   const q = await db.collection("adCreatives").where("partnerId", "==", c.pid).where("env", "==", c.env).orderBy("createdAt", "desc").limit(Math.min(100, Number(c.query.limit) || 20)).get();
   return { ads: q.docs.map((d) => adView(d.id, d.data())) };
 });
+
+/* ------------------------------------------------------------------ Motion Studio (animated ads) */
+// POST /media/motion       photos/videos → animated lifestyle ad (camera moves, effects, backgrounds, transitions, text)
+// GET  /media/motion/:id   status and result (also sent as media.video.ready / media.video.failed with data.motion)
+// GET  /media/motion/options  the catalogue of camera moves, effects, scenes, transitions and looks
+route("GET", "/media/motion/options", "media:read", async () => (await import("../motion/core")).catalogue());
+
+route("POST", "/media/motion", "media:write", async (c) => wrap(async () => {
+  const b = c.body ?? {};
+  const sources = (Array.isArray(b.sources) ? b.sources : []).filter((s: any) => typeof s?.url === "string" && /^https:\/\//.test(s.url) && ["image", "video"].includes(s.type)).slice(0, 6);
+  if (!sources.length) throw new ApiError(422, "validation_failed", "Send 1–6 sources: [{ url: https://…, type: image | video }].");
+  const { startMotion, motionView } = await import("../motion/motion");
+  const id = await startMotion({ kind: "partner", pid: c.pid, env: c.env, externalRef: clip(b.externalRef, 120) || null }, sources, b.options ?? {},
+    { title: clip(b.title, 200), description: clip(b.description, 600), category: clip(b.category, 60) });
+  return ok({ motion: motionView(id, (await db.doc(`motionJobs/${id}`).get()).data()!) }, 202);
+}));
+
+route("GET", "/media/motion/:id", "media:read", async (c) => {
+  const s = await db.doc(`motionJobs/${c.params.id}`).get();
+  if (!s.exists || s.get("owner.pid") !== c.pid) throw new ApiError(404, "not_found", "Motion job not found.");
+  const { motionView } = await import("../motion/motion");
+  return { motion: motionView(s.id, s.data()!) };
+});

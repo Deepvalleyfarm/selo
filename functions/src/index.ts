@@ -46,3 +46,4 @@ export { admin_navStats, nav_route, onOrderNavLearn, onParcelNavLearn } from "./
 export * from "./rails/admin";
 export { payments_webhook } from "./rails/payments";
 export * from "./growth";
+export { onMotionJob, motion_poll, motion_catalogue, motion_create, motion_status, motion_list, motion_apply } from "./motion/motion";
