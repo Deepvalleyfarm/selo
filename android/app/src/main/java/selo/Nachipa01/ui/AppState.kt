@@ -35,6 +35,21 @@ class AppState(val backend: Backend) : ViewModel() {
     val listingPrompt = mutableStateOf<String?>(null)
     val aiDraft = mutableStateOf<AiDraft?>(null)
 
+    /** Writes the "forget this device's last user" change to private storage (set by MainActivity). */
+    var persistForget: () -> Unit = {}
+
+    /**
+     * "Log in with a different account": forget the last user on this phone (number, name, role, PIN-lock timer and their
+     * cart) so the welcome screen asks for a fresh number and PIN, exactly like a first login. The server still enforces
+     * every account's own PIN lockout.
+     */
+    fun forgetRememberedUser() {
+        rememberedMsisdn.value = null; rememberedName.value = null; rememberedFullName.value = null; rememberedRole.value = null
+        pinLockedUntil.value = 0L
+        cart.clear(); saveCart()
+        persistForget()
+    }
+
     fun signedIn(user: SessionUser) {
         val first = session.value == null
         session.value = user

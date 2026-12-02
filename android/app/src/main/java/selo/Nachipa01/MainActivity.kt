@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
         }
         // cart survives restarts (private storage, ids + quantities only; prices and stock are refreshed on restore)
         state.persistCart = { v -> prefs.edit { putString("cart", v) } }
+        state.persistForget = { prefs.edit { listOf("msisdn", "firstName", "fullName", "role", "pinLockedUntil", "cart").forEach { remove(it) } } }
         state.restoreCart(prefs.getString("cart", null))
         codeLink(intent)?.let { state.navRequest.value = it }
         // Growth Network invitation (link / install referrer) waiting for sign-up; device id is a risk signal only (hashed on the server).

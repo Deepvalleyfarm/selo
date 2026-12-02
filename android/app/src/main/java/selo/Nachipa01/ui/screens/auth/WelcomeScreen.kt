@@ -64,6 +64,12 @@ fun WelcomeScreen(onLoggedIn: (SessionUser) -> Unit, onCreateProfile: () -> Unit
         ctx.getSharedPreferences("selo", android.content.Context.MODE_PRIVATE).edit().putLong("pinLockedUntil", until).apply()
     }
 
+    /** Someone else on this phone: forget the last user completely and start a fresh login (new number + PIN). */
+    fun differentAccount() {
+        app.forgetRememberedUser()
+        switchNumber = true; number = ""; pin = ""; error = null; padOpen = true; now = System.currentTimeMillis()
+    }
+
     fun login() {
         if (locked) return
         val msisdn = if (switchNumber) Validation.normaliseMsisdn(number) else remembered
@@ -99,6 +105,8 @@ fun WelcomeScreen(onLoggedIn: (SessionUser) -> Unit, onCreateProfile: () -> Unit
                 }
                 Text(full, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 6.dp))
                 Text("${role.name.lowercase().replaceFirstChar { it.uppercase() }} account", fontSize = 12.sp, color = Selo.Mute)
+                Text("Not you? Log in with a different account", color = Selo.Red, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                    modifier = Modifier.clickable(onClick = ::differentAccount).padding(vertical = 8.dp, horizontal = 12.dp))
             }
             // An unfinished sign-up (auto-saved) comes first: one tap to carry on where they left off.
             var draft by remember { mutableStateOf(RegDraft.summary(ctx)) }
@@ -153,10 +161,11 @@ fun WelcomeScreen(onLoggedIn: (SessionUser) -> Unit, onCreateProfile: () -> Unit
             }
             PrimaryButton("Login", enabled = pin.length == Validation.PIN_LENGTH && !locked, loading = loading,
                 whyDisabled = if (locked) "PIN entry is locked. Reset your PIN or wait for the timer." else "Enter all 5 digits of your PIN.", onClick = ::login)
-            Row(Modifier.fillMaxWidth()) {
+            // No saved profile picture/name block above: offer the switch here instead.
+            if (remembered != null && !switchNumber && app.rememberedRole.value == null) Row(Modifier.fillMaxWidth()) {
                 Spacer(Modifier.weight(1f))
-                Text(if (switchNumber) "Use saved number" else "Not you? Switch number", color = Selo.Red, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                    modifier = Modifier.clickable(enabled = remembered != null || !switchNumber) { switchNumber = !switchNumber })
+                Text("Not you? Log in with a different account", color = Selo.Red, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                    modifier = Modifier.clickable(onClick = ::differentAccount).padding(vertical = 6.dp))
             }
                 if (error == selo.Nachipa01.data.repo.NETWORK_ERROR) TextButton({ login() }) { Text("Retry", color = Selo.Red, fontWeight = FontWeight.Bold) }
                 OutlinedButton(onForgotPin, Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Selo.Field)) {

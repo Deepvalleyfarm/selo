@@ -59,6 +59,16 @@ class ScreensScreenshotTest {
     private var orderId = ""
 
     @Test fun a1_welcome() = shot("A1-welcome") { WelcomeScreen({}, {}, {}) }
+
+    /** Another person on the same phone: "Log in with a different account" forgets the last user and asks for a new number + PIN. */
+    @Test fun a1b_differentAccount() {
+        var st: AppState? = null
+        shot("A1b-login-different-account", prep = { s -> st = s; s.rememberedRole.value = Role.BUYER; s.rememberedFullName.value = "Mwila Chanda"; s.pinLockedUntil.value = System.currentTimeMillis() + 60_000 },
+            act = { rule.onNode(androidx.compose.ui.test.hasText("Not you? Log in with a different account")).performClick() }) { WelcomeScreen({}, {}, {}) }
+        rule.onNode(androidx.compose.ui.test.hasText("Mobile number"), useUnmergedTree = true).assertExists()
+        org.junit.Assert.assertNull(st!!.rememberedMsisdn.value); org.junit.Assert.assertNull(st!!.rememberedRole.value); org.junit.Assert.assertEquals(0L, st!!.pinLockedUntil.value)
+        org.junit.Assert.assertEquals(0, rule.onAllNodes(androidx.compose.ui.test.hasText("Mwila Chanda")).fetchSemanticsNodes().size)
+    }
     @Test fun a2_role() = shot("A2-role") { RoleSelectScreen({}, {}) }
     @Test fun a3_buyerReg() = shot("A3-buyer-registration") { RegistrationWizard(Role.BUYER, {}, {}) }
     @Test fun sr1_sellerReg() = shot("SR1-seller-registration") { RegistrationWizard(Role.SELLER, {}, {}) }
