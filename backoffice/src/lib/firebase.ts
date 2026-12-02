@@ -21,13 +21,28 @@ export let fns: Functions | null = null;
 export let rtdb: Database | null = null;
 export let storage: FirebaseStorage | null = null;
 
+/**
+ * Each web portal keeps its own sign-in. The back office, restaurant headquarters (/merchant), business logistics
+ * (/business) and developer portal (/developers) are served from the same site, and Firebase keeps one signed-in user
+ * per app name per site. With one shared app, signing in to the HQ with a phone number replaced the admin's session
+ * in an open back-office tab, which then signed the non-admin user out — logging the HQ out a few seconds later.
+ * A separate app name per portal gives each one its own session storage.
+ */
+export function portalAppName(path: string): string | undefined {
+  if (path.startsWith("/merchant")) return "merchant";
+  if (path.startsWith("/business")) return "business";
+  if (path.startsWith("/developers")) return "developers";
+  return undefined; // back office: the default app
+}
+
 if (!isDemo) {
+  const name = typeof location !== "undefined" ? portalAppName(location.pathname) : undefined;
   app = initializeApp({
     apiKey: env.VITE_FIREBASE_API_KEY, authDomain: env.VITE_FIREBASE_AUTH_DOMAIN, projectId: env.VITE_FIREBASE_PROJECT_ID,
     storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET, messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID,
     appId: env.VITE_FIREBASE_APP_ID, measurementId: env.VITE_FIREBASE_MEASUREMENT_ID,
     ...(env.VITE_FIREBASE_DATABASE_URL ? { databaseURL: env.VITE_FIREBASE_DATABASE_URL } : {}),
-  });
+  }, ...(name ? [name] : []));
   if (env.VITE_FIREBASE_MEASUREMENT_ID) isSupported().then((ok) => { if (ok) getAnalytics(app!); });
   if (env.VITE_RECAPTCHA_ENTERPRISE_KEY) initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(env.VITE_RECAPTCHA_ENTERPRISE_KEY), isTokenAutoRefreshEnabled: true });
   auth = getAuth(app);
