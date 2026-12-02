@@ -151,3 +151,13 @@ pre.code, textarea.code { background: #f7f6f9; border: 1px solid var(--line); bo
 .panel h4 { margin: 12px 0 6px; font-size: 12.5px; }
 .tablewrap { overflow-x: auto; max-width: 100%; }
 .panel .inp input:not([type=checkbox]):not([type=radio]), .card .inp input:not([type=checkbox]):not([type=radio]) { border: 0; border-radius: 0; padding: 7px 10px; font-weight: 700; font-size: 14px; }
+
+/* Tab strip (Growth Network Control Centre and similar multi-section pages) */
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 16px; border-bottom: 1px solid var(--line, #e3e6ea); }
+.tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 14px; font: inherit; color: var(--mute, #5a6270); cursor: pointer; }
+.tabs button.on { color: var(--ink, #1b1f24); border-bottom-color: var(--brand, #0b6b3a); font-weight: 600; }
+.tabs button:focus-visible { outline: 2px solid var(--brand, #0b6b3a); outline-offset: -2px; }
+.kpis + .kpis, .kpis + .grid3, .kpis + .panel, .panel + .kpis { margin-top: 12px; }
+.tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; }
+.tabs button { white-space: nowrap; flex: none; }
+@media (max-width: 720px) { .me { display: none; } }

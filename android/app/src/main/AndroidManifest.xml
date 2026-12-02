@@ -65,6 +65,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="mabala-f2d65.web.app" android:pathPrefix="/l/" />
+                <!-- Growth Network invitation links: https://mabala-f2d65.web.app/g/{code} -->
+                <data android:scheme="https" android:host="mabala-f2d65.web.app" android:pathPrefix="/g/" />
             </intent-filter>
             <!-- Seller shares media from WhatsApp into a new listing -->
             <intent-filter>

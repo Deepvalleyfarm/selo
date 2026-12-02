@@ -74,6 +74,7 @@ fun AccountSettingsCard(open: (String) -> Unit, extra: List<Triple<ImageVector, 
     val tickets by app.backend.supportTickets().collectAsState(emptyList())
     SeloCard(padding = 4.dp) {
         val rows = extra + listOf(
+            Triple(Icons.Outlined.Groups, "My Growth Network · invite & earn") { app.navRequest.value = "growth" },
             Triple(Icons.Outlined.Person, "Edit profile & picture") { open("profile") },
             Triple(Icons.Outlined.Receipt, "My receipts") { app.navRequest.value = "receipts" },
             Triple(Icons.Outlined.Place, "Delivery addresses (${saved.size})") { open("addresses") },

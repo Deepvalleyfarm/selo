@@ -7,7 +7,7 @@ import { useSession } from "./lib/session";
 import { where } from "firebase/firestore";
 
 const NAV: [string, [string, string, string, string?, string?][]][] = [
-  ["MAIN", [["/", "home", "Overview"], ["/users", "users", "Users"], ["/kyc", "idcard", "KYC queue", "kyc"], ["/restaurants", "box", "Restaurants"], ["/restaurant-ops", "report", "Restaurant operations"], ["/logistics", "box", "Logistics Control Centre"]]],
+  ["MAIN", [["/", "home", "Overview"], ["/users", "users", "Users"], ["/kyc", "idcard", "KYC queue", "kyc"], ["/restaurants", "box", "Restaurants"], ["/restaurant-ops", "report", "Restaurant operations"], ["/logistics", "box", "Logistics Control Centre"], ["/growth", "users", "Growth Network"]]],
   ["OPERATIONS", [["/orders", "box", "Orders"], ["/parcels", "box", "Parcels"], ["/delivery-codes", "lock", "Delivery codes"], ["/riders", "bike", "Riders & live map"], ["/safety", "heart", "Rider safety · SOS", "sos"], ["/zones", "pin", "Zones & cities"]]],
   ["MONEY", [["/payouts", "coins", "Escrow & payouts", "payouts"], ["/disputes", "gavel", "Disputes", "disputes"], ["/social-fund", "heart", "Social Fund"], ["/rider-cover", "heart", "Rider cover (insurer)"], ["/sms-coupons", "coins", "SMS coupons"], ["/promotions", "report", "Boosts & revenue"], ["/escrow-ledger", "log", "Escrow ledger"], ["/overrides", "gavel", "Override log"],
     ["/withdrawals", "coins", "Withdrawals", "withdrawals"], ["/transactions", "report", "Transactions (Lipila)", "", "super"]]],

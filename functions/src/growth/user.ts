@@ -211,3 +211,30 @@ export const growth_appeal = onCall(async (req) => {
     message: message.slice(0, 1000), status: "open", createdAt: FieldValue.serverTimestamp() });
   return { id: ref.id };
 });
+
+/** Restaurant owners: the restaurants they referred (one per business, however many branches), with branch and order activity. */
+export const growth_restaurantNetwork = onCall(async (req) => {
+  const { uid } = requireUser(req);
+  const cfg = await growthConfig();
+  const atts = await db.collection("growthAttributions").where("sponsorUid", "==", uid).limit(500).get();
+  const others: Record<string, number> = {};
+  const rest = atts.docs.filter((d) => { const r = d.get("role"); if (r !== "RESTAURANT") others[r] = (others[r] ?? 0) + 1; return r === "RESTAURANT" || d.get("role") === "SELLER"; });
+  const earned = new Map<string, number>();
+  const cm = await db.collection("growthCommissions").where("beneficiaryUid", "==", uid).where("status", "in", ["PENDING", "HELD_REVIEW", "APPROVED"]).limit(2000).get();
+  for (const c of cm.docs) earned.set(c.get("actorUid"), (earned.get(c.get("actorUid")) ?? 0) + Number(c.get("amountNgwee") ?? 0));
+  const out = [];
+  for (const a of rest.slice(0, 200)) {
+    const orgs = await db.collection("orgs").where("ownerUid", "==", a.id).limit(5).get();
+    const orgsR = orgs.docs.filter((o) => !o.get("kind") || o.get("kind") === "restaurant");
+    if (!orgsR.length) { if (a.get("role") === "SELLER") others.SELLER = (others.SELLER ?? 0) + 1; continue; }
+    const [u, p] = await Promise.all([db.doc(`users/${a.id}`).get(), C.profile(a.id).get()]);
+    for (const o of orgsR) {
+      const branches = await o.ref.collection("branches").where("status", "==", "active").count().get();
+      const settled = Number(p.get("roles.RESTAURANT.settledTx") ?? 0);
+      out.push({ id: o.id, name: o.get("name") ?? "Restaurant", ownership: o.get("ownership") ?? null, activeBranches: branches.data().count, settledOrders: settled,
+        state: qualification({ accountStatus: u.get("accountStatus"), settledTx: settled, lastTxAtMs: ms(p.get("lastTxAt")), disqualified: p.get("disqualified"), role: "RESTAURANT", orgStatus: o.get("status") }, cfg),
+        earnedNgwee: earned.get(a.id) ?? 0, joinedAt: ms(a.get("at")) });
+    }
+  }
+  return { restaurants: out, others };
+});

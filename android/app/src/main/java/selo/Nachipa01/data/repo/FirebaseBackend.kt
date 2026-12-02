@@ -168,6 +168,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
                     "questions" to req.questions.map { mapOf("questionId" to it.questionId, "answer" to it.answer) },
                     "profile" to req.profile, "payoutWallet" to req.payoutWallet, "referralCode" to req.referralCode,
                     "acceptedTermsVersion" to req.acceptedTermsVersion, "feeWallet" to req.feeWallet,
+                    "growthToken" to selo.Nachipa01.domain.GrowthAttribution.token, "deviceId" to selo.Nachipa01.domain.GrowthAttribution.deviceId,
                 ))
             } catch (e: BackendException) {
                 if (e.message?.contains("SMS code") == true) throw OtpRequiredException(e.message!!) else throw e
@@ -350,8 +351,11 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "items" to req.items.map { mapOf("listingId" to it.listingId, "qty" to it.qty, "mods" to it.mods) },
         "fulfilment" to req.fulfilment, "instructions" to req.instructions,
         "dropoffGeo" to req.dropoffPlace?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "addressId" to req.dropoffPlace?.addressId, "dropoffLandmark" to req.dropoffPlace?.landmark,
-        "pickupSms" to req.pickupSms, "smsCouponCode" to req.smsCouponCode, "shareId" to req.shareId,
+        "pickupSms" to req.pickupSms, "smsCouponCode" to req.smsCouponCode, "shareId" to req.shareId, "useGrowthCredits" to req.useGrowthCredits,
     ))["orderId"] as String
+
+    /** Growth Network callables (growth_*): the screens read the maps directly; the server does every calculation. */
+    override suspend fun growth(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
 
 
     override suspend fun createShareLink(listingId: String): Pair<String, String> {
@@ -1026,7 +1030,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "weightBand" to r.weightBand, "description" to r.description, "category" to r.category, "handlingNotes" to r.handlingNotes,
         "receiver" to mapOf("name" to r.receiverName, "msisdn" to r.receiverMsisdn), "deliveryInstructions" to r.deliveryInstructions,
         "insured" to r.insured, "declaredValueNgwee" to r.declaredValueNgwee, "walletMsisdn" to r.walletMsisdn, "scheduledFor" to r.scheduledFor,
-        "notifyReceiverOnPickup" to r.notifyReceiverOnPickup, "smsCouponCode" to r.smsCouponCode,
+        "notifyReceiverOnPickup" to r.notifyReceiverOnPickup, "smsCouponCode" to r.smsCouponCode, "useGrowthCredits" to r.useGrowthCredits,
         "intertown" to r.intertownRouteId?.let { mapOf("routeId" to it, "mode" to r.intertownMode) }))["parcelId"] as String
 
     @Suppress("UNCHECKED_CAST")

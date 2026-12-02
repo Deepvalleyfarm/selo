@@ -145,6 +145,7 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
     val suggested = remember(desc) { suggestCategory(desc) }
     LaunchedEffect(Unit) { if (pickup == null) app.backend.savedAddresses().collect { l -> if (pickup == null && myPos == null) pickup = l.firstOrNull { it.isDefault }?.place; return@collect } }
     var notifyReceiver by remember { mutableStateOf(false) }
+    var useRewards by remember { mutableStateOf(false) }
     var smsCoupon by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(step, pickup, dropoff, insured, declared, notifyReceiver, smsCoupon, route, hubCollect) {
         if (step != 3) return@LaunchedEffect
@@ -241,6 +242,7 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                             }
                             if (route == null) PickupSmsOption("Text the receiver when it's picked up", "SMS with the rider's name and arrival time", q.pickupSmsPriceNgwee,
                                 notifyReceiver, { notifyReceiver = it }, smsCoupon, { smsCoupon = it }, q.smsCouponProblem, q.smsCouponDiscountNgwee)
+                            if (route == null) GrowthRewardsOption("parcel", q.totalNgwee, useRewards, { useRewards = it })
                             PaymentMethodPicker(choice)
                         }
                     }
@@ -271,7 +273,7 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                         dropoff!!.copy(unit = dUnit.trim().ifBlank { null }, road = dRoad.trim().ifBlank { null }, landmark = dMark.trim().ifBlank { dropoff!!.landmark }), weight, desc.trim(), category.ifEmpty { suggested }, notes, rName.trim(), rPhone, instructions,
                         insured, ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong(), choice.msisdn!!, if (schedule) cal.timeInMillis.takeIf { it > System.currentTimeMillis() + 30 * 60_000 } else null,
                         notifyReceiverOnPickup = notifyReceiver || (smsCoupon != null && quote?.smsCouponProblem == null), smsCouponCode = smsCoupon?.takeIf { quote?.smsCouponProblem == null },
-                        intertownRouteId = route?.routeId, intertownMode = if (hubCollect) "hub_collect" else "door")) }
+                        intertownRouteId = route?.routeId, intertownMode = if (hubCollect) "hub_collect" else "door", useGrowthCredits = useRewards && route == null)) }
                         .onSuccess(onBooked).onFailure { error = it.message ?: "We couldn't start the payment. Try again." }
                     busy = false
                 }

@@ -36,7 +36,31 @@ export function useDoc(path: string): Row | null {
 }
 
 /** Demo-mode stand-ins for the admin callables, so every button works without a backend. */
+const growthDemoCfg = { enabled: true, accrualEnabled: true, campaignsEnabled: true, roles: { BUYER: true, SELLER: true, RIDER: true, RESTAURANT: true }, maxDepth: 2, level2Enabled: false,
+  legalReview: { level2Approved: false, level3Approved: false, note: "" }, allocationCapPct: 20,
+  categories: { product: { enabled: true, l1Pct: 5, l2Pct: 2, actors: ["customer", "merchant"] }, restaurant: { enabled: true, l1Pct: 5, l2Pct: 2, actors: ["customer", "merchant"] },
+    delivery: { enabled: true, l1Pct: 3, l2Pct: 1, actors: ["rider"] }, parcel: { enabled: true, l1Pct: 5, l2Pct: 2, actors: ["customer", "rider"] },
+    promotion: { enabled: true, l1Pct: 5, l2Pct: 2, actors: ["merchant"] }, subscription: { enabled: false, l1Pct: 0, l2Pct: 0, actors: ["merchant"] } },
+  costs: { vatPct: 16, vatInclusive: true, collectionCostPct: 2.5, variableCostNgwee: 50 }, settlementDelayHours: 72, minRewardNgwee: 10, maxRewardPerTxNgwee: 5000,
+  maxRewardPerUserMonthNgwee: 50000, monthlyBudgetNgwee: 500000, totalBudgetNgwee: 5000000, rewardExpiryDays: 180, autoApprove: true, manualReviewAboveNgwee: 2000,
+  qualification: { BUYER: 1, SELLER: 1, RIDER: 5, RESTAURANT: 1, inactiveDays: 60 },
+  redemption: { enabled: true, maxPctOfOrder: 50, categories: { product: true, restaurant: true, parcel: true, delivery: true, promotion: true, subscription: false } },
+  risk: { maxSignupsPerSponsorPerDay: 10, pairTxPerWeek: 5, holdLevels: ["high", "suspicious", "under_investigation"] },
+  tiers: [{ name: "Starter", minRevenueClients: 0, minContributionNgwee: 0 }, { name: "Bronze", minRevenueClients: 1, minContributionNgwee: 10000 }, { name: "Silver", minRevenueClients: 5, minContributionNgwee: 100000 },
+    { name: "Gold", minRevenueClients: 15, minContributionNgwee: 500000 }, { name: "Platinum", minRevenueClients: 40, minContributionNgwee: 2000000 }, { name: "Enterprise Growth Partner", minRevenueClients: 100, minContributionNgwee: 10000000 }],
+  termsVersion: "2026-12-v1", notifySms: false };
 const demoFns: Record<string, (d: any) => unknown> = {
+  admin_growthConfig: () => ({ config: growthDemoCfg, updatedAt: null }),
+  admin_growthOverview: () => ({ config: { enabled: true, accrualEnabled: true, campaignsEnabled: true, level2Enabled: false },
+    liabilities: { availableNgwee: 1842050, reservedNgwee: 12000, pendingNgwee: 431200, outstandingNgwee: 2285250, debtNgwee: 3400 },
+    lifetime: { accruedNgwee: 3120400, reversedNgwee: 88200, approvedNgwee: 2601000, redeemedNgwee: 690150, expiredNgwee: 12400, campaignNgwee: 150000, adjustmentsNgwee: 5000, contributionNgwee: 41250000, transactions: 6184, contributionAfterRewardsNgwee: 38067800 },
+    budget: { totalNgwee: 5000000, usedNgwee: 3032200, monthlyNgwee: 500000 },
+    months: [{ month: "2026-12", transactions: 1406, contributionNgwee: 9810000, accruedNgwee: 702300, reversedNgwee: 21000, approvedNgwee: 512000, redeemedNgwee: 210400, expiredNgwee: 0, campaignNgwee: 50000 },
+      { month: "2026-11", transactions: 2210, contributionNgwee: 14640000, accruedNgwee: 1101200, reversedNgwee: 40100, approvedNgwee: 1040000, redeemedNgwee: 301000, expiredNgwee: 4400, campaignNgwee: 60000 }],
+    byCategory: { product: { contributionNgwee: 21000000, paidNgwee: 1470000, count: 3010 }, restaurant: { contributionNgwee: 9200000, paidNgwee: 640000, count: 1520 }, parcel: { contributionNgwee: 7300000, paidNgwee: 510000, count: 1100 }, delivery: { contributionNgwee: 3750000, paidNgwee: 150000, count: 554 } },
+    byActor: { customer: 1800000, merchant: 820000, rider: 150000 },
+    campaigns: [{ id: "c1", name: "Bring 3 approved sellers", status: "active", spentNgwee: 50000, budgetNgwee: 200000, grants: 10 }],
+    counts: { members: 18420, enrolled: 4310, attributions: 7262, heldForReview: 7, openAppeals: 2, highRisk: 3 }, reconciliation: { day: "2026-12-02", ok: true, exceptionCount: 0 } }),
   admin_endPromotion: (d) => { const p = demo.promotions.find((x) => x.id === d.promoId); if (!p) throw new Error("Promotion not found.");
     demoPatch("promotions", d.promoId, { status: "ENDED", endReason: d.reason }); demoAudit("promotion.end", `promotions/${d.promoId}`, { status: "ACTIVE" }, { status: "ENDED", reason: d.reason });
     return { ok: true }; },

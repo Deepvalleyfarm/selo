@@ -90,6 +90,7 @@ fun MoreMenu(profile: RiderProfile?, open: (String) -> Unit, onLogout: () -> Uni
                 Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute) } }
             Column(Modifier.background(Color.White, RoundedCornerShape(14.dp))) {
                 MenuRow(Icons.Outlined.HealthAndSafety, "Safety Centre · SOS") { open("safety") }
+                MenuRow(Icons.Outlined.Groups, "My Growth Network · invite & earn") { app.navRequest.value = "growth" }
                 MenuRow(Icons.Outlined.Assessment, "Monthly performance report") { open("report") }
                 MenuRow(Icons.Outlined.Chat, "Messages", threads.sumOf { it.unread }) { open("messages") }
                 MenuRow(Icons.Outlined.Map, "Zone & availability") { open("zones") }

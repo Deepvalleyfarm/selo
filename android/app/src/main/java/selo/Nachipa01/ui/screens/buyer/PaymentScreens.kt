@@ -64,6 +64,7 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
     val choice = rememberPaymentChoice(app.session.value?.msisdn)
     val scope = rememberCoroutineScope()
     var pickupSms by remember { mutableStateOf(false) }
+    var useRewards by remember { mutableStateOf(false) }; var rewardsNgwee by remember { mutableLongStateOf(0L) }
     var smsCoupon by remember { mutableStateOf<String?>(null) }
     // Restaurant items (Phase 3–4): options per dish, delivery or collection, and a note for the kitchen.
     val restaurant = items.any { it.listing.restaurant }
@@ -136,6 +137,7 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
             PaymentMethodPicker(choice)
             if (!collection) PickupSmsOption("Text me when the rider picks up my order", "SMS with the rider's name and arrival time", quote?.pickupSmsPriceNgwee ?: 150,
                 pickupSms, { pickupSms = it }, smsCoupon, { smsCoupon = it }, quote?.smsCouponProblem, quote?.smsCouponDiscountNgwee ?: 0)
+            quote?.let { qq -> GrowthRewardsOption(if (restaurant) "restaurant" else "product", qq.totalNgwee, useRewards, { useRewards = it }) { rewardsNgwee = it } }
             when {
                 modsProblem != null -> NoteBox(modsProblem, Tone.WARN)
                 !collection && dropoff == null -> NoteBox("Choose a delivery address to see the delivery fee and total.")
@@ -184,7 +186,7 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
             }
             if (unavailable.isNotEmpty()) OutlineButton("Remove out-of-stock items") { app.removeFromCart(unavailable); selected = selected - unavailable }
             ErrorText(error)
-            PrimaryButton("Pay ${q?.let { Fees.formatK(it.totalNgwee) } ?: ""}" + (choice.operator?.let { " with ${it.label}" } ?: ""), color = Selo.Green, loading = paying,
+            PrimaryButton(if (q != null && rewardsNgwee >= q.totalNgwee) "Pay with Growth Rewards" else "Pay ${q?.let { Fees.formatK(it.totalNgwee - rewardsNgwee) } ?: ""}" + (choice.operator?.let { " with ${it.label}" } ?: ""), color = Selo.Green, loading = paying,
                 enabled = q != null && payer != null && items.isNotEmpty() && unavailable.none { it in selected } && modsProblem == null && (collection || dropoff?.inServiceArea == true)) {
                 paying = true; error = null
                 val d = if (collection) null else dropoff!!
@@ -194,7 +196,7 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                             seller.sellerUid, d?.let { listOfNotNull(it.short, it.address.takeIf { a -> a != it.short }).joinToString(", ") } ?: "Collection", payer!!, q!!.distanceKm, seller.sellerName, d,
                             pickupSms = !collection && (pickupSms || (smsCoupon != null && q.smsCouponProblem == null)), smsCouponCode = smsCoupon?.takeIf { !collection && q.smsCouponProblem == null },
                             shareId = items.firstNotNullOfOrNull { app.shareIdFor[it.listing.id] },
-                            fulfilment = if (collection) "collection" else "delivery", instructions = kitchenNote.trim().ifBlank { null }.takeIf { restaurant }))
+                            fulfilment = if (collection) "collection" else "delivery", instructions = kitchenNote.trim().ifBlank { null }.takeIf { restaurant }, useGrowthCredits = useRewards && rewardsNgwee > 0))
                     }.onSuccess { app.removeFromCart(items.map { it.listing.id }); onPaid(it) }
                         .onFailure { error = it.message ?: "Payment could not be started. Try again." }
                     paying = false

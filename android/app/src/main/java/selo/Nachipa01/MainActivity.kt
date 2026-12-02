@@ -41,6 +41,11 @@ class MainActivity : ComponentActivity() {
         state.persistCart = { v -> prefs.edit { putString("cart", v) } }
         state.restoreCart(prefs.getString("cart", null))
         codeLink(intent)?.let { state.navRequest.value = it }
+        // Growth Network invitation (link / install referrer) waiting for sign-up; device id is a risk signal only (hashed on the server).
+        selo.Nachipa01.domain.GrowthAttribution.persist = { c, t -> prefs.edit { if (c == null) remove("growthCode") else putString("growthCode", c); if (t == null) remove("growthToken") else putString("growthToken", t) } }
+        selo.Nachipa01.domain.GrowthAttribution.code = prefs.getString("growthCode", null)
+        selo.Nachipa01.domain.GrowthAttribution.token = prefs.getString("growthToken", null)
+        selo.Nachipa01.domain.GrowthAttribution.deviceId = runCatching { android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID) }.getOrNull()
         sharedMedia(intent)?.let { state.capturedMedia.add(it) }
         // WhatsApp "Buy now" / shared listing links: kept on the phone until a session exists (survives sign-up and restarts).
         state.persistPendingLink = { p -> prefs.edit { if (p == null) remove("pendingLink") else putString("pendingLink", p.encode()) } }
@@ -50,7 +55,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             SeloTheme {
                 CompositionLocalProvider(LocalAppState provides state) {
-                    SeloNavHost(onSignedIn = { u -> prefs.edit { putString("msisdn", u.msisdn); putString("firstName", u.firstName); putString("fullName", u.fullName); putString("role", u.role.name); putLong("pinLockedUntil", 0L) } })
+                    SeloNavHost(onSignedIn = { u -> selo.Nachipa01.domain.GrowthAttribution.clear(); prefs.edit { putString("msisdn", u.msisdn); putString("firstName", u.firstName); putString("fullName", u.fullName); putString("role", u.role.name); putLong("pinLockedUntil", 0L) } })
                 }
             }
         }
@@ -63,6 +68,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun takeLink(i: Intent?) {
+        selo.Nachipa01.domain.GrowthAttribution.codeFromUrl(i?.data?.toString())?.let { c ->
+            selo.Nachipa01.domain.GrowthAttribution.set(c, null)
+            if (state.session.value != null) state.navRequest.value = "growth"
+            return
+        }
         val p = selo.Nachipa01.domain.PendingLink.fromUrl(i?.data?.toString()) ?: return
         state.pendingLink.value = p; state.persistPendingLink(p)
     }
@@ -76,6 +86,7 @@ class MainActivity : ComponentActivity() {
                 override fun onInstallReferrerSetupFinished(code: Int) {
                     if (code == com.android.installreferrer.api.InstallReferrerClient.InstallReferrerResponse.OK) {
                         val ref = runCatching { client.installReferrer.installReferrer }.getOrNull()
+                        selo.Nachipa01.domain.GrowthAttribution.fromReferrer(ref).let { (c, t) -> selo.Nachipa01.domain.GrowthAttribution.set(c, t) }
                         selo.Nachipa01.domain.PendingLink.fromReferrer(ref)?.let { p -> if (state.pendingLink.value == null) { state.pendingLink.value = p; state.persistPendingLink(p) } }
                     }
                     prefs.edit { putBoolean("referrerChecked", true) }
@@ -87,7 +98,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Delivery-code notifications open the protected code screen: selo://code/{kind}/{id}. */
-    private fun codeLink(i: Intent?): String? = i?.getStringExtra("deepLink")?.let { Regex("^selo://code/(parcel|order)/([A-Za-z0-9-]+)").find(it) }?.let { "code/${it.groupValues[1]}/${it.groupValues[2]}" }
+    private fun codeLink(i: Intent?): String? = i?.getStringExtra("deepLink")?.let { l ->
+        if (l == "selo://growth") "growth" else Regex("^selo://code/(parcel|order)/([A-Za-z0-9-]+)").find(l)?.let { "code/${it.groupValues[1]}/${it.groupValues[2]}" } }
 
     /** Session start/end events feed session-time KPIs and the daily-minutes guardrail. */
     override fun onStart() {

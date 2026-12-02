@@ -16,6 +16,7 @@ import { Deliveries } from "./pages/Deliveries";
 import { Assistant } from "./pages/Assistant";
 import { Reports } from "./pages/Reports";
 import { Notifications } from "./pages/Notifications";
+import { Growth } from "./pages/Growth";
 import "./merchant.css";
 
 /**
@@ -24,14 +25,14 @@ import "./merchant.css";
  * always comes from the signed-in person's membership, checked on the server.
  */
 const BASE = "selonachipa.com";
-const PAGES: { id: string; label: string; perm: Perm | null }[] = [
+const PAGES: { id: string; label: string; perm: Perm | "owner" | null }[] = [
   { id: "overview", label: "Overview", perm: "reports.view" }, { id: "orders", label: "Orders", perm: "orders.view" },
   { id: "kitchen", label: "Kitchen display", perm: "kitchen.update" }, { id: "menu", label: "Menu", perm: null },
   { id: "branches", label: "Branches", perm: null }, { id: "staff", label: "Staff", perm: "staff.manage" },
   { id: "finance", label: "Sales & reconciliation", perm: "finance.view" },
   { id: "deliveries", label: "Deliveries", perm: "orders.view" }, { id: "reports", label: "Reports", perm: "reports.view" },
   { id: "assistant", label: "Assistant", perm: "reports.view" }, { id: "integrations", label: "Integrations", perm: "integrations.manage" },
-  { id: "notifications", label: "Notifications", perm: null },
+  { id: "notifications", label: "Notifications", perm: null }, { id: "growth", label: "Growth Network", perm: "owner" },
 ];
 const hostSlug = () => { const h = location.hostname.toLowerCase(); return h.endsWith(`.${BASE}`) && h.split(".").length === 3 ? h.split(".")[0] : null; };
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
@@ -89,7 +90,7 @@ function Hq({ orgId, many, onSwitch }: { orgId: string; many: boolean; onSwitch:
   const headOffice = ["owner", "corporate_admin", "finance_admin", "operations_admin", "it_admin"].includes(detail?.me.role ?? "");
   const [branchId, setBranchId] = useState<string | null>(null);
   useEffect(() => { if (detail && !headOffice && !branchId) setBranchId(detail.me.branchIds[0] ?? null); }, [detail]);
-  const pages = PAGES.filter((p) => !p.perm || perms.has(p.perm));
+  const pages = PAGES.filter((p) => p.perm === "owner" ? detail?.me?.role === "owner" : !p.perm || perms.has(p.perm as Perm));
   const [page, setPage] = useState(() => location.hash.replace("#", "") || "");
   useEffect(() => { const h = () => setPage(location.hash.replace("#", "")); window.addEventListener("hashchange", h); return () => window.removeEventListener("hashchange", h); }, []);
   const current = pages.find((p) => p.id === page) ?? pages[0];
@@ -139,6 +140,7 @@ function Hq({ orgId, many, onSwitch }: { orgId: string; many: boolean; onSwitch:
       {current?.id === "assistant" && <Assistant {...ctx} />}
       {current?.id === "integrations" && <Integrations {...ctx} />}
       {current?.id === "notifications" && <Notifications {...ctx} onRead={pollUnread} />}
+      {current?.id === "growth" && <Growth />}
     </PageGuard></section>
   </div>;
 }

@@ -87,6 +87,8 @@ data class NewParcel(
     val walletMsisdn: String, val scheduledFor: Long? = null,
     /** Text the receiver when the rider picks the parcel up (K1.50, or free with an SMS coupon). */
     val notifyReceiverOnPickup: Boolean = false, val smsCouponCode: String? = null,
+    /** Pay part of the parcel with Growth Rewards credits (server decides the amount). */
+    val useGrowthCredits: Boolean = false,
     /** Inter-town: route between two hubs; "door" (last-mile rider) or "hub_collect" (receiver collects at the hub). */
     val intertownRouteId: String? = null, val intertownMode: String = "door",
 )

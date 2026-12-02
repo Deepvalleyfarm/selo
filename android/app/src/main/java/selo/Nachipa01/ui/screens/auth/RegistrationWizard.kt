@@ -380,6 +380,7 @@ private fun Tick(s: RegState, key: String, text: String) = CheckRow(s.ticks[key]
 
 @Composable
 private fun BuyerReview(s: RegState) {
+    ReferralField(s)
     ReviewCard(listOf("Name" to s["fullName"], "Mobile (login)" to (s.msisdn()?.let(Validation::maskMsisdn) ?: ""),
         "Address" to s["area"], "Interests" to (s.chips["categories"]?.joinToString() ?: "—"), "Security" to "3 questions · PIN set"))
     selo.Nachipa01.ui.screens.account.LegalLinks(listOf(selo.Nachipa01.ui.screens.account.LegalDoc.TERMS, selo.Nachipa01.ui.screens.account.LegalDoc.PRIVACY))
@@ -597,6 +598,7 @@ private fun WalletPage(s: RegState, title: String) {
 
 @Composable
 private fun SellerReview(s: RegState) {
+    ReferralField(s)
     val cfg by LocalAppState.current.config.collectAsState()
     ReviewCard(listOf("Store" to s["storeName"], "Type" to (if (corporate(s)) "Corporate · reg. ${s["regNumber"]} · TPIN ${s["tpin"]}" else "Individual"), "Location" to s["area"],
         "Documents" to (if (corporate(s)) "Certificate of incorporation" else "${s["idType"].ifBlank { "NRC" }}, portrait"),
@@ -637,6 +639,7 @@ private fun AgentHubPage(s: RegState) {
 
 @Composable
 private fun AgentAgreement(s: RegState) {
+    ReferralField(s)
     val cfg by LocalAppState.current.config.collectAsState()
     val (gross, net) = Fees.agentCommission(20_000, 10.0, cfg)
     H("How you earn", 14)
@@ -718,5 +721,12 @@ private fun RiderTerms(s: RegState) {
     Tick(s, "terms", "I accept the Terms of Use, Rider and Agent Terms and Privacy Policy, including live location sharing only during deliveries")
     Tick(s, "fund", "I understand ${cfg.socialFundPct}% of each delivery fee goes to my locked Social Fund, released to me every ${cfg.socialFundMilestoneDeliveries} deliveries")
     Tick(s, "withdrawFee", "Withdrawals cost K ${cfg.riderWithdrawalFee.toInt()}; minimum payout K ${cfg.minWithdrawal.toInt()}")
-    F(s, "referral", "Referral code (optional)")
+    ReferralField(s)
+}
+
+/** Growth Network: invitation code (filled in from an invitation link when there is one). Optional; never blocks sign-up. */
+@Composable private fun ReferralField(s: RegState) {
+    LaunchedEffect(Unit) { if (s["referral"].isBlank()) selo.Nachipa01.domain.GrowthAttribution.code?.let { s.set("referral", it) } }
+    F(s, "referral", "Invitation / referral code (optional)", ph = "e.g. SNAB2C3D")
+    Text("If someone invited you, enter their code. It links you to them once and can't be changed later. Joining is always free.", color = Selo.Mute, fontSize = 12.sp)
 }

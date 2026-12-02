@@ -37,6 +37,8 @@ data class CheckoutRequest(val items: List<OrderItem>, val sellerUid: String, va
     val pickupSms: Boolean = false, val smsCouponCode: String? = null,
     /** WhatsApp "Buy now" share this order came from (credited to the seller/agent who shared it). */
     val shareId: String? = null,
+    /** Pay part (up to the configured share) with Growth Rewards credits; the server works out the amount. */
+    val useGrowthCredits: Boolean = false,
     /** Restaurant orders: "delivery" or "collection", and a note for the kitchen. */
     val fulfilment: String = "delivery", val instructions: String? = null)
 
@@ -44,6 +46,8 @@ data class CheckoutRequest(val items: List<OrderItem>, val sellerUid: String, va
 /** Everything the screens need. FirebaseBackend talks to project Mabala; DemoBackend serves sample data. */
 interface Backend {
     val isDemo: Boolean
+    /** Growth Network (growth_* callables). The server does every calculation; demo mode shows sample data. */
+    suspend fun growth(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoGrowth.answer(name)
     fun currentUser(): SessionUser?
     suspend fun restoreSession(): SessionUser?
     fun config(): Flow<PlatformConfig>
