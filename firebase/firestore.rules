@@ -182,6 +182,31 @@ service cloud.firestore {
     match /navTiles/{id} { allow read, write: if false; }
     // Payment & SMS provider rails: credentials (encrypted), routing, health, provider per transaction — server only.
     match /railProviders/{id} { allow read, write: if false; }
+    // Growth Network: all reads and writes go through Cloud Functions (attribution, commissions and rewards are server-only)
+    match /growthConfig/{id} { allow read, write: if false; }
+    match /growthProfiles/{id} { allow read, write: if false; }
+    match /growthCodes/{id} { allow read, write: if false; }
+    match /growthAttributions/{id} { allow read, write: if false; }
+    match /growthAttributionCorrections/{id} { allow read, write: if false; }
+    match /growthClicks/{id} { allow read, write: if false; }
+    match /growthInvites/{id} { allow read, write: if false; }
+    match /growthSignals/{id} { allow read, write: if false; }
+    match /growthWallets/{id} { allow read, write: if false; }
+    match /growthWalletTx/{id} { allow read, write: if false; }
+    match /growthLots/{id} { allow read, write: if false; }
+    match /growthCalcs/{id} { allow read, write: if false; }
+    match /growthCommissions/{id} { allow read, write: if false; }
+    match /growthRedemptions/{id} { allow read, write: if false; }
+    match /growthTotals/{id} { allow read, write: if false; }
+    match /growthRisk/{id} { allow read, write: if false; }
+    match /growthRiskEvents/{id} { allow read, write: if false; }
+    match /growthCampaigns/{id} { allow read, write: if false; }
+    match /growthCampaignProgress/{id} { allow read, write: if false; }
+    match /growthGrants/{id} { allow read, write: if false; }
+    match /growthAppeals/{id} { allow read, write: if false; }
+    match /growthAudit/{id} { allow read, write: if false; }
+    match /growthAdjustKeys/{id} { allow read, write: if false; }
+    match /growthReconciliations/{id} { allow read, write: if false; }
     match /railsConfig/{id} { allow read, write: if false; }
     match /railHealth/{id} { allow read, write: if false; }
     match /railsTx/{id} { allow read, write: if false; }

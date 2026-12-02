@@ -49,6 +49,20 @@
         }
       },
       {
+        "source": "/g/**",
+        "function": {
+          "functionId": "growth_link",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/g-claim",
+        "function": {
+          "functionId": "growth_claim",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/r/**",
         "function": {
           "functionId": "receipt_view",

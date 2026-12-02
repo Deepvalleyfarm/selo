@@ -129,15 +129,19 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
   const id = shortId();
   const pin = generatePickupPin();
   const trackingToken = randomBytes(12).toString("base64url");
-  await db.runTransaction(async (tx) => {
+  // Growth Rewards (server-side reservation, capped share of the parcel charge).
+  let growthCredit = 0;
+  if (d.useGrowthCredits === true) growthCredit = await (await import("./growth/store")).reserveCredits(uid, "parcel", id, "parcel", total).catch(() => 0);
+  const pay = total - growthCredit;
+  try { await db.runTransaction(async (tx) => {
     if (couponCode) await redeemCouponTx(tx, couponCode, { uid, msisdn: s.msisdn }, "parcel", id);
     tx.create(ref(id), {
       senderUid: uid, senderRole: role, senderName: s.fullName ?? "", senderMsisdn: s.msisdn ?? null, cityId: q.cityId, cityName: q.cityName,
       pickup, dropoff, weightBand: d.weightBand, description, category, handlingNotes: String(d.handlingNotes ?? "").slice(0, 200),
       receiver: { name: receiverName, msisdn: receiverMsisdn, uid: receiverIdx.get("uid") ?? null }, deliveryInstructions: String(d.deliveryInstructions ?? "").slice(0, 300),
-      distanceKm: q.distanceKm, distanceApproximate: q.approximate, etaMin: q.etaMin, declaredValueNgwee: declared, creditAppliedNgwee: credit,
+      distanceKm: q.distanceKm, distanceApproximate: q.approximate, etaMin: q.etaMin, declaredValueNgwee: declared, creditAppliedNgwee: credit, growthCreditNgwee: growthCredit,
       pickupSms: sms.optIn ? { optIn: true, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, couponCode, status: "PENDING" } : { optIn: false, feeNgwee: 0, discountNgwee: 0, couponCode: null, status: null },
-      fees: { deliveryNgwee: q.deliveryNgwee, sendingNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee, pickupSmsNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, totalNgwee: total,
+      fees: { deliveryNgwee: q.deliveryNgwee, sendingNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee, pickupSmsNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, totalNgwee: pay, grossTotalNgwee: total,
         riderEarningsNgwee: q.riderEarningsNgwee, platformFeeNgwee: q.platformFeeNgwee, socialFundNgwee: q.socialFundNgwee,
         rates: { base: cfg.parcelBaseFee, perKm: cfg.parcelPerKmRate, sendingPct: cfg.sendingFeeRate, platformPct: cfg.parcelPlatformFeePct, fundPct: cfg.parcelSocialFundPct } },
       status: "PENDING_PAYMENT", paymentStatus: "PENDING", walletMsisdn: wallet, riderUid: null, notifiedRiders: [], broadcastRound: 0, scheduledFor: scheduledFor ? Timestamp.fromMillis(scheduledFor) : null,
@@ -147,9 +151,13 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
     tx.set(db.doc(`parcels/${id}/private/pickup`), { senderUid: uid, pin, attempts: 0 });
     tx.set(db.collection(`parcels/${id}/timeline`).doc(), { event: "CREATED", at: FieldValue.serverTimestamp() });
     if (credit > 0) tx.update(sender.ref, { parcelCreditNgwee: FieldValue.increment(-credit) });
-  });
-  await collect(id, total, wallet, 0);
-  return { parcelId: id, totalNgwee: total };
+  }); } catch (e) {
+    if (growthCredit) await (await import("./growth/store")).releaseRedemption("parcel", id, "parcel not created").catch(() => undefined);
+    throw e;
+  }
+  if (pay <= 0) await markParcelPaid(id, `SELO-GRC-${id}`, true); // fully paid with reward credits
+  else await collect(id, pay, wallet, 0);
+  return { parcelId: id, totalNgwee: pay, growthCreditNgwee: growthCredit, paid: pay <= 0 };
 });
 
 /**
@@ -304,6 +312,8 @@ export async function markParcelPaid(id: string, reference: string, single: bool
     H("sms_fee", Math.max(0, (p.fees.pickupSmsNgwee ?? 0) - (p.fees.smsCouponDiscountNgwee ?? 0)));
     if (p.fees.courierMarginNgwee > 0) writeLedger(tx, { kind: "parcel", orderId: id, type: "HELD", leg: "courier_margin", party: "escrow", amountNgwee: p.fees.courierMarginNgwee, ref: reference });
     if (IT) IT.holdIntertownLegs(tx, id, p.fees, reference);
+    // Growth Rewards used: that part of the held fees is funded by the platform, not collected from the payer.
+    if (p.growthCreditNgwee > 0) writeLedger(tx, { kind: "parcel", orderId: id, type: "HELD", leg: "growth_credit", party: "platform", amountNgwee: p.growthCreditNgwee, ref: `growthRedemptions/parcel_${id}`, note: "funded by reward credits" });
     return true;
   });
   if (!fresh) return; // already paid (repeated callback or batch)
@@ -316,7 +326,8 @@ export async function markParcelPaid(id: string, reference: string, single: bool
         ...(p.fees.insuranceNgwee ? [{ label: "Parcel insurance", amountNgwee: p.fees.insuranceNgwee, onBehalfOf: "SeloNaChipa" }] : []),
         ...(p.fees.pickupSmsNgwee ? [{ label: "Pickup SMS to receiver", amountNgwee: p.fees.pickupSmsNgwee, onBehalfOf: "SeloNaChipa" }] : []),
         ...(p.fees.smsCouponDiscountNgwee ? [{ label: `SMS coupon ${p.pickupSms?.couponCode ?? ""}`.trim(), amountNgwee: -p.fees.smsCouponDiscountNgwee, onBehalfOf: "SeloNaChipa" }] : []),
-        ...(p.fees.courierMarginNgwee ? [{ label: `${p.courier?.name ?? "Courier"} service charge`, amountNgwee: p.fees.courierMarginNgwee, onBehalfOf: p.courier?.name ?? "the courier company" }] : [])],
+        ...(p.fees.courierMarginNgwee ? [{ label: `${p.courier?.name ?? "Courier"} service charge`, amountNgwee: p.fees.courierMarginNgwee, onBehalfOf: p.courier?.name ?? "the courier company" }] : []),
+        ...(p.growthCreditNgwee ? [{ label: "Paid with Growth Rewards", amountNgwee: -p.growthCreditNgwee, onBehalfOf: "SeloNaChipa" }] : [])],
       totalNgwee: payable(p), walletMsisdn: p.attemptWallets?.[reference] ?? p.walletMsisdn ?? "" }).catch(() => undefined);
   }
   await notify(p.senderUid, "Payment received", `K${(p.fees.totalNgwee / 100).toFixed(2)} is held safely in escrow. ${p.scheduledFor ? "We'll find a rider 30 minutes before your scheduled time." : "Finding a rider now."}`,

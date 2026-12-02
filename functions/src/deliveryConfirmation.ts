@@ -383,6 +383,8 @@ async function afterRelease(kind: OrderKind, id: string, p: ReleasePost) {
 }
 
 async function referralCredit(senderUid: string, parcelId: string) {
+  // Superseded by the Growth Network (transaction-funded rewards); the legacy flat credit only runs while it's switched off.
+  if ((await (await import("./growth/store")).growthConfig()).enabled) return;
   const u = (await db.doc(`users/${senderUid}`).get()).data();
   if (!u?.referredBy || u.firstParcelCredited) return;
   const cfg = await loadConfig();

@@ -63,6 +63,8 @@ interface Prepared {
   role: AppRole; msisdn: string; pinHash: string; answerHashes: { questionId: string; answerHash: string }[];
   profile: Record<string, any>; id: { key: string; idType: string; idNumber: string }; corporate: boolean; accountStatus: string; fullName: string;
   payoutWallet: string | null; referredBy: string | null; acceptedTermsVersion: string | null; msisdnVerified: boolean;
+  /** Growth Network attribution captured at sign-up (attached server-side after the account exists). */
+  growth?: { code: string | null; token: string | null; deviceId: string | null; ip: string | null; campaignId: string | null };
 }
 
 async function prepareRegistration(d: Record<string, any>): Promise<Prepared> {
@@ -135,7 +137,7 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
       hub: profile.hub ?? null, workingDays: profile.workingDays ?? null, businessType: profile.businessType ?? null,
       accountType: p.corporate ? "CORPORATE" : "INDIVIDUAL", registeredAddress: p.corporate ? String(profile.regAddress ?? "").trim().slice(0, 200) : null,
       corporate: p.corporate ? { regNumber: p.id.idNumber, tpin: String(profile.tpin ?? "").trim() } : null,
-      payoutWallet: p.payoutWallet, payoutWalletNetwork: profile.walletNetwork ?? null, referralCode, referredBy: p.referredBy,
+      payoutWallet: p.payoutWallet, payoutWalletNetwork: profile.walletNetwork ?? null, referralCode, referredBy: null,
       acceptedTermsVersion: p.acceptedTermsVersion, consentAt: FieldValue.serverTimestamp(),
       memberSince: new Date().toLocaleString("en-GB", { month: "short", year: "numeric" }), createdAt: FieldValue.serverTimestamp(), ...extra,
     });
@@ -149,6 +151,10 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
     if (p.role === "SELLER") tx.create(db.doc(`sellerStats/${uid}`), { earningsNgwee: 0, todayNgwee: 0, toPack: 0, liveListings: 0, lowStock: 0, monthNgwee: 0, monthOrders: 0 });
   });
   await ensureAuthUser(uid, p.role, p.fullName);
+  // Growth Network: permanent referral identity + the sponsor (code, link token or phone invite), server-side and once.
+  try { const { attachSponsor } = await import("./growth/attribution"); await attachSponsor(uid, { code: p.growth?.code ?? null, token: p.growth?.token ?? null,
+    deviceId: p.growth?.deviceId ?? null, ip: p.growth?.ip ?? null, campaignId: p.growth?.campaignId ?? null }); }
+  catch (e) { (await import("firebase-functions/v2")).logger.warn("growth attach failed", uid, String(e)); }
   await sendTemplate("ACCOUNT_CREATED", p.msisdn, [p.corporate ? p.fullName : String(profile.firstName ?? p.fullName.split(" ")[0] ?? "there")], uid).catch(() => undefined);
   if (p.role === "SELLER" && profile.lat) {
     const at = { lat: Number(profile.lat), lng: Number(profile.lng) };
@@ -165,6 +171,9 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
  */
 export const auth_register = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY], enforceAppCheck: false }, async (req) => {
   const p = await prepareRegistration(req.data ?? {});
+  const gs = (v: unknown, n: number) => typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null;
+  p.growth = { code: gs(req.data?.referralCode, 16), token: gs(req.data?.growthToken, 40), deviceId: gs(req.data?.deviceId, 80),
+    ip: gs(String(req.rawRequest?.headers?.["x-forwarded-for"] ?? req.rawRequest?.ip ?? ""), 60), campaignId: gs(req.data?.growthCampaign, 40) };
   const cfg = await loadConfig();
   const fee = kwachaToNgwee(cfg.sellerRegistrationFee);
   if (!FEE_ROLES.includes(p.role) || fee <= 0) {

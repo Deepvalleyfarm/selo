@@ -145,3 +145,13 @@ describe("restaurant enterprise collections (Phases 5–7): server only, tenant-
     await assertFails(getDoc(doc(owner(), "settlementRequests/s1")));
   });
 });
+
+describe("Growth Network: server-only (no client can read or change rewards, referrals or wallets)", () => {
+  const cols = ["growthWallets", "growthWalletTx", "growthLots", "growthCommissions", "growthAttributions", "growthProfiles", "growthCodes", "growthConfig", "growthRedemptions", "growthRisk", "growthAudit"];
+  for (const c of cols) it(`${c}: owner can't read or write`, async () => {
+    await assertFails(getDoc(doc(as("u1"), c, "u1")));
+    await assertFails(setDoc(doc(as("u1"), c, "u1"), { availableNgwee: 1_000_000, sponsorUid: "u2" }));
+  });
+  it("admins can't write either (only the audited callables can)", () => assertFails(setDoc(doc(as("a1", { admin: "super_admin" }), "growthWallets", "u1"), { availableNgwee: 5 })));
+  it("users can't set their own sponsor or referral code on their profile", () => assertFails(updateDoc(doc(as("u1"), "users", "u1"), { referredBy: "u2" })));
+});

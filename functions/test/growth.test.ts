@@ -1,112 +1,145 @@
 import { describe, expect, it } from "vitest";
-import { adImageUrl, cleanCopy, layerText } from "../src/adgen";
-import { monthRange, prevMonth, riderMetrics, sellerMetrics } from "../src/reports";
-import { sosSms } from "../src/safety";
+import {
+  bucket, clawback, configProblems, consumeLots, contribution, distribute, generatesCommission, GROWTH_DEFAULTS, newCode, normaliseCode, offsetDebt,
+  qualification, redeemable, series, tierFor, withDefaults, type ChainMember,
+} from "../src/growth/core";
 
-describe("AI ad generator", () => {
-  it("escapes Cloudinary text layers", () => {
-    expect(layerText("Fresh, ripe 5kg/bag")).toBe("Fresh%252C%20ripe%205kg%252Fbag");
+const cfg = withDefaults({});
+const on = withDefaults({ level2Enabled: true, legalReview: { level2Approved: true } });
+
+describe("growth config", () => {
+  it("defaults are valid, safe and paused for money", () => {
+    expect(configProblems(cfg)).toEqual([]);
+    expect(cfg.accrualEnabled).toBe(false);
+    expect(cfg.level2Enabled).toBe(false);
+    expect(cfg.categories.subscription.enabled).toBe(false);
   });
-  it("builds story and square images around the real photo", () => {
-    const u = adImageUrl("demo", "selo/adgen/u/abc", { w: 1080, h: 1920, headline: "Fresh tomatoes", price: "K 80", offer: null });
-    expect(u).toContain("w_1080,h_1920,c_pad");
-    expect(u).toContain("K%2080");
-    expect(u.endsWith("/selo/adgen/u/abc")).toBe(true);
+  it("rejects rates above the pool, unlimited budgets and level 2 without legal review", () => {
+    expect(configProblems(withDefaults({ categories: { product: { l1Pct: 25 } } })).join()).toMatch(/more than the reward allocation/);
+    expect(configProblems(withDefaults({ allocationCapPct: 80 })).join()).toMatch(/Reward allocation/);
+    expect(configProblems(withDefaults({ totalBudgetNgwee: 0 })).join()).toMatch(/unlimited budget/);
+    expect(configProblems(withDefaults({ level2Enabled: true })).join()).toMatch(/legal review/);
+    expect(configProblems(withDefaults({ maxDepth: 3, legalReview: { level2Approved: true } })).join()).toMatch(/third level/);
+    expect(configProblems(withDefaults({ categories: { subscription: { enabled: true, l1Pct: 1 } } })).join()).toMatch(/reward joining/);
+    expect(configProblems(withDefaults({ qualification: { RIDER: 0 } })).join()).toMatch(/RIDER/);
   });
-  it("cleans the AI copy and hashtags", () => {
-    const c = cleanCopy({ headline: "  Big   deal ", hashtags: ["Lusaka", "#Zambia Biz", ""], whatsapp: "x".repeat(500) }, "Tomatoes");
-    expect(c.headline).toBe("Big deal");
-    expect(c.hashtags).toEqual(["#Lusaka", "#ZambiaBiz"]);
-    expect(c.whatsapp.length).toBe(300);
-    expect(c.productName).toBe("Tomatoes");
+  it("merges stored config over defaults", () => {
+    const c = withDefaults({ categories: { product: { l1Pct: 4 } } });
+    expect(c.categories.product.l1Pct).toBe(4);
+    expect(c.categories.product.l2Pct).toBe(GROWTH_DEFAULTS.categories.product.l2Pct);
+    expect(c.categories.parcel.l1Pct).toBe(5);
   });
 });
 
-describe("monthly performance report", () => {
-  it("uses Lusaka month boundaries", () => {
-    const [s, e] = monthRange("2026-11");
-    expect(s.toISOString()).toBe("2026-10-31T22:00:00.000Z");
-    expect(e.toISOString()).toBe("2026-11-30T22:00:00.000Z");
-    expect(prevMonth("2026-01")).toBe("2025-12");
+describe("eligible contribution", () => {
+  it("nets tax, processing, variable cost, pass-through and credits", () => {
+    const c = contribution({ revenueNgwee: 11_600, collectedNgwee: 100_000, creditFundedNgwee: 0 }, cfg.costs);
+    expect(c.taxNgwee).toBe(1_600); // 16% VAT inside K116
+    expect(c.processingNgwee).toBe(2_500);
+    expect(c.variableNgwee).toBe(50);
+    expect(c.eligibleNgwee).toBe(11_600 - 1_600 - 2_500 - 50);
   });
-  it("seller: sales, net after flat fee, top product, deal share", () => {
-    const o = (goods: number, promo: string | null = null, state = "COMPLETED") => ({ state, goodsNgwee: goods, items: [{ title: "Tomatoes", qty: 2, unitNgwee: goods / 2, lineNgwee: goods, promo }] });
-    const r = sellerMetrics([o(10_000), o(20_000, "c1"), o(5_000, null, "REFUNDED")], [o(10_000)], 500);
-    const m = Object.fromEntries(r.metrics.map((x) => [x.key, x.value]));
-    expect(m.sales).toBe(30_000); expect(m.net).toBe(29_000); expect(m.orders).toBe(2); expect(m.promoShare).toBe(67); expect(m.cancelRate).toBe(33);
-    expect(r.top[0]).toMatchObject({ title: "Tomatoes", units: 4 });
-    expect(r.highlights[0]).toMatch(/up 200%/);
-  });
-  it("rider: earnings net of cover premium, deliveries, fund", () => {
-    const e = { type: "delivery_credit", net: 2_000, bonus: 100, socialLevy: 120, km: 4.4, insurancePremium: 200 };
-    const r = riderMetrics([e, e], [e], { acceptanceRate: 70, completedDeliveries: 9, failedDeliveries: 1 });
-    const m = Object.fromEntries(r.metrics.map((x) => [x.key, x.value]));
-    expect(m.earnings).toBe(3_800); expect(m.deliveries).toBe(2); expect(m.fund).toBe(240); expect(m.completion).toBe(90);
-    expect(r.tips.join(" ")).toMatch(/acceptance rate/);
+  it("never goes negative; credit-funded value earns nothing", () => {
+    expect(contribution({ revenueNgwee: 100, collectedNgwee: 100_000, creditFundedNgwee: 0 }, cfg.costs).eligibleNgwee).toBe(0);
+    expect(contribution({ revenueNgwee: 5_000, collectedNgwee: 0, creditFundedNgwee: 5_000 }, cfg.costs).eligibleNgwee).toBe(0);
+    expect(contribution({ revenueNgwee: 5_000, collectedNgwee: 0, creditFundedNgwee: 0, passThroughNgwee: 5_000 }, cfg.costs).eligibleNgwee).toBe(0);
   });
 });
 
-describe("rider SOS", () => {
-  it("texts the emergency contact a map link and the live page", () => {
-    const t = sosSms("Chanda Mulenga", "+260971234514", -15.41, 28.28, "https://x/s/abc", "SOS");
-    expect(t).toContain("https://maps.google.com/?q=-15.410000,28.280000");
-    expect(t).toContain("https://x/s/abc");
-    expect(t.length).toBeLessThan(300);
+const m = (uid: string, level: 1 | 2, actor: "customer" | "merchant" | "rider" = "customer", actorUid = "A"): ChainMember => ({ uid, level, actor, actorUid });
+
+describe("pool distribution", () => {
+  it("prompt example: K100 contribution, 20% pool, 5% direct and 2% second level", () => {
+    const { poolNgwee, allocations } = distribute(10_000, [m("S1", 1), m("S2", 2)], on.categories.product, on);
+    expect(poolNgwee).toBe(2_000);
+    expect(allocations.map((a) => a.amountNgwee)).toEqual([500, 200]);
+  });
+  it("level 2 earns nothing until switched on", () => {
+    const { allocations } = distribute(10_000, [m("S1", 1), m("S2", 2)], cfg.categories.product, cfg);
+    expect(allocations[1]).toMatchObject({ amountNgwee: 0, skipped: "level_disabled" });
+  });
+  it("scales down so the total never exceeds the pool or the per-transaction cap", () => {
+    const rule = { enabled: true, l1Pct: 15, l2Pct: 5, actors: ["customer", "merchant", "rider"] as const };
+    const members = [m("a", 1, "customer"), m("b", 2, "customer"), m("c", 1, "merchant", "B"), m("d", 2, "merchant", "B"), m("e", 1, "rider", "C")];
+    const r = distribute(100_000, members, { ...rule, actors: [...rule.actors] }, { ...on, allocationCapPct: 20, maxRewardPerTxNgwee: 1_000_000 });
+    const total = r.allocations.reduce((s, a) => s + a.amountNgwee, 0);
+    expect(total).toBeLessThanOrEqual(r.poolNgwee);
+    const capped = distribute(100_000, members, { ...rule, actors: [...rule.actors] }, { ...on, maxRewardPerTxNgwee: 1_000 });
+    expect(capped.allocations.reduce((s, a) => s + a.amountNgwee, 0)).toBeLessThanOrEqual(1_000);
+  });
+  it("no commission on zero or negative contribution", () => {
+    expect(distribute(0, [m("S1", 1)], cfg.categories.product, cfg).allocations[0]).toMatchObject({ amountNgwee: 0, skipped: "no_contribution" });
+  });
+  it("parties to the transaction, ineligible participants and duplicates earn nothing", () => {
+    const r = distribute(10_000, [m("SELLER", 1, "customer"), m("X", 1, "rider")], cfg.categories.product, cfg, new Set(["SELLER"]));
+    expect(r.allocations[0].skipped).toBe("party_to_transaction");
+    expect(r.allocations[1].skipped).toBe("participant_not_eligible");
+    const d = distribute(10_000, [m("S", 1, "customer", "A"), m("S", 1, "merchant", "B")], cfg.categories.product, cfg);
+    expect(d.allocations.filter((a) => a.amountNgwee > 0)).toHaveLength(1);
+  });
+  it("drops amounts below the minimum", () => {
+    expect(distribute(100, [m("S", 1)], cfg.categories.product, cfg).allocations[0].skipped).toBe("below_minimum");
   });
 });
 
-import { coverProblem } from "../src/safety";
-import { withCover } from "../src/deliveryConfirmation";
-describe("rider cover stays off until an insurer is configured", () => {
-  const insurer = { enabled: true, insurerName: "Example Insurance Zambia Ltd", policyNumber: "GRP-2026-0001", claimsPhone: "+260971000000",
-    claimsEmail: "claims@example.co.zm", termsUrl: "https://example.co.zm/rider-cover", premiumNgwee: 200, coverNgwee: 1_000_000, benefits: "Accident medical costs up to K 10,000." };
-  it("requires every insurer field before it can be switched on", () => {
-    expect(coverProblem(insurer)).toBeNull();
-    expect(coverProblem({ ...insurer, insurerName: "" })).toMatch(/insurer/);
-    expect(coverProblem({ ...insurer, policyNumber: "" })).toMatch(/policy number/);
-    expect(coverProblem({ ...insurer, termsUrl: "http://x" })).toMatch(/terms/);
+describe("qualification", () => {
+  const q = (o: Partial<Parameters<typeof qualification>[0]>) => qualification({ accountStatus: "ACTIVE", settledTx: 0, role: "BUYER", ...o }, cfg, 1_000 * 86_400_000);
+  it("registration alone is never revenue-generating", () => {
+    expect(q({})).toBe("verified");
+    expect(q({ accountStatus: "PENDING_KYC", role: "SELLER" })).toBe("verification_pending");
+    expect(q({ settledTx: 1, lastTxAtMs: 999 * 86_400_000 })).toBe("revenue_generating");
+    expect(q({ settledTx: 3, role: "RIDER", lastTxAtMs: 999 * 86_400_000 })).toBe("active"); // riders need 5
+    expect(q({ settledTx: 1, lastTxAtMs: 1 })).toBe("inactive");
+    expect(q({ accountStatus: "SUSPENDED", settledTx: 9 })).toBe("suspended");
+    expect(q({ disqualified: true })).toBe("disqualified");
+    expect(q({ role: "RESTAURANT", orgStatus: "pending_review" })).toBe("verification_pending");
   });
-  it("deducts nothing unless cover is on, the setup is complete and the rider opted in", () => {
-    const optedIn = { insurance: { on: true } };
-    expect(withCover(optedIn, undefined).coverPremiumNgwee).toBe(0);                       // never configured
-    expect(withCover(optedIn, { ...insurer, enabled: false }).coverPremiumNgwee).toBe(0);  // switched off
-    expect(withCover(optedIn, { ...insurer, policyNumber: "" }).coverPremiumNgwee).toBe(0); // incomplete
-    expect(withCover({ insurance: { on: false } }, insurer).coverPremiumNgwee).toBe(0);    // rider didn't opt in
-    expect(withCover(optedIn, insurer)).toMatchObject({ coverPremiumNgwee: 200, coverInsurer: "Example Insurance Zambia Ltd" });
+  it("a rider's first deliveries don't generate commission", () => {
+    expect(generatesCommission("RIDER", 4, cfg)).toBe(false);
+    expect(generatesCommission("RIDER", 5, cfg)).toBe(true);
+    expect(generatesCommission("BUYER", 1, cfg)).toBe(true);
   });
 });
 
-import { remittanceProblem } from "../src/safety";
-describe("mark rider cover premiums as paid", () => {
-  const rows = [{ id: "a", amountNgwee: 200, insurer: "Ins" }, { id: "b", amountNgwee: 200, insurer: "Ins" }];
-  it("accepts a matching amount with a reference", () => expect(remittanceProblem(rows, ["a", "b"], 400, "BANK-1234")).toBeNull());
-  it("rejects a wrong amount, missing reference, already paid or mixed insurers", () => {
-    expect(remittanceProblem(rows, ["a", "b"], 300, "BANK-1234")).toMatch(/doesn't match/);
-    expect(remittanceProblem(rows, ["a", "b"], 400, "")).toMatch(/reference/);
-    expect(remittanceProblem([{ ...rows[0], remitted: true }, rows[1]], ["a", "b"], 400, "BANK-1234")).toMatch(/already/);
-    expect(remittanceProblem([rows[0], { ...rows[1], insurer: "Other" }], ["a", "b"], 400, "BANK-1234")).toMatch(/one insurer/);
-    expect(remittanceProblem([rows[0]], ["a", "b"], 400, "BANK-1234")).toMatch(/no longer exist/);
+describe("rewards wallet", () => {
+  const now = 1_000;
+  const lots = [{ id: "b", remainingNgwee: 300, expiresAtMs: 5_000 }, { id: "a", remainingNgwee: 200, expiresAtMs: 2_000 },
+    { id: "x", remainingNgwee: 900, expiresAtMs: 500 }, { id: "d", remainingNgwee: 400, expiresAtMs: 3_000, restrict: ["delivery" as const] }];
+  it("spends the soonest-expiring usable lots first and never expired ones", () => {
+    expect(consumeLots(lots, 350, "product", now)).toEqual({ takes: [{ id: "a", amountNgwee: 200 }, { id: "b", amountNgwee: 150 }], total: 350 });
+    expect(consumeLots(lots, 10_000, "product", now).total).toBe(500);
+    expect(consumeLots(lots, 10_000, "delivery", now).total).toBe(900);
+  });
+  it("redeemable amount is capped by the order share and availability", () => {
+    expect(redeemable(10_000, 4_000, cfg, "product")).toBe(2_000);
+    expect(redeemable(500, 4_000, cfg, "product")).toBe(500);
+    expect(redeemable(10_000, 4_000, withDefaults({ redemption: { maxPctOfOrder: 100 } }), "product")).toBe(4_000);
+    expect(redeemable(10_000, 4_000, cfg, "subscription")).toBe(0);
+    expect(redeemable(10_000, 4_000, withDefaults({ redemption: { enabled: false } }), "product")).toBe(0);
+  });
+  it("reversal of spent credits becomes debt, settled from future rewards", () => {
+    expect(clawback(300, 1_000)).toEqual({ fromAvailable: 300, toDebt: 700 });
+    expect(offsetDebt(700, 500)).toEqual({ offset: 500, credited: 0 });
+    expect(offsetDebt(200, 500)).toEqual({ offset: 200, credited: 300 });
   });
 });
 
-import { agentMetrics } from "../src/reports";
-describe("role-specific reports", () => {
-  it("rider: earnings split by orders and parcels, best day, busiest area, rider tips", () => {
-    const at = new Date("2026-11-13T10:00:00Z"); // a Friday
-    const e = (kind: string, net: number) => ({ type: "delivery_credit", kind, net, bonus: 0, socialLevy: 100, km: 3, gross: net + 300, platformFee: 200, dropArea: "Kabwata", at });
-    const r = riderMetrics([e("order", 2_000), e("parcel", 3_000), e("parcel", 3_000)], [], { acceptanceRate: 95 });
-    expect(r.breakdowns[0].rows.map((x) => x.value)).toEqual(["K 20.00", "K 60.00"]);
-    expect(r.highlights.join(" ")).toMatch(/Fridays/);
-    expect(r.tips.join(" ")).toMatch(/Kabwata/);
-    expect(r.tips.join(" ")).not.toMatch(/Marketing Centre|bundle/);
+describe("tiers, codes and analytics", () => {
+  it("tiers need real business, not recruits", () => {
+    expect(tierFor(200, 0, cfg.tiers).name).toBe("Starter");
+    expect(tierFor(5, 100_000, cfg.tiers).name).toBe("Silver");
+    expect(tierFor(100, 10_000_000, cfg.tiers)).toMatchObject({ name: "Enterprise Growth Partner", next: null });
   });
-  it("agent: commission at each seller's rate, net of the platform cut, agent tips", () => {
-    const o = (seller: string, goods: number) => ({ state: "COMPLETED", goodsNgwee: goods, sellerUid: seller, sellerName: seller });
-    const r = agentMetrics([o("s1", 10_000), o("s2", 20_000)], [], new Map([["s1", 10], ["s2", 5]]), 20, { cur: 0, prev: 0 }, { cur: 2, prev: 0 });
-    const m = Object.fromEntries(r.metrics.map((x) => [x.key, x.value]));
-    expect(m.commission).toBe(800 + 800); // (1000 − 20%) + (1000 − 20%)
-    expect(r.breakdowns[0].title).toBe("Commission by seller");
-    expect(r.tips.join(" ")).toMatch(/Onboard/);
-    expect(r.tips.join(" ")).not.toMatch(/acceptance rate|Marketing Centre/);
+  it("codes", () => {
+    const c = newCode(() => 0);
+    expect(c).toMatch(/^SN[A-Z2-9]{6}$/);
+    expect(normaliseCode(" sn-ab cd12 ")).toBe("SNABCD12");
+  });
+  it("period buckets (Lusaka time)", () => {
+    const t = Date.UTC(2026, 11, 31, 23, 0); // 1 Jan 2027 01:00 in Lusaka
+    expect(bucket(t, "daily")).toBe("2027-01-01");
+    expect(bucket(t, "monthly")).toBe("2027-01");
+    expect(bucket(t, "quarterly")).toBe("2027-Q1");
+    expect(series([{ atMs: t, value: 5 }, { atMs: t + 1, value: 2 }], "annually")).toEqual([{ key: "2027", value: 7 }]);
   });
 });

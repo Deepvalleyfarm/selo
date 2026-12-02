@@ -97,12 +97,19 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   // Opt-in pickup SMS (K1.50 line); an SMS coupon implies opting in and adds a matching discount line.
   const couponCode = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
   const sms = pickupSmsLines(req.data?.pickupSms === true || !!couponCode, Number((cfg as any).pickupSmsFeeNgwee ?? 150), !!couponCode);
-  const totalNgwee = q.totalNgwee + sms.netNgwee;
+  const grossNgwee = q.totalNgwee + sms.netNgwee;
+  // Growth Rewards: credits reserved server-side (capped share of the order); the buyer pays the rest by mobile money.
+  let growthCredit = 0;
+  if (req.data?.useGrowthCredits === true) {
+    const { reserveCredits } = await import("./growth/store");
+    growthCredit = await reserveCredits(uid, "order", id, rest ? "restaurant" : "product", grossNgwee).catch((e) => { logger.warn("growth reserve failed", id, String(e)); return 0; });
+  }
+  const totalNgwee = grossNgwee - growthCredit;
   const orderDoc = {
     buyerUid: uid, buyerName: buyer.fullName ?? "", buyerMsisdn: buyer.msisdn ?? "", sellerUid, sellerName: seller.storeName ?? seller.fullName ?? "",
     agentUid: listings[0].get("agentUid") ?? null, items: lines, goodsNgwee: q.goodsNgwee,
     pricing: { fullNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, applied: priced.applied }, deliveryNgwee: q.deliveryNgwee,
-    serviceFeeNgwee: q.serviceFeeNgwee, processingFeeNgwee: q.processingFeeNgwee, totalNgwee, distanceKm, paymentStatus: "PENDING", pickup: shopPickupLine(seller, !!rest?.branchGeo) || (seller.landmark ?? seller.area ?? ""),
+    serviceFeeNgwee: q.serviceFeeNgwee, processingFeeNgwee: q.processingFeeNgwee, totalNgwee, grossTotalNgwee: grossNgwee, growthCreditNgwee: growthCredit, distanceKm, paymentStatus: "PENDING", pickup: shopPickupLine(seller, !!rest?.branchGeo) || (seller.landmark ?? seller.area ?? ""),
     pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee,
     pickupSms: sms.optIn ? { optIn: true, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, couponCode, status: "PENDING" } : { optIn: false, feeNgwee: 0, discountNgwee: 0, couponCode: null, status: null },
     pickupGeo: pickGeo, dropoff, dropoffGeo: dropGeo,
@@ -121,14 +128,21 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
     sellerPayoutStatus: "HELD", riderPayoutStatus: "HELD", timeline: { INITIATED: FieldValue.serverTimestamp() },
     createdAt: FieldValue.serverTimestamp(),
   };
-  await db.runTransaction(async (tx) => {
-    if (couponCode) await redeemCouponTx(tx, couponCode, { uid, msisdn: buyer.msisdn }, "order", id);
-    tx.set(orderRef(id), orderDoc);
-    if (pickup) tx.set(orderRef(id).collection("buyerOnly").doc("pickup"), { code: pickup.code, createdAt: FieldValue.serverTimestamp() });
-    if (shareRef) tx.update(db.doc(`shareLinks/${shareRef}`), { orders: FieldValue.increment(1), lastOrderAt: FieldValue.serverTimestamp() });
-  });
-  await createCollection(id, totalNgwee, wallet, `SeloNaChipa order ${id}`);
-  return { orderId: id, totalNgwee };
+  try {
+    await db.runTransaction(async (tx) => {
+      if (couponCode) await redeemCouponTx(tx, couponCode, { uid, msisdn: buyer.msisdn }, "order", id);
+      tx.set(orderRef(id), orderDoc);
+      if (pickup) tx.set(orderRef(id).collection("buyerOnly").doc("pickup"), { code: pickup.code, createdAt: FieldValue.serverTimestamp() });
+      if (shareRef) tx.update(db.doc(`shareLinks/${shareRef}`), { orders: FieldValue.increment(1), lastOrderAt: FieldValue.serverTimestamp() });
+    });
+  } catch (e) {
+    if (growthCredit) await (await import("./growth/store")).releaseRedemption("order", id, "order not created").catch(() => undefined);
+    throw e;
+  }
+  // Fully paid with reward credits: no mobile money prompt — the order is paid straight away.
+  if (totalNgwee <= 0) await onCollection(`SELO-GRC-${id}`, true, "Successful", "Paid with Growth Rewards");
+  else await createCollection(id, totalNgwee, wallet, `SeloNaChipa order ${id}`);
+  return { orderId: id, totalNgwee, growthCreditNgwee: growthCredit, paid: totalNgwee <= 0 };
 });
 
 const cartLine = (i: { listingId: string; qty: number }, l: FirebaseFirestore.DocumentSnapshot) => ({ listingId: i.listingId, title: String(l.get("title") ?? ""),
@@ -319,7 +333,7 @@ export async function processLipilaEvent(referenceId: string, status: string, me
 }
 
 async function onCollection(reference: string, ok: boolean, status: string, message?: string) {
-  const orderId = reference.replace(/^SELO-COL-/, "").replace(/-R\d+$/, "");
+  const orderId = reference.replace(/^SELO-(COL|GRC)-/, "").replace(/-R\d+$/, "");
   const o = (await orderRef(orderId).get()).data();
   if (!o) return;
   const current = (o.lipilaCollectionRef ?? `SELO-COL-${orderId}`) === reference;
@@ -341,7 +355,9 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
   }
   await db.runTransaction(async (tx) => {
     move(tx, orderId, "INITIATED", "ESCROW_LOCKED", { escrowLockedAt: FieldValue.serverTimestamp(), paymentStatus: "PAID", paymentFailure: null, paidRef: reference });
-    tx.set(ledger(orderId).doc(), { type: "credit", leg: "collection", party: "escrow", amountNgwee: o.totalNgwee, lipilaRef: reference, at: FieldValue.serverTimestamp() });
+    if (o.totalNgwee > 0) tx.set(ledger(orderId).doc(), { type: "credit", leg: "collection", party: "escrow", amountNgwee: o.totalNgwee, lipilaRef: reference, at: FieldValue.serverTimestamp() });
+    // Growth Rewards used at checkout: the platform funds that part of escrow (it settles the rewards liability).
+    if (o.growthCreditNgwee > 0) tx.set(ledger(orderId).doc(), { type: "credit", leg: "growth_credit", party: "platform", amountNgwee: o.growthCreditNgwee, ref: `growthRedemptions/order_${orderId}`, at: FieldValue.serverTimestamp() });
     const H = (leg: Leg, amountNgwee: number) => amountNgwee > 0 && writeLedger(tx, { kind: "order", orderId, type: "HELD", leg, party: "escrow", amountNgwee, ref: reference });
     const smsNet = Math.max(0, (o.pickupSmsFeeNgwee ?? 0) - (o.smsCouponDiscountNgwee ?? 0));
     H("goods", o.goodsNgwee); H("delivery_fee", o.deliveryNgwee); H("service_fee", o.serviceFeeNgwee ?? 0); H("processing_fee", o.processingFeeNgwee ?? 0); H("sms_fee", smsNet);
@@ -362,7 +378,8 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
         ...(o.serviceFeeNgwee ? [{ label: "Service fee", amountNgwee: o.serviceFeeNgwee, onBehalfOf: "SeloNaChipa" }] : []),
         ...(o.processingFeeNgwee ? [{ label: "Transaction fee", amountNgwee: o.processingFeeNgwee, onBehalfOf: "SeloNaChipa" }] : []),
         ...(o.pickupSmsFeeNgwee ? [{ label: "Pickup SMS notification", amountNgwee: o.pickupSmsFeeNgwee, onBehalfOf: "SeloNaChipa" }] : []),
-        ...(o.smsCouponDiscountNgwee ? [{ label: `SMS coupon ${o.pickupSms?.couponCode ?? ""}`.trim(), amountNgwee: -o.smsCouponDiscountNgwee, onBehalfOf: "SeloNaChipa" }] : [])],
+        ...(o.smsCouponDiscountNgwee ? [{ label: `SMS coupon ${o.pickupSms?.couponCode ?? ""}`.trim(), amountNgwee: -o.smsCouponDiscountNgwee, onBehalfOf: "SeloNaChipa" }] : []),
+        ...(o.growthCreditNgwee ? [{ label: "Paid with Growth Rewards", amountNgwee: -o.growthCreditNgwee, onBehalfOf: "SeloNaChipa" }] : [])],
       totalNgwee: o.totalNgwee, walletMsisdn: o.attemptWallets?.[reference] ?? o.walletMsisdn ?? "" }).catch((e) => logger.warn("receipt failed", orderId, String(e)));
   }
   await recordCampaignSales(o.items ?? [], orderId);
@@ -431,8 +448,9 @@ export async function refund(orderId: string, reason: string) {
     if (o.riderUid) tx.set(db.doc(`riderWallets/${o.riderUid}`), { pendingNgwee: FieldValue.increment(-split(o.goodsNgwee, o.deliveryNgwee, o.feeSnapshot).riderNetNgwee),
       activeCount: FieldValue.increment(-1) }, { merge: true });
   });
-  await disburse(`SELO-REF-${orderId}`, "refund", o.buyerUid, o.totalNgwee, o.walletMsisdn, orderId);
-  await notify(o.buyerUid, "Order refunded", `${reason}. K${(o.totalNgwee / 100).toFixed(2)} is on its way back to your wallet.`, "REFUND");
+  if (o.totalNgwee > 0) await disburse(`SELO-REF-${orderId}`, "refund", o.buyerUid, o.totalNgwee, o.walletMsisdn, orderId);
+  // Reward credits used on the order go back to the rewards wallet (never paid out as cash) — see growth/engine onGrowthOrder.
+  await notify(o.buyerUid, "Order refunded", `${reason}. ${o.totalNgwee > 0 ? `K${(o.totalNgwee / 100).toFixed(2)} is on its way back to your wallet.` : ""}${o.growthCreditNgwee ? ` K${(o.growthCreditNgwee / 100).toFixed(2)} in Growth Rewards is back in your rewards wallet.` : ""}`.trim(), "REFUND");
 }
 
 /* -------------------------------------------------------- seller and rider */

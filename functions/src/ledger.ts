@@ -13,7 +13,9 @@ export type Leg = "delivery_fee" | "sending_fee" | "insurance" | "goods" | "serv
   // Courier Enterprise: the courier company's own margin on a shipment its customer paid through SeloNaChipa (courier money, never platform revenue)
   | "courier_margin"
   // Inter-town (Logistics Phase 6): the hub-to-hub transport charge, split into the operator's payout and SeloNaChipa's margin
-  | "linehaul_fee" | "operator_payout";
+  | "linehaul_fee" | "operator_payout"
+  // Growth Network: reward credits used at checkout, funded by the platform (settles the rewards liability)
+  | "growth_credit";
 
 export interface LedgerEntry {
   kind: OrderKind; orderId: string; type: LedgerType; leg: Leg; amountNgwee: number;
