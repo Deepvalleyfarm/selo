@@ -5,13 +5,23 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "./activity";
 import { GEMINI_API_KEY, db, SMS_SECRETS } from "./config";
 import { compositeKey, suggestPrice, uuidv7 } from "./algorithm";
-import { requireUser, str } from "./util";
+import { audit, requireAdmin, requireUser, str } from "./util";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 
 /** Selonachipa taxonomy (top level). Kept in sync with the app and back office category list. */
 export const CATEGORIES = ["Fresh produce", "Groceries", "Fast food", "Electronics", "Phones & accessories", "Fashion", "Beauty", "Home",
   "Furniture", "Hardware", "Building materials", "Agriculture", "Baby", "Vehicles & parts", "Services", "Other"];
 export const CONDITIONS = ["New", "Like new", "Good", "Fair", "For parts"];
 export const AVAILABILITY = ["In Stock", "Made to Order", "Last Units"];
+/**
+ * Stock: a seller may give a quantity (tracked: it goes down with each paid order). Without one the listing is simply
+ * available — stock is set to UNTRACKED_STOCK, which only caps how many a buyer can put in one order.
+ */
+export const UNTRACKED_STOCK = 99;
+export function stockFields(raw: unknown): { stock: number; stockTracked: boolean } {
+  const n = Math.floor(Number(raw));
+  return Number.isFinite(n) && n >= 1 ? { stock: Math.min(n, 100_000), stockTracked: true } : { stock: UNTRACKED_STOCK, stockTracked: false };
+}
 
 const ownsUpload = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`listing-uploads/${uid}/`);
 
@@ -170,7 +180,7 @@ export const listing_publish = onCall({ timeoutSeconds: 120 }, async (req) => {
     durationMs: Number(d.durationMs) || null, aiUsed: !!d.aiUsed, aiSafe: d.aiSafe !== false,
     studioEdit: (await import("./studio/edit")).sanitizeStudioEdit(d.studioEdit),
     stats: { views: 0, likes: 0, shares: 0, enquiries: 0, saves: 0, notInterested: 0, watchMs: 0, watchTotalMs: 0, taps: 0, skips: 0 },
-    sellerEngagementRate: 0, viralityScore: 0, status, stock: Math.max(0, Number(d.stock) || 0),
+    sellerEngagementRate: 0, viralityScore: 0, status, ...stockFields(d.stock),
     createdAt: FieldValue.serverTimestamp(), publishedAt: null,
   });
   if (loc.area) await db.doc(`users/${sellerUid}`).set({ storeLocation: { province: String(d.province ?? ""), district: String(d.district ?? ""), area: loc.area, standNo: loc.standNo,
@@ -200,6 +210,9 @@ export const listing_update = onCall(async (req) => {
   if (typeof c.discountPct === "number") upd.discountPct = Math.min(90, Math.max(0, c.discountPct));
   if (typeof c.availability === "string" && AVAILABILITY.includes(c.availability)) upd.availability = c.availability;
   if (typeof c.condition === "string" && CONDITIONS.includes(c.condition)) upd.condition = c.condition;
+  // Quantity: a number tracks stock (0 = sold out); null clears it (available, not counted).
+  if (c.stock === null) Object.assign(upd, stockFields(null));
+  else if (typeof c.stock === "number" && Number.isFinite(c.stock)) Object.assign(upd, c.stock <= 0 ? { stock: 0, stockTracked: true } : stockFields(c.stock));
   if (Array.isArray(c.tags)) upd.tags = c.tags.slice(0, 8).map((t) => String(t).toLowerCase().slice(0, 30));
   if (typeof c.status === "string") {
     const allowed: Record<string, string[]> = { live: ["paused"], paused: ["live"], sold: ["live", "paused"], archived: ["live", "paused", "sold", "draft", "flagged"], pending_review: ["draft"] };
@@ -209,4 +222,48 @@ export const listing_update = onCall(async (req) => {
   }
   await ref.update(upd);
   return { ok: true };
+});
+
+/**
+ * One-time repair (Dec 2026): the listing form had no quantity field, so listings were saved with stock 0 and showed as
+ * out of stock. Listings that were never given a quantity become available (untracked). Partner products (origin) keep
+ * the stock their platform sends. Idempotent: listings already marked stockTracked are left alone.
+ */
+export async function repairListingStock(limit = 5000) {
+  const q = await db.collection("listings").where("stock", "==", 0).limit(limit).get();
+  let fixed = 0;
+  let batch = db.batch(), n = 0;
+  for (const d of q.docs) {
+    const l = d.data();
+    if (l.origin || l.stockTracked === true) continue;
+    batch.update(d.ref, { stock: UNTRACKED_STOCK, stockTracked: false, stockRepairedAt: FieldValue.serverTimestamp() }); fixed++;
+    if (++n >= 400) { await batch.commit(); batch = db.batch(); n = 0; }
+  }
+  if (n) await batch.commit();
+  return { scanned: q.size, fixed };
+}
+
+/** Tracked stock goes down by what was paid for (never below 0); refunds put it back. Untracked listings are unchanged. */
+export async function adjustStock(items: { listingId: string; qty: number }[], sign: -1 | 1) {
+  for (const i of items ?? []) {
+    if (!i?.listingId || !(i.qty > 0)) continue;
+    await db.runTransaction(async (tx) => {
+      const ref = db.doc(`listings/${i.listingId}`);
+      const l = (await tx.get(ref)).data();
+      if (!l || l.stockTracked !== true) return;
+      tx.update(ref, { stock: Math.max(0, Number(l.stock ?? 0) + sign * i.qty), updatedAt: FieldValue.serverTimestamp() });
+    }).catch((e) => logger.warn("stock adjust failed", i.listingId, String(e)));
+  }
+}
+
+export const scheduled_listingStockRepair = onSchedule({ schedule: "every 60 minutes", timeoutSeconds: 300 }, async () => {
+  const r = await repairListingStock();
+  if (r.fixed) logger.info("listing stock repaired", r);
+});
+
+export const admin_repairListingStock = onCall(async (req) => {
+  const a = requireAdmin(req, "operations");
+  const r = await repairListingStock();
+  await audit(a, "listings.stock_repair", "listings", null, r);
+  return r;
 });

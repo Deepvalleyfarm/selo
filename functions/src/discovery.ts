@@ -57,6 +57,8 @@ export function publicListing(d: DocumentSnapshot, extra: Record<string, unknown
     id: d.id, sellerUid: x.sellerUid, sellerName: x.sellerName ?? "", sellerVerified: !!x.sellerVerified, title: x.title ?? "",
     description: x.description ?? "", priceNgwee: x.priceNgwee ?? 0, discountPct: x.discountPct ?? 0, discountNgwee: x.discountNgwee ?? 0,
     category: x.category ?? "", condition: x.condition ?? "", availability: x.availability ?? "In Stock", province: x.province ?? "",
+    // Buy / Add to Cart need these: missing stock (older listings) means available, not sold out.
+    stock: typeof x.stock === "number" ? x.stock : 99, stockTracked: x.stockTracked === true, status: x.status ?? "live",
     district: x.district ?? "", location: x.location ?? "", tags: x.tags ?? [], mediaType: x.mediaType ?? "photo", videoUrl: x.videoUrl ?? null,
     photoUrls: x.photoUrls ?? [], thumbUrl: x.thumbUrl ?? null, stats: { likes: x.stats?.likes ?? 0, shares: x.stats?.shares ?? 0, views: x.stats?.views ?? 0 },
     publishedAt: ms(x.publishedAt), aiEnhanced: x.aiEnhanced === true, aiGeneratedMotion: x.aiGeneratedMotion === true,

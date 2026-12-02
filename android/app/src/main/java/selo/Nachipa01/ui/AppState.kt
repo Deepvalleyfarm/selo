@@ -174,7 +174,9 @@ data class UploadedMedia(val videoPath: String?, val photoPaths: List<String>, v
 /** The editable listing on the AI pre-fill screen; [reviewed] holds the fields the seller has confirmed. */
 data class ListingForm(
     val title: String = "", val description: String = "", val price: String = "", val category: String = "", val condition: String = "",
-    val availability: String = "In Stock", val province: String = "", val district: String = "", val location: String = "",
+    val availability: String = "In Stock", val province: String = "",
+    /** Quantity available: blank = available, not counted; a number is tracked and goes down with each sale. */
+    val stock: String = "", val district: String = "", val location: String = "",
     /** Where buyers find the seller: area, market or neighbourhood (e.g. Kabwata Market) and the shop / stand number. */
     val area: String = "", val standNo: String = "",
     /** Road the shop is on, from the confirmed pin (riders see "on <road> · near <landmark>"). */

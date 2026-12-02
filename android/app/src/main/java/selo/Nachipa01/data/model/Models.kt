@@ -110,6 +110,8 @@ data class Listing(
     val id: String, val sellerUid: String, val sellerName: String, val title: String,
     val description: String, val priceNgwee: Long, val category: String, val zone: String,
     val thumbUrl: String? = null, val videoUrl: String? = null, val stock: Int = 0, val status: String = "live",
+    /** false = the seller didn't give a quantity: always available, shown as "In stock". */
+    val stockTracked: Boolean = true,
     val views: Int = 0, val saves: Int = 0,
     // v6.1 discovery fields
     val mediaType: String = if (videoUrl != null) "video" else "photo", val photoUrls: List<String> = emptyList(),

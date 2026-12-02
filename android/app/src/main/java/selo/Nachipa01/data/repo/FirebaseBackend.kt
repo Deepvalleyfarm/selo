@@ -290,7 +290,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         title = getString("title") ?: "", description = getString("description") ?: "",
         priceNgwee = getLong("priceNgwee") ?: 0, category = getString("category") ?: "",
         zone = getString("zoneName") ?: "", thumbUrl = getString("thumbUrl"), videoUrl = getString("videoUrl"),
-        stock = (getLong("stock") ?: 0).toInt(), status = getString("status") ?: "live",
+        stock = (getLong("stock") ?: 99).toInt(), stockTracked = getBoolean("stockTracked") ?: false, status = getString("status") ?: "live",
         views = (getLong("viewCount") ?: 0).toInt(), saves = (getLong("saveCount") ?: 0).toInt(),
         aiEnhanced = getBoolean("aiEnhanced") == true, aiGeneratedMotion = getBoolean("aiGeneratedMotion") == true,
         originPlatform = getString("origin.partnerName"), checkoutUrl = getString("origin.checkoutUrl"),
@@ -539,6 +539,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             videoUrl = this["videoUrl"] as? String, mediaType = this["mediaType"] as? String ?: "photo",
             photoUrls = (this["photoUrls"] as? List<String>) ?: emptyList(), sellerVerified = this["sellerVerified"] == true,
             condition = this["condition"] as? String ?: "", availability = this["availability"] as? String ?: "In Stock",
+            // Without these every feed/search/shop product looked sold out (Buy and Add to Cart hidden).
+            stock = n("stock")?.toInt() ?: 99, stockTracked = this["stockTracked"] == true, status = this["status"] as? String ?: "live",
             province = this["province"] as? String ?: "", district = this["district"] as? String ?: "", locationLabel = this["locationLabel"] as? String ?: "", tags = (this["tags"] as? List<String>) ?: emptyList(),
             likes = (st["likes"] as? Number)?.toInt() ?: 0, shares = (st["shares"] as? Number)?.toInt() ?: 0, views = (st["views"] as? Number)?.toInt() ?: 0,
             discountPct = n("discountPct")?.toDouble() ?: 0.0, discountNgwee = n("discountNgwee")?.toLong() ?: 0,
@@ -684,6 +686,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "category" to req.category, "condition" to req.condition, "availability" to req.availability, "province" to req.province,
         "district" to req.district, "location" to req.location, "tags" to req.tags, "discountPct" to req.discountPct, "aiUsed" to req.aiUsed,
         "asDraft" to req.asDraft, "studioEdit" to req.studioEdit, "area" to req.area, "standNo" to req.standNo, "lat" to req.lat, "lng" to req.lng,
+        "stock" to req.stock,
     ))["listingId"] as String
 
     /* ======================================================= v6.2 payments + promotions */

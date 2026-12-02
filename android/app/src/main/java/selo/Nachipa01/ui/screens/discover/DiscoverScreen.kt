@@ -188,7 +188,7 @@ private fun DetailsSheet(l: Listing, onBuy: () -> Unit, onAddToCart: () -> Unit,
         TextButton({ if (qty > 1) qty-- }) { Text("−", color = Selo.Red, fontSize = 20.sp) }
         Text("$qty", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
         TextButton({ if (qty < l.stock.coerceAtLeast(1)) qty++ }, enabled = qty < l.stock) { Text("+", color = Selo.Red, fontSize = 20.sp) }
-        Text(if (l.stock > 0) "${l.stock} in stock" else "Out of stock", color = if (l.stock > 0) Selo.Mute else Selo.Red, fontSize = 12.sp)
+        Text(if (l.stock > 0) (if (l.stockTracked) "${l.stock} in stock" else "In stock") else "Out of stock", color = if (l.stock > 0) Selo.Mute else Selo.Red, fontSize = 12.sp)
     }
     selo.Nachipa01.ui.components.ProductActions(l, Modifier.fillMaxWidth(), qty = qty)
     OutlineButton("Enquire", onClick = onEnquire)

@@ -383,6 +383,8 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
       totalNgwee: o.totalNgwee, walletMsisdn: o.attemptWallets?.[reference] ?? o.walletMsisdn ?? "" }).catch((e) => logger.warn("receipt failed", orderId, String(e)));
   }
   await recordCampaignSales(o.items ?? [], orderId);
+  // Sellers who track a quantity: it goes down with each paid order.
+  await (await import("./listings")).adjustStock((o.items ?? []).map((i: { listingId: string; qty: number }) => ({ listingId: i.listingId, qty: i.qty })), -1);
   await sendTemplate("ORDER_CONFIRMED", o.buyerMsisdn, [orderId, o.sellerName ?? "your seller"], orderId);
   if (!o.isParcel) await notify(o.sellerUid, "New order", `${o.items.map((i: { title: string; qty: number }) => `${i.title} × ${i.qty}`).join(", ")} · escrow held`, "NEW_ORDER", `selo://seller/orders/${orderId}`);
   // Restaurant orders wait for the kitchen to accept; a rider is called on acceptance (delivery) or never (collection).
@@ -449,6 +451,7 @@ export async function refund(orderId: string, reason: string) {
       activeCount: FieldValue.increment(-1) }, { merge: true });
   });
   if (o.totalNgwee > 0) await disburse(`SELO-REF-${orderId}`, "refund", o.buyerUid, o.totalNgwee, o.walletMsisdn, orderId);
+  await (await import("./listings")).adjustStock((o.items ?? []).map((i: { listingId: string; qty: number }) => ({ listingId: i.listingId, qty: i.qty })), 1);
   // Reward credits used on the order go back to the rewards wallet (never paid out as cash) — see growth/engine onGrowthOrder.
   await notify(o.buyerUid, "Order refunded", `${reason}. ${o.totalNgwee > 0 ? `K${(o.totalNgwee / 100).toFixed(2)} is on its way back to your wallet.` : ""}${o.growthCreditNgwee ? ` K${(o.growthCreditNgwee / 100).toFixed(2)} in Growth Rewards is back in your rewards wallet.` : ""}`.trim(), "REFUND");
 }

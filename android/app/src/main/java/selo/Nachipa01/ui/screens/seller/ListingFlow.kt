@@ -331,6 +331,10 @@ fun ReviewListingScreen(onBack: () -> Unit, onDone: () -> Unit, onPreview: () ->
             }
             ReviewField("availability", "Availability", f) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Taxonomy.AVAILABILITY.forEach { a -> SeloChip(a, f.availability == a) { edit("availability") { copy(availability = a) } } } }
+                SeloField("Quantity available (optional)", f.stock, { v -> edit("availability") { copy(stock = v.filter { it.isDigit() }.take(6)) } },
+                    keyboard = androidx.compose.ui.text.input.KeyboardType.Number, placeholder = "Leave blank if you always have it")
+                Text(if (f.stock.isBlank()) "Buyers can always order. Add a number to count stock down with each sale." else "Goes down with each paid order; at 0 buyers see \"Out of stock\".",
+                    color = Selo.Mute, fontSize = 12.sp)
             }
             ReviewField("location", "Where buyers find you", f) { StoreLocationFields(f) { change -> edit("location", change) } }
             ReviewField("tags", "Tags", f) {
@@ -401,6 +405,7 @@ fun PreviewListingScreen(onBack: () -> Unit, onPosted: () -> Unit) {
                 if (video) emptyList() else app.capturedMedia.mapNotNull { up?.photoByUri?.get(it.toString()) },
                 if (video) up?.thumbPath else app.capturedMedia.firstOrNull()?.let { up?.photoByUri?.get(it.toString()) }, app.videoDurationMs.value, f.title, f.description, price, f.category, f.condition, f.availability, f.province, f.district, f.location, f.tags,
                 f.discountPct.toDoubleOrNull() ?: 0.0, f.aiUsed, asDraft, area = f.area.trim(), standNo = f.standNo.trim(), lat = app.listingGeo.value?.first, lng = app.listingGeo.value?.second,
+                stock = f.stock.toIntOrNull()?.takeIf { it > 0 },
                 studioEdit = if (video) app.studioEditMeta.value else app.photoBackground.value?.let { selo.Nachipa01.domain.StudioEffects.meta(emptyList(),
                     selo.Nachipa01.domain.StudioEffects.LOOKS.first(), selo.Nachipa01.domain.StudioEffects.Transition.NONE, selo.Nachipa01.domain.StudioEffects.Overlays(), it) })) }.onSuccess { StoreLocation.save(ctx, u?.uid, f); leaving = true; onPosted(); app.resetListingFlow(); app.listingForm.value = null }.onFailure { error = it.message }
             busy = false

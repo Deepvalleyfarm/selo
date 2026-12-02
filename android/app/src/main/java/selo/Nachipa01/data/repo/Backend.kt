@@ -276,6 +276,8 @@ data class PublishRequest(
     val title: String, val description: String, val priceNgwee: Long, val category: String, val condition: String, val availability: String,
     val province: String, val district: String, val location: String, val tags: List<String>, val discountPct: Double, val aiUsed: Boolean, val asDraft: Boolean,
     val area: String = "", val standNo: String = "", val lat: Double? = null, val lng: Double? = null,
+    /** Quantity available; null = available but not counted. */
+    val stock: Int? = null,
     /** Studio editing summary (clips, speeds, look, overlays, background) — see StudioEffects.meta. */
     val studioEdit: Map<String, Any?>? = null,
 )
