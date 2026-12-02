@@ -60,6 +60,9 @@ class ScreensScreenshotTest {
 
     @Test fun a1_welcome() = shot("A1-welcome") { WelcomeScreen({}, {}, {}) }
 
+    @Test fun s30_motionStudio() = shot("S30-motion-studio", role = Role.SELLER, advance = 1500) {
+        selo.Nachipa01.ui.screens.seller.MotionStudioScreen("L1", "Crunchy King drumstick", "K45") {} }
+
     /** Another person on the same phone: "Log in with a different account" forgets the last user and asks for a new number + PIN. */
     @Test fun a1b_differentAccount() {
         var st: AppState? = null

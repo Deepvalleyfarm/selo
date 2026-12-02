@@ -40,4 +40,24 @@ object DemoGrowth {
         "growth_redeemPreview" -> mapOf("availableNgwee" to 3_210, "usableNgwee" to 3_210, "applicableNgwee" to 3_210, "maxPct" to 50, "enabled" to true)
         else -> mapOf("ok" to true, "message" to "Saved (demo).")
     }
+
+    private fun opts(vararg p: Pair<String, String>) = p.map { mapOf("id" to it.first, "label" to it.second) }
+    /** Motion Studio sample answers (same shapes as motion_catalogue / motion_status). */
+    fun motion(name: String): Map<String, Any?> = when (name) {
+        "motion_catalogue" -> mapOf(
+            "aspects" to opts("9:16" to "Vertical", "1:1" to "Square", "16:9" to "Landscape"),
+            "cameraMoves" to opts("dolly_in" to "Dolly in", "dolly_out" to "Dolly out (reveal)", "push_in" to "Fast push-in", "arc_left" to "Arc left", "arc_right" to "Arc right", "orbit" to "Orbit",
+                "crane_up" to "Crane up", "crane_down" to "Crane down", "float" to "Floating hero", "handheld" to "Handheld lifestyle"),
+            "effects" to opts("flames" to "Flames", "embers" to "Embers & sparks", "smoke" to "Smoke", "steam" to "Steam (hot food)", "sizzle" to "Sizzle & crumbs", "splash" to "Liquid splash",
+                "bokeh" to "Bokeh lights", "light_leaks" to "Light leaks", "confetti" to "Confetti", "petals" to "Petals"),
+            "scenes" to listOf(mapOf("id" to "original", "label" to "Keep my background"), mapOf("id" to "white_studio", "label" to "White studio"),
+                mapOf("id" to "brand_poster", "label" to "Bold brand poster", "colour" to true), mapOf("id" to "kitchen", "label" to "Home kitchen", "lifestyle" to true),
+                mapOf("id" to "market", "label" to "Market stall", "lifestyle" to true), mapOf("id" to "custom", "label" to "Describe your own")),
+            "transitions" to opts("flash" to "Flash", "whip" to "Whip pan", "fade" to "Cross-fade", "slide_left" to "Slide left", "zoom" to "Zoom through"),
+            "looks" to opts("vivid" to "Vivid", "warm" to "Warm", "cinematic" to "Cinematic", "natural" to "Natural"))
+        "motion_create" -> mapOf("jobId" to "demo-motion")
+        "motion_status" -> mapOf("id" to "demo-motion", "status" to "ready", "progress" to 100, "notes" to emptyList<String>(),
+            "result" to mapOf("videoUrl" to "https://res.cloudinary.com/demo/video/upload/dog.mp4", "posterUrl" to "https://res.cloudinary.com/demo/video/upload/dog.jpg"))
+        else -> mapOf("ok" to true)
+    }
 }

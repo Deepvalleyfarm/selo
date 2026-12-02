@@ -52,7 +52,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override fun currentUser() = session
 
     /** AI and media calls run longer than the 70 s default: wait as long as the server allows them. */
-    private val SLOW_CALLS = mapOf("ad_generate" to 150L, "listing_runAiPipeline" to 75L, "studio_start" to 120L, "listing_publish" to 90L)
+    private val SLOW_CALLS = mapOf("motion_create" to 60L, "ad_generate" to 150L, "listing_runAiPipeline" to 75L, "studio_start" to 120L, "listing_publish" to 90L)
 
     private suspend fun call(name: String, data: Map<String, Any?>): Map<*, *> = try {
         val c = functions.getHttpsCallable(name).apply { SLOW_CALLS[name]?.let { setTimeout(it, java.util.concurrent.TimeUnit.SECONDS) } }
@@ -356,6 +356,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     /** Growth Network callables (growth_*): the screens read the maps directly; the server does every calculation. */
     override suspend fun growth(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
+    override suspend fun motion(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
 
 
     override suspend fun createShareLink(listingId: String): Pair<String, String> {

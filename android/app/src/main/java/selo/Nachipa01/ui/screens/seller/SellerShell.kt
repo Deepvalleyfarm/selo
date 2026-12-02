@@ -280,6 +280,10 @@ private fun StudioStrip(c: SellerListingCard, onMsg: (String?) -> Unit, onChange
             c.studioStatus == "ready" -> QuickLink("Use studio") { go { app.backend.studioApply(c.id, true); "Studio version is now live." } }
             else -> QuickLink(if (c.studioStatus == "failed") "Try again" else "Create") { go { app.backend.studioStart(c.id) ?: "Studio started. We'll update this listing when it's ready." } }
         }
+        // Motion Studio: animated lifestyle ad with camera moves, effects, backgrounds and transitions
+        QuickLink("Animate", enabled = c.studioStatus != "processing") {
+            app.navRequest.value = "motion/${c.id}?t=${android.net.Uri.encode(c.title)}&p=${android.net.Uri.encode("K" + "%.0f".format(c.priceNgwee / 100.0))}"
+        }
     }
 }
 
