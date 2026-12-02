@@ -186,6 +186,8 @@ interface Backend {
     // ------------------------------------------------ v6.4 parcels
     suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean = false, smsCouponCode: String? = null): ParcelQuoteResult
     suspend fun createParcel(r: NewParcel): String
+    /** Emits once when this account signs in on another phone (this phone must then sign out). */
+    fun sessionReplaced(): kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.emptyFlow()
     /** Places this person can send a parcel from: pinned shop, own pinned location, restaurant branches, business sites. */
     suspend fun myPinnedPlaces(): List<Pair<String, Place>> = emptyList()
     /** Seller at their shop: exact confirmed spot + words for riders (area, stand, road, landmark). Returns the rider's pickup line. */

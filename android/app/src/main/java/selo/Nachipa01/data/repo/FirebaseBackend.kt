@@ -14,6 +14,7 @@ import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
@@ -920,6 +921,20 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
                 selo.Nachipa01.domain.Cities.nearestNeighbourhood(lat, lng), c != null, landmark = m["landmark"] as? String, unit = m["unit"] as? String,
                 road = m["road"] as? String, directions = m["directions"] as? String)
         }
+    /**
+     * One phone per account: the server writes users/{uid}.phoneSession.sid at each phone login and puts the same id in
+     * that phone's token. When the stored id changes to someone else's, this phone has been replaced.
+     */
+    override fun sessionReplaced(): Flow<Boolean> = kotlinx.coroutines.flow.callbackFlow {
+        val u = auth.currentUser ?: run { close(); return@callbackFlow }
+        val mine = runCatching { u.getIdToken(false).await().claims["sid"] as? String }.getOrNull()
+        if (mine == null) { awaitClose { }; return@callbackFlow } // signed in before this check existed: nothing to compare
+        val reg = db.collection("users").document(u.uid).addSnapshotListener { s, _ ->
+            val current = (s?.get("phoneSession") as? Map<*, *>)?.get("sid") as? String
+            if (current != null && current != mine) trySend(true)
+        }
+        awaitClose { reg.remove() }
+    }
     override suspend fun saveShopSpot(p: Place, accuracyM: Float?, area: String, standNo: String, road: String, landmark: String): String? =
         call("location_save", mapOf("address" to p.address, "label" to p.label, "latitude" to p.lat, "longitude" to p.lng, "placeId" to p.placeId, "source" to "shop_pin",
             "accuracyM" to accuracyM?.toDouble(), "shop" to mapOf("area" to area, "standNo" to standNo, "road" to road, "landmark" to landmark, "confirmedOnMap" to true)))["directions"] as? String

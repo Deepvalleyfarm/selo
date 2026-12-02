@@ -155,3 +155,26 @@ describe("KYC: every applicant is reviewable", () => {
     expect(actions).toEqual(expect.arrayContaining(["kyc.view", "kyc.request_documents", "kyc.approve"]));
   });
 });
+
+describe("one phone per account without ending web sessions", () => {
+  it("a phone PIN login records a new phone session id and puts it in the token; web logins don't change it", async () => {
+    const A = await import("../src/auth");
+    const { db } = await import("../src/config");
+    const { getAuth } = await import("firebase-admin/auth");
+    const uid = `sess_${Date.now().toString(36)}`, msisdn = `+26097${String(Date.now()).slice(-7)}`;
+    const bcrypt = (await import("bcryptjs")).default;
+    await db.doc(`users/${uid}`).set({ role: "BUYER", fullName: "Session Test", msisdn, accountStatus: "ACTIVE" });
+    await db.doc(`users/${uid}/private/security`).set({ pinHash: await bcrypt.hash("482915", 4), failedPinAttempts: 0 });
+    await db.doc(`msisdnIndex/${msisdn}`).set({ uid, role: "BUYER" });
+    const login = (surface?: string) => (A.auth_loginWithPin as any).run({ data: { msisdn, pin: "482915", ...(surface ? { surface } : {}) }, rawRequest: { ip: "1.1.1.1", headers: {} } });
+    await login();
+    const before = (await getAuth().getUser(uid)).tokensValidAfterTime;
+    const s1 = (await db.doc(`users/${uid}`).get()).get("phoneSession.sid");
+    expect(s1).toMatch(/^[A-Za-z0-9_-]{16}$/);
+    await login("business_web");
+    expect((await db.doc(`users/${uid}`).get()).get("phoneSession.sid")).toBe(s1); // web login doesn't replace the phone
+    await login();
+    expect((await db.doc(`users/${uid}`).get()).get("phoneSession.sid")).not.toBe(s1); // another phone replaces it
+    expect((await getAuth().getUser(uid)).tokensValidAfterTime).toBe(before); // nobody's web session was ended
+  });
+});

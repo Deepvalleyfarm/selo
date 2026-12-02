@@ -1,5 +1,6 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { PageGuard } from "../lib/PageGuard";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { auth, isDemo } from "../lib/firebase";
 import { call, signIn, signOutNow, type Org } from "./api";
@@ -116,14 +117,14 @@ function Workspace({ org, onSwitch }: { org: Org; onSwitch: () => void }) {
     <aside className="side"><div className="brand"><span className="dot" style={{ background: detail.org.branding?.colour ?? "var(--red)" }} /><div><b>{detail.org.tradingName ?? detail.org.name}</b><small>{detail.me.role.replace(/_/g, " ")}</small></div></div>
       <nav>{pages.map(([id, label]) => <a key={id} href={`#${id}`} className={cur === id ? "on" : ""}>{label}</a>)}</nav>
       <div className="side-foot"><button className="link" onClick={onSwitch}>Switch account</button><button className="link" onClick={signOutNow}>Sign out</button></div></aside>
-    <section className="main">
+    <section className="main"><PageGuard resetKey={typeof location !== "undefined" ? location.hash : ""}>
       {cur === "reports" && <Reports {...ws} />}
       {cur === "book" && <Book {...ws} onBooked={(id) => { setFocus(id); location.hash = "shipments"; }} />}
       {cur === "shipments" && <Shipments {...ws} focus={focus} />}
       {cur === "bulk" && <Bulk {...ws} />}{cur === "approvals" && <Approvals {...ws} />}{cur === "customers" && <Customers {...ws} />}
       {cur === "fleet" && <Fleet {...ws} />}{cur === "pricing" && <Pricing {...ws} />}{cur === "sites" && <Sites {...ws} />}{cur === "team" && <Team {...ws} />}
       {cur === "billing" && <Billing {...ws} />}{cur === "api" && <Api {...ws} />}{cur === "settings" && <Settings {...ws} />}
-    </section></div>;
+    </PageGuard></section></div>;
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);

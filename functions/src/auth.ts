@@ -30,8 +30,8 @@ async function questionBank(): Promise<{ id: string; text: string }[]> {
 }
 const minutes = (m: number) => Timestamp.fromMillis(Date.now() + m * 60_000);
 
-async function token(uid: string, role: AppRole) {
-  return getAuth().createCustomToken(uid, { role });
+async function token(uid: string, role: AppRole, sid?: string) {
+  return getAuth().createCustomToken(uid, sid ? { role, sid } : { role });
 }
 
 /**
@@ -330,11 +330,15 @@ export const auth_loginWithPin = onCall(async (req) => {
     await securityEvent("LOGIN_MERCHANT_WEB", { uid, ip: req.rawRequest.ip ?? null });
     return { token: await token(uid, role) };
   }
-  // One active device session per account. A failure here is logged but must not keep a correct PIN out.
-  await getAuth().revokeRefreshTokens(uid).catch((e) => logger.error("login: revoke failed", { uid, error: String(e) }));
-  await db.doc(`users/${uid}`).update({ lastLoginAt: FieldValue.serverTimestamp() }).catch((e) => logger.error("login: lastLoginAt failed", { uid, error: String(e) }));
+  // One phone per account: this login becomes the account's phone session (users/{uid}.phoneSession, server-written).
+  // Any other phone sees the new id and signs itself out within seconds. Web sessions (restaurant headquarters,
+  // business portal) are NOT ended: revoking all tokens here used to log those out the next time a button talked to
+  // the server. PIN reset and admin suspension still end every session.
+  const sid = randomBytes(12).toString("base64url");
+  await db.doc(`users/${uid}`).update({ lastLoginAt: FieldValue.serverTimestamp(), phoneSession: { sid, at: FieldValue.serverTimestamp() } })
+    .catch((e) => logger.error("login: session write failed", { uid, error: String(e) }));
   await securityEvent("LOGIN", { uid, ip: req.rawRequest.ip ?? null }).catch(() => undefined);
-  return { token: await token(uid, role) };
+  return { token: await token(uid, role, sid) };
 });
 
 /** Returns the user's own 3 questions. Unknown numbers get 3 plausible questions so numbers can't be enumerated. */

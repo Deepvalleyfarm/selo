@@ -67,6 +67,17 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
     LaunchedEffect(Unit) {
         app.backend.restoreSession()?.let { app.signedIn(it); nav.goHome(it) }
     }
+    // Signed in on another phone → this phone signs out (one phone per account; web portals are unaffected).
+    LaunchedEffect(app.session.value?.uid) {
+        if (app.session.value == null) return@LaunchedEffect
+        app.backend.sessionReplaced().collect { replaced ->
+            if (!replaced) return@collect
+            runCatching { app.backend.logout() }
+            app.session.value = null
+            app.info("You signed in on another phone, so this phone was signed out.")
+            nav.navigate(R.WELCOME) { popUpTo(0) }
+        }
+    }
     val signedIn: (SessionUser) -> Unit = { u -> app.signedIn(u); onSignedIn(u) }
     // selonachipa://listing/{id} and https://…/l/{id} open the listing once a session exists
     val pending = app.pendingListingId.value

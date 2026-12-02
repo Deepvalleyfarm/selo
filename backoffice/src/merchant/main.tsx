@@ -1,5 +1,6 @@
 import { StrictMode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { PageGuard } from "../lib/PageGuard";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { auth, isDemo } from "../lib/firebase";
 import { call, signIn, signOutNow, useAlarm, useTickets, type OrgDetail, type OrgSummary, type Perm } from "./api";
@@ -112,7 +113,7 @@ function Hq({ orgId, many, onSwitch }: { orgId: string; many: boolean; onSwitch:
         <button className="link" onClick={signOutNow}>Sign out</button>
       </div>
     </aside>
-    <section className="main">
+    <section className="main"><PageGuard resetKey={typeof location !== "undefined" ? location.hash : ""}>
       <header className="top">
         <select value={branchId ?? ""} onChange={(e) => setBranchId(e.target.value || null)} aria-label="Branch">
           {headOffice && <option value="">All branches</option>}
@@ -138,7 +139,7 @@ function Hq({ orgId, many, onSwitch }: { orgId: string; many: boolean; onSwitch:
       {current?.id === "assistant" && <Assistant {...ctx} />}
       {current?.id === "integrations" && <Integrations {...ctx} />}
       {current?.id === "notifications" && <Notifications {...ctx} onRead={pollUnread} />}
-    </section>
+    </PageGuard></section>
   </div>;
 }
 

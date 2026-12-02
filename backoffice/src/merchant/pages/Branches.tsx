@@ -26,7 +26,7 @@ function BranchCard({ b, canEdit, run }: { b: BranchRow; canEdit: boolean; run: 
   const [prep, setPrep] = useState(String(b.prepMinutes ?? 20));
   return <div className="card">
     <div className="row between"><h3>{b.name}</h3><span className={`pill ${b.status}`}>{b.status === "active" ? "Open" : "Closed"}</span></div>
-    <p className="small mute">{b.address}, {b.city} · {b.serviceModes.join(" and ")}</p>
+    <p className="small mute">{[b.address, b.city].filter(Boolean).join(", ")} · {(b.serviceModes ?? []).join(" and ")}</p>
     <table className="tbl hours"><tbody>{DAYS.map((d) => { const h = hours[d]; return <tr key={d}><td>{d}</td>
       <td>{h ? <><input type="time" disabled={!canEdit} value={h.open} onChange={(e) => setHours({ ...hours, [d]: { ...h, open: e.target.value } })} /> – <input type="time" disabled={!canEdit} value={h.close} onChange={(e) => setHours({ ...hours, [d]: { ...h, close: e.target.value } })} /></> : <span className="mute">Closed</span>}</td>
       <td>{canEdit && <button className="link" onClick={() => setHours({ ...hours, [d]: h ? null : { open: "08:00", close: "21:00" } })}>{h ? "Close this day" : "Open this day"}</button>}</td></tr>; })}</tbody></table>

@@ -50,12 +50,12 @@ export function Menu({ orgId, perms, headOffice, detail }: Ctx) {
 function Editor({ item, perms, branches, headOffice, onSave }: { item: any; perms: Ctx["perms"]; branches: { branchId: string; name: string; stations: string[] }[]; headOffice: boolean; onSave: (c: Record<string, unknown>) => Promise<boolean> }) {
   const r = item.restaurant ?? {};
   const [price, setPrice] = useState(String((item.priceNgwee ?? 0) / 100));
-  const [groups, setGroups] = useState<Group[]>(r.modifierGroups ?? []);
+  const [groups, setGroups] = useState<Group[]>((r.modifierGroups ?? []).map((g: any) => ({ ...g, options: g?.options ?? [] })));
   const [station, setStation] = useState<string>(r.station ?? "");
   const [limit, setLimit] = useState<string>(r.dailyLimit == null ? "" : String(r.dailyLimit));
-  const [win, setWin] = useState<{ days: string[]; from: string; to: string } | null>(r.windows?.[0] ?? null);
+  const [win, setWin] = useState<{ days: string[]; from: string; to: string } | null>(r.windows?.[0] ? { days: r.windows[0].days ?? [], from: r.windows[0].from ?? "06:00", to: r.windows[0].to ?? "11:00" } : null);
   const [perBranch, setPerBranch] = useState<Record<string, string>>(r.branchAvailability ?? {});
-  const stations = [...new Set(branches.flatMap((b) => b.stations))];
+  const stations = [...new Set(branches.flatMap((b) => b.stations ?? []))].filter(Boolean);
   const setG = (i: number, g: Partial<Group>) => setGroups(groups.map((x, k) => (k === i ? { ...x, ...g } : x)));
   const setO = (gi: number, oi: number, o: Partial<Opt>) => setG(gi, { options: groups[gi].options.map((x, k) => (k === oi ? { ...x, ...o } : x)) });
   return <div className="editor">
