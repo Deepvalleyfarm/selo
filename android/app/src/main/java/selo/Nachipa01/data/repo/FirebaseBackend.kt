@@ -910,6 +910,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun reverseGeocode(lat: Double, lng: Double) = call("geo_reverse", geo(mapOf("lat" to lat, "lng" to lng))).toPlace()
     override suspend fun saveMyLocation(p: Place) { call("location_save", mapOf("address" to p.address, "label" to p.label, "latitude" to p.lat, "longitude" to p.lng,
         "placeId" to p.placeId, "source" to "user")) }
+    override suspend fun saveShopSpot(p: Place, accuracyM: Float?, area: String, standNo: String, road: String, landmark: String): String? =
+        call("location_save", mapOf("address" to p.address, "label" to p.label, "latitude" to p.lat, "longitude" to p.lng, "placeId" to p.placeId, "source" to "shop_pin",
+            "accuracyM" to accuracyM?.toDouble(), "shop" to mapOf("area" to area, "standNo" to standNo, "road" to road, "landmark" to landmark, "confirmedOnMap" to true)))["directions"] as? String
     override suspend fun shopProfile(sellerUid: String): ShopProfile = orOffline({ liveShop(sellerUid) }) {
         val ls = cachedListings(OfflineCatalog.all().filter { it["sellerUid"] == sellerUid })
         ShopProfile(sellerUid, ls.firstOrNull()?.sellerName ?: "Shop", false, null, null, "Offline · products you've already seen", ls)

@@ -1,3 +1,4 @@
+import { pickupDescription } from "./shop-location";
 import { randomInt } from "node:crypto";
 import { cleanShareId } from "./buyNow";
 import { normaliseCode, pickupSmsLines, previewCoupon, redeemCouponTx, sendPickupSms } from "./pickupSms";
@@ -101,11 +102,13 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
     buyerUid: uid, buyerName: buyer.fullName ?? "", buyerMsisdn: buyer.msisdn ?? "", sellerUid, sellerName: seller.storeName ?? seller.fullName ?? "",
     agentUid: listings[0].get("agentUid") ?? null, items: lines, goodsNgwee: q.goodsNgwee,
     pricing: { fullNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, applied: priced.applied }, deliveryNgwee: q.deliveryNgwee,
-    serviceFeeNgwee: q.serviceFeeNgwee, processingFeeNgwee: q.processingFeeNgwee, totalNgwee, distanceKm, paymentStatus: "PENDING", pickup: seller.landmark ?? seller.area ?? "",
+    serviceFeeNgwee: q.serviceFeeNgwee, processingFeeNgwee: q.processingFeeNgwee, totalNgwee, distanceKm, paymentStatus: "PENDING", pickup: shopPickupLine(seller, !!rest?.branchGeo) || (seller.landmark ?? seller.area ?? ""),
     pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee,
     pickupSms: sms.optIn ? { optIn: true, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, couponCode, status: "PENDING" } : { optIn: false, feeNgwee: 0, discountNgwee: 0, couponCode: null, status: null },
     pickupGeo: pickGeo, dropoff, dropoffGeo: dropGeo,
-    pickupLocation: pickGeo ? { address: seller.location?.address ?? seller.landmark ?? seller.area ?? "", latitude: pickGeo.lat, longitude: pickGeo.lng } : null,
+    pickupLocation: pickGeo ? { address: seller.location?.address ?? seller.landmark ?? seller.area ?? "", latitude: pickGeo.lat, longitude: pickGeo.lng,
+      road: rest?.branchGeo ? null : seller.storeLocation?.road ?? null, landmark: rest?.branchGeo ? null : seller.storeLocation?.landmark ?? seller.landmark ?? null,
+      area: rest?.branchGeo ? null : seller.storeLocation?.area ?? null, standNo: rest?.branchGeo ? null : seller.storeLocation?.standNo ?? null } : null,
     deliveryLocation: dropGeo ? { address: dropoff, latitude: dropGeo.lat, longitude: dropGeo.lng } : null,
     dropoffLandmark: typeof req.data?.dropoffLandmark === "string" ? req.data.dropoffLandmark.slice(0, 80) : null,
     etaMinutes: (route?.durationMin ?? 20) + 10, deliveryFee: q.deliveryNgwee / 100, distanceApproximate: route?.approximate ?? true, addressId: req.data?.addressId ?? null, zoneName: seller.area ?? "", walletMsisdn: wallet,
@@ -132,7 +135,13 @@ const cartLine = (i: { listingId: string; qty: number }, l: FirebaseFirestore.Do
   qty: i.qty, priceNgwee: Number(l.get("priceNgwee") ?? 0), discountPct: Number(l.get("discountPct") ?? 0), discountNgwee: Number(l.get("discountNgwee") ?? 0) });
 const isGeo = (v: any) => v && Number.isFinite(Number(v.lat)) && Number.isFinite(Number(v.lng));
 /** Seller pickup point: the saved store location (users.location) first, the legacy geo field second. */
-const sellerPoint = (s: any) => s?.location && Number.isFinite(s.location.latitude) ? { lat: s.location.latitude, lng: s.location.longitude } : isGeo(s?.geo) ? { lat: Number(s.geo.lat), lng: Number(s.geo.lng) } : null;
+/** Rider's pickup line from the shop's saved spot ("Kabwata Market, Stand 14 · on Burma Road · near Shoprite"). */
+function shopPickupLine(seller: any, isBranch: boolean): string {
+  if (isBranch || !seller?.storeLocation) return "";
+  return pickupDescription(seller.storeLocation, seller.storeName ?? seller.fullName);
+}
+// The shop's confirmed spot (Use where I am now) is the pickup point when present.
+const sellerPoint = (s: any) => s?.storeLocation?.geo && Number.isFinite(s.storeLocation.geo.lat) ? { lat: Number(s.storeLocation.geo.lat), lng: Number(s.storeLocation.geo.lng) } : s?.location && Number.isFinite(s.location.latitude) ? { lat: s.location.latitude, lng: s.location.longitude } : isGeo(s?.geo) ? { lat: Number(s.geo.lat), lng: Number(s.geo.lng) } : null;
 
 /** Checkout preview: delivery fee from the road distance between the seller and the chosen drop-off (§ address system). */
 export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, async (req) => {

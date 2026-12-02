@@ -450,18 +450,52 @@ private fun StoreLocationFields(f: ListingForm, edit: (ListingForm.() -> Listing
         SeloField("Shop / stand no.", f.standNo, { v -> edit { copy(standNo = v.take(20)) } }, Modifier.weight(1f), placeholder = "e.g. 14 or Shop B7")
         SeloField("Landmark (optional)", f.location, { v -> edit { copy(location = v.take(80)) } }, Modifier.weight(1.4f), placeholder = "e.g. Opposite Shoprite")
     }
-    TextButton({
+    // "Use where I am now": a precise GPS fix → the seller confirms the pin on the street map at the shop's door →
+    // road and nearest landmark filled in → saved as the shop's pickup point, so riders find the exact spot.
+    var picker by remember { mutableStateOf<Pair<selo.Nachipa01.data.model.Place, Float?>?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val shopSaved = f.shopPinned
+    OutlineButton(when { locating -> "Getting an exact GPS fix…"; saving -> "Saving your shop's spot…"; shopSaved -> "📍 Re-pin my shop"; else -> "📍 Use where I am now (I'm at my shop)" }) {
+        if (locating || saving) return@OutlineButton
         locating = true
         locator.locate { at, problem ->
             locating = false
-            if (at == null) { app.info(problem ?: "Couldn't find your location."); return@locate }
-            app.listingGeo.value = at.lat to at.lng
-            scope.launch { runCatching { app.backend.reverseGeocode(at.lat, at.lng) }.onSuccess { p ->
-                edit { copy(district = p.cityName ?: district, area = area.ifBlank { p.neighbourhood ?: "" }) }
-                app.ok("Location set: ${listOfNotNull(p.neighbourhood, p.cityName).joinToString(", ")}") } }
+            if (at == null) { app.info(problem ?: "Couldn't find your location. Turn on location and try again."); return@locate }
+            scope.launch {
+                val p = runCatching { app.backend.reverseGeocode(at.lat, at.lng).copy(lat = at.lat, lng = at.lng) }.getOrElse {
+                    val c = selo.Nachipa01.domain.Cities.cityOf(at.lat, at.lng)
+                    selo.Nachipa01.data.model.Place("pin", "My shop", "%.5f, %.5f".format(at.lat, at.lng), at.lat, at.lng, c?.id, c?.name, selo.Nachipa01.domain.Cities.nearestNeighbourhood(at.lat, at.lng), c != null) }
+                picker = p to at.accuracyM
+            }
         }
-    }) { Text(if (locating) "Finding you…" else "📍 Use where I am now (I'm at my shop)", color = Selo.Red, fontWeight = FontWeight.Bold) }
+    }
+    picker?.let { (start, acc) ->
+        selo.Nachipa01.ui.components.MapPicker(start, start.cityId, onDismiss = { picker = null }, note = "Move the map so the pin sits exactly on your shop's entrance" +
+            (acc?.let { " (GPS accurate to about ${it.toInt()} m)" } ?: "") + ". Riders will come to this exact spot.", onConfirm = { place ->
+            picker = null
+            val road = roadFrom(place.address).ifBlank { f.road }
+            val landmark = f.location.ifBlank { place.landmark ?: "" }
+            edit { copy(district = place.cityName ?: district, area = area.ifBlank { place.neighbourhood ?: "" }, road = road, location = landmark, shopPinned = true) }
+            app.listingGeo.value = place.lat to place.lng
+            saving = true
+            scope.launch {
+                val cur = app.listingForm.value ?: f
+                runCatching { app.backend.saveShopSpot(place, acc, cur.area, cur.standNo, road, landmark) }
+                    .onSuccess { line -> app.ok(line?.let { "Shop pinned. Riders will see: $it" } ?: "Shop pinned.") }
+                    .onFailure { app.info("Pinned for this listing. We couldn't save it to your shop: ${it.message}") }
+                saving = false
+            }
+        })
+    }
+    SeloField("Road / street the shop is on", f.road, { v -> edit { copy(road = v.take(80)) } }, placeholder = "e.g. Burma Road")
+    if (shopSaved) Text("📍 Exact shop spot saved — riders are guided to this pin.", color = Selo.GreenDark, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     if (f.area.isNotBlank()) Text("Buyers see: ${StoreLocation.label(f)}", color = Selo.Mute, fontSize = 12.sp)
+}
+
+/** "34774 Alick Nkhata Rd, Lusaka, Zambia" → "Alick Nkhata Rd" (same rule as the server). */
+private fun roadFrom(address: String): String {
+    val first = address.split(",").firstOrNull()?.trim().orEmpty().replace(Regex("^(?i)(plot|stand|house|no\\.?)?\\s*[\\d/-]+[a-z]?\\s+"), "").trim()
+    return if (Regex("(?i)\\b(rd|road|street|st|avenue|ave|drive|dr|way|close|crescent|lane|ln|highway|hwy|boulevard|blvd)\\b").containsMatchIn(first)) first else ""
 }
 
 /** Well-known trading places, so sellers in markets can pick theirs quickly. */

@@ -240,6 +240,19 @@ export const address_save = onCall(async (req) => {
 export const location_save = onCall(async (req) => {
   const uid = req.auth?.uid; if (!uid) throw new HttpsError("unauthenticated", "Please log in again.");
   const d = (req.data ?? {}) as Record<string, any>;
-  return saveUserLocation(uid, String(req.auth?.token.role ?? ""), { address: String(d.address ?? "").trim() || "Pinned location", label: typeof d.label === "string" ? d.label : undefined,
+  const r = await saveUserLocation(uid, String(req.auth?.token.role ?? ""), { address: String(d.address ?? "").trim() || "Pinned location", label: typeof d.label === "string" ? d.label : undefined,
     latitude: Number(d.latitude ?? d.lat), longitude: Number(d.longitude ?? d.lng), placeId: typeof d.placeId === "string" ? d.placeId : null, source: typeof d.source === "string" ? d.source.slice(0, 20) : "user" });
+  // A seller standing at their shop ("Use where I am now"): the exact spot plus words riders can follow.
+  if (d.shop && typeof d.shop === "object") {
+    const { cleanSpot, pickupDescription } = await import("./shop-location");
+    const spot = cleanSpot({ ...d.shop, address: d.address });
+    const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+    const directions = pickupDescription(spot, u.storeName ?? u.fullName);
+    const accuracyM = Number.isFinite(Number(d.accuracyM)) ? Math.round(Number(d.accuracyM)) : null;
+    await db.doc(`users/${uid}`).set({ storeLocation: { ...spot, geo: { lat: Number(d.latitude ?? d.lat), lng: Number(d.longitude ?? d.lng) }, accuracyM, directions, confirmedOnMap: d.shop.confirmedOnMap === true,
+      updatedAt: FieldValue.serverTimestamp() }, landmark: spot.landmark ?? u.landmark ?? null }, { merge: true });
+    if (String(req.auth?.token.role ?? "") === "SELLER") await db.doc(`stores/${uid}`).set({ area: spot.area, standNo: spot.standNo, road: spot.road, landmark: spot.landmark, directions }, { merge: true });
+    return { ...r, directions };
+  }
+  return r;
 });

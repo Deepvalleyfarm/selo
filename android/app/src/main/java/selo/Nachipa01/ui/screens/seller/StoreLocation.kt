@@ -13,11 +13,12 @@ object StoreLocation {
         val p = prefs(ctx, uid)
         return f.copy(province = p.getString("province", null)?.ifBlank { null } ?: f.province, district = p.getString("district", null)?.ifBlank { null } ?: f.district,
             area = f.area.ifBlank { p.getString("area", "") ?: "" }, standNo = f.standNo.ifBlank { p.getString("standNo", "") ?: "" },
-            location = f.location.ifBlank { p.getString("landmark", "") ?: "" })
+            location = f.location.ifBlank { p.getString("landmark", "") ?: "" }, road = f.road.ifBlank { p.getString("road", "") ?: "" },
+            shopPinned = f.shopPinned || p.getBoolean("pinned", false))
     }
     fun save(ctx: Context, uid: String?, f: ListingForm) {
         prefs(ctx, uid).edit().putString("province", f.province).putString("district", f.district).putString("area", f.area)
-            .putString("standNo", f.standNo).putString("landmark", f.location).apply()
+            .putString("standNo", f.standNo).putString("landmark", f.location).putString("road", f.road).putBoolean("pinned", f.shopPinned).apply()
     }
     /** "Kabwata Market, Stand 14, Lusaka" */
     fun label(f: ListingForm) = listOfNotNull(f.area.trim().ifBlank { null }, f.standNo.trim().ifBlank { null }?.let { if (it.first().isDigit()) "Stand $it" else it },

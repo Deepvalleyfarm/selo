@@ -162,6 +162,8 @@ data class ListingForm(
     val availability: String = "In Stock", val province: String = "", val district: String = "", val location: String = "",
     /** Where buyers find the seller: area, market or neighbourhood (e.g. Kabwata Market) and the shop / stand number. */
     val area: String = "", val standNo: String = "",
+    /** Road the shop is on, from the confirmed pin (riders see "on <road> · near <landmark>"). */
+    val road: String = "", val shopPinned: Boolean = false,
     val tags: List<String> = emptyList(), val discountPct: String = "", val priceHint: String? = null, val aiUsed: Boolean = false,
     val reviewed: Set<String> = emptySet(),
 ) {
