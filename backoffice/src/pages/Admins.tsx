@@ -3,11 +3,12 @@ import { useCollection } from "../lib/data";
 import { useSession } from "../lib/session";
 import { Page, Panel, Table, useAction } from "../lib/ui";
 
-const ROLES = ["super_admin", "operations", "finance", "compliance", "support", "moderator", "analyst"];
+const ROLES = ["super_admin", "operations", "finance", "compliance", "support", "moderator", "analyst", "dispatcher"];
 const WHAT: Record<string, string> = {
   super_admin: "Everything, including admin users and IP allow-list", operations: "Zones, riders, dispatch, incidents, notifications",
   finance: "Escrow, payout retries, refunds, Social Fund claims, config", compliance: "KYC approvals, suspensions, documents",
   support: "User lookup, manual PIN recovery, disputes", moderator: "Listings, adverts, categories, SeloWizard prompts", analyst: "Read-only dashboards and exports",
+  dispatcher: "Riders & live map only: rider positions, trails and (audited) phone numbers",
 };
 
 export default function Admins() {

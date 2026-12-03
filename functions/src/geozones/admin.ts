@@ -185,9 +185,11 @@ export const admin_geoSaveZone = onCall(async (req) => {
   const centroid = { lat, lng };
   const before = zones.find((z) => z.id === id) ?? null;
   await db.doc(`zones/${id}`).set({ cityId, provinceId: city.provinceId, name, slug, type, centroid, centre: centroid, radiusM, radiusKm: radiusM / 1000, geohash: geohash(centroid, 7),
-    isActive: d.isActive !== false, deliveryFeeTier: d.deliveryFeeTier ? String(d.deliveryFeeTier).slice(0, 4) : null,
-    etaMinutes: Number.isFinite(Number(d.etaMinutes)) && d.etaMinutes !== null && d.etaMinutes !== "" ? Number(d.etaMinutes) : null,
-    riderHubId: d.riderHubId ? String(d.riderHubId) : null, city: city.name, province: city.provinceId,
+    isActive: d.isActive !== false,
+    // Optional fields change only when sent, so a quick edit (or an activate/deactivate) keeps the rest.
+    ...("deliveryFeeTier" in d ? { deliveryFeeTier: d.deliveryFeeTier ? String(d.deliveryFeeTier).slice(0, 4) : null } : {}),
+    ...("etaMinutes" in d ? { etaMinutes: Number.isFinite(Number(d.etaMinutes)) && d.etaMinutes !== null && d.etaMinutes !== "" ? Number(d.etaMinutes) : null } : {}),
+    ...("riderHubId" in d ? { riderHubId: d.riderHubId ? String(d.riderHubId) : null } : {}), city: city.name, province: city.provinceId,
     ...(before ? {} : { createdAt: FieldValue.serverTimestamp(), boundarySource: "centroid_radius", boundaryGeojson: null }), ...boundary,
     updatedAt: FieldValue.serverTimestamp(), updatedBy: a.uid }, { merge: true });
   await bumpGeoVersion();

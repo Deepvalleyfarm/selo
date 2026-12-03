@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { onIdTokenChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { auth, isDemo } from "./firebase";
 
-export type AdminRole = "super_admin" | "operations" | "finance" | "compliance" | "support" | "moderator" | "analyst";
+export type AdminRole = "super_admin" | "operations" | "finance" | "compliance" | "support" | "moderator" | "analyst" | "dispatcher";
 export interface Admin { uid: string; email: string; role: AdminRole; ceo?: boolean }
 
 const Ctx = createContext<{ admin: Admin | null; ready: boolean; login: (e: string, p: string) => Promise<void>; logout: () => void }>(null!);

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { loadGoogleMaps } from "../../lib/gmaps";
-import { boundaryPaths, cityBounds, COLORS, isStale, ZAMBIA, type Cluster, type MapCity, type MapRider, type MapZone } from "./model";
+import { boundaryPaths, COLORS, isStale, ZAMBIA, zonesBounds, type Cluster, type MapCity, type MapRider, type MapZone } from "./model";
 
 export interface LiveMapProps {
   view: "city" | "country"; city: MapCity | null; zones: MapZone[]; zoneCounts: Record<string, { active: number; on_delivery: number; inactive: number }>;
@@ -42,11 +42,10 @@ export default function GoogleLiveMap(p: LiveMapProps) {
 
   function fit() {
     const { map, g } = st.current; if (!map) return;
-    const b = p.view === "city" && p.city ? cityBounds(p.city) : ZAMBIA;
+    const b = p.view === "city" && p.city ? zonesBounds(p.city, p.zones) : ZAMBIA;
     map.fitBounds(new g.LatLngBounds({ lat: b.south, lng: b.west }, { lat: b.north, lng: b.east }), 0);
-    if (p.view === "city" && p.city) setTimeout(() => map.setZoom(Math.max(map.getZoom() ?? 11, p.city!.default_zoom - 1)), 0);
   }
-  useEffect(fit, [p.view, p.city?.id]);
+  useEffect(fit, [p.view, p.city?.id, p.zones.map((z) => z.id).join(",")]);
 
   function drawZones() {
     const s = st.current; if (!s.map) return;

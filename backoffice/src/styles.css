@@ -161,3 +161,44 @@ pre.code, textarea.code { background: #f7f6f9; border: 1px solid var(--line); bo
 .tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; }
 .tabs button { white-space: nowrap; flex: none; }
 @media (max-width: 720px) { .me { display: none; } }
+
+/* ---------------------------------------------------------------- Riders & live map */
+.livemap-bar input[type=search] { min-width: 200px; flex: 1; max-width: 300px; }
+.livemap-legend { display: flex; align-items: center; gap: 6px; color: var(--mute); font-size: 11.5px; margin-left: auto; flex-wrap: wrap; }
+.livemap-legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; border: 2px solid #fff; box-shadow: 0 0 0 1px #d6d3da; margin-left: 6px; }
+.livemap-legend i.stale { background: #fff; border-color: #F59E0B; box-shadow: none; }
+.livemap-mode { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; color: var(--ok); }
+.livemap-mode i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px var(--ok-bg); }
+.livemap-mode.polling { color: #b45309; } .livemap-mode.polling i { background: var(--amber); box-shadow: 0 0 0 3px var(--warn-bg); }
+.livemap { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 12px; height: min(72vh, 760px); min-height: 440px; }
+.livemap.has-card { grid-template-columns: 230px minmax(0, 1fr) 270px; }
+.livemap-map { position: relative; min-width: 0; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: #e9eef0; }
+.livemap-canvas { position: absolute; inset: 0; }
+.livemap-zones, .livemap-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow-y: auto; min-width: 0; }
+.livemap-zones h3 { margin: 0 0 8px; font-size: 13px; display: flex; justify-content: space-between; } .livemap-zones h3 small { color: var(--mute); }
+.livemap-zones ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }
+.livemap-zones li button { width: 100%; display: flex; justify-content: space-between; gap: 6px; align-items: center; border: 0; background: none; padding: 6px 8px; border-radius: 7px; cursor: pointer; text-align: left; font-size: 12px; }
+.livemap-zones li button:hover { background: #f6f5f8; } .livemap-zones li button.on { background: var(--brand-tint); color: var(--brand); font-weight: 700; }
+.livemap-zones li em { color: var(--mute); font-style: normal; font-size: 11px; } .livemap-zones li.empty { color: var(--mute); font-size: 12px; padding: 6px 8px; }
+.zc { display: inline-flex; gap: 3px; } .zc b { min-width: 20px; text-align: center; border-radius: 8px; font-size: 10.5px; padding: 1px 5px; }
+.zc .o { background: #dcfce7; color: #15803d; } .zc .d { background: #dbeafe; color: #1d4ed8; } .zc .x { background: #f1f1f4; color: #6b6876; }
+.livemap .hint, .hint { color: var(--mute); font-size: 11.5px; }
+.livemap-card .lc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; } .livemap-card .lc-head b { font-size: 14px; display: block; margin-bottom: 4px; }
+.livemap-card dl { display: grid; grid-template-columns: 82px 1fr; gap: 6px 8px; margin: 0; font-size: 12px; } .livemap-card dt { color: var(--mute); } .livemap-card dd { margin: 0; overflow-wrap: anywhere; }
+.lc-trail { display: flex; gap: 6px; align-items: center; margin-top: 12px; font-weight: 600; font-size: 12px; }
+.svgmap svg { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; background: #eef2f3; }
+.svgmap svg:active { cursor: grabbing; }
+.svgmap-hit { cursor: pointer; }
+.svgmap-zone { font-size: 11px; font-weight: 600; fill: #7f1d1d; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.svgmap-count { font-size: 12px; font-weight: 700; fill: #fff; pointer-events: none; }
+.svgmap-city { font-size: 13px; font-weight: 700; fill: #111827; paint-order: stroke; stroke: #fff; stroke-width: 3px; cursor: pointer; } .svgmap-city.off { fill: #6B7280; }
+.svgmap-zoom { position: absolute; right: 10px; top: 10px; display: grid; gap: 4px; }
+.svgmap-zoom button { width: 32px; height: 32px; border: 1px solid #d6d3da; background: #fff; border-radius: 7px; font-size: 16px; cursor: pointer; }
+.svgmap-note { position: absolute; left: 10px; bottom: 8px; font-size: 10.5px; color: var(--mute); background: rgba(255,255,255,.85); padding: 2px 6px; border-radius: 6px; }
+.import-report { margin-top: 10px; font-size: 12px; } .import-report ul { margin: 4px 0 8px 18px; padding: 0; } .import-report summary { cursor: pointer; font-weight: 700; }
+@media (max-width: 1280px) { .livemap.has-card { grid-template-columns: 200px minmax(0, 1fr); } .livemap.has-card .livemap-card { position: absolute; right: 58px; top: 10px; width: 270px; max-height: 60vh; z-index: 4; box-shadow: 0 8px 24px rgba(0,0,0,.12); } .livemap { position: relative; } }
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; } .side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; } .side .grp { width: 100%; }
+  .livemap, .livemap.has-card { grid-template-columns: 1fr; height: auto; } .livemap-map { height: 60vh; min-height: 360px; } .livemap-zones { max-height: 220px; order: 2; }
+  .livemap.has-card .livemap-card { position: static; width: auto; max-height: none; box-shadow: none; order: 1; } .livemap-legend { margin-left: 0; }
+}

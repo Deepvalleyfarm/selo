@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Icon, Logo } from "./lib/icons";
 import { useCollection } from "./lib/data";
 import { isDemo } from "./lib/firebase";
@@ -29,13 +29,16 @@ export default function Layout() {
     sos: useCollection("sosAlerts", [where("status", "==", "OPEN")], "open").rows.filter((r) => r.status === "OPEN").length,
     withdrawals: useCollection("withdrawal_requests", [where("status", "==", "MANUAL_REVIEW")], "review").rows.filter((r) => r.status === "MANUAL_REVIEW").length,
   };
+  const loc = useLocation();
   const initials = (admin?.email ?? "?").slice(0, 2).toUpperCase();
+  // Dispatchers only have the live map.
+  if (admin?.role === "dispatcher" && !loc.pathname.startsWith("/riders")) return <Navigate to="/riders" replace />;
   return <div className="app">
     <nav className="side" aria-label="Back office">
       <div className="brandrow"><span className="logo"><Logo /></span>SeloNaChipa Admin</div>
-      {NAV.map(([g, items]) => <div key={g} style={{ display: "contents" }}>
+      {NAV.filter(([, items]) => admin?.role !== "dispatcher" || items.some((it) => it[0] === "/riders")).map(([g, items]) => <div key={g} style={{ display: "contents" }}>
         <div className="grp">{g}</div>
-        {items.filter((it) => it[4] !== "super" || admin?.role === "super_admin").map(([to, icon, label, c]) => <NavLink key={to} to={to} end={to === "/"}>
+        {items.filter((it) => (it[4] !== "super" || admin?.role === "super_admin") && (admin?.role !== "dispatcher" || it[0] === "/riders")).map(([to, icon, label, c]) => <NavLink key={to} to={to} end={to === "/"}>
           <Icon n={icon} />{label}{c && counts[c] ? <span className="cnt">{counts[c]}</span> : null}
         </NavLink>)}
       </div>)}

@@ -27,6 +27,10 @@ jobs:
         run: npm ci && npm run build && npm test
       - name: Build back office
         working-directory: backoffice
+        # Optional: a Maps JavaScript API browser key (HTTP-referrer restricted) for street maps on Riders & live map.
+        # Without it the page uses its built-in map.
+        env:
+          VITE_GOOGLE_MAPS_BROWSER_KEY: ${{ vars.GOOGLE_MAPS_BROWSER_KEY }}
         run: npm ci && npm run build
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2

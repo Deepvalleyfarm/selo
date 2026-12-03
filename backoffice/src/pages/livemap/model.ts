@@ -57,3 +57,17 @@ export function boundaryPaths(g: any): { lat: number; lng: number }[][] {
   const polys = g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : [];
   return polys.map((p: number[][][]) => (p[0] ?? []).map(([lng, lat]) => ({ lat, lng })));
 }
+
+/** Bounds that show every zone of the city (circles and boundaries), padded; the city radius when it has no zones. */
+export function zonesBounds(city: MapCity, zones: MapZone[]) {
+  if (!zones.length) return cityBounds(city);
+  let south = 90, north = -90, west = 180, east = -180;
+  for (const z of zones) {
+    const pts = boundaryPaths(z.boundary_geojson).flat();
+    const r = z.radius_m / 111_000, k = Math.cos((z.centroid.lat * Math.PI) / 180);
+    const box = pts.length ? pts : [{ lat: z.centroid.lat - r, lng: z.centroid.lng - r / k }, { lat: z.centroid.lat + r, lng: z.centroid.lng + r / k }];
+    for (const p of box) { south = Math.min(south, p.lat); north = Math.max(north, p.lat); west = Math.min(west, p.lng); east = Math.max(east, p.lng); }
+  }
+  const padY = (north - south) * 0.08, padX = (east - west) * 0.08;
+  return { south: south - padY, north: north + padY, west: west - padX, east: east + padX };
+}

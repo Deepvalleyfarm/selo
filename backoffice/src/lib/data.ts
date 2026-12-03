@@ -3,6 +3,7 @@ import { collection, doc, onSnapshot, query, setDoc, serverTimestamp, type Query
 import { httpsCallable } from "firebase/functions";
 import { auth, db, fns, isDemo } from "./firebase";
 import { demo, demoAudit, demoChanged, demoPatch, demoSubscribe } from "./demo";
+import { liveMapDemoFns } from "../pages/livemap/demo";
 
 export type Row = Record<string, any> & { id: string };
 
@@ -50,6 +51,7 @@ const growthDemoCfg = { enabled: true, accrualEnabled: true, campaignsEnabled: t
     { name: "Gold", minRevenueClients: 15, minContributionNgwee: 500000 }, { name: "Platinum", minRevenueClients: 40, minContributionNgwee: 2000000 }, { name: "Enterprise Growth Partner", minRevenueClients: 100, minContributionNgwee: 10000000 }],
   termsVersion: "2026-12-v1", notifySms: false };
 const demoFns: Record<string, (d: any) => unknown> = {
+  ...liveMapDemoFns,
   admin_growthConfig: () => ({ config: growthDemoCfg, updatedAt: null }),
   admin_growthOverview: () => ({ config: { enabled: true, accrualEnabled: true, campaignsEnabled: true, level2Enabled: false },
     liabilities: { availableNgwee: 1842050, reservedNgwee: 12000, pendingNgwee: 431200, outstandingNgwee: 2285250, debtNgwee: 3400 },
