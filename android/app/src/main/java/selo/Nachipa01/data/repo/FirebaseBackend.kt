@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -323,6 +324,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         riderLat = getDouble("riderGeo.lat"), riderLng = getDouble("riderGeo.lng"), trackingPolyline = getString("trackingPolyline"),
         etaMinutes = (getLong("navigation.estimatedMinutes") ?: getLong("etaMinutes"))?.toInt(),
         fulfilment = getString("fulfilment") ?: "delivery", kitchenStatus = getString("kitchen.status"), branchName = getString("branchName"),
+        packedAt = getTimestamp("packedAt")?.toDate()?.time, sellerConfirmedAt = getTimestamp("sellerConfirmedAt")?.toDate()?.time,
+        createdAtMs = getTimestamp("createdAt")?.toDate()?.time,
     )
 
     override fun listings(category: String?): Flow<List<Listing>> {
@@ -379,7 +382,11 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             .live().map { s -> s.documents.map { it.toOrder() } }.catch { emit(emptyList()) }
     } ?: flowOf(emptyList())
 
-    override suspend fun confirmPack(orderId: String) { call("order_confirmPack", mapOf("orderId" to orderId)) }
+    override suspend fun confirmPack(orderId: String): ConfirmPackResult {
+        val r = call("order_confirmPack", mapOf("orderId" to orderId))
+        return ConfirmPackResult(ok = r["ok"] as? Boolean ?: true, state = (r["state"] as? String)?.let { OrderState.from(it) },
+            confirmed = r["confirmed"] as? Boolean ?: (r["ok"] as? Boolean ?: true), ridersNotified = (r["ridersNotified"] as? Number)?.toInt(), message = r["message"] as? String)
+    }
 
     private val appContext = app.applicationContext
 
@@ -479,8 +486,11 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     } ?: emptyFlow()
 
     override fun availableJobs(): Flow<List<Order>> = combine(
-        db.collection("orders").whereEqualTo("state", "BROADCASTING").whereArrayContains("notifiedRiders", uid() ?: "-").limit(10).live()
-            .map { s -> s.documents.map { it.toOrder() } }.catch { emit(emptyList()) },
+        // Pull first: the server adds this rider to every unassigned packed order in their area (orders placed while they
+        // were offline), then the live query lists them. Accepted orders leave BROADCASTING and drop out of the list.
+        db.collection("orders").whereEqualTo("state", "BROADCASTING").whereArrayContains("notifiedRiders", uid() ?: "-").limit(30).live()
+            .onStart { runCatching { call("rider_openOrders", emptyMap()) } }
+            .map { s -> s.documents.map { it.toOrder() }.filter { it.riderUid == null } }.catch { emit(emptyList()) },
         db.collection("parcels").whereEqualTo("status", "AWAITING_RIDER").whereArrayContains("notifiedRiders", uid() ?: "-").limit(10).live()
             .map { s -> s.documents.map { it.parcelAsJob() } }.catch { emit(emptyList()) }) { a, b -> a + b }
 

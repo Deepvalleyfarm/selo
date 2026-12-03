@@ -149,6 +149,8 @@ class AppState(val backend: Backend) : ViewModel() {
         block().also { if (okMsg != null) ok(okMsg) }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { fail(e.message); null }
     val navRequest = mutableStateOf<String?>(null)
+    /** A seller order notification (selo://seller/orders/{id}) opens the seller's Orders tab, where Confirm & pack is. */
+    val sellerTabRequest = mutableStateOf<String?>(null)
     /** Checkout link on another platform to open in the browser (Open Network listings). */
     val openExternal = mutableStateOf<String?>(null)
     /**

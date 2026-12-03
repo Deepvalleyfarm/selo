@@ -194,7 +194,15 @@ data class Order(
     val riderLat: Double? = null, val riderLng: Double? = null, val trackingPolyline: String? = null, val etaMinutes: Int? = null,
     /** Restaurant orders (Phase 4): delivery or collection, the kitchen's progress and the branch making it. */
     val fulfilment: String = "delivery", val kitchenStatus: String? = null, val branchName: String? = null,
-)
+    /** Seller confirmation (Confirm & pack), from the server: drives the seller's card so it never shows "unconfirmed" again. */
+    val packedAt: Long? = null, val sellerConfirmedAt: Long? = null, val createdAtMs: Long? = null,
+) {
+    /** Confirmed by the seller, or already past that step (a rider was called / assigned). */
+    val sellerConfirmed: Boolean get() = packedAt != null || sellerConfirmedAt != null || state != OrderState.ESCROW_LOCKED
+}
+
+/** Result of Confirm & pack — the same server endpoint serves every client. */
+data class ConfirmPackResult(val ok: Boolean, val state: OrderState?, val confirmed: Boolean, val ridersNotified: Int? = null, val message: String? = null)
 
 data class RiderStats(
     val todayNetNgwee: Long, val todayDeliveries: Int, val active: Int, val acceptanceRate: Int,

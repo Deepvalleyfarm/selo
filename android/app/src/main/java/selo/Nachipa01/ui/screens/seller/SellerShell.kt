@@ -57,6 +57,8 @@ fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
 fun SellerShell(nav: NavHostController, initialTab: String = "home", onLogout: () -> Unit) {
     val app = LocalAppState.current
     var tab by rememberSaveable { mutableStateOf(initialTab) }
+    val tabRequest = app.sellerTabRequest.value
+    LaunchedEffect(tabRequest) { if (tabRequest != null) { tab = tabRequest; app.sellerTabRequest.value = null } }
     val stats by app.backend.sellerStats().collectAsState(SellerStats(0, 0, 0, 0, 0, 0, 0))
     val orders by app.backend.sellerOrders().collectAsState(emptyList())
     var dash by remember { mutableStateOf<SellerDashboard?>(null) }
@@ -411,19 +413,47 @@ private fun SellerSettings(onLogout: () -> Unit, onRestaurant: () -> Unit = {}) 
 private fun SellerOrderList(orders: List<Order>, scope: CoroutineScope, app: AppState) {
     Text("New orders", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
     if (orders.isEmpty()) NoteBox("No new orders. Share a listing to WhatsApp to bring in buyers.")
-    orders.forEach { o ->
-        var packed by remember(o.id) { mutableStateOf(false) }
-        SeloCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(o.items.joinToString { "${it.title} × ${it.qty}" }, fontWeight = FontWeight.Bold)
-                    Text("${o.id} · ${o.dropoff}", color = Selo.Mute, fontSize = 12.sp)
-                    Spacer(Modifier.height(4.dp)); StatusChip("Escrow held", Tone.OK)
+    orders.forEach { o -> SellerOrderCard(o, scope, app) }
+}
+
+/**
+ * One order with its Confirm & pack action (same card on the home tab and the Orders tab). Whether it is confirmed comes
+ * from the order itself (packedAt / sellerConfirmedAt / state from the server), never from screen-local state, so it
+ * can't flip back to "Confirm & pack" when the list reloads or the tab changes.
+ */
+@Composable
+internal fun SellerOrderCard(o: Order, scope: CoroutineScope, app: AppState) {
+    var busy by remember(o.id) { mutableStateOf(false) }
+    var error by remember(o.id) { mutableStateOf<String?>(null) }
+    // Bridges the moment between the server's answer and the live order update; the order's own fields win after that.
+    var justConfirmed by remember(o.id) { mutableStateOf(false) }
+    val confirmed = o.sellerConfirmed || justConfirmed
+    SeloCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(o.items.joinToString { "${it.title} × ${it.qty}" }, fontWeight = FontWeight.Bold)
+                Text("${o.id} · ${o.dropoff}", color = Selo.Mute, fontSize = 12.sp)
+                Spacer(Modifier.height(4.dp))
+                when {
+                    o.state == selo.Nachipa01.data.model.OrderState.RIDER_ASSIGNED -> StatusChip("Rider ${o.riderName ?: "assigned"}", Tone.OK)
+                    confirmed -> StatusChip("Packed · finding a rider", Tone.INFO)
+                    else -> StatusChip("Escrow held · confirm within 60 min", Tone.WARN)
                 }
-                if (packed) StatusChip("Packed", Tone.INFO)
-                else Button({ scope.launch { app.backend.confirmPack(o.id); packed = true } }, shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = Selo.Red)) { Text("Confirm & pack", fontSize = 12.sp) }
+            }
+            if (confirmed) StatusChip("Packed", Tone.INFO)
+            else Button({
+                if (busy) return@Button
+                busy = true; error = null
+                scope.launch {
+                    runCatching { app.backend.confirmPack(o.id) }
+                        .onSuccess { r -> if (r.confirmed) justConfirmed = true else error = r.message ?: "Couldn't confirm this order." }
+                        .onFailure { error = it.message ?: "Couldn't confirm. Check your connection and try again." }
+                    busy = false
+                }
+            }, enabled = !busy, shape = RoundedCornerShape(50), colors = ButtonDefaults.buttonColors(containerColor = Selo.Red)) {
+                Text(if (busy) "Confirming…" else "Confirm & pack", fontSize = 12.sp)
             }
         }
+        error?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Selo.Red, fontSize = 12.sp) }
     }
 }

@@ -526,6 +526,11 @@ export const rider_ping = onCall(async (req) => {
     return { ok: true, accepted: false, reason: res.reason, learned };
   }
   await db.doc(`riderPresence/${uid}`).set({ lastPingAt: nowTs, geo: at }, { merge: true });
+  // Online riders moving into an area pick up packed orders still waiting for a rider (at most every 2 minutes).
+  if (presence?.isOnline && !onJob && nowTs.toMillis() - (presence?.openSweepAt?.toMillis?.() ?? 0) > 120_000) {
+    await db.doc(`riderPresence/${uid}`).set({ openSweepAt: nowTs }, { merge: true });
+    await (await import("./escrow")).offerOpenOrdersTo(uid, { notifyRider: true }).catch((e) => logger.warn("open orders sweep", uid, String(e)));
+  }
   await db.doc(`riders/${uid}`).set({ currentLatitude: at.lat, currentLongitude: at.lng, accuracy, heading, updatedAt: nowTs }, { merge: true });
   const b = db.batch();
   [...mine.docs, ...orders.docs].forEach((d) => b.update(d.ref, { riderGeo: { ...at, at: nowTs } }));

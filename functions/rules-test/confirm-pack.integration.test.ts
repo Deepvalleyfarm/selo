@@ -48,7 +48,9 @@ describe("Confirm & pack dispatch", () => {
     expect(r).toMatchObject({ ok: true, state: "BROADCASTING" });
     o = (await db.doc(`orders/${id}`).get()).data()!;
     expect(o.state).toBe("BROADCASTING"); expect(o.awaitingPack).toBe(false); expect(o.packedAt).toBeTruthy();
-    expect(o.notifiedRiders).toContain(zoneRider); expect(o.dispatchDiag).toMatchObject({ inZone: 1, eligible: 1 });
+    // Packed orders go to every eligible rider in the area at once: zone riders + nearby riders (not far ones).
+    expect(o.notifiedRiders).toEqual(expect.arrayContaining([zoneRider, nearRider])); expect(o.notifiedRiders).not.toContain(farRider);
+    expect(o.dispatchDiag).toMatchObject({ inZone: 1, eligible: 2, round: 2 });
     // Rider app query: BROADCASTING + notifiedRiders contains me.
     const visible = await db.collection("orders").where("state", "==", "BROADCASTING").where("notifiedRiders", "array-contains", zoneRider).get();
     expect(visible.docs.map((d) => d.id)).toContain(id);

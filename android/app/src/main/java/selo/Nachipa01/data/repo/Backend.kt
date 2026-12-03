@@ -85,7 +85,7 @@ interface Backend {
 
     fun sellerStats(): Flow<SellerStats>
     fun sellerOrders(): Flow<List<Order>>
-    suspend fun confirmPack(orderId: String)
+    suspend fun confirmPack(orderId: String): selo.Nachipa01.data.model.ConfirmPackResult
     suspend fun uploadMedia(uris: List<Uri>, onProgress: (Float) -> Unit): List<String>
     /** Frames (already extracted on-device) + on-device labels → cloud LLM draft. */
     suspend fun runAiPipeline(mediaPaths: List<String>, prompt: String?, onStep: (Int) -> Unit, labels: List<Pair<String, Float>> = emptyList(), mediaType: String = "photo"): AiDraft

@@ -255,7 +255,11 @@ class DemoBackend : Backend {
         Order("SNC-48227", "b2", "s1", "Mama Bupe's Veg", items = listOf(OrderItem("l2", "Rape bundle", 6, 1_000)), goodsNgwee = 6_000,
             deliveryNgwee = 3_000, totalNgwee = 9_000, state = OrderState.ESCROW_LOCKED, zone = "Kabwata", dropoff = "Kabwata", pickup = "Soweto"),
     ))
-    override suspend fun confirmPack(orderId: String) { delay(300) }
+    private val demoPacked = mutableSetOf<String>()
+    override suspend fun confirmPack(orderId: String): selo.Nachipa01.data.model.ConfirmPackResult {
+        delay(300); demoPacked += orderId
+        return selo.Nachipa01.data.model.ConfirmPackResult(ok = true, state = OrderState.BROADCASTING, confirmed = true, ridersNotified = 3)
+    }
 
     override suspend fun uploadMedia(uris: List<Uri>, onProgress: (Float) -> Unit): List<String> {
         for (i in 1..10) { delay(120); onProgress(i / 10f) }

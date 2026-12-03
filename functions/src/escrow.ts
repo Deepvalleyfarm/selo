@@ -20,6 +20,7 @@ import { routeDistance } from "./geo";
 import { offerInWaves } from "./dispatch";
 import { priceCart } from "./pricing";
 import { recordCampaignSales, sellerCampaigns } from "./marketing";
+import { assertTransition, confirmPlan, isSellerConfirmed, riderMaySee, shouldAutoCancel, DEFAULT_UNCONFIRMED_CANCEL_MIN } from "./order-lifecycle";
 
 const ledger = (orderId: string) => db.collection(`escrowLedger/${orderId}/entries`);
 const orderRef = (id: string) => db.doc(`orders/${id}`);
@@ -31,6 +32,15 @@ function feeSnapshot(c: PlatformConfig) {
   return { flatPlatformFeeKwacha, buyerServiceFeePct, riderPlatformFeePct, socialFundPct, deliveryFeePerKm, deliveryBaseFee,
     insurancePremiumPct, insuranceMaxDeclaredValue, agentPlatformCutPct, socialFundMilestoneDeliveries, paymentProcessingPct, heroBonusPct,
     sellerReleaseOn: c.sellerReleaseOn };
+}
+
+/**
+ * Guarded state change: `current` is the state read in the same transaction, so a stale read (e.g. a background job that
+ * loaded the order before the seller confirmed it) aborts instead of overwriting the newer state.
+ */
+function moveFrom(tx: Transaction, id: string, current: string | undefined, from: OrderState, to: OrderState, extra: Record<string, unknown> = {}) {
+  try { assertTransition(current, from, to); } catch (e) { throw new HttpsError("failed-precondition", (e as Error).message); }
+  move(tx, id, from, to, extra);
 }
 
 function move(tx: Transaction, id: string, from: OrderState, to: OrderState, extra: Record<string, unknown> = {}) {
@@ -253,7 +263,7 @@ export async function broadcast(orderId: string, round = 0) {
   const o = (await orderRef(orderId).get()).data();
   if (!o || o.state !== "BROADCASTING" || o.riderUid) return;
   const { zone, cfg, riders, diag } = await eligibleRiders(o, round);
-  await orderRef(orderId).update({ ...(round === 0 ? { zoneId: zone?.id ?? null } : {}), dispatchDiag: diag });
+  await orderRef(orderId).update({ ...(round === 0 || !o.zoneId ? { zoneId: zone?.id ?? null } : {}), dispatchDiag: diag });
   if (!riders.length) logger.warn("dispatch: no eligible riders", orderId, diag);
   const { fresh } = await offerInWaves(`orders/${orderId}`, riders, { pickup: o.pickupGeo ?? null, dropoff: o.dropoffGeo ?? null }, cfg.maxConcurrentDeliveries, round, o.notifiedRiders ?? []);
   const net = split(o.goodsNgwee, o.deliveryNgwee, o.feeSnapshot).riderNetNgwee;
@@ -261,17 +271,64 @@ export async function broadcast(orderId: string, round = 0) {
     "NEW_ORDER_AVAILABLE", `selo://rider/jobs/${orderId}`)));
 }
 
-/** Seller tapped Confirm & pack (or the order needs no packing step): ESCROW_LOCKED → BROADCASTING and riders are offered it. */
-export async function releaseForPickup(orderId: string): Promise<boolean> {
+/** Wave used when a packed order is released: every eligible rider in the area (zone riders + nearby riders), at once. */
+export const PACKED_ROUND = 2;
+
+/**
+ * Seller tapped Confirm & pack: confirmation, packedAt and ESCROW_LOCKED → BROADCASTING are written in ONE transaction
+ * (no separate packedAt write that a concurrent job could interleave with), then every available rider in the area is
+ * offered the order.
+ */
+export async function releaseForPickup(orderId: string, by?: string): Promise<boolean> {
+  const cancelMin = (await loadConfig()).unconfirmedCancelMin ?? DEFAULT_UNCONFIRMED_CANCEL_MIN;
   const moved = await db.runTransaction(async (tx) => {
     const s = await tx.get(orderRef(orderId));
     if (s.get("state") !== "ESCROW_LOCKED" || s.get("orgId")) return false;
-    move(tx, orderId, "ESCROW_LOCKED", "BROADCASTING", { awaitingPack: false, packedAt: s.get("packedAt") ?? FieldValue.serverTimestamp() });
+    if (shouldAutoCancel(s.data()!, Date.now(), cancelMin)) return false; // past the 60-minute deadline: it is cancelled, not confirmed
+    moveFrom(tx, orderId, s.get("state"), "ESCROW_LOCKED", "BROADCASTING", { awaitingPack: false, packedAt: s.get("packedAt") ?? FieldValue.serverTimestamp(),
+      sellerConfirmedAt: s.get("sellerConfirmedAt") ?? FieldValue.serverTimestamp(), ...(by ? { packedBy: by } : {}) });
     return true;
   });
-  if (moved) await broadcast(orderId);
+  if (moved) await broadcast(orderId, PACKED_ROUND);
   return moved;
 }
+
+/**
+ * Riders who come online (or open the app) after an order was broadcast: every unassigned ready order in their area is
+ * added to their offer list (the rider app lists BROADCASTING orders that contain them in notifiedRiders), so they see
+ * it even though they missed the live push. Orders another rider accepted are no longer BROADCASTING and never match.
+ */
+export async function offerOpenOrdersTo(uid: string, opts: { notifyRider?: boolean } = {}) {
+  const [presence, zonesDoc, user, wallet] = await Promise.all([db.doc(`riderPresence/${uid}`).get(), db.doc(`riderZones/${uid}`).get(),
+    db.doc(`users/${uid}`).get(), db.doc(`riderWallets/${uid}`).get()]);
+  const p = presence.data() ?? {}, u = user.data() ?? {};
+  const cfg = await loadConfig();
+  const rider = { uid, online: p.isOnline === true, accountActive: u.accountStatus === "ACTIVE", fleetExclusive: Boolean(u.fleetOrgId && u.fleetExclusive !== false),
+    withinHours: withinWorkingHours(zonesDoc.get("workingHours")), activeCount: Number(wallet.get("activeCount") ?? p.activeCount ?? 0),
+    zoneIds: (zonesDoc.get("activeZoneIds") ?? p.zoneIds ?? []) as string[], geo: p.geo ? { lat: Number(p.geo.lat), lng: Number(p.geo.lng) } : null };
+  if (!rider.online || !rider.accountActive || rider.fleetExclusive) return { orderIds: [] as string[], added: [] as string[] };
+  const open = await db.collection("orders").where("state", "==", "BROADCASTING").limit(200).get();
+  const { zonesContaining } = await import("./geozones/store");
+  const orderIds: string[] = [], added: string[] = [];
+  for (const d of open.docs) {
+    const o = d.data();
+    if (o.riderUid) continue;
+    const pickupZoneIds = o.pickupGeo ? (await zonesContaining(o.pickupGeo).catch(() => [])).map((z: { id: string }) => z.id) : [];
+    if (!riderMaySee(o, rider, { maxConcurrent: cfg.maxConcurrentDeliveries, nearbyKm: cfg.nearbyRiderKm ?? 10, pickupZoneIds })) continue;
+    orderIds.push(d.id);
+    if (!(o.notifiedRiders ?? []).includes(uid)) { await d.ref.update({ notifiedRiders: FieldValue.arrayUnion(uid) }); added.push(d.id); }
+  }
+  if (opts.notifyRider && added.length) await notify(uid, added.length === 1 ? "Delivery request waiting" : `${added.length} delivery requests waiting`,
+    "Packed orders near you still need a rider. Open Jobs to accept.", "NEW_ORDER_AVAILABLE", added.length === 1 ? `selo://rider/jobs/${added[0]}` : "selo://rider/jobs");
+  return { orderIds, added };
+}
+
+/** Rider pull list: every unassigned, ready order in the rider's area (called when the Jobs screen opens). */
+export const rider_openOrders = onCall(async (req) => {
+  const { uid } = requireUser(req, "RIDER");
+  const { orderIds } = await offerOpenOrdersTo(uid);
+  return { orderIds };
+});
 
 /* ----------------------------------------------------------------- webhook */
 
@@ -391,8 +448,10 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
       o.attemptWallets?.[reference] ?? o.walletMsisdn, orderId);
     return;
   }
-  await db.runTransaction(async (tx) => {
-    move(tx, orderId, "INITIATED", "ESCROW_LOCKED", { escrowLockedAt: FieldValue.serverTimestamp(), paymentStatus: "PAID", paymentFailure: null, paidRef: reference });
+  const locked = await db.runTransaction(async (tx) => {
+    const cur = (await tx.get(orderRef(orderId))).get("state");
+    if (cur !== "INITIATED") return false; // a concurrent delivery of the same approval already locked it
+    moveFrom(tx, orderId, cur, "INITIATED", "ESCROW_LOCKED", { escrowLockedAt: FieldValue.serverTimestamp(), paymentStatus: "PAID", paymentFailure: null, paidRef: reference });
     if (o.totalNgwee > 0) tx.set(ledger(orderId).doc(), { type: "credit", leg: "collection", party: "escrow", amountNgwee: o.totalNgwee, lipilaRef: reference, at: FieldValue.serverTimestamp() });
     // Growth Rewards used at checkout: the platform funds that part of escrow (it settles the rewards liability).
     if (o.growthCreditNgwee > 0) tx.set(ledger(orderId).doc(), { type: "credit", leg: "growth_credit", party: "platform", amountNgwee: o.growthCreditNgwee, ref: `growthRedemptions/order_${orderId}`, at: FieldValue.serverTimestamp() });
@@ -402,7 +461,9 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
     if ((o.serviceFeeNgwee ?? 0) + (o.processingFeeNgwee ?? 0) + smsNet > 0) tx.set(db.doc(`platformRevenue/rev_${reference}`), { source: "order_fees", orderId,
       amountNgwee: (o.serviceFeeNgwee ?? 0) + (o.processingFeeNgwee ?? 0) + smsNet, serviceFeeNgwee: o.serviceFeeNgwee ?? 0, processingFeeNgwee: o.processingFeeNgwee ?? 0, smsFeeNgwee: smsNet,
       operator: operatorLabel(o.walletMsisdn), lipilaRef: reference, at: FieldValue.serverTimestamp() });
+    return true;
   });
+  if (!locked) return;
   await notify(o.buyerUid, "Payment successful", "Funds secured in escrow.", "PAYMENT_CONFIRMED", `selo://orders/${orderId}`);
   {
     const { issueReceipt } = await import("./payments/receipts");
@@ -430,12 +491,20 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
   // Seller orders wait for Confirm & pack; riders are called when the parcel is ready (broadcastOnPack, back office config).
   const cfg = await loadConfig();
   if (cfg.broadcastOnPack !== false && !o.isParcel) {
-    await orderRef(orderId).update({ awaitingPack: true, awaitingPackSince: Timestamp.now() });
-    await notify(o.sellerUid, "Confirm & pack to call a rider", `Order ${orderId} is paid. Pack it, then tap Confirm & pack: nearby riders get the delivery request straight away.`,
+    // The seller may already have tapped Confirm & pack (they get the "New order" push above): only flag the order as
+    // waiting if it is still unconfirmed, inside a transaction, so this late write can't make a packed order look unpacked.
+    const flagged = await db.runTransaction(async (tx) => {
+      const cur = (await tx.get(orderRef(orderId))).data();
+      if (!cur || cur.state !== "ESCROW_LOCKED" || isSellerConfirmed(cur)) return false;
+      tx.update(orderRef(orderId), { awaitingPack: true, awaitingPackSince: Timestamp.now() });
+      return true;
+    });
+    if (!flagged) return;
+    await notify(o.sellerUid, "Confirm & pack to call a rider", `Order ${orderId} is paid. Pack it, then tap Confirm & pack within ${cfg.unconfirmedCancelMin ?? DEFAULT_UNCONFIRMED_CANCEL_MIN} minutes of the order: nearby riders get the delivery request straight away.`,
       "NEW_ORDER", `selo://seller/orders/${orderId}`);
     return;
   }
-  await db.runTransaction(async (tx) => move(tx, orderId, "ESCROW_LOCKED", "BROADCASTING"));
+  await db.runTransaction(async (tx) => moveFrom(tx, orderId, (await tx.get(orderRef(orderId))).get("state"), "ESCROW_LOCKED", "BROADCASTING"));
   await broadcast(orderId);
 }
 
@@ -487,52 +556,98 @@ export async function retryPayout(ref: string) {
   if (!r.ok) await failPayout(ref, p.attempts ?? 0);
 }
 
-export async function refund(orderId: string, reason: string) {
-  const o = (await orderRef(orderId).get()).data();
-  if (!o || !["ESCROW_LOCKED", "BROADCASTING", "RIDER_ASSIGNED"].includes(o.state)) return;
-  await db.runTransaction(async (tx) => {
-    move(tx, orderId, o.state, "REFUNDED", { refundReason: reason, escrowStatus: "REFUNDED" });
+/**
+ * Full refund. The state is read and changed in the same transaction, so a refund can never overwrite a newer state
+ * (e.g. confirmed by the seller a moment earlier) and running it twice refunds once: the second run finds REFUNDED.
+ * `onlyIfUnconfirmed` (60-minute auto-cancel) additionally aborts if the seller confirmed in the meantime.
+ */
+export async function refund(orderId: string, reason: string, opts: { onlyIfUnconfirmed?: boolean; cancelCode?: string; nowMs?: number; cancelMin?: number } = {}): Promise<boolean> {
+  const o = await db.runTransaction(async (tx) => {
+    const o = (await tx.get(orderRef(orderId))).data();
+    if (!o || !["ESCROW_LOCKED", "BROADCASTING", "RIDER_ASSIGNED"].includes(o.state)) return null;
+    if (opts.onlyIfUnconfirmed && !shouldAutoCancel(o, opts.nowMs ?? Date.now(), opts.cancelMin)) return null;
+    moveFrom(tx, orderId, o.state, o.state as OrderState, "REFUNDED", { refundReason: reason, escrowStatus: "REFUNDED", refundedAt: FieldValue.serverTimestamp(),
+      refundTxRef: o.totalNgwee > 0 ? `SELO-REF-${orderId}` : null, awaitingPack: false,
+      ...(opts.cancelCode ? { cancelReason: opts.cancelCode, cancelledAt: FieldValue.serverTimestamp(), cancelledBy: "system" } : {}) });
     writeLedger(tx, { kind: "order", orderId, type: "REFUNDED", leg: "refund", party: "payer", partyUid: o.buyerUid, amountNgwee: o.totalNgwee, note: reason });
     if (o.riderUid) tx.set(db.doc(`riderWallets/${o.riderUid}`), { pendingNgwee: FieldValue.increment(-split(o.goodsNgwee, o.deliveryNgwee, o.feeSnapshot).riderNetNgwee),
       activeCount: FieldValue.increment(-1) }, { merge: true });
+    return o;
   });
+  if (!o) return false;
   if (o.totalNgwee > 0) await disburse(`SELO-REF-${orderId}`, "refund", o.buyerUid, o.totalNgwee, o.walletMsisdn, orderId);
   await (await import("./listings")).adjustStock((o.items ?? []).map((i: { listingId: string; qty: number }) => ({ listingId: i.listingId, qty: i.qty })), 1);
   // Reward credits used on the order go back to the rewards wallet (never paid out as cash) — see growth/engine onGrowthOrder.
   await notify(o.buyerUid, "Order refunded", `${reason}. ${o.totalNgwee > 0 ? `K${(o.totalNgwee / 100).toFixed(2)} is on its way back to your wallet.` : ""}${o.growthCreditNgwee ? ` K${(o.growthCreditNgwee / 100).toFixed(2)} in Growth Rewards is back in your rewards wallet.` : ""}`.trim(), "REFUND");
+  return true;
+}
+
+/** 60-minute rule: cancel + full refund an order the seller never confirmed. Idempotent; never touches a confirmed order. */
+export async function autoCancelUnconfirmed(orderId: string, nowMs = Date.now(), cancelMin = DEFAULT_UNCONFIRMED_CANCEL_MIN): Promise<boolean> {
+  const done = await refund(orderId, `The seller didn't confirm your order within ${cancelMin} minutes`,
+    { onlyIfUnconfirmed: true, cancelCode: "SELLER_NOT_CONFIRMED", nowMs, cancelMin });
+  if (done) {
+    const o = (await orderRef(orderId).get()).data();
+    if (o?.sellerUid) await notify(o.sellerUid, "Order cancelled", `Order ${orderId} wasn't confirmed within ${cancelMin} minutes, so it was cancelled and the buyer refunded.`,
+      "ORDER_CANCELLED", `selo://seller/orders/${orderId}`);
+  }
+  return done;
 }
 
 /* -------------------------------------------------------- seller and rider */
 
 /**
- * Seller "Confirm & pack". Works with every app version: it never throws for the order's own seller (older apps don't
- * catch errors from this call). Paid order → riders get the delivery request now; already broadcasting → a fresh wave;
- * rider already assigned → the rider is told it's ready.
+ * Seller "Confirm & pack" — the single implementation behind the seller app (home tab, Orders tab, order notification)
+ * and any web client. Never throws for the order's own seller (older apps don't catch errors from this call): the result
+ * says what happened and the current state, so every client shows the same thing.
  */
+export async function sellerConfirmPack(id: string, uid: string) {
+  const o = (await orderRef(id).get()).data();
+  if (!o) return { ok: false, state: null, message: "Order not found." };
+  const plan = confirmPlan(o);
+  const cancelMin = (await loadConfig()).unconfirmedCancelMin ?? DEFAULT_UNCONFIRMED_CANCEL_MIN;
+  try {
+    if (plan.action === "release" && shouldAutoCancel(o, Date.now(), cancelMin)) {
+      // Confirmed too late (the minute job hadn't run yet): the 60-minute rule applies, identically for every client.
+      await autoCancelUnconfirmed(id, Date.now(), cancelMin);
+      return { ok: false, state: "REFUNDED", confirmed: false, message: `This order wasn't confirmed within ${cancelMin} minutes, so it was cancelled and the buyer refunded.` };
+    }
+    if (plan.action === "release") {
+      if (await releaseForPickup(id, uid)) {
+        await notify(o.buyerUid, "Your order is packed", "The seller has packed your order. We're finding a rider now.", "ORDER_PACKED", `selo://orders/${id}`);
+        const n = ((await orderRef(id).get()).get("notifiedRiders") ?? []).length;
+        return { ok: true, state: "BROADCASTING", confirmed: true, ridersNotified: n };
+      }
+      // Lost a race (auto-cancel or another device): report the order as it is now.
+      const now = (await orderRef(id).get()).data() ?? {};
+      return { ok: isSellerConfirmed(now), state: now.state ?? null, confirmed: isSellerConfirmed(now), message: confirmPlan(now).action === "refuse" ? (confirmPlan(now) as { message: string }).message : undefined };
+    }
+    if (plan.action === "rebroadcast") {
+      await db.runTransaction(async (tx) => { const s = await tx.get(orderRef(id)); if (!s.get("packedAt")) tx.update(orderRef(id), { packedAt: FieldValue.serverTimestamp(), sellerConfirmedAt: FieldValue.serverTimestamp(), packedBy: uid }); });
+      await broadcast(id, PACKED_ROUND);
+      return { ok: true, state: "BROADCASTING", confirmed: true };
+    }
+    if (plan.action === "mark_packed") {
+      const first = await db.runTransaction(async (tx) => { const s = await tx.get(orderRef(id)); if (s.get("packedAt")) return false;
+        tx.update(orderRef(id), { packedAt: FieldValue.serverTimestamp(), sellerConfirmedAt: s.get("sellerConfirmedAt") ?? FieldValue.serverTimestamp(), packedBy: uid }); return true; });
+      if (first && o.riderUid) await notify(o.riderUid, "Order packed", `Order ${id} is packed and ready for pickup at ${o.pickup}.`, "ORDER_PACKED", `selo://rider/jobs/${id}`);
+      return { ok: true, state: o.state, confirmed: true };
+    }
+    if (plan.action === "refuse") return { ok: false, state: o.state, confirmed: false, message: plan.message };
+  } catch (e) {
+    logger.error("confirmPack failed", id, String(e));
+    const now = (await orderRef(id).get()).data() ?? {};
+    return { ok: isSellerConfirmed(now), state: now.state ?? null, confirmed: isSellerConfirmed(now), message: isSellerConfirmed(now) ? undefined : "Couldn't confirm right now. Try again." };
+  }
+  return { ok: true, state: o.state, confirmed: true };
+}
+
 export const order_confirmPack = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER", "AGENT");
   const id = str(req.data?.orderId, "order");
   const o = (await orderRef(id).get()).data();
   if (!o || (o.sellerUid !== uid && o.agentUid !== uid)) throw new HttpsError("not-found", "Order not found.");
-  const first = !o.packedAt;
-  if (first) await orderRef(id).update({ packedAt: FieldValue.serverTimestamp(), packedBy: uid });
-  try {
-    if (o.state === "ESCROW_LOCKED" && !o.orgId) {
-      if (await releaseForPickup(id)) {
-        await notify(o.buyerUid, "Your order is packed", "The seller has packed your order. We're finding a rider now.", "ORDER_PACKED", `selo://orders/${id}`);
-        const n = ((await orderRef(id).get()).get("notifiedRiders") ?? []).length;
-        return { ok: true, state: "BROADCASTING", ridersNotified: n };
-      }
-    } else if (o.state === "BROADCASTING" && !o.riderUid) {
-      await broadcast(id, Math.max(1, Math.min(2, o.dispatchRound ?? 1)));
-      return { ok: true, state: "BROADCASTING" };
-    } else if (first && o.riderUid && ["RIDER_ASSIGNED"].includes(o.state)) {
-      await notify(o.riderUid, "Order packed", `Order ${id} is packed and ready for pickup at ${o.pickup}.`, "ORDER_PACKED", `selo://rider/jobs/${id}`);
-    }
-  } catch (e) {
-    logger.error("confirmPack dispatch failed", id, String(e));
-  }
-  return { ok: true, state: o.state };
+  return sellerConfirmPack(id, uid);
 });
 
 export const order_sellerReject = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async (req) => {
@@ -559,7 +674,7 @@ export const rider_acceptOrder = onCall(async (req) => {
     if ((wallet.get("activeCount") ?? 0) >= cfg.maxConcurrentDeliveries) throw new HttpsError("resource-exhausted", `You already have ${cfg.maxConcurrentDeliveries} active deliveries.`);
     if (o.isInsured && (wallet.get("collateralNgwee") ?? 0) < o.declaredValueNgwee * 0.1)
       throw new HttpsError("failed-precondition", "Your rider fund must exceed 10% of this parcel's declared value.");
-    move(tx, id, "BROADCASTING", "RIDER_ASSIGNED", { riderUid: uid, riderName: rider.fullName, assignedAt: FieldValue.serverTimestamp() });
+    moveFrom(tx, id, o.state, "BROADCASTING", "RIDER_ASSIGNED", { riderUid: uid, riderName: rider.fullName, assignedAt: FieldValue.serverTimestamp() });
     const offered = (wallet.get("jobsOffered") ?? 0) + 1, accepted = (wallet.get("jobsAccepted") ?? 0) + 1;
     tx.set(db.doc(`riderWallets/${uid}`), { activeCount: FieldValue.increment(1), jobsOffered: offered, jobsAccepted: accepted,
       acceptanceRate: acceptanceRate(accepted, offered),
@@ -631,6 +746,8 @@ export const rider_setPresence = onCall(async (req) => {
   const zones = (await db.doc(`riderZones/${uid}`).get()).data()?.activeZoneIds ?? [];
   if (online && !zones.length) throw new HttpsError("failed-precondition", "Activate at least one delivery zone to go online.");
   await db.doc(`riderPresence/${uid}`).set({ isOnline: online, zoneIds: zones, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  // Coming online: packed orders placed while this rider was offline (and still without a rider) show up straight away.
+  if (online) await offerOpenOrdersTo(uid, { notifyRider: true }).catch((e) => logger.warn("open orders on online", uid, String(e)));
   // Going off duty: grey on the live map at the last online position (kept; never deleted). Not while carrying a job.
   if (!online && !((await db.doc(`riderPresence/${uid}`).get()).get("activeCount") > 0)) await (await import("./geozones/ingest")).markRiderOffline(uid, "toggle").catch(() => undefined);
   return { ok: true };
