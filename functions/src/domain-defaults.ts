@@ -8,6 +8,9 @@ export const DEFAULT_CONFIG = {
   socialFundMilestoneDeliveries: 0, heroBonusPct: 10, paymentProcessingPct: 0,
   parcelListingFee: 5, insurancePremiumPct: 2, insuranceMaxDeclaredValue: 20000, agentPlatformCutPct: 5,
   sellerRegistrationFee: 10, riderWithdrawalFee: 15, minWithdrawal: 20, broadcastTimeoutMin: 5,
+  // Seller orders: riders are called when the seller taps Confirm & pack (not at payment). Packed orders wait longer for a
+  // rider and also reach online riders near the pickup outside its zones; unpacked orders remind the seller, then alert ops.
+  broadcastOnPack: true, packedBroadcastTimeoutMin: 30, nearbyRiderKm: 10, packReminderMin: 30, packAlertMin: 120,
   autoConfirmHours: 48, maxConcurrentDeliveries: 4, dispatchCountdownSec: 15, pinMaxAttempts: 5,
   pinLockMinutes: 30, sqMaxAttempts: 5, sqLockMinutes: 30, referralSharePct: 20, referralFlatBonusKwacha: 0,
   shareLinkExpiryDays: 3, minAppVersion: 1,

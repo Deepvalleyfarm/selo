@@ -8,19 +8,56 @@ import { agentCommission } from "./domain";
 import { broadcast, disburse, refund, retryPayout } from "./escrow";
 import { notify } from "./util";
 
-/** Smart dispatch: if nobody in the current wave accepts within a minute, the order goes to the next, wider wave. */
+/**
+ * Smart dispatch: if nobody in the current wave accepts within a minute, the order goes to the next, wider wave. Packed
+ * orders keep getting a wave every minute (riders who come online or move close are offered it) until the timeout.
+ */
 export const scheduled_dispatchWaves = onSchedule({ schedule: "every 1 minutes" }, async () => {
   const cutoff = Timestamp.fromMillis(Date.now() - 60_000);
   const waiting = await db.collection("orders").where("state", "==", "BROADCASTING").where("waveAt", "<", cutoff).limit(100).get();
-  for (const o of waiting.docs) if ((o.get("dispatchRound") ?? 0) < 3) await broadcast(o.id, o.get("dispatchRound") ?? 1).catch(() => undefined);
+  for (const o of waiting.docs) {
+    const round = o.get("dispatchRound") ?? 1;
+    if (round < 3 || o.get("packedAt")) await broadcast(o.id, Math.min(round, 2)).catch(() => undefined);
+  }
 });
 
-/** No rider within broadcastTimeoutMin → full refund, no fees retained. */
+/** Minutes a broadcasting order waits for a rider before the buyer is refunded (longer once the seller has packed it). */
+export function broadcastWaitMin(o: { packedAt?: unknown }, cfg: { broadcastTimeoutMin: number; packedBroadcastTimeoutMin?: number }) {
+  return o.packedAt ? Math.max(cfg.broadcastTimeoutMin, cfg.packedBroadcastTimeoutMin ?? 30) : cfg.broadcastTimeoutMin;
+}
+
+/** No rider within the wait → full refund, no fees retained; operations get an alert with the dispatch counts. */
 export const scheduled_broadcastTimeout = onSchedule({ schedule: "every 1 minutes", secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async () => {
   const cfg = await loadConfig();
   const cutoff = Timestamp.fromMillis(Date.now() - cfg.broadcastTimeoutMin * 60_000);
   const stale = await db.collection("orders").where("state", "==", "BROADCASTING").where("broadcastAt", "<", cutoff).limit(50).get();
-  for (const o of stale.docs) await refund(o.id, "No rider was available");
+  for (const o of stale.docs) {
+    const at = (o.get("broadcastAt") as Timestamp | undefined)?.toMillis() ?? 0;
+    if (Date.now() - at < broadcastWaitMin(o.data(), cfg) * 60_000) continue;
+    await db.collection("opsAlerts").add({ type: "NO_RIDER_REFUND", kind: "order", orderId: o.id, notified: (o.get("notifiedRiders") ?? []).length,
+      dispatchDiag: o.get("dispatchDiag") ?? null, at: Timestamp.now() });
+    await refund(o.id, "No rider was available");
+  }
+});
+
+/** Paid seller orders not yet packed: remind the seller, then alert operations. Nothing is refunded automatically. */
+export const scheduled_packReminders = onSchedule({ schedule: "every 5 minutes" }, async () => {
+  const cfg = await loadConfig();
+  const now = Date.now();
+  const due = await db.collection("orders").where("awaitingPack", "==", true)
+    .where("awaitingPackSince", "<", Timestamp.fromMillis(now - cfg.packReminderMin * 60_000)).limit(100).get();
+  for (const d of due.docs) {
+    const o = d.data();
+    if (o.state !== "ESCROW_LOCKED") { await d.ref.update({ awaitingPack: false }); continue; }
+    const age = now - (o.awaitingPackSince as Timestamp).toMillis();
+    if (!o.packReminderAt) {
+      await notify(o.sellerUid, "Order waiting to be packed", `Order ${d.id} is paid. Tap Confirm & pack so a rider is sent to collect it.`, "NEW_ORDER", `selo://seller/orders/${d.id}`);
+      await d.ref.update({ packReminderAt: Timestamp.now() });
+    } else if (age >= cfg.packAlertMin * 60_000 && !o.packAlertAt) {
+      await db.collection("opsAlerts").add({ type: "ORDER_NOT_PACKED", kind: "order", orderId: d.id, sellerUid: o.sellerUid, at: Timestamp.now() });
+      await d.ref.update({ packAlertAt: Timestamp.now() });
+    }
+  }
 });
 
 /**

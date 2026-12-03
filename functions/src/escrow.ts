@@ -8,7 +8,7 @@ import { onCall } from "./activity";
 import { logger } from "firebase-functions/v2";
 import { getDatabase } from "firebase-admin/database";
 import { DB_ID, LIPILA_API_KEY, LIPILA_WEBHOOK_SECRET, MAPS_API_KEY, PlatformConfig, db, loadConfig, SMS_SECRETS } from "./config";
-import { acceptanceRate, withinWorkingHours, canTransition, collectionFailureReason, network, nextRetryMinutes, normaliseMsisdn, operatorLabel, OrderState, quote, split } from "./domain";
+import { acceptanceRate, haversineKm, withinWorkingHours, canTransition, collectionFailureReason, network, nextRetryMinutes, normaliseMsisdn, operatorLabel, OrderState, quote, split } from "./domain";
 import { onPromoCollection } from "./promotions";
 import { writeLedger, type Leg } from "./ledger";
 import { isFailed, isSuccessful, lipila } from "./lipila";
@@ -209,33 +209,68 @@ export const order_retryPayment = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_
 
 /* --------------------------------------------------------------- broadcast */
 
-/** Online riders in the pickup zone with free capacity and inside their own working hours (PRD 6.10). */
-async function eligibleRiders(o: Record<string, any>) {
+/**
+ * Riders who may see an order: online, free capacity, inside their own working hours, not in an exclusive courier fleet.
+ * Pool: riders who activated any zone containing the pickup; when that is empty (or from wave 3) also online riders whose
+ * last GPS ping is within nearbyRiderKm of the pickup; when both are empty, every online rider (so a paid order is never
+ * left unseen because nobody happened to activate the right zone). Counts are kept on the order (dispatchDiag).
+ */
+async function eligibleRiders(o: Record<string, any>, round = 0) {
   // Every active zone containing the pickup (boundary or radius), nearest first. Zones overlap (Longacres / Rhodes Park /
   // Villa Elizabetha…), so riders who activated any of them see the order; the nearest is recorded on the order.
   const { zonesContaining, geoData } = await import("./geozones/store");
   const containing = o.pickupGeo ? await zonesContaining(o.pickupGeo) : (await geoData()).zones.filter((z) => z.isActive && z.name === o.zoneName);
   const zone = containing[0] ?? null;
   const cfg = await loadConfig();
-  let q = db.collection("riderPresence").where("isOnline", "==", true);
-  if (containing.length) q = q.where("zoneIds", "array-contains-any", containing.slice(0, 30).map((z) => z.id));
-  const candidates = (await q.limit(50).get()).docs.filter((r) => (r.get("activeCount") ?? 0) < cfg.maxConcurrentDeliveries).map((r) => r.id)
-    .filter((u) => !(o.declinedBy ?? []).includes(u));
+  const free = (d: FirebaseFirestore.QueryDocumentSnapshot) => (d.get("activeCount") ?? 0) < cfg.maxConcurrentDeliveries && !(o.declinedBy ?? []).includes(d.id);
+  const online = db.collection("riderPresence").where("isOnline", "==", true);
+  const zoneIds = containing.slice(0, 30).map((z) => z.id);
+  const inZone = zoneIds.length ? (await online.where("zoneIds", "array-contains-any", zoneIds).limit(50).get()).docs.filter(free).map((d) => d.id) : [];
+  let nearby: string[] = [], anyOnline: string[] = [], onlineCount: number | null = null;
+  if (!inZone.length || round >= 2) {
+    const all = (await online.limit(300).get()).docs;
+    onlineCount = all.length;
+    const pickup = o.pickupGeo && Number.isFinite(Number(o.pickupGeo.lat)) ? { lat: Number(o.pickupGeo.lat), lng: Number(o.pickupGeo.lng) } : null;
+    const recent = Date.now() - 30 * 60_000;
+    nearby = pickup ? all.filter((d) => {
+      const g = d.get("geo"), at = d.get("lastPingAt")?.toMillis?.() ?? 0;
+      return free(d) && g && Number.isFinite(Number(g.lat)) && at >= recent && haversineKm(pickup, { lat: Number(g.lat), lng: Number(g.lng) }) <= cfg.nearbyRiderKm;
+    }).map((d) => d.id) : [];
+    if (!inZone.length && !nearby.length) anyOnline = all.filter(free).map((d) => d.id).slice(0, 50);
+  }
+  const candidates = [...new Set([...inZone, ...nearby, ...anyOnline])];
   const [hours, users] = candidates.length ? await Promise.all([db.getAll(...candidates.map((id) => db.doc(`riderZones/${id}`))), db.getAll(...candidates.map((id) => db.doc(`users/${id}`)))]) : [[], []];
   // Riders in a courier company's own fleet only take that company's shipments (Logistics Phase 4).
-  return { zone, cfg, riders: candidates.filter((_, i) => withinWorkingHours(hours[i]?.get("workingHours")) && !(users[i]?.get("fleetOrgId") && users[i]?.get("fleetExclusive") !== false)) };
+  const riders = candidates.filter((_, i) => withinWorkingHours(hours[i]?.get("workingHours")) && !(users[i]?.get("fleetOrgId") && users[i]?.get("fleetExclusive") !== false)
+    && users[i]?.get("accountStatus") === "ACTIVE");
+  const diag = { round, zoneId: zone?.id ?? null, zonesAtPickup: zoneIds.length, inZone: inZone.length, nearby: nearby.length, anyOnline: anyOnline.length,
+    online: onlineCount, eligible: riders.length, at: Timestamp.now() };
+  return { zone, cfg, riders, diag };
 }
 
 /** Smart dispatch (dispatch.ts): the best-scoring riders are offered the order first, more riders each wave. */
 export async function broadcast(orderId: string, round = 0) {
   const o = (await orderRef(orderId).get()).data();
-  if (!o || o.state !== "BROADCASTING") return;
-  const { zone, cfg, riders } = await eligibleRiders(o);
-  if (round === 0) await orderRef(orderId).update({ zoneId: zone?.id ?? null });
+  if (!o || o.state !== "BROADCASTING" || o.riderUid) return;
+  const { zone, cfg, riders, diag } = await eligibleRiders(o, round);
+  await orderRef(orderId).update({ ...(round === 0 ? { zoneId: zone?.id ?? null } : {}), dispatchDiag: diag });
+  if (!riders.length) logger.warn("dispatch: no eligible riders", orderId, diag);
   const { fresh } = await offerInWaves(`orders/${orderId}`, riders, { pickup: o.pickupGeo ?? null, dropoff: o.dropoffGeo ?? null }, cfg.maxConcurrentDeliveries, round, o.notifiedRiders ?? []);
   const net = split(o.goodsNgwee, o.deliveryNgwee, o.feeSnapshot).riderNetNgwee;
-  await Promise.all(fresh.map((r) => notify(r, "New Order Available!", `K${(net / 100).toFixed(2)} net · ${o.pickup} → ${o.dropoff} · ~${o.distanceKm} km`,
+  await Promise.all(fresh.map((r) => notify(r, "New delivery request", `K${(net / 100).toFixed(2)} net · ${o.pickup} → ${o.dropoff} · ~${o.distanceKm} km${o.packedAt ? " · packed and ready" : ""}`,
     "NEW_ORDER_AVAILABLE", `selo://rider/jobs/${orderId}`)));
+}
+
+/** Seller tapped Confirm & pack (or the order needs no packing step): ESCROW_LOCKED → BROADCASTING and riders are offered it. */
+export async function releaseForPickup(orderId: string): Promise<boolean> {
+  const moved = await db.runTransaction(async (tx) => {
+    const s = await tx.get(orderRef(orderId));
+    if (s.get("state") !== "ESCROW_LOCKED" || s.get("orgId")) return false;
+    move(tx, orderId, "ESCROW_LOCKED", "BROADCASTING", { awaitingPack: false, packedAt: s.get("packedAt") ?? FieldValue.serverTimestamp() });
+    return true;
+  });
+  if (moved) await broadcast(orderId);
+  return moved;
 }
 
 /* ----------------------------------------------------------------- webhook */
@@ -392,6 +427,14 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
   if (!o.isParcel) await notify(o.sellerUid, "New order", `${o.items.map((i: { title: string; qty: number }) => `${i.title} × ${i.qty}`).join(", ")} · escrow held`, "NEW_ORDER", `selo://seller/orders/${orderId}`);
   // Restaurant orders wait for the kitchen to accept; a rider is called on acceptance (delivery) or never (collection).
   if (o.orgId) { const { kitchenOnPaid } = await import("./restaurants/orders"); await kitchenOnPaid(orderId); return; }
+  // Seller orders wait for Confirm & pack; riders are called when the parcel is ready (broadcastOnPack, back office config).
+  const cfg = await loadConfig();
+  if (cfg.broadcastOnPack !== false && !o.isParcel) {
+    await orderRef(orderId).update({ awaitingPack: true, awaitingPackSince: Timestamp.now() });
+    await notify(o.sellerUid, "Confirm & pack to call a rider", `Order ${orderId} is paid. Pack it, then tap Confirm & pack: nearby riders get the delivery request straight away.`,
+      "NEW_ORDER", `selo://seller/orders/${orderId}`);
+    return;
+  }
   await db.runTransaction(async (tx) => move(tx, orderId, "ESCROW_LOCKED", "BROADCASTING"));
   await broadcast(orderId);
 }
@@ -461,13 +504,35 @@ export async function refund(orderId: string, reason: string) {
 
 /* -------------------------------------------------------- seller and rider */
 
+/**
+ * Seller "Confirm & pack". Works with every app version: it never throws for the order's own seller (older apps don't
+ * catch errors from this call). Paid order → riders get the delivery request now; already broadcasting → a fresh wave;
+ * rider already assigned → the rider is told it's ready.
+ */
 export const order_confirmPack = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER", "AGENT");
   const id = str(req.data?.orderId, "order");
   const o = (await orderRef(id).get()).data();
   if (!o || (o.sellerUid !== uid && o.agentUid !== uid)) throw new HttpsError("not-found", "Order not found.");
-  await orderRef(id).update({ packedAt: FieldValue.serverTimestamp() });
-  return { ok: true };
+  const first = !o.packedAt;
+  if (first) await orderRef(id).update({ packedAt: FieldValue.serverTimestamp(), packedBy: uid });
+  try {
+    if (o.state === "ESCROW_LOCKED" && !o.orgId) {
+      if (await releaseForPickup(id)) {
+        await notify(o.buyerUid, "Your order is packed", "The seller has packed your order. We're finding a rider now.", "ORDER_PACKED", `selo://orders/${id}`);
+        const n = ((await orderRef(id).get()).get("notifiedRiders") ?? []).length;
+        return { ok: true, state: "BROADCASTING", ridersNotified: n };
+      }
+    } else if (o.state === "BROADCASTING" && !o.riderUid) {
+      await broadcast(id, Math.max(1, Math.min(2, o.dispatchRound ?? 1)));
+      return { ok: true, state: "BROADCASTING" };
+    } else if (first && o.riderUid && ["RIDER_ASSIGNED"].includes(o.state)) {
+      await notify(o.riderUid, "Order packed", `Order ${id} is packed and ready for pickup at ${o.pickup}.`, "ORDER_PACKED", `selo://rider/jobs/${id}`);
+    }
+  } catch (e) {
+    logger.error("confirmPack dispatch failed", id, String(e));
+  }
+  return { ok: true, state: o.state };
 });
 
 export const order_sellerReject = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async (req) => {
