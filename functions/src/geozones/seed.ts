@@ -54,7 +54,9 @@ export function zoneSeed(): ZoneSeed[] {
   return list;
 }
 
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Order-insensitive equality (Firestore returns map keys in its own order). */
+const stable = (v: unknown): unknown => Array.isArray(v) ? v.map(stable) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, stable((v as any)[k])])) : v;
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(stable(a ?? null)) === JSON.stringify(stable(b ?? null));
 
 export interface SeedReport { provinces: number; cities: number; zonesCreated: string[]; zonesUpdated: string[]; zonesUnchanged: number; legacyLinked: string[] }
 
