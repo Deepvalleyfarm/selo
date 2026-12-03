@@ -8,6 +8,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
 import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onCall } from "../activity";
 import { db } from "../config";
 import { BEEM_SECRETS, beemConfig, cleanMsisdn } from "./beem.config";
@@ -64,4 +65,13 @@ export const auth_verifyOtp = onCall({ secrets: BEEM_SECRETS }, async (req: Call
   const r = await verifyOtp(req.data?.pinId, req.data?.pin ?? req.data?.code, req.data?.msisdn, metaOf(req.rawRequest, req.auth?.uid));
   if (!r.success) throw fail(r);
   return { success: true, otpToken: r.otpToken };
+});
+
+/**
+ * Every minute: sign-up codes sent by SMS that the network hasn't confirmed delivering get a backup code through
+ * Beem OTP (either code is accepted under the pinId the app already holds, so installed apps need no update).
+ */
+export const otp_deliveryCheck = onSchedule({ schedule: "every 1 minutes", secrets: BEEM_SECRETS, timeoutSeconds: 120 }, async () => {
+  const r = await otpService.checkDelivery();
+  if (r.checked) console.log("otp delivery check", r);
 });

@@ -302,3 +302,71 @@ describe("OTP routes: SMS first, resend switches route", () => {
     expect(r).toMatchObject({ success: true, pinId: "p-2" });
   });
 });
+
+describe("delivery check: an SMS code the network didn't deliver is followed by a backup through Beem OTP", () => {
+  let store: ReturnType<typeof memoryStore>, svc: BeemOtpService, texts: string[];
+  const smsCfg = { ...cfg, otpPrimary: "sms" as const, dlrUrl: "https://dlrapi.beem.africa/public/v1/delivery-reports" };
+  beforeEach(() => {
+    store = memoryStore(); texts = [];
+    svc = new BeemOtpService(store, () => smsCfg, async (_to, text) => { texts.push(text); return { success: true, requestId: "9001", provider: "beem" }; });
+  });
+  const later = (s: number) => Date.now() + s * 1000;
+  const dlr = (status: string) => (url: string) => url.includes("delivery-reports") ? { status: 200, json: [{ dest_addr: "260961665483", request_id: 9001, status }] }
+    : url.endsWith("/request") ? { status: 200, json: { data: { pinId: "beem-pin-7", message: { code: 100, message: "SMS sent successfully" } } } }
+    : url.endsWith("/verify") ? { status: 200, json: { data: { message: { code: 117, message: "Valid Pin" } } } } : { status: 404 };
+
+  it("undelivered → backup code by Beem OTP; the app's pinId accepts the backup code", async () => {
+    transport(dlr("UNDELIVERED"));
+    const r = await svc.request("0961665483", "rider"); const pinId = r.success ? r.pinId : "";
+    expect(store.sessions.get("260961665483")).toMatchObject({ watch: true, smsRequestId: "9001", sentVia: "beem" });
+    expect(await svc.checkDelivery(later(10))).toMatchObject({ checked: 0 }); // too early to ask
+    expect(await svc.checkDelivery(later(40))).toMatchObject({ checked: 1, backups: 1 });
+    expect(calls.map((c) => c.url.split("?")[0].split("/").at(-1))).toEqual(["delivery-reports", "request"]);
+    expect(calls[0].url).toContain("request_id=9001");
+    expect(calls[1].body).toEqual({ appId: 226405, msisdn: "260961665483" });
+    expect(store.sessions.get("260961665483")).toMatchObject({ backupPinId: "beem-pin-7", watch: false, delivery: "failed", pinId });
+    const v = await svc.verify(pinId, "482913", "260961665483");
+    expect(v.success).toBe(true);
+    expect(calls.at(-1)!.body).toEqual({ pinId: "beem-pin-7", pin: "482913" });
+    expect(await svc.checkDelivery(later(120))).toMatchObject({ checked: 0, backups: 0 }); // nothing more to watch
+  });
+  it("delivered → no backup; the SMS code still verifies without calling Beem", async () => {
+    transport(dlr("DELIVERED"));
+    const r = await svc.request("0961665483", "rider"); const pinId = r.success ? r.pinId : "";
+    expect(await svc.checkDelivery(later(40))).toMatchObject({ delivered: 1, backups: 0 });
+    expect(store.sessions.get("260961665483")).toMatchObject({ watch: false, delivery: "delivered", backupPinId: null });
+    const n = calls.length;
+    expect((await svc.verify(pinId, /code is (\d{6})/.exec(texts[0])![1], "260961665483")).success).toBe(true);
+    expect(calls.length).toBe(n);
+  });
+  it("no report yet → waits, then sends the backup after 90 s; the original SMS code keeps working too", async () => {
+    transport(dlr("PENDING"));
+    const r = await svc.request("0961665483", "rider"); const pinId = r.success ? r.pinId : "";
+    expect(await svc.checkDelivery(later(45))).toMatchObject({ backups: 0 });
+    expect(store.sessions.get("260961665483")!.watch).toBe(true);
+    expect(await svc.checkDelivery(later(95))).toMatchObject({ backups: 1 });
+    expect(store.otp.at(-1)).toMatchObject({ success: true, error_detail: expect.stringMatching(/no delivery confirmation/) });
+    expect((await svc.verify(pinId, /code is (\d{6})/.exec(texts[0])![1], "260961665483")).success).toBe(true);
+  });
+  it("a code already entered is never followed by a backup", async () => {
+    transport(dlr("PENDING"));
+    const r = await svc.request("0961665483", "rider"); const pinId = r.success ? r.pinId : "";
+    await svc.verify(pinId, /code is (\d{6})/.exec(texts[0])![1], "260961665483");
+    expect(await svc.checkDelivery(later(200))).toMatchObject({ backups: 0 });
+    expect(calls.some((c) => c.url.endsWith("/request"))).toBe(false);
+  });
+  it("wrong codes are still refused when a backup exists", async () => {
+    transport((url) => url.endsWith("/verify") ? { status: 403, json: { data: { message: { code: 114, message: "Incorrect Pin" } } } } : dlr("UNDELIVERED")(url));
+    const r = await svc.request("0961665483", "rider"); const pinId = r.success ? r.pinId : "";
+    await svc.checkDelivery(later(40));
+    const good = /code is (\d{6})/.exec(texts[0])![1], bad = good === "000000" ? "111111" : "000000";
+    const v = await svc.verify(pinId, bad, "260961665483");
+    expect(v.success).toBe(false); if (!v.success) expect(v.message).toMatch(/incorrect/i);
+  });
+  it("maps Beem delivery statuses", async () => {
+    const { dlrState } = await import("../src/beem/beem-otp.service");
+    expect(["DELIVERED", "Delivered", "DELIVRD"].map(dlrState)).toEqual(["delivered", "delivered", "delivered"]);
+    expect(["UNDELIVERED", "REJECTED", "EXPIRED", "FAILED"].map(dlrState)).toEqual(["failed", "failed", "failed", "failed"]);
+    expect(["PENDING", "", "SENT", "ACCEPTED"].map(dlrState)).toEqual(["pending", "pending", "pending", "pending"]);
+  });
+});

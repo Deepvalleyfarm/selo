@@ -14,7 +14,10 @@ export interface OtpSession { msisdn: string; pinId: string; appContext: string;
   /** "local" = Beem's OTP service couldn't send, so SeloNaChipa generated the code and sent it through Beem SMS. */
   mode?: "beem" | "local"; codeSalt?: string; codeHash?: string;
   /** When the fallback code stops working (epoch ms). Not "expiresAt": that name is the Firestore TTL field. */
-  codeExpiresAt?: number }
+  codeExpiresAt?: number;
+  /** Delivery follow-up for a code sent by SMS: request id for Beem delivery reports, which route sent it, whether the
+   *  delivery check is still pending, and the Beem OTP pinId of a backup code sent when the first SMS didn't arrive. */
+  smsRequestId?: string | null; sentVia?: string | null; watch?: boolean; delivery?: string | null; backupPinId?: string | null; backupAt?: number | null }
 
 export interface BeemStore {
   logOtp(e: OtpLog): Promise<void>;
@@ -27,6 +30,8 @@ export interface BeemStore {
   unhit(key: string): Promise<void>;
   /** Timestamp of the oldest hit still inside the window (null if none). */
   oldest(key: string, windowMs: number): Promise<number | null>;
+  /** Sessions whose SMS delivery is still being checked. */
+  watching(limit?: number): Promise<OtpSession[]>;
 }
 
 const day = () => new Date().toISOString().slice(0, 10);
@@ -64,6 +69,9 @@ export function firestoreStore(db: FirebaseFirestore.Firestore): BeemStore {
       const ref = db.doc(`otp_rate/${key.replace(/[^\w.:-]/g, "_")}`);
       await db.runTransaction(async (tx) => { const hits = ((await tx.get(ref)).get("hits") as number[] | undefined) ?? []; hits.pop(); tx.set(ref, { hits }, { merge: true }); });
     },
+    async watching(limit = 100) {
+      return (await db.collection("otp_sessions").where("watch", "==", true).limit(limit).get()).docs.map((d) => d.data() as OtpSession);
+    },
     async oldest(key, windowMs) {
       const now = Date.now();
       const hits = (((await db.doc(`otp_rate/${key.replace(/[^\w.:-]/g, "_")}`).get()).get("hits") as number[] | undefined) ?? []).filter((t) => t > now - windowMs);
@@ -80,5 +88,6 @@ export function memoryStore(): BeemStore & { otp: OtpLog[]; sms: SmsLog[]; sessi
     async getSession(m) { return sessions.get(m) ?? null; }, async saveSession(s) { sessions.set(s.msisdn, { ...s }); },
     async hit(k, w) { const now = Date.now(); const h = (hits.get(k) ?? []).filter((t) => t > now - w); h.push(now); hits.set(k, h); return h.length; },
     async unhit(k) { hits.get(k)?.pop(); },
+    async watching() { return [...sessions.values()].filter((s) => s.watch).map((s) => ({ ...s })); },
     async oldest(k, w) { const now = Date.now(); const h = (hits.get(k) ?? []).filter((t) => t > now - w); return h.length ? Math.min(...h) : null; } };
 }

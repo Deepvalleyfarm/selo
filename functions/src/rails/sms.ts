@@ -14,7 +14,7 @@ import { formatMsisdn, getPath, renderBody, renderString, type Vars } from "./ra
 import { healthId, recordHealth, routeFor, type Pick, type RailProvider } from "./store";
 
 export interface RailSms { to: string; text: string; eventType?: string; referenceId?: string; sensitive?: boolean }
-export interface RailSmsResult { ok: boolean; provider: string; error?: string }
+export interface RailSmsResult { ok: boolean; provider: string; error?: string; requestId?: string }
 
 let fetchImpl: typeof fetch = (...a) => fetch(...a);
 export function _setSmsRailTransport(f: typeof fetch) { fetchImpl = f; }
@@ -24,7 +24,7 @@ async function viaBeem(p: RailProvider, m: RailSms): Promise<RailSmsResult> {
   const svc = new BeemSmsService(beemStore, () => ({ ...beemConfig(), apiKey: p.secrets.apiKey ?? "", secretKey: p.secrets.apiSecret ?? "",
     senderId: p.config.senderId || beemConfig().senderId, smsBaseUrl: p.config.baseUrl || beemConfig().smsBaseUrl }));
   const r = await svc.send({ to: m.to, message: m.text, eventType: m.eventType ?? "NOTICE", referenceId: m.referenceId, sensitive: m.sensitive });
-  return { ok: r.success, provider: p.name, error: r.error };
+  return { ok: r.success, provider: p.name, error: r.error, requestId: r.requestId };
 }
 
 /** Generic gateway: ops.send = { method, path, body, okPath?, okValues? }; auth like the payment rail. */
@@ -71,7 +71,7 @@ export async function railSendSms(m: RailSms): Promise<RailSmsResult | null> {
   if (!route || (route.active === "env" && !route.backup)) return null;
   const send = async (p: Pick): Promise<RailSmsResult> => {
     if (p === "env") { const { smsService } = await import("../beem"); const r = await smsService.send({ to: m.to, message: m.text, eventType: m.eventType ?? "NOTICE", referenceId: m.referenceId, sensitive: m.sensitive });
-      return { ok: r.success, provider: "beem", error: r.error }; }
+      return { ok: r.success, provider: "beem", error: r.error, requestId: r.requestId }; }
     return sendWith(p, m);
   };
   const r = await send(route.active);

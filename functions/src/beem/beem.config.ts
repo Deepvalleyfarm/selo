@@ -20,6 +20,8 @@ const P = {
   otpBaseUrl: defineString("BEEM_OTP_BASE_URL", { default: "https://apiotp.beem.africa/v1" }),
   smsBaseUrl: defineString("BEEM_SMS_BASE_URL", { default: "https://apisms.beem.africa/v1" }),
   balanceUrl: defineString("BEEM_BALANCE_URL", { default: "https://apisms.beem.africa/public/v1/vendors/balance" }),
+  // Delivery reports: a sign-up code the network didn't deliver is followed by a backup code through Beem OTP.
+  dlrUrl: defineString("BEEM_DLR_URL", { default: "https://dlrapi.beem.africa/public/v1/delivery-reports" }),
   countryCodes: defineString("BEEM_COUNTRY_CODES", { default: "260" }),
   healthMode: defineString("BEEM_HEALTH_MODE", { default: "probe" }),             // probe | send
   healthMsisdn: defineString("BEEM_HEALTH_TEST_MSISDN", { default: "" }),
@@ -44,6 +46,8 @@ export interface BeemConfig {
   appHash?: string;
   /** First route for a code; resends alternate. */
   otpPrimary?: "sms" | "otp";
+  /** Beem SMS delivery-report endpoint. */
+  dlrUrl?: string;
 }
 
 const read = (p: { value(): string }, env: string) => { try { return p.value() || process.env[env] || ""; } catch { return process.env[env] || ""; } };
@@ -61,6 +65,7 @@ export function beemConfig(): BeemConfig {
     otpPrimary: read(P.otpPrimary, "OTP_PRIMARY_CHANNEL") === "otp" ? "otp" : "sms",
     healthMsisdn: read(P.healthMsisdn, "BEEM_HEALTH_TEST_MSISDN"),
     appHash: read(P.appHash, "OTP_SMS_APP_HASH"),
+    dlrUrl: read(P.dlrUrl, "BEEM_DLR_URL") || "https://dlrapi.beem.africa/public/v1/delivery-reports",
   };
 }
 
