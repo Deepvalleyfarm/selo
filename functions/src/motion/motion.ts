@@ -23,6 +23,7 @@ import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import ffmpegPath from "ffmpeg-static";
+import { templateDesignFor } from "./adTemplates";
 import { onCall } from "../activity";
 import { DB_ID, GEMINI_API_KEY, db, loadConfig, SMS_SECRETS } from "../config";
 import { OPEN_SECRETS } from "../open/model";
@@ -359,6 +360,11 @@ export const motion_applyLocal = onCall({ timeoutSeconds: 120 }, async (req) => 
 /** The saved Ad Studio design of a listing (to reopen and edit it on any phone). */
 export const motion_localDesign = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER", "AGENT");
-  const l = await ownListing(uid, String(req.data?.listingId ?? ""));
-  return { design: typeof l.adDesign === "string" ? l.adDesign : null, applied: l.studio?.localAd === true && l.studio?.applied === true };
+  const listingId = String(req.data?.listingId ?? "");
+  const l = await ownListing(uid, listingId);
+  const applied = l.studio?.localAd === true && l.studio?.applied === true;
+  if (typeof l.adDesign === "string") return { design: l.adDesign, applied };
+  // No saved design yet: start food & drink listings from a promo template (delivered here, so no app update is needed).
+  const t = templateDesignFor({ ...l, id: listingId });
+  return { design: t?.design ?? null, applied, templateId: t?.templateId ?? null };
 });

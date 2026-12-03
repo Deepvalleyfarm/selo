@@ -103,7 +103,23 @@ data class Timeline(val shot: Int, val local: Float, val length: Float, val tran
  */
 object SeloAiDirector {
     data class Style(val id: String, val label: String, val scene: String, val c1: String, val c2: String, val effects: List<String>, val cameras: List<String>,
-                     val transition: String, val look: String, val layout: String, val font: String, val brandColour: String)
+                     val transition: String, val look: String, val layout: String, val font: String, val brandColour: String,
+                     /** Promo templates also set the copy (null = keep the seller's own text). */
+                     val headline: String? = null, val description: String? = null, val details: String? = null, val cta: String? = null,
+                     val textColour: String? = null, val anim: String? = null)
+
+    /** Promo templates (buy-one-get-one, day deal, combo + drinks, menu board). Unbranded; also served by motion_localDesign. */
+    private val PROMO = listOf(
+        Style("bogo_black_friday", "Black Friday · BOGO", "spotlight", "#2B2B2E", "#0B0B0C", listOf("god_rays", "sparkle"), listOf("push_in", "dolly_in", "arc_left"), "flash", "cinematic", "poster", "condensed", "#FACC15",
+            headline = "Buy one, get one free", details = "Black Friday · App-only deal · T&Cs apply", cta = "Order now", anim = "pop"),
+        Style("day_bogo", "Day deal · Buy 1 Get 1", "spotlight", "#141414", "#000000", listOf("embers"), listOf("dolly_in", "float"), "dip", "moody", "poster", "condensed", "#FFFFFF",
+            headline = "Buy 1 Get 1 Free", details = "Today only · Limited to 1 per customer", cta = "Order now"),
+        Style("saving_spree", "Saving spree combo", "poster", "#B3121F", "#1A0505", listOf("sparkle", "confetti"), listOf("push_in", "float", "arc_right"), "flash", "vivid", "promo", "bold", "#FFFFFF",
+            headline = "Time for your saving spree", details = "+ 2 free drinks · while stocks last", cta = "Order now", anim = "pop"),
+        Style("combo_sunset", "Combo & drinks", "gradient", "#6D28D9", "#F97316", listOf("bubbles", "sparkle"), listOf("float", "dolly_in"), "zoom", "vivid", "poster", "rounded", "#FACC15",
+            headline = "Combo deal", description = "& 2 cold drinks", details = "Combo deal · while stocks last", cta = "Order now", anim = "pop"),
+        Style("menu_board", "Menu board", "studio", "#FFF7ED", "#FDE68A", listOf("light_leaks"), listOf("dolly_in", "pan_left", "pan_right", "push_in"), "slide_left", "bright", "split", "bold", "#B3121F",
+            headline = "What's your favourite?", description = "Tell us in the comments", details = "", cta = "Order now", textColour = "#111827", anim = "slide"))
 
     private val FOOD = listOf(
         Style("fiery", "Fiery & crispy", "poster", "#B3121F", "#2A0606", listOf("flames", "embers"), listOf("push_in", "arc_left", "dolly_in"), "flash", "vivid", "poster", "bold", "#FACC15"),
@@ -137,8 +153,8 @@ object SeloAiDirector {
     fun styles(category: String, title: String): List<Style> {
         val c = "$category $title".lowercase()
         return when {
-            Regex("ice cream|ice-cream|frozen|juice|drink|soda|water|smoothie|yogh?urt|milkshake|chill|beer").containsMatchIn(c) -> COLD
-            Regex("fast food|food|chicken|burger|pizza|chips|grill|braai|meat|sausage|nshima|salad|bread|cake|snack|restaurant").containsMatchIn(c) -> FOOD
+            Regex("ice cream|ice-cream|frozen|juice|drink|soda|water|smoothie|yogh?urt|milkshake|chill|beer").containsMatchIn(c) -> COLD + PROMO
+            Regex("fast food|food|chicken|burger|pizza|chips|grill|braai|meat|sausage|nshima|salad|bread|cake|snack|restaurant").containsMatchIn(c) -> FOOD + PROMO
             Regex("beauty|cosmetic|perfume|skin|hair|nail|salon|lotion|make ?up").containsMatchIn(c) -> BEAUTY
             Regex("electronic|phone|laptop|tv|speaker|headphone|gadget|charger|tech|computer").containsMatchIn(c) -> TECH
             Regex("fashion|cloth|shoe|dress|shirt|bag|chitenge|jewel|watch").containsMatchIn(c) -> FASHION
@@ -154,17 +170,19 @@ object SeloAiDirector {
         val secs = if (n == 1) 6f else (9f / n).coerceIn(2.8f, 4.5f)
         return AdDesign(scene = s.scene, sceneColour = s.c1, sceneColour2 = s.c2, effects = s.effects, transition = s.transition, look = s.look,
             shots = (0 until n).map { i -> AdShot(i, s.cameras[i % s.cameras.size], seconds = secs) }, name = s.label,
-            text = AdText(brand = brand.take(28), headline = headline(title, category), description = shortDescription(description, title), price = priceK,
+            text = AdText(brand = brand.take(28), headline = s.headline ?: headline(title, category), description = s.description ?: shortDescription(description, title), price = priceK,
                 oldPrice = if (offerPct > 0) oldPrice(priceK, offerPct) else "", offer = if (offerPct > 0) "-${offerPct.toInt()}%" else "",
-                cta = cta(category), details = location.take(60), layout = s.layout, font = s.font, brandColour = s.brandColour,
-                textColour = if (s.scene in listOf("studio", "marble") || s.c1 == "#FFFFFF" || s.c1 == "#F5F5F4") "#111827" else "#FFFFFF"))
+                cta = s.cta ?: cta(category), details = s.details ?: location.take(60), layout = s.layout, font = s.font, anim = s.anim ?: "rise", brandColour = s.brandColour,
+                textColour = s.textColour ?: if (s.scene in listOf("studio", "marble") || s.c1 == "#FFFFFF" || s.c1 == "#F5F5F4") "#111827" else "#FFFFFF"))
     }
 
     /** Apply a style to an existing design, keeping the seller's own text and shots. */
     fun restyle(d: AdDesign, s: Style) = d.copy(scene = s.scene, sceneColour = s.c1, sceneColour2 = s.c2, effects = s.effects, transition = s.transition, look = s.look, name = s.label,
         shots = d.shots.mapIndexed { i, sh -> sh.copy(camera = s.cameras[i % s.cameras.size], effects = emptyList(), scene = null) },
         text = d.text.copy(layout = s.layout, font = s.font, brandColour = s.brandColour,
-            textColour = if (s.scene in listOf("studio", "marble") || s.c1 == "#FFFFFF" || s.c1 == "#F5F5F4") "#111827" else "#FFFFFF"))
+            textColour = s.textColour ?: if (s.scene in listOf("studio", "marble") || s.c1 == "#FFFFFF" || s.c1 == "#F5F5F4") "#111827" else "#FFFFFF",
+            headline = s.headline ?: d.text.headline, description = s.description ?: d.text.description, details = s.details ?: d.text.details,
+            cta = s.cta ?: d.text.cta, anim = s.anim ?: d.text.anim))
 
     /** Short, punchy headline (max ~3 words) from the title. */
     fun headline(title: String, category: String): String {
