@@ -13,9 +13,19 @@
         ".validate": "newData.hasChildren(['lat', 'lng', 'at'])"
       }
     },
-    "orderViewers": { ".read": false, ".write": false },
+    "orderViewers": {
+      ".read": false,
+      ".write": false
+    },
     "riderAvailableCount": {
-      "$uid": { ".read": "auth != null && auth.uid === $uid", ".write": false }
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": false
+      }
+    },
+    "map": {
+      ".read": "auth != null && (auth.token.admin === 'super_admin' || auth.token.admin === 'operations' || auth.token.admin === 'dispatcher')",
+      ".write": false
     }
   }
 }

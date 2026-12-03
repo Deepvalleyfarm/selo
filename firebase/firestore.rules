@@ -97,7 +97,12 @@ service cloud.firestore {
     match /riderFlags/{uid} { allow read: if adminIn(['operations', 'compliance']); allow write: if false; }
     match /admin_audit_log/{e} { allow read: if adminIn(['compliance', 'analyst', 'finance', 'operations']); allow write: if false; }
     match /opsAlerts/{e} { allow read: if adminIn(['operations', 'support']); allow write: if false; }
-    match /riderLocations/{uid} { allow read: if me(uid) || adminIn(['operations']); allow write: if false; }
+    match /riderLocations/{uid} { allow read: if me(uid) || adminIn(['operations', 'dispatcher']); allow write: if false; }
+    // Live map hierarchy and rider trails: admins and dispatchers only; written by Cloud Functions.
+    match /riderLocationHistory/{id} { allow read: if adminIn(['operations', 'dispatcher']); allow write: if false; }
+    match /geoProvinces/{id} { allow read: if adminIn(['operations', 'dispatcher', 'analyst']); allow write: if false; }
+    match /geoCities/{id} { allow read: if adminIn(['operations', 'dispatcher', 'analyst']); allow write: if false; }
+    match /geoMeta/{id} { allow read: if adminIn(['operations', 'dispatcher']); allow write: if false; }
     match /riderAreas/{uid} { allow read: if me(uid) || admin(); allow write: if false; }
     match /cities/{id} { allow read: if true; allow write: if false; match /neighbourhoods/{n} { allow read: if true; allow write: if false; } }
     // shared platform address store: anyone signed in can search and reuse; only the server creates/dedupes
@@ -274,7 +279,7 @@ service cloud.firestore {
       allow read: if me(uid) || admin();
       allow write: if me(uid) && role() == 'RIDER' && request.resource.data.keys().hasOnly(['activeZoneIds', 'workingHours', 'updatedAt']);
     }
-    match /riderPresence/{uid} { allow read: if me(uid) || adminIn(['operations']); }
+    match /riderPresence/{uid} { allow read: if me(uid) || adminIn(['operations', 'dispatcher']); }
 
     match /socialFundClaims/{id} {
       allow create: if signedIn() && role() == 'RIDER' && request.resource.data.riderUid == request.auth.uid && request.resource.data.status == 'PENDING';

@@ -401,6 +401,7 @@ export const scheduled_parcelDispatch = onSchedule({ schedule: "every 1 minutes"
   const stale = await db.collection("riderPresence").where("isOnline", "==", true).where("lastPingAt", "<", Timestamp.fromMillis(nowMs - cfg.riderAutoOfflineMin * 60_000)).limit(200).get();
   for (const r of stale.docs) {
     await r.ref.update({ isOnline: false, offlineReason: "gps_inactive" });
+    await (await import("./geozones/ingest")).markRiderOffline(r.id, "gps_inactive").catch(() => undefined);
     await notify(r.id, "You're offline", `No GPS for ${cfg.riderAutoOfflineMin} minutes, so we set you offline. Go online again when you're ready.`, "AUTO_OFFLINE");
   }
 });
@@ -492,28 +493,44 @@ export const rider_confirmPickup = onCall({ secrets: [...SMS_SECRETS, SMS_API_KE
   return { ok: true };
 });
 
-/** Rider GPS every 30 s while online: geofence source of truth + live tracking for senders and receivers. */
+/**
+ * Rider GPS every 30 s while online: geofence source of truth + live tracking for senders and receivers + the admin
+ * live map (zone resolution, last-online position, history; see geozones/ingest.ts). Pings are dropped (not an error)
+ * when GPS accuracy is worse than 200 m, when they come faster than 10 s on a delivery / 30 s online, or when the rider
+ * is off duty with no active job (their position is not stored).
+ */
 export const rider_ping = onCall(async (req) => {
   const { uid } = requireUser(req, "RIDER");
   if (!isLL(req.data)) throw new HttpsError("invalid-argument", "Location required.");
   const at = { lat: Number(req.data.lat), lng: Number(req.data.lng) };
-  const accuracy = Number(req.data?.accuracy) || null;
+  const num = (v: unknown) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+  const accuracy = num(req.data?.accuracy ?? req.data?.accuracyM), heading = num(req.data?.heading), speed = num(req.data?.speed);
   const nowTs = Timestamp.now();
-  await db.doc(`riderLocations/${uid}`).set({ ...at, accuracy, at: nowTs });
+  const [presence, mine, orders] = await Promise.all([
+    db.doc(`riderPresence/${uid}`).get().then((d) => d.data()),
+    db.collection("parcels").where("riderUid", "==", uid).where("status", "in", ["RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"]).get(),
+    db.collection("orders").where("riderUid", "==", uid).where("state", "in", ["RIDER_ASSIGNED", "PICKED_UP", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"]).get(),
+  ]);
+  const onJob = mine.size + orders.size > 0;
+  const { ingestPing } = await import("./geozones/ingest");
+  const res = await ingestPing(uid, { ...at, accuracyM: accuracy, heading, speed }, onJob ? "on_delivery" : presence?.isOnline ? "online" : "offline", nowTs.toMillis());
+  // SeloNav: while on a job, the GPS trail since the last ping teaches the platform the streets riders use (kept even when
+  // this ping's position is throttled: the trail is learning data, not a stored location).
+  let learned = 0;
+  if (onJob && Array.isArray(req.data?.trail) && req.data.trail.length)
+    learned = await (await import("./nav/selonav")).ingestTrail((req.data.trail as any[]).slice(0, 400).map((f) => ({ lat: Number(f?.lat), lng: Number(f?.lng), t: Number(f?.t), acc: f?.acc == null ? null : Number(f.acc) })))
+      .catch((e) => { logger.warn("selonav ingest", String(e)); return 0; });
+  if (!res.accepted) {
+    // A poor fix is still a sign of life for the 30-minute auto-offline rule; its position is not used.
+    if (res.reason === "low_accuracy") await db.doc(`riderPresence/${uid}`).set({ lastPingAt: nowTs }, { merge: true });
+    return { ok: true, accepted: false, reason: res.reason, learned };
+  }
   await db.doc(`riderPresence/${uid}`).set({ lastPingAt: nowTs, geo: at }, { merge: true });
-  await db.doc(`riders/${uid}`).set({ currentLatitude: at.lat, currentLongitude: at.lng, accuracy, heading: Number.isFinite(Number(req.data?.heading)) ? Number(req.data.heading) : null,
-    updatedAt: nowTs }, { merge: true });
-  const mine = await db.collection("parcels").where("riderUid", "==", uid).where("status", "in", ["RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"]).get();
-  const orders = await db.collection("orders").where("riderUid", "==", uid).where("state", "in", ["RIDER_ASSIGNED", "PICKED_UP", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"]).get();
+  await db.doc(`riders/${uid}`).set({ currentLatitude: at.lat, currentLongitude: at.lng, accuracy, heading, updatedAt: nowTs }, { merge: true });
   const b = db.batch();
   [...mine.docs, ...orders.docs].forEach((d) => b.update(d.ref, { riderGeo: { ...at, at: nowTs } }));
   await b.commit();
-  // SeloNav: while on a job, the GPS trail since the last ping teaches the platform the streets riders use.
-  let learned = 0;
-  if (mine.size + orders.size > 0 && Array.isArray(req.data?.trail) && req.data.trail.length)
-    learned = await (await import("./nav/selonav")).ingestTrail((req.data.trail as any[]).slice(0, 400).map((f) => ({ lat: Number(f?.lat), lng: Number(f?.lng), t: Number(f?.t), acc: f?.acc == null ? null : Number(f.acc) })))
-      .catch((e) => { logger.warn("selonav ingest", String(e)); return 0; });
-  return { ok: true, learned };
+  return { ok: true, accepted: true, zoneId: res.zoneId, cityId: res.cityId, learned };
 });
 
 /* ------------------------------------------------------------------ sender actions */

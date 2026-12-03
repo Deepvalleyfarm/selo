@@ -95,7 +95,7 @@ export const admin_suspendUser = onCall(async (req) => {
   const user = (await db.doc(`users/${uid}`).get()).data();
   if (!user) throw new HttpsError("not-found", "User not found.");
   await db.doc(`users/${uid}`).update({ accountStatus: suspend ? "SUSPENDED" : "ACTIVE" });
-  if (suspend) { await getAuth().revokeRefreshTokens(uid); await db.doc(`riderPresence/${uid}`).set({ isOnline: false }, { merge: true }); }
+  if (suspend) { await getAuth().revokeRefreshTokens(uid); await db.doc(`riderPresence/${uid}`).set({ isOnline: false }, { merge: true }); await (await import("./geozones/ingest")).markRiderOffline(uid, "suspended").catch(() => undefined); }
   await audit(a, suspend ? "user.suspend" : "user.reactivate", `users/${uid}`, { accountStatus: user.accountStatus }, { accountStatus: suspend ? "SUSPENDED" : "ACTIVE" }, ip(req));
   return { ok: true };
 });

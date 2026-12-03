@@ -11,7 +11,9 @@
     "test": "vitest run",
     "serve": "npm run build && firebase emulators:start --only functions,firestore,auth,storage,database",
     "deploy": "firebase deploy --only functions",
-    "test:rules": "firebase emulators:exec --only firestore --project demo-selo \"vitest run --config rules-test/vitest.config.ts\""
+    "test:rules": "firebase emulators:exec --only firestore --project demo-selo \"vitest run --config rules-test/vitest.config.ts\"",
+    "seed:zones": "npm run build && node scripts/seed-zones.mjs",
+    "seed:import-zones": "npm run build && node scripts/import-zones.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

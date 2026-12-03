@@ -8,7 +8,7 @@ import { onCall } from "./activity";
 import { logger } from "firebase-functions/v2";
 import { getDatabase } from "firebase-admin/database";
 import { DB_ID, LIPILA_API_KEY, LIPILA_WEBHOOK_SECRET, MAPS_API_KEY, PlatformConfig, db, loadConfig, SMS_SECRETS } from "./config";
-import { acceptanceRate, withinWorkingHours, canTransition, collectionFailureReason, haversineKm, network, nextRetryMinutes, normaliseMsisdn, operatorLabel, OrderState, quote, split } from "./domain";
+import { acceptanceRate, withinWorkingHours, canTransition, collectionFailureReason, network, nextRetryMinutes, normaliseMsisdn, operatorLabel, OrderState, quote, split } from "./domain";
 import { onPromoCollection } from "./promotions";
 import { writeLedger, type Leg } from "./ledger";
 import { isFailed, isSuccessful, lipila } from "./lipila";
@@ -211,11 +211,14 @@ export const order_retryPayment = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_
 
 /** Online riders in the pickup zone with free capacity and inside their own working hours (PRD 6.10). */
 async function eligibleRiders(o: Record<string, any>) {
-  const zones = (await db.collection("zones").where("isActive", "==", true).get()).docs;
-  const zone = o.pickupGeo ? zones.find((z) => haversineKm(o.pickupGeo, z.get("centre")) <= z.get("radiusKm")) : zones.find((z) => z.get("name") === o.zoneName);
+  // Every active zone containing the pickup (boundary or radius), nearest first. Zones overlap (Longacres / Rhodes Park /
+  // Villa Elizabetha…), so riders who activated any of them see the order; the nearest is recorded on the order.
+  const { zonesContaining, geoData } = await import("./geozones/store");
+  const containing = o.pickupGeo ? await zonesContaining(o.pickupGeo) : (await geoData()).zones.filter((z) => z.isActive && z.name === o.zoneName);
+  const zone = containing[0] ?? null;
   const cfg = await loadConfig();
   let q = db.collection("riderPresence").where("isOnline", "==", true);
-  if (zone) q = q.where("zoneIds", "array-contains", zone.id);
+  if (containing.length) q = q.where("zoneIds", "array-contains-any", containing.slice(0, 30).map((z) => z.id));
   const candidates = (await q.limit(50).get()).docs.filter((r) => (r.get("activeCount") ?? 0) < cfg.maxConcurrentDeliveries).map((r) => r.id)
     .filter((u) => !(o.declinedBy ?? []).includes(u));
   const [hours, users] = candidates.length ? await Promise.all([db.getAll(...candidates.map((id) => db.doc(`riderZones/${id}`))), db.getAll(...candidates.map((id) => db.doc(`users/${id}`)))]) : [[], []];
@@ -567,6 +570,8 @@ export const rider_setPresence = onCall(async (req) => {
   const zones = (await db.doc(`riderZones/${uid}`).get()).data()?.activeZoneIds ?? [];
   if (online && !zones.length) throw new HttpsError("failed-precondition", "Activate at least one delivery zone to go online.");
   await db.doc(`riderPresence/${uid}`).set({ isOnline: online, zoneIds: zones, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  // Going off duty: grey on the live map at the last online position (kept; never deleted). Not while carrying a job.
+  if (!online && !((await db.doc(`riderPresence/${uid}`).get()).get("activeCount") > 0)) await (await import("./geozones/ingest")).markRiderOffline(uid, "toggle").catch(() => undefined);
   return { ok: true };
 });
 

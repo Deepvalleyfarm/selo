@@ -463,6 +463,9 @@ export const user_unregisterFcmToken = onCall(async (req) => {
   const { uid } = requireUser(req);
   const t = str(req.data?.token, "token", 400);
   await db.doc(`users/${uid}/private/devices`).set({ fcmTokens: FieldValue.arrayRemove(t) }, { merge: true });
+  // Logout: a rider shows as offline on the live map straight away (last position kept), unless a job is in progress.
+  if (req.auth?.token?.role === "RIDER" && !((await db.doc(`riderPresence/${uid}`).get()).get("activeCount") > 0))
+    await (await import("./geozones/ingest")).markRiderOffline(uid, "logout").catch(() => undefined);
   return { ok: true };
 });
 

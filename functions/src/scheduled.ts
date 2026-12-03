@@ -1,4 +1,4 @@
-import { Timestamp } from "firebase-admin/firestore";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { releaseCoupon } from "./pickupSms";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
@@ -89,6 +89,9 @@ export const onConfigUpdate = onDocumentWritten({ document: "platformConfig/defa
 /** Zone deactivated in the back office → notify riders who had it active. */
 export const onZoneUpdate = onDocumentWritten({ document: "zones/{zoneId}", database: DB_ID }, async (e) => {
   const before = e.data?.before?.data(), after = e.data?.after?.data();
+  // Any zone change reaches every instance's cached zone index within 30 s (writes from the seed and callables bump it too).
+  if (!after || ["name", "centroid", "centre", "radiusM", "radiusKm", "isActive", "boundaryGeojson", "cityId"].some((k) => JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k])))
+    await db.doc("geoMeta/state").set({ version: FieldValue.increment(1) }, { merge: true });
   if (!before?.isActive || after?.isActive !== false) return;
   const riders = await db.collection("riderZones").where("activeZoneIds", "array-contains", e.params.zoneId).get();
   for (const r of riders.docs) await notify(r.id, "Zone Update", `${after.name} has been deactivated. Review your active zones.`, "ZONE_DEACTIVATED", "selo://rider/zones");

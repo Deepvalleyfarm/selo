@@ -4,7 +4,7 @@ import { HttpsError, CallableRequest } from "firebase-functions/v2/https";
 import { db } from "./config";
 
 export type AppRole = "BUYER" | "SELLER" | "AGENT" | "RIDER";
-export type AdminRole = "super_admin" | "operations" | "finance" | "compliance" | "support" | "moderator" | "analyst";
+export type AdminRole = "super_admin" | "operations" | "finance" | "compliance" | "support" | "moderator" | "analyst" | "dispatcher";
 
 export function requireUser(req: CallableRequest, ...roles: AppRole[]): { uid: string; role: AppRole } {
   const uid = req.auth?.uid;
