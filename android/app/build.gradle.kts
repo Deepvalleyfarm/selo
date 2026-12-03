@@ -29,8 +29,8 @@ android {
         applicationId = "selo.Nachipa01"
         minSdk = 26
         targetSdk = 36
-        versionCode = 47
-        versionName = "7.12.1"
+        versionCode = 48
+        versionName = "7.13.0"
         vectorDrawables { useSupportLibrary = true }
         // Named Firestore database shared with the web back office
         buildConfigField("String", "FIRESTORE_DB_ID", "\"ai-studio-611c950c-febe-47c1-afff-35dcb0788339\"")
@@ -73,7 +73,7 @@ android {
         compose = true
         buildConfig = true
     }
-    testOptions { unitTests { isIncludeAndroidResources = true } }
+    testOptions { unitTests { isIncludeAndroidResources = true; all { t -> listOf("adstudio.photo", "adstudio.frames").forEach { k -> System.getProperty(k)?.let { t.systemProperty(k, it) } } } } }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
 }
 

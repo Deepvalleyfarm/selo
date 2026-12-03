@@ -63,8 +63,8 @@ describe("Motion Studio pipeline", () => {
     expect(runway[0].body.ratio).toBe("720:1280");
     expect(j.result.videoUrl).toMatch(/motion\/.+\/ad\.mp4$/);
     expect(j.result.generativeShots).toBe(2);
-    // Gemini isn't configured in tests: brief and background change are skipped with a note, not a failure.
-    expect(j.notes.join(" ")).toMatch(/brief skipped|background change skipped/);
+    // Gemini isn't configured in tests: brief and background change quietly fall back — no provider errors shown to users.
+    expect(j.notes).toEqual([]);
     const view = M.motionView(id, j);
     expect(view).toMatchObject({ status: "ready", progress: 100, externalRef: "mkt-1" });
     expect((await db.collection("openEvents").where("subject", "==", id).get()).docs.map((d) => d.get("type"))).toContain("media.video.ready");
@@ -78,7 +78,7 @@ describe("Motion Studio pipeline", () => {
     runwayFails = false;
     expect(j.status, j.error).toBe("done");
     expect(j.result.generativeShots).toBe(0);
-    expect(j.notes.join(" ")).toMatch(/camera move added in the edit/);
+    expect(j.notes.join(" ")).not.toMatch(/HTTP|credits|quota|error/i);
   }, 240_000);
 
   it("sandbox partners get a sample without paid providers; invalid requests and daily caps are refused", async () => {

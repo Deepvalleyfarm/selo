@@ -1,0 +1,189 @@
+package selo.Nachipa01.domain.adstudio
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Selo AI Ad Studio — everything about an animated ad, designed and rendered on the phone (no external services).
+ * The catalogue mirrors the professional motion vocabulary (dolly, arc, orbit, crane, flames, embers, smoke…), but
+ * every background, camera move, effect, transition, look, font and text layout is drawn locally by [AdRenderer].
+ * A design is plain data: it previews instantly, can be saved, reopened and edited before it is finalised.
+ */
+data class Opt(val id: String, val label: String)
+
+object AdCatalogue {
+    val ASPECTS = listOf(Opt("9:16", "Vertical · Status, TikTok"), Opt("1:1", "Square · Feed"), Opt("4:5", "Portrait · Instagram"), Opt("16:9", "Landscape"))
+    val CAMERA = listOf(Opt("dolly_in", "Dolly in"), Opt("dolly_out", "Dolly out"), Opt("push_in", "Fast push-in"), Opt("arc_left", "Arc left"), Opt("arc_right", "Arc right"),
+        Opt("orbit", "Orbit"), Opt("crane_up", "Crane up"), Opt("crane_down", "Crane down"), Opt("pan_left", "Pan left"), Opt("pan_right", "Pan right"),
+        Opt("float", "Floating hero"), Opt("spin", "Turntable"), Opt("handheld", "Handheld"), Opt("static", "Locked"))
+    val EFFECTS = listOf(Opt("flames", "Flames"), Opt("embers", "Embers & sparks"), Opt("smoke", "Smoke"), Opt("steam", "Steam"), Opt("crumbs", "Sizzle & crumbs"),
+        Opt("ingredients", "Falling ingredients"), Opt("splash", "Splash"), Opt("droplets", "Fresh droplets"), Opt("ice", "Ice & frost"), Opt("bokeh", "Bokeh lights"),
+        Opt("light_leaks", "Light leaks"), Opt("lens_flare", "Lens flare"), Opt("god_rays", "Light rays & dust"), Opt("neon", "Neon glow"), Opt("confetti", "Confetti"),
+        Opt("petals", "Petals"), Opt("leaves", "Leaves"), Opt("sparkle", "Sparkle"), Opt("rain", "Rain"), Opt("snow", "Snow"), Opt("bubbles", "Bubbles"))
+    val SCENES = listOf(Opt("original", "My photo"), Opt("blur", "Soft blur of my photo"), Opt("studio", "White studio"), Opt("colour", "Studio colour"), Opt("gradient", "Gradient"),
+        Opt("poster", "Bold brand poster"), Opt("spotlight", "Spotlight stage"), Opt("marble", "Luxury marble"), Opt("wood", "Rustic wood"), Opt("golden", "Golden hour"),
+        Opt("fresh", "Fresh & cool"), Opt("nature", "Nature"), Opt("neon_night", "Neon night"), Opt("party", "Party"), Opt("sunburst", "Sunburst"), Opt("kitchen", "Warm kitchen"))
+    val TRANSITIONS = listOf(Opt("flash", "Flash"), Opt("fade", "Cross-fade"), Opt("dip", "Dip to black"), Opt("whip", "Whip pan"), Opt("slide_left", "Slide left"),
+        Opt("slide_up", "Slide up"), Opt("wipe", "Wipe"), Opt("zoom", "Zoom through"), Opt("circle", "Circle reveal"), Opt("glitch", "Glitch"), Opt("cut", "Hard cut"))
+    val LOOKS = listOf(Opt("vivid", "Vivid"), Opt("natural", "Natural"), Opt("warm", "Warm"), Opt("cool", "Cool"), Opt("cinematic", "Cinematic"), Opt("moody", "Moody"),
+        Opt("bright", "Bright & airy"), Opt("vintage", "Vintage"), Opt("bw", "Black & white"))
+    val LAYOUTS = listOf(Opt("poster", "Poster"), Opt("lower_third", "Lower third"), Opt("promo", "Promo burst"), Opt("minimal", "Minimal luxe"), Opt("split", "Split card"))
+    val FONTS = listOf(Opt("bold", "Bold"), Opt("condensed", "Condensed"), Opt("elegant", "Elegant serif"), Opt("rounded", "Friendly"), Opt("script", "Script"), Opt("mono", "Tech"))
+    val TEXT_ANIMS = listOf(Opt("rise", "Rise"), Opt("pop", "Pop"), Opt("slide", "Slide in"), Opt("fade", "Fade"), Opt("type", "Typewriter"), Opt("none", "None"))
+    val COLOURS = listOf("#B3121F", "#E11D48", "#F59E0B", "#FACC15", "#16A34A", "#0D9488", "#2563EB", "#7C3AED", "#111827", "#FFFFFF")
+    fun label(list: List<Opt>, id: String) = list.firstOrNull { it.id == id }?.label ?: id
+}
+
+data class AdShot(val source: Int, val camera: String = "dolly_in", val effects: List<String> = emptyList(), val scene: String? = null, val seconds: Float = 3.5f)
+
+data class AdText(
+    val brand: String = "", val headline: String = "", val description: String = "", val price: String = "", val oldPrice: String = "", val offer: String = "",
+    val cta: String = "Buy now", val details: String = "", val layout: String = "poster", val font: String = "bold", val anim: String = "rise",
+    val brandColour: String = "#F59E0B", val textColour: String = "#FFFFFF", val showPrice: Boolean = true, val showButton: Boolean = true,
+)
+
+data class AdDesign(
+    val aspect: String = "9:16", val shots: List<AdShot> = listOf(AdShot(0)), val scene: String = "poster", val sceneColour: String = "#B3121F",
+    val sceneColour2: String = "#1F0A0A", val effects: List<String> = listOf("embers"), val transition: String = "flash", val look: String = "vivid",
+    val text: AdText = AdText(), val endCard: Boolean = true, val intensity: Float = 1f, val name: String = "",
+) {
+    val totalSeconds: Float get() = shots.sumOf { it.seconds.toDouble() }.toFloat() + if (endCard) END_CARD else 0f
+    fun size(longSide: Int = 1280): Pair<Int, Int> = when (aspect) {
+        "1:1" -> longSide to longSide; "4:5" -> (longSide * 4 / 5).even() to longSide; "16:9" -> longSide to (longSide * 9 / 16).even()
+        else -> (longSide * 9 / 16).even() to longSide
+    }
+    /** Which shot is on screen at time t, the time inside it, and the transition progress (0 = none) into the next. */
+    fun at(t: Float): Timeline {
+        var start = 0f
+        for ((i, s) in shots.withIndex()) {
+            val end = start + s.seconds
+            if (t < end || (i == shots.lastIndex && !endCard)) {
+                val tr = TRANSITION_SEC.coerceAtMost(s.seconds / 3)
+                val into = if (t > end - tr) ((t - (end - tr)) / tr).coerceIn(0f, 1f) else 0f
+                val next = if (i < shots.lastIndex) i + 1 else if (endCard) -1 else i
+                return Timeline(i, t - start, s.seconds, if (next != i) into else 0f, next)
+            }
+            start = end
+        }
+        return Timeline(-1, t - start, END_CARD, 0f, -1)
+    }
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("aspect", aspect); put("scene", scene); put("sceneColour", sceneColour); put("sceneColour2", sceneColour2); put("effects", JSONArray(effects))
+        put("transition", transition); put("look", look); put("endCard", endCard); put("intensity", intensity.toDouble()); put("name", name)
+        put("shots", JSONArray(shots.map { s -> JSONObject().put("source", s.source).put("camera", s.camera).put("effects", JSONArray(s.effects)).put("scene", s.scene ?: JSONObject.NULL).put("seconds", s.seconds.toDouble()) }))
+        put("text", JSONObject().apply { with(text) { put("brand", brand); put("headline", headline); put("description", description); put("price", price); put("oldPrice", oldPrice); put("offer", offer)
+            put("cta", cta); put("details", details); put("layout", layout); put("font", font); put("anim", anim); put("brandColour", brandColour); put("textColour", textColour)
+            put("showPrice", showPrice); put("showButton", showButton) } })
+    }
+
+    companion object {
+        const val END_CARD = 2.2f
+        const val TRANSITION_SEC = 0.55f
+        private fun Int.even() = this - this % 2
+        private fun JSONArray?.strings() = (0 until (this?.length() ?: 0)).map { this!!.getString(it) }
+        fun fromJson(j: JSONObject): AdDesign {
+            val t = j.optJSONObject("text") ?: JSONObject()
+            val shots = j.optJSONArray("shots")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { s ->
+                AdShot(s.optInt("source"), s.optString("camera", "dolly_in"), s.optJSONArray("effects").strings(), s.optString("scene").takeIf { it.isNotBlank() && it != "null" }, s.optDouble("seconds", 3.5).toFloat()) } } }
+            return AdDesign(j.optString("aspect", "9:16"), shots?.takeIf { it.isNotEmpty() } ?: listOf(AdShot(0)), j.optString("scene", "poster"), j.optString("sceneColour", "#B3121F"),
+                j.optString("sceneColour2", "#1F0A0A"), j.optJSONArray("effects").strings(), j.optString("transition", "flash"), j.optString("look", "vivid"),
+                AdText(t.optString("brand"), t.optString("headline"), t.optString("description"), t.optString("price"), t.optString("oldPrice"), t.optString("offer"), t.optString("cta", "Buy now"),
+                    t.optString("details"), t.optString("layout", "poster"), t.optString("font", "bold"), t.optString("anim", "rise"), t.optString("brandColour", "#F59E0B"),
+                    t.optString("textColour", "#FFFFFF"), t.optBoolean("showPrice", true), t.optBoolean("showButton", true)),
+                j.optBoolean("endCard", true), j.optDouble("intensity", 1.0).toFloat(), j.optString("name"))
+        }
+    }
+}
+
+data class Timeline(val shot: Int, val local: Float, val length: Float, val transition: Float, val next: Int)
+
+/**
+ * Selo AI (local): art direction from the product's category, title and price — no network. Produces a full design and
+ * a set of distinct styles to try. Copy is written from the listing so text is always about the real product.
+ */
+object SeloAiDirector {
+    data class Style(val id: String, val label: String, val scene: String, val c1: String, val c2: String, val effects: List<String>, val cameras: List<String>,
+                     val transition: String, val look: String, val layout: String, val font: String, val brandColour: String)
+
+    private val FOOD = listOf(
+        Style("fiery", "Fiery & crispy", "poster", "#B3121F", "#2A0606", listOf("flames", "embers"), listOf("push_in", "arc_left", "dolly_in"), "flash", "vivid", "poster", "bold", "#FACC15"),
+        Style("steamy", "Fresh off the grill", "kitchen", "#7C2D12", "#1C0A05", listOf("steam", "crumbs"), listOf("dolly_in", "crane_down"), "whip", "warm", "lower_third", "condensed", "#F59E0B"),
+        Style("tasty_pop", "Tasty pop", "sunburst", "#F59E0B", "#B45309", listOf("ingredients", "sparkle"), listOf("float", "spin"), "zoom", "vivid", "promo", "rounded", "#B3121F"))
+    private val COLD = listOf(
+        Style("frosty", "Frosty & fresh", "fresh", "#0EA5E9", "#0C4A6E", listOf("ice", "droplets"), listOf("float", "dolly_in"), "flash", "cool", "poster", "bold", "#FFFFFF"),
+        Style("splash", "Splash", "gradient", "#2563EB", "#7C3AED", listOf("splash", "bubbles"), listOf("push_in", "arc_right"), "whip", "vivid", "promo", "rounded", "#FACC15"),
+        Style("sweet", "Sweet treat", "party", "#EC4899", "#7C3AED", listOf("sparkle", "confetti"), listOf("spin", "float"), "circle", "bright", "poster", "rounded", "#FFFFFF"))
+    private val BEAUTY = listOf(
+        Style("glow", "Soft glow", "marble", "#F5F5F4", "#E7E5E4", listOf("sparkle", "light_leaks"), listOf("orbit", "dolly_in"), "fade", "bright", "minimal", "elegant", "#B45309"),
+        Style("bloom", "In bloom", "gradient", "#F9A8D4", "#FDE68A", listOf("petals", "bokeh"), listOf("float", "arc_left"), "fade", "warm", "minimal", "script", "#BE185D"),
+        Style("luxe", "Luxe night", "spotlight", "#1C1917", "#000000", listOf("god_rays", "sparkle"), listOf("orbit", "crane_down"), "dip", "cinematic", "minimal", "elegant", "#D4AF37"))
+    private val TECH = listOf(
+        Style("neon", "Neon", "neon_night", "#0F172A", "#020617", listOf("neon", "lens_flare"), listOf("orbit", "push_in"), "glitch", "cinematic", "split", "mono", "#22D3EE"),
+        Style("launch", "Product launch", "spotlight", "#111827", "#000000", listOf("god_rays", "lens_flare"), listOf("crane_up", "spin"), "flash", "moody", "poster", "condensed", "#2563EB"),
+        Style("clean", "Clean studio", "studio", "#FFFFFF", "#E5E7EB", listOf("light_leaks"), listOf("orbit", "dolly_in"), "wipe", "natural", "lower_third", "bold", "#111827"))
+    private val FASHION = listOf(
+        Style("editorial", "Editorial", "gradient", "#F5F5F4", "#A8A29E", listOf("light_leaks"), listOf("pan_left", "dolly_out"), "whip", "cinematic", "minimal", "elegant", "#111827"),
+        Style("street", "Street", "neon_night", "#18181B", "#3F3F46", listOf("bokeh", "lens_flare"), listOf("handheld", "arc_right"), "glitch", "moody", "split", "condensed", "#FACC15"),
+        Style("sale", "Big sale", "poster", "#E11D48", "#4C0519", listOf("confetti", "sparkle"), listOf("push_in", "float"), "flash", "vivid", "promo", "bold", "#FACC15"))
+    private val FARM = listOf(
+        Style("harvest", "Fresh harvest", "nature", "#15803D", "#052E16", listOf("leaves", "droplets"), listOf("crane_down", "dolly_in"), "fade", "warm", "lower_third", "condensed", "#FACC15"),
+        Style("golden", "Golden hour", "golden", "#F59E0B", "#7C2D12", listOf("god_rays", "bokeh"), listOf("dolly_out", "pan_right"), "fade", "warm", "poster", "bold", "#FFFFFF"),
+        Style("market", "Market day", "wood", "#92400E", "#451A03", listOf("ingredients"), listOf("handheld", "push_in"), "whip", "vivid", "promo", "rounded", "#FACC15"))
+    private val GENERAL = listOf(
+        Style("hero", "Hero product", "spotlight", "#111827", "#000000", listOf("god_rays", "sparkle"), listOf("dolly_in", "orbit"), "flash", "cinematic", "poster", "bold", "#F59E0B"),
+        Style("deal", "Hot deal", "poster", "#B3121F", "#2A0606", listOf("confetti", "embers"), listOf("push_in", "float"), "flash", "vivid", "promo", "bold", "#FACC15"),
+        Style("clean", "Clean studio", "studio", "#FFFFFF", "#E5E7EB", listOf("light_leaks"), listOf("orbit", "dolly_in"), "fade", "natural", "lower_third", "bold", "#B3121F"))
+
+    fun styles(category: String, title: String): List<Style> {
+        val c = "$category $title".lowercase()
+        return when {
+            Regex("ice cream|ice-cream|frozen|juice|drink|soda|water|smoothie|yogh?urt|milkshake|chill|beer").containsMatchIn(c) -> COLD
+            Regex("fast food|food|chicken|burger|pizza|chips|grill|braai|meat|sausage|nshima|salad|bread|cake|snack|restaurant").containsMatchIn(c) -> FOOD
+            Regex("beauty|cosmetic|perfume|skin|hair|nail|salon|lotion|make ?up").containsMatchIn(c) -> BEAUTY
+            Regex("electronic|phone|laptop|tv|speaker|headphone|gadget|charger|tech|computer").containsMatchIn(c) -> TECH
+            Regex("fashion|cloth|shoe|dress|shirt|bag|chitenge|jewel|watch").containsMatchIn(c) -> FASHION
+            Regex("fresh produce|grocer|agric|farm|vegetable|fruit|tomato|maize|seed|fertil|chicken feed").containsMatchIn(c) -> FARM
+            else -> GENERAL
+        }
+    }
+
+    /** A complete design for the product, in the given style (first style by default). */
+    fun design(category: String, title: String, description: String, priceK: String, offerPct: Double, brand: String, sources: Int, location: String, style: Style? = null): AdDesign {
+        val s = style ?: styles(category, title).first()
+        val n = sources.coerceIn(1, 4)
+        val secs = if (n == 1) 6f else (9f / n).coerceIn(2.8f, 4.5f)
+        return AdDesign(scene = s.scene, sceneColour = s.c1, sceneColour2 = s.c2, effects = s.effects, transition = s.transition, look = s.look,
+            shots = (0 until n).map { i -> AdShot(i, s.cameras[i % s.cameras.size], seconds = secs) }, name = s.label,
+            text = AdText(brand = brand.take(28), headline = headline(title, category), description = shortDescription(description, title), price = priceK,
+                oldPrice = if (offerPct > 0) oldPrice(priceK, offerPct) else "", offer = if (offerPct > 0) "-${offerPct.toInt()}%" else "",
+                cta = cta(category), details = location.take(60), layout = s.layout, font = s.font, brandColour = s.brandColour,
+                textColour = if (s.scene in listOf("studio", "marble") || s.c1 == "#FFFFFF" || s.c1 == "#F5F5F4") "#111827" else "#FFFFFF"))
+    }
+
+    /** Apply a style to an existing design, keeping the seller's own text and shots. */
+    fun restyle(d: AdDesign, s: Style) = d.copy(scene = s.scene, sceneColour = s.c1, sceneColour2 = s.c2, effects = s.effects, transition = s.transition, look = s.look, name = s.label,
+        shots = d.shots.mapIndexed { i, sh -> sh.copy(camera = s.cameras[i % s.cameras.size], effects = emptyList(), scene = null) },
+        text = d.text.copy(layout = s.layout, font = s.font, brandColour = s.brandColour,
+            textColour = if (s.scene in listOf("studio", "marble") || s.c1 == "#FFFFFF" || s.c1 == "#F5F5F4") "#111827" else "#FFFFFF"))
+
+    /** Short, punchy headline (max ~3 words) from the title. */
+    fun headline(title: String, category: String): String {
+        val words = title.replace(Regex("[^\\p{L}\\p{N} &'-]"), " ").split(Regex("\\s+")).filter { it.length > 1 }
+        val skip = setOf("for", "with", "and", "the", "of", "a", "in", "on", "fresh", "new", "brand", "sale", "selling", "available")
+        val core = words.filter { it.lowercase() !in skip }.take(3)
+        return (if (core.isEmpty()) category.ifBlank { "Fresh deal" } else core.joinToString(" ")).take(26)
+    }
+    fun shortDescription(description: String, title: String): String {
+        val first = description.split(Regex("(?<=[.!?])\\s+")).firstOrNull()?.trim().orEmpty()
+        return (first.ifBlank { title }).take(90)
+    }
+    fun cta(category: String) = when {
+        Regex("food|restaurant|chicken|pizza|burger", RegexOption.IGNORE_CASE).containsMatchIn(category) -> "Order now"
+        Regex("service", RegexOption.IGNORE_CASE).containsMatchIn(category) -> "Book now"
+        else -> "Buy now"
+    }
+    private fun oldPrice(priceK: String, offerPct: Double): String {
+        val v = priceK.filter { it.isDigit() || it == '.' }.toDoubleOrNull() ?: return ""
+        return "K%,.0f".format(v / (1 - offerPct / 100))
+    }
+}

@@ -270,9 +270,12 @@ fun AiProcessingScreen(onReady: () -> Unit, onFail: () -> Unit) {
                     tags = d.tags, priceHint = if (d.priceHighNgwee > 0) "AI suggests ${Fees.formatK(d.priceLowNgwee)}–${Fees.formatK(d.priceHighNgwee)} from ${d.comparables} listings in ${d.priceScope.ifBlank { "Zambia" }}" else null,
                     aiUsed = true, province = "Lusaka", district = app.session.value?.area ?: ""))
             }.onFailure { e ->
-                app.aiFallback.value = if (e is kotlinx.coroutines.TimeoutCancellationException) "Auto-fill is taking longer than usual. Tap \"Try auto-fill again\" or fill in the details yourself."
-                    else "Auto-fill didn't work this time: ${e.message ?: "error"} You can try again or fill in the details yourself."
-                app.listingForm.value = StoreLocation.applyTo(ctx, app.session.value?.uid, ListingForm(category = category ?: "", aiUsed = false, province = "Lusaka", district = app.session.value?.area ?: ""))
+                // Selo AI on the phone takes over: a first draft from the offline image labels — no service errors shown.
+                val local = selo.Nachipa01.domain.LocalDraft.from(labels, category, app.listingPrompt.value)
+                selo.Nachipa01.data.log.ActivityLog.error("autofill_cloud", e.message ?: e.javaClass.simpleName)
+                app.aiFallback.value = "Selo AI made a first draft on your phone. Check each detail and add your price."
+                app.listingForm.value = StoreLocation.applyTo(ctx, app.session.value?.uid, ListingForm(local.title, local.description, category = local.category, tags = local.tags,
+                    aiUsed = true, province = "Lusaka", district = app.session.value?.area ?: ""))
             }
             step = 4
         }.onSuccess { delay(400); onReady() }.onFailure { error = it.message ?: "Upload failed. Check your connection and try again." }
@@ -303,10 +306,10 @@ fun ReviewListingScreen(onBack: () -> Unit, onDone: () -> Unit, onPreview: () ->
     fun edit(field: String, change: ListingForm.() -> ListingForm) { val cur = app.listingForm.value ?: ListingForm(); app.listingForm.value = cur.change().copy(reviewed = cur.reviewed + field) }
     val pending = ListingForm.FIELDS.count { it !in f.reviewed }
     Column(Modifier.fillMaxSize()) {
-        SeloHeader(if (f.aiUsed) "Your Selo listing is ready" else "Add your listing details", if (f.aiUsed) "AI pre-filled it — check every field" else "Auto-fill wasn't available",
+        SeloHeader(if (f.aiUsed) "Your Selo listing is ready" else "Add your listing details", if (f.aiUsed) "AI pre-filled it — check every field" else "Fill in your product details",
             onBack = onBack)
         FormColumn {
-            app.aiFallback.value?.let { NoteBox(it, Tone.WARN, Icons.Outlined.Info); RetryAutofill() }
+            app.aiFallback.value?.let { NoteBox(it, Tone.INFO, Icons.Outlined.AutoAwesome); RetryAutofill() }
             if (app.listingMediaType.value == "photo" && app.capturedMedia.size > 1) {
                 Text("Photo order (first is the cover)", fontWeight = FontWeight.Bold); ReorderableThumbs(app.capturedMedia)
             }
@@ -515,7 +518,7 @@ private fun RetryAutofill() {
     var busy by remember { mutableStateOf(false) }
     val frames = app.uploaded.value?.framePaths.orEmpty()
     if (frames.isEmpty()) return
-    OutlineButton(if (busy) "Trying auto-fill again…" else "Try auto-fill again") {
+    OutlineButton(if (busy) "Improving the draft…" else "Improve with Selo AI") {
         if (busy) return@OutlineButton
         busy = true
         scope.launch {
@@ -529,7 +532,7 @@ private fun RetryAutofill() {
                         priceHint = if (d.priceHighNgwee > 0) "AI suggests ${Fees.formatK(d.priceLowNgwee)}–${Fees.formatK(d.priceHighNgwee)} from ${d.comparables} listings in ${d.priceScope.ifBlank { "Zambia" }}" else cur.priceHint)
                     app.ok("Auto-filled — check each field.")
                 }
-                .onFailure { app.info(if (it is kotlinx.coroutines.TimeoutCancellationException) "Still too slow — please fill in the details yourself." else (it.message ?: "Auto-fill didn't work.")) }
+                .onFailure { app.info("Selo AI's draft is still in place — adjust it and carry on.") }
             busy = false
         }
     }

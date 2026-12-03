@@ -5,4 +5,6 @@
     <files-path name="captures" path="captures/" />
     <!-- PDF receipts shared on WhatsApp / email -->
     <cache-path name="receipts" path="receipts/" />
+    <!-- Selo AI Ad Studio videos (shared to WhatsApp etc.) -->
+    <cache-path name="ads" path="ads/" />
 </paths>

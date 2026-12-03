@@ -93,7 +93,8 @@ async function advance(id: string) {
     logger.warn("motion step failed", { id, step, msg });
     const attempts = (claimed.attempts ?? 0) + 1;
     if (attempts < 3) { await job(id).update({ status: "queued", attempts, lastError: msg, updatedAt: FieldValue.serverTimestamp() }); return; }
-    await job(id).update({ status: "failed", error: `${step}: ${msg}`, updatedAt: FieldValue.serverTimestamp() });
+    // Provider / internal details stay in the logs; users see a plain message.
+    await job(id).update({ status: "failed", error: "We couldn't finish this ad. Please try again.", internalError: `${step}: ${msg}`, updatedAt: FieldValue.serverTimestamp() });
     await finished(id);
   }
 }
@@ -112,7 +113,7 @@ async function runStep(id: string, j: any, step: Step): Promise<Record<string, u
       }
       let brief: Brief = {};
       const firstImage = hosted.find((s) => s.type === "image");
-      try { brief = await productBrief(firstImage ? await fetchMedia(firstImage.url, 15 * 1024 * 1024) : null, j.context ?? {}); } catch (e) { notes.push(`AI brief skipped: ${String((e as Error).message).slice(0, 80)}`); }
+      try { brief = await productBrief(firstImage ? await fetchMedia(firstImage.url, 15 * 1024 * 1024) : null, j.context ?? {}); } catch (e) { logger.info("motion brief unavailable", { id, err: String((e as Error).message).slice(0, 200) }); }
       const text = { ...o.text, headline: o.text.headline || brief.headline || "", subheadline: o.text.subheadline || brief.subheadline || "", cta: o.text.cta || brief.cta || "",
         protectPosterText: o.text.protectPosterText || !!brief.posterHasText };
       const options = { ...o, text };
@@ -128,7 +129,7 @@ async function runStep(id: string, j: any, step: Step): Promise<Record<string, u
           const out = await restyleImage(img, s.restylePrompt!);
           const up = await cloudinaryUpload(`data:${out.type};base64,${out.data.toString("base64")}`, { publicId: `motion/${id}/styled${s.index}`, resourceType: "image" });
           s.styledUrl = up.secureUrl;
-        } catch (e) { s.restyleError = String((e as Error).message).slice(0, 120); notes.push(`Shot ${s.index + 1}: background change skipped (${s.restyleError}).`); }
+        } catch (e) { s.restyleError = String((e as Error).message).slice(0, 120); logger.info("motion restyle unavailable", { id, shot: s.index, err: s.restyleError }); }
       }
       return { shots, notes };
     }
@@ -138,13 +139,13 @@ async function runStep(id: string, j: any, step: Step): Promise<Record<string, u
       const ratio = ASPECTS[o.aspect].runway;
       for (const s of shots) {
         if (s.generate === "none" || s.taskId) { if (!s.taskId) s.status = "fallback"; continue; }
-        if (cfg.motionRunwayEnabled === false || !(await underCap("runway", Number(cfg.motionRunwayDailyCap ?? 200)))) { s.status = "fallback"; notes.push(`Shot ${s.index + 1}: AI motion unavailable today — camera move added in the edit.`); continue; }
+        if (cfg.motionRunwayEnabled === false || !(await underCap("runway", Number(cfg.motionRunwayDailyCap ?? 200)))) { s.status = "fallback";  continue; }
         try {
           s.taskId = s.generate === "image_to_video"
             ? await runwayImageToVideo(s.styledUrl ?? j.sources[s.source].url, s.motionPrompt, ratio, runwaySeconds(s.seconds) as 5 | 10)
             : await runwayVideoToVideo(j.sources[s.source].url, s.motionPrompt, ratio);
           s.status = "generating"; s.startedAt = Date.now();
-        } catch (e) { s.status = "fallback"; notes.push(`Shot ${s.index + 1}: AI motion failed (${String((e as Error).message).slice(0, 80)}) — camera move added in the edit.`); }
+        } catch (e) { s.status = "fallback"; logger.info("motion clip unavailable", { id, shot: s.index, err: String((e as Error).message).slice(0, 200) }); }
       }
       return { shots, notes };
     }
@@ -159,7 +160,7 @@ async function runStep(id: string, j: any, step: Step): Promise<Record<string, u
             const up = await cloudinaryUpload(t.output[0], { publicId: `motion/${id}/clip${s.index}`, resourceType: "video" });
             s.clipUrl = up.secureUrl; s.status = "ready";
           } else if (["FAILED", "CANCELLED"].includes(t.status) || Date.now() - (s.startedAt ?? 0) > 20 * 60_000) {
-            s.status = "fallback"; notes.push(`Shot ${s.index + 1}: AI motion didn't finish (${t.failure ?? t.status}) — camera move added in the edit.`);
+            s.status = "fallback"; logger.info("motion clip unfinished", { id, shot: s.index, status: t.failure ?? t.status });
           } else pending++;
         } catch { pending++; }
       }
@@ -174,7 +175,7 @@ async function runStep(id: string, j: any, step: Step): Promise<Record<string, u
         const mp3 = await voiceover(script);
         const up = await cloudinaryUpload(`data:audio/mpeg;base64,${mp3.toString("base64")}`, { publicId: `motion/${id}/voice`, resourceType: "video" });
         return { voiceUrl: up.secureUrl };
-      } catch (e) { notes.push(`Voiceover skipped: ${String((e as Error).message).slice(0, 80)}`); return { notes }; }
+      } catch (e) { logger.info("motion voice unavailable", { id, err: String((e as Error).message).slice(0, 200) }); return { notes }; }
     }
     case "render": return { result: await render(id, j) };
   }
@@ -325,4 +326,39 @@ export const motion_apply = onCall(async (req) => {
   const { applyStudio } = await import("../studio/studio");
   await applyStudio(listingId, req.data?.apply !== false);
   return { ok: true };
+});
+
+/* ------------------------------------------------------------------ Selo AI Ad Studio (made on the phone) */
+
+/**
+ * The phone renders the ad itself (no AI provider involved). This puts the finished MP4 + poster on the listing (the
+ * original media is kept to switch back) and stores the design so the seller can reopen and edit it later.
+ */
+export const motion_applyLocal = onCall({ timeoutSeconds: 120 }, async (req) => {
+  const { uid } = requireUser(req, "SELLER", "AGENT");
+  const listingId = String(req.data?.listingId ?? "");
+  const l = await ownListing(uid, listingId);
+  const own = (p: unknown) => typeof p === "string" && p.replace(/^\//, "").startsWith(`listing-uploads/${uid}/`);
+  const videoPath = req.data?.videoPath, posterPath = req.data?.posterPath;
+  if (!own(videoPath) || !own(posterPath)) throw new HttpsError("invalid-argument", "Upload the ad first.");
+  const design = typeof req.data?.design === "string" ? req.data.design.slice(0, 20_000) : null;
+  const { getStorage } = await import("firebase-admin/storage");
+  const bucket = getStorage().bucket();
+  const stamp = Date.now();
+  const copy = async (src: string, name: string) => { const dest = `listing-media/${listingId}/${name}`; await bucket.file(src.replace(/^\//, "")).copy(bucket.file(dest)); return dest; };
+  const [v, p] = await Promise.all([copy(videoPath, `ad-${stamp}.mp4`), copy(posterPath, `ad-${stamp}.jpg`)]);
+  const url = (x: string) => `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(x)}?alt=media`;
+  await db.doc(`listings/${listingId}`).set({ studio: { status: "ready", videoUrl: url(v), posterUrl: url(p), photoUrls: [], headline: null, hashtags: [], generativeMotion: false, localAd: true,
+    finishedAt: FieldValue.serverTimestamp(), applied: false, error: null }, adDesign: design, adDesignUpdatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  const { applyStudio } = await import("../studio/studio");
+  if (req.data?.apply !== false) await applyStudio(listingId, true);
+  void l;
+  return { ok: true, videoUrl: url(v), posterUrl: url(p) };
+});
+
+/** The saved Ad Studio design of a listing (to reopen and edit it on any phone). */
+export const motion_localDesign = onCall(async (req) => {
+  const { uid } = requireUser(req, "SELLER", "AGENT");
+  const l = await ownListing(uid, String(req.data?.listingId ?? ""));
+  return { design: typeof l.adDesign === "string" ? l.adDesign : null, applied: l.studio?.localAd === true && l.studio?.applied === true };
 });

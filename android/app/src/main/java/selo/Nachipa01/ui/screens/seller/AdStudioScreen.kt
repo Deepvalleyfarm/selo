@@ -1,0 +1,401 @@
+package selo.Nachipa01.ui.screens.seller
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import selo.Nachipa01.domain.Fees
+import selo.Nachipa01.domain.adstudio.*
+import selo.Nachipa01.ui.LocalAppState
+import selo.Nachipa01.ui.components.*
+import selo.Nachipa01.ui.theme.Selo
+import java.io.File
+
+/**
+ * Selo AI Ad Studio — commercial animated ads made entirely on the phone. Selo AI art-directs a first design from the
+ * product; the seller tries styles, backgrounds, camera moves, effects, text layouts and fonts with an instant live
+ * preview, then renders the video on the phone and puts it on the listing. Designs are saved and can be edited later.
+ */
+private const val PREVIEW_LONG_SIDE = 720
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
+    val app = LocalAppState.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<String?>("Selo AI is preparing your studio…") }
+    var listing by remember { mutableStateOf<selo.Nachipa01.data.model.Listing?>(null) }
+    var photos by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var extraUris by remember { mutableStateOf<List<String>>(emptyList()) }
+    var assets by remember { mutableStateOf<AdAssets?>(null) }
+    var design by remember { mutableStateOf<AdDesign?>(null) }
+    var restored by remember { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var shotSel by remember { mutableIntStateOf(0) }
+    var time by remember { mutableFloatStateOf(0f) }
+    var playing by remember { mutableStateOf(true) }
+    var exportProgress by remember { mutableStateOf<Float?>(null) }
+    var result by remember { mutableStateOf<AdExporter.Result?>(null) }
+    var note by remember { mutableStateOf<String?>(null) }
+
+    suspend fun rebuildAssets(bitmaps: List<Bitmap>) {
+        status = "Selo AI is cutting out your product…"
+        val cuts = cutouts(ctx, bitmaps)
+        assets = withContext(Dispatchers.Default) { AdAssets(bitmaps, cuts) }
+        status = null
+    }
+
+    // Load the listing, its photos, the saved design (phone first, then the one stored with the listing), cut-outs.
+    LaunchedEffect(listingId) {
+        val l = runCatching { app.backend.listing(listingId) }.getOrNull()
+        listing = l
+        val saved = AdDraftStore.load(ctx, listingId)
+        extraUris = saved?.second.orEmpty()
+        val urls = (l?.photoUrls.orEmpty().ifEmpty { listOfNotNull(l?.thumbUrl) })
+        val bitmaps = withContext(Dispatchers.IO) { urls.take(6).mapNotNull { loadUrl(it) } + extraUris.mapNotNull { loadUri(ctx, Uri.parse(it)) } }
+        photos = bitmaps
+        if (bitmaps.isEmpty()) { status = "Add a photo of your product to start."; return@LaunchedEffect }
+        val serverDesign = if (saved == null) runCatching { app.backend.motion("motion_localDesign", mapOf("listingId" to listingId))["design"] as? String }.getOrNull() else null
+        design = (saved?.first ?: serverDesign?.let { runCatching { AdDesign.fromJson(JSONObject(it)) }.getOrNull() })?.also { restored = true }
+            ?: l.directed(bitmaps.size, app.session.value?.storeName ?: l?.sellerName ?: "")
+        rebuildAssets(bitmaps)
+    }
+    // Auto-save every change (debounced): designs can be reopened and edited later.
+    LaunchedEffect(design, extraUris) { val d = design ?: return@LaunchedEffect; delay(700); AdDraftStore.save(ctx, listingId, d, extraUris) }
+    // Real-time preview clock.
+    LaunchedEffect(playing, design?.totalSeconds) {
+        val total = design?.totalSeconds ?: return@LaunchedEffect
+        if (!playing) return@LaunchedEffect
+        var last = 0L
+        while (true) { withFrameNanos { now -> if (last != 0L) time = (time + (now - last) / 1e9f) % total; last = now } }
+    }
+
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        uris.forEach { runCatching { ctx.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+        scope.launch {
+            val added = withContext(Dispatchers.IO) { uris.mapNotNull { u -> loadUri(ctx, u)?.let { u.toString() to it } } }
+            if (added.isEmpty()) return@launch
+            extraUris = extraUris + added.map { it.first }
+            photos = photos + added.map { it.second }
+            design = design?.let { d -> d.copy(shots = d.shots + added.indices.map { i -> AdShot(photos.size - added.size + i, AdCatalogue.CAMERA[(d.shots.size + i) % 6].id, seconds = 3.5f) }) }
+            rebuildAssets(photos)
+        }
+    }
+
+    fun update(jump: Float? = null, f: AdDesign.() -> AdDesign) { design = design?.f(); if (jump != null) time = jump.coerceIn(0f, (design?.totalSeconds ?: 1f) - 0.05f) }
+
+    Column(Modifier.fillMaxSize().background(Color(0xFF0F0F14))) {
+        SeloHeader("Selo AI Ad Studio", listing?.title ?: "Animated ad", onBack = onBack)
+        val d = design; val a = assets
+        if (result != null && d != null) { ResultView(result!!, listingId, d, onEdit = { result = null; playing = true }, onDone = onBack); return@Column }
+        if (d == null || a == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                    if (photos.isEmpty() && status?.startsWith("Add") == true) { Text(status!!, color = Color.White); Spacer(Modifier.height(12.dp)); PrimaryButton("Add photos") { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
+                    else { CircularProgressIndicator(color = Selo.Red); Spacer(Modifier.height(12.dp)); Text(status ?: "", color = Color.White, fontSize = 13.sp) }
+                }
+            }
+            return@Column
+        }
+        // ---------------- live preview
+        Box(Modifier.fillMaxWidth().weight(0.46f).padding(top = 8.dp), contentAlignment = Alignment.Center) {
+            AdPreview(d, a, time, Modifier.fillMaxHeight().clip(RoundedCornerShape(14.dp)).clickable { playing = !playing })
+            if (!playing) Icon(Icons.Outlined.PlayCircle, "Play", tint = Color.White, modifier = Modifier.size(56.dp))
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ playing = !playing }) { Icon(if (playing) Icons.Outlined.PauseCircle else Icons.Outlined.PlayCircle, if (playing) "Pause" else "Play", tint = Color.White) }
+            Slider(time, { time = it; playing = false }, valueRange = 0f..d.totalSeconds, modifier = Modifier.weight(1f),
+                colors = SliderDefaults.colors(thumbColor = Selo.Red, activeTrackColor = Selo.Red))
+            Text("%.1fs".format(d.totalSeconds), color = Color.White, fontSize = 12.sp)
+        }
+        if (restored) Text("Your saved design — keep editing or pick a Selo AI style.", color = Color(0xFFB4B4C0), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
+        // ---------------- controls
+        val tabs = listOf("Selo AI", "Background", "Motion", "Effects", "Text", "Look & format")
+        ScrollableTabRow(tab, edgePadding = 8.dp, containerColor = Color(0xFF16161D), contentColor = Color.White) {
+            tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t, fontSize = 13.sp, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal) }) }
+        }
+        Column(Modifier.weight(0.54f).fillMaxWidth().background(Color.White).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (tab) {
+                0 -> StylesTab(d, a, listing) { s -> update(0.2f) { SeloAiDirector.restyle(this, s) }; restored = false }
+                1 -> {
+                    Group("Scene") { Chips(AdCatalogue.SCENES, d.scene) { id -> update { copy(scene = id, shots = shots.map { it.copy(scene = null) }) } } }
+                    if (d.scene in listOf("colour", "gradient", "poster", "spotlight", "fresh", "party", "sunburst")) {
+                        Group("Colour") { Swatches(d.sceneColour) { c -> update { copy(sceneColour = c) } } }
+                        Group("Second colour") { Swatches(d.sceneColour2) { c -> update { copy(sceneColour2 = c) } } }
+                    }
+                    Text(if (a.hasCutout) "✓ Selo AI cut your product out of the photo, so any scene works." else "Your photo shows as a framed card on the scene. For a clean cut-out, use a photo with the product on a plain background.",
+                        color = Selo.Mute, fontSize = 12.sp)
+                    OutlineButton("Add more photos") { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                }
+                2 -> {
+                    Group("Shots") {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            d.shots.forEachIndexed { i, s -> ShotThumb(a, s.source, i + 1, i == shotSel) { shotSel = i; update(d.shots.take(i).sumOf { it.seconds.toDouble() }.toFloat() + 0.3f) { this } } }
+                            if (d.shots.size < 6) Box(Modifier.size(64.dp).border(1.dp, Selo.Line, RoundedCornerShape(10.dp)).clickable {
+                                update { copy(shots = shots + AdShot((shots.size) % a.sources.size, AdCatalogue.CAMERA[shots.size % 6].id, seconds = 3.5f)) } }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, "Add shot") }
+                        }
+                    }
+                    val sel = shotSel.coerceIn(0, d.shots.lastIndex); val s = d.shots[sel]
+                    Group("Camera move — shot ${sel + 1}") { Chips(AdCatalogue.CAMERA, s.camera) { id -> update(d.shots.take(sel).sumOf { it.seconds.toDouble() }.toFloat() + 0.1f) { copy(shots = shots.mapIndexed { i, x -> if (i == sel) x.copy(camera = id) else x }) } } }
+                    Group("Photo for this shot") { Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        a.sources.indices.forEach { si -> ShotThumb(a, si, null, si == s.source) { update { copy(shots = shots.mapIndexed { i, x -> if (i == sel) x.copy(source = si) else x }) } } } } }
+                    Group("Shot length: %.1f s".format(s.seconds)) { Slider(s.seconds, { v -> update { copy(shots = shots.mapIndexed { i, x -> if (i == sel) x.copy(seconds = v) else x }) } }, valueRange = 2f..8f,
+                        colors = SliderDefaults.colors(thumbColor = Selo.Red, activeTrackColor = Selo.Red)) }
+                    if (d.shots.size > 1) TextButton({ update { copy(shots = shots.filterIndexed { i, _ -> i != sel }) }; shotSel = 0 }) { Text("Remove shot ${sel + 1}", color = Selo.Red) }
+                    Group("Transition between shots") { Chips(AdCatalogue.TRANSITIONS, d.transition) { id -> update((d.shots.first().seconds - 0.7f)) { copy(transition = id) } } }
+                }
+                3 -> {
+                    Group("Effects (up to 4)") {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AdCatalogue.EFFECTS.forEach { e -> SeloChip(e.label, e.id in d.effects) { update { copy(effects = if (e.id in effects) effects - e.id else if (effects.size < 4) effects + e.id else effects, shots = shots.map { it.copy(effects = emptyList()) }) } } }
+                        }
+                    }
+                    Group("Strength") { Slider(d.intensity, { v -> update { copy(intensity = v) } }, valueRange = 0.4f..1.6f, colors = SliderDefaults.colors(thumbColor = Selo.Red, activeTrackColor = Selo.Red)) }
+                }
+                4 -> TextTab(d) { f -> update(1.6f, f) }
+                else -> {
+                    Group("Colour look") { Chips(AdCatalogue.LOOKS, d.look) { id -> update { copy(look = id) } } }
+                    Group("Format") { Chips(AdCatalogue.ASPECTS, d.aspect) { id -> update { copy(aspect = id) } } }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Switch(d.endCard, { v -> update { copy(endCard = v) } }); Spacer(Modifier.width(8.dp)); Text("End card with price and Buy button", fontSize = 13.sp) }
+                }
+            }
+            note?.let { Text(it, color = Selo.Mute, fontSize = 12.sp) }
+            exportProgress?.let { p ->
+                Text("Selo AI is making your video… ${(p * 100).toInt()}%", fontWeight = FontWeight.SemiBold); LinearProgressIndicator({ p }, Modifier.fillMaxWidth(), color = Selo.Red)
+            } ?: PrimaryButton("Create video (%.0f s)".format(d.totalSeconds)) {
+                playing = false; exportProgress = 0f; note = null
+                scope.launch {
+                    runCatching { AdExporter.export(d, a, File(ctx.cacheDir, "ads")) { p -> exportProgress = p } }
+                        .onSuccess { result = it }.onFailure { selo.Nachipa01.data.log.ActivityLog.error("ad_export", it.message); note = "This phone couldn't make the video in one go. Try a shorter ad or the Square format." }
+                    exportProgress = null
+                }
+            }
+            Text("Made on your phone by Selo AI — no data used until you upload it.", color = Selo.Mute, fontSize = 11.sp)
+        }
+    }
+}
+
+/** Selo AI's first design for this listing. */
+private fun selo.Nachipa01.data.model.Listing?.directed(sources: Int, brand: String): AdDesign {
+    val l = this
+    val priceK = l?.let { Fees.formatK(it.offerPriceNgwee).replace(" ", "") } ?: ""
+    return SeloAiDirector.design(l?.category ?: "", l?.title ?: "", l?.description ?: "", priceK, l?.discountPct ?: 0.0, brand, sources, l?.locationLabel ?: "")
+}
+
+/* ---------------------------------------------------------------- preview */
+
+@Composable
+fun AdPreview(design: AdDesign, assets: AdAssets, time: Float, modifier: Modifier = Modifier) {
+    val renderer = remember(design, assets) { AdRenderer(design, assets) }
+    val (lw, lh) = design.size(PREVIEW_LONG_SIDE)
+    Canvas(modifier.aspectRatio(lw / lh.toFloat()).semantics { contentDescription = "Ad preview" }) {
+        drawIntoCanvas { c -> val nc = c.nativeCanvas; val s = nc.save(); nc.scale(size.width / lw, size.height / lh); renderer.draw(nc, lw, lh, time); nc.restoreToCount(s) }
+    }
+}
+
+@Composable
+private fun StylesTab(d: AdDesign, a: AdAssets, l: selo.Nachipa01.data.model.Listing?, onPick: (SeloAiDirector.Style) -> Unit) {
+    val recommended = remember(l) { SeloAiDirector.styles(l?.category ?: "", l?.title ?: "") }
+    val more = remember(l) { listOf("Fast food", "Ice cream", "Beauty", "Electronics", "Fashion", "Fresh produce", "Other").flatMap { SeloAiDirector.styles(it, "") }.distinctBy { it.id }.filter { s -> recommended.none { it.id == s.id } } }
+    Text("Selo AI styles for your product — tap one to try it. Your text and photos stay.", color = Selo.Mute, fontSize = 12.sp)
+    Group("Recommended") { StyleRow(recommended, d, a, onPick) }
+    Group("More styles") { StyleRow(more, d, a, onPick) }
+}
+
+@Composable
+private fun StyleRow(styles: List<SeloAiDirector.Style>, d: AdDesign, a: AdAssets, onPick: (SeloAiDirector.Style) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        styles.forEach { s ->
+            val thumb = remember(s.id, d.text, d.shots.firstOrNull()?.source, a) { styleThumb(SeloAiDirector.restyle(d, s).copy(aspect = "9:16"), a) }
+            Column(Modifier.width(96.dp).clickable { onPick(s) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Image(thumb.asImageBitmap(), s.label, Modifier.size(96.dp, 170.dp).clip(RoundedCornerShape(10.dp)).border(if (d.name == s.label) 3.dp else 0.dp, Selo.Red, RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                Text(s.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+            }
+        }
+    }
+}
+
+private fun styleThumb(d: AdDesign, a: AdAssets): Bitmap {
+    val (w, h) = d.size(360); val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    AdRenderer(d, a).draw(android.graphics.Canvas(b), w, h, 2.2f.coerceAtMost(d.shots.first().seconds - 0.2f)); return b
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TextTab(d: AdDesign, update: (AdDesign.() -> AdDesign) -> Unit) {
+    val t = d.text
+    fun set(f: AdText.() -> AdText) = update { copy(text = text.f()) }
+    Group("Layout") { Chips(AdCatalogue.LAYOUTS, t.layout) { id -> set { copy(layout = id) } } }
+    Group("Font") { Chips(AdCatalogue.FONTS, t.font) { id -> set { copy(font = id) } } }
+    Group("Text animation") { Chips(AdCatalogue.TEXT_ANIMS, t.anim) { id -> set { copy(anim = id) } } }
+    SeloField("Headline", t.headline, { v -> set { copy(headline = v.take(32)) } }, placeholder = "e.g. Crispy goodness")
+    SeloField("Description", t.description, { v -> set { copy(description = v.take(110)) } }, singleLine = false)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SeloField("Price", t.price, { v -> set { copy(price = v.take(14)) } }, Modifier.weight(1f))
+        SeloField("Was (optional)", t.oldPrice, { v -> set { copy(oldPrice = v.take(14)) } }, Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SeloField("Button text", t.cta, { v -> set { copy(cta = v.take(18)) } }, Modifier.weight(1f))
+        SeloField("Offer (e.g. -20%)", t.offer, { v -> set { copy(offer = v.take(10)) } }, Modifier.weight(1f))
+    }
+    SeloField("Shop / brand name", t.brand, { v -> set { copy(brand = v.take(28)) } })
+    SeloField("Details line (location, phone)", t.details, { v -> set { copy(details = v.take(70)) } })
+    Group("Accent colour (headline, price, button)") { Swatches(t.brandColour) { c -> set { copy(brandColour = c) } } }
+    Group("Text colour") { Swatches(t.textColour) { c -> set { copy(textColour = c) } } }
+    Row(verticalAlignment = Alignment.CenterVertically) { Switch(t.showPrice, { v -> set { copy(showPrice = v) } }); Text("  Show price", fontSize = 13.sp); Spacer(Modifier.width(16.dp))
+        Switch(t.showButton, { v -> set { copy(showButton = v) } }); Text("  Show Buy button", fontSize = 13.sp) }
+}
+
+/* ---------------------------------------------------------------- result */
+
+@Composable
+private fun ResultView(r: AdExporter.Result, listingId: String, d: AdDesign, onEdit: () -> Unit, onDone: () -> Unit) {
+    val app = LocalAppState.current; val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }; var msg by remember { mutableStateOf<String?>(null) }; var applied by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Your ad is ready", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
+        val player = remember(r.video) { ExoPlayer.Builder(ctx).build().apply { setMediaItem(MediaItem.fromUri(Uri.fromFile(r.video))); repeatMode = Player.REPEAT_MODE_ONE; prepare(); playWhenReady = true } }
+        DisposableEffect(player) { onDispose { player.release() } }
+        AndroidView({ PlayerView(it).apply { this.player = player; useController = false } }, Modifier.fillMaxWidth().aspectRatio(r.width / r.height.toFloat()).clip(RoundedCornerShape(12.dp)).background(Color.Black))
+        msg?.let { Text(it, fontSize = 13.sp, color = if (applied) Selo.GreenDark else Selo.Red) }
+        PrimaryButton(if (applied) "On your listing ✓" else "Use on my listing", color = Selo.Green, loading = busy, enabled = !busy && !applied) {
+            busy = true; msg = null
+            scope.launch {
+                runCatching {
+                    val paths = app.backend.uploadMedia(listOf(Uri.fromFile(r.video), Uri.fromFile(r.poster))) { }
+                    app.backend.motion("motion_applyLocal", mapOf("listingId" to listingId, "videoPath" to paths[0], "posterPath" to paths[1], "design" to d.toJson().toString(), "apply" to true))
+                }.onSuccess { applied = true; msg = "Buyers now see this ad on your listing. You can come back and edit it any time." }
+                    .onFailure { msg = "Couldn't upload the ad. Check your connection and try again." }
+                busy = false
+            }
+        }
+        OutlineButton("Share on WhatsApp & more") {
+            val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", r.video)
+            ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share your ad"))
+        }
+        if (applied) OutlineButton("Promote it as a Feed Story") { app.navRequest.value = "promote/$listingId/story" }
+        OutlineButton("Keep editing") { onEdit() }
+        TextButton(onDone) { Text("Done", color = Selo.Mute) }
+    }
+}
+
+/* ---------------------------------------------------------------- small UI pieces */
+
+@Composable private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp); content()
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun Chips(items: List<Opt>, selected: String, onPick: (String) -> Unit) =
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { items.forEach { SeloChip(it.label, it.id == selected) { onPick(it.id) } } }
+
+@Composable private fun Swatches(selected: String, onPick: (String) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    AdCatalogue.COLOURS.forEach { h ->
+        Box(Modifier.size(34.dp).background(Color(android.graphics.Color.parseColor(h)), CircleShape)
+            .border(if (h.equals(selected, true)) 3.dp else 1.dp, if (h.equals(selected, true)) Selo.Red else Selo.Line, CircleShape).clickable { onPick(h) }.semantics { contentDescription = "Colour $h" })
+    }
+}
+
+@Composable private fun ShotThumb(a: AdAssets, source: Int, number: Int?, selected: Boolean, onClick: () -> Unit) {
+    val b = a.sources.getOrNull(source)?.photo ?: return
+    Box(Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).border(if (selected) 3.dp else 0.dp, Selo.Red, RoundedCornerShape(10.dp)).clickable(onClick = onClick)) {
+        Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        number?.let { Text("$it", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.align(Alignment.TopStart).background(Color(0x99000000), RoundedCornerShape(bottomEnd = 8.dp)).padding(horizontal = 6.dp)) }
+    }
+}
+
+/* ---------------------------------------------------------------- media + cut-outs (on the phone) */
+
+private const val MAX_SIDE = 1280
+
+private fun loadUrl(url: String): Bitmap? = runCatching {
+    val bytes = java.net.URL(url).openStream().use { it.readBytes() }
+    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+    var s = 1; while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= MAX_SIDE) s *= 2
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })
+}.getOrNull()
+
+private fun loadUri(ctx: Context, uri: Uri): Bitmap? = runCatching {
+    if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { dec, info, _ ->
+        dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        val s = maxOf(info.size.width, info.size.height); if (s > MAX_SIDE) dec.setTargetSize(info.size.width * MAX_SIDE / s, info.size.height * MAX_SIDE / s)
+    } else ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it) }
+}.getOrNull()
+
+/** Product cut-outs with ML Kit on the phone. Quietly returns nulls (framed-card style) if the tool isn't available. */
+private suspend fun cutouts(ctx: Context, photos: List<Bitmap>): List<Bitmap?> = runCatching {
+    val seg = SubjectSegmentation.getClient(SubjectSegmenterOptions.Builder().enableForegroundBitmap().build())
+    val mi = com.google.android.gms.common.moduleinstall.ModuleInstall.getClient(ctx)
+    val have = runCatching { mi.areModulesAvailable(seg).await().areModulesAvailable() }.getOrDefault(true)
+    if (!have) {
+        runCatching { mi.installModules(com.google.android.gms.common.moduleinstall.ModuleInstallRequest.newBuilder().addApi(seg).build()).await() }
+        withTimeoutOrNull(45_000) { while (!runCatching { mi.areModulesAvailable(seg).await().areModulesAvailable() }.getOrDefault(false)) delay(1_500); true } ?: return@runCatching photos.map { null }
+    }
+    photos.map { b -> runCatching { seg.process(InputImage.fromBitmap(b, 0)).await().foregroundBitmap }.getOrNull() }
+}.getOrDefault(photos.map { null })
+
+/** Designs saved on the phone per listing (with any extra photos the seller added), reopened for editing. */
+object AdDraftStore {
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("ad_studio", Context.MODE_PRIVATE)
+    fun save(ctx: Context, listingId: String, d: AdDesign, extra: List<String>) {
+        prefs(ctx).edit().putString("ad_$listingId", JSONObject().put("design", d.toJson()).put("extra", JSONArray(extra)).toString()).apply()
+    }
+    fun load(ctx: Context, listingId: String): Pair<AdDesign, List<String>>? = runCatching {
+        val j = JSONObject(prefs(ctx).getString("ad_$listingId", null) ?: return null)
+        val ex = j.optJSONArray("extra"); AdDesign.fromJson(j.getJSONObject("design")) to (0 until (ex?.length() ?: 0)).map { ex!!.getString(it) }
+    }.getOrNull()
+}

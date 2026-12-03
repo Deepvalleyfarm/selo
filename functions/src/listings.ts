@@ -190,7 +190,8 @@ export const listing_publish = onCall({ timeoutSeconds: 120 }, async (req) => {
   await b.commit();
   // Listing Studio: produce the professional version in the background (originals stay live until it's ready).
   const cfg = await (await import("./config")).loadConfig() as Record<string, unknown>;
-  if (cfg.studioEnabled !== false && cfg.studioAutoStart !== false)
+  // Cloud studio only when switched on in Configuration; sellers make animated ads on the phone (Selo AI Ad Studio).
+  if (cfg.studioEnabled !== false && cfg.studioAutoStart === true)
     await (await import("./studio/studio")).startStudio(listingId, uid).catch((e) => logger.warn("studio start failed", String(e)));
   return { listingId, status };
 });

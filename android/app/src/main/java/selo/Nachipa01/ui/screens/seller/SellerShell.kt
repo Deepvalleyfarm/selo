@@ -271,18 +271,17 @@ private fun StudioStrip(c: SellerListingCard, onMsg: (String?) -> Unit, onChange
     Row(Modifier.fillMaxWidth().padding(top = 8.dp).background(Selo.Purple.copy(.07f), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.AutoAwesome, null, tint = Selo.Purple, modifier = Modifier.size(16.dp))
-        Text(when (c.studioStatus) { "processing" -> "  Studio is producing your pro video…"; "ready" -> if (c.studioApplied) "  Studio version is live" else "  Studio version ready"
-            "failed" -> "  Studio couldn't finish — original is live"; else -> "  Make a studio-quality version" }, fontSize = 12.sp, color = Selo.Purple, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(when (c.studioStatus) { "processing" -> "  Making your studio version…"; "ready" -> if (c.studioApplied) "  Animated ad is live" else "  Animated ad ready"
+            else -> "  Make an animated ad with Selo AI" }, fontSize = 12.sp, color = Selo.Purple, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         when {
             busy -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Selo.Purple)
-            c.studioStatus == "processing" -> {}
             c.studioStatus == "ready" && c.studioApplied -> QuickLink("Use original") { go { app.backend.studioApply(c.id, false); "Original media restored." } }
-            c.studioStatus == "ready" -> QuickLink("Use studio") { go { app.backend.studioApply(c.id, true); "Studio version is now live." } }
-            else -> QuickLink(if (c.studioStatus == "failed") "Try again" else "Create") { go { app.backend.studioStart(c.id) ?: "Studio started. We'll update this listing when it's ready." } }
+            c.studioStatus == "ready" -> QuickLink("Use it") { go { app.backend.studioApply(c.id, true); "Your animated ad is now live." } }
+            else -> {}
         }
         // Motion Studio: animated lifestyle ad with camera moves, effects, backgrounds and transitions
-        QuickLink("Animate", enabled = c.studioStatus != "processing") {
-            app.navRequest.value = "motion/${c.id}?t=${android.net.Uri.encode(c.title)}&p=${android.net.Uri.encode("K" + "%.0f".format(c.priceNgwee / 100.0))}"
+        QuickLink(if (c.studioStatus == "ready") "Edit ad" else "Create ad") {
+            app.navRequest.value = "adstudio/${c.id}"
         }
     }
 }
