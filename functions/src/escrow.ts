@@ -10,7 +10,7 @@ import { getDatabase } from "firebase-admin/database";
 import { DB_ID, LIPILA_API_KEY, LIPILA_WEBHOOK_SECRET, MAPS_API_KEY, PlatformConfig, db, loadConfig, SMS_SECRETS } from "./config";
 import { acceptanceRate, haversineKm, withinWorkingHours, canTransition, collectionFailureReason, network, nextRetryMinutes, normaliseMsisdn, operatorLabel, OrderState, quote, split } from "./domain";
 import { onPromoCollection } from "./promotions";
-import { writeLedger, type Leg } from "./ledger";
+import { creditSellerInTx, writeLedger, type Leg } from "./ledger";
 import { isFailed, isSuccessful, lipila } from "./lipila";
 import { DEFAULT_TOLERANCE_SECONDS, isSuccessStatus, parseSecrets, toPayload, verifyLipilaSignature } from "./payments/lipila-webhook";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
@@ -589,28 +589,24 @@ export const rider_acceptOrder = onCall(async (req) => {
 export const rider_markCollected = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async (req) => {
   const { uid } = requireUser(req, "RIDER");
   const id = str(req.data?.orderId, "order");
-  const cfg = await loadConfig();
+  // Escrow rule: the seller is paid when the rider collects the order (into the seller's Selo Ledger); the rider is paid
+  // only when the delivery is confirmed with the buyer's code (deliveryConfirmation.releaseInTx → rider's Selo Ledger).
   const o: Record<string, any> = await db.runTransaction(async (tx): Promise<Record<string, any>> => {
     const o = (await tx.get(orderRef(id))).data();
     if (!o || o.riderUid !== uid) throw new HttpsError("not-found", "Order not found.");
     move(tx, id, "RIDER_ASSIGNED", "PICKED_UP", { collectedAt: FieldValue.serverTimestamp(), collectionPhoto: req.data?.photoPath ?? null });
     const s = split(o.goodsNgwee, o.deliveryNgwee, o.feeSnapshot);
-    const atPickup = !o.isParcel && (o.feeSnapshot?.sellerReleaseOn ?? cfg.sellerReleaseOn) === "pickup";
+    const atPickup = !o.isParcel && (o.sellerPayoutStatus ?? "HELD") === "HELD";
     if (atPickup) {
-      tx.update(orderRef(id), { sellerPayoutStatus: "RELEASING" });
-      writeLedger(tx, { kind: "order", orderId: id, type: "RELEASED", leg: "seller_proceeds", party: "seller", partyUid: o.sellerUid, amountNgwee: s.sellerNetNgwee, note: "policy: pickup" });
       writeLedger(tx, { kind: "order", orderId: id, type: "RELEASED", leg: "platform_fee", party: "platform", amountNgwee: s.platformFeeNgwee, note: "seller flat fee" });
+      creditSellerInTx(tx, id, o, s.sellerNetNgwee, { note: "rider collected the order", by: uid, platformFeeNgwee: s.platformFeeNgwee });
     }
     return { ...(o as Record<string, any>), atPickup };
   });
   if (o.atPickup) {
     const s = split(o.goodsNgwee, o.deliveryNgwee, o.feeSnapshot);
-    const seller = (await db.doc(`users/${o.sellerUid}`).get()).data()!;
-    await disburse(`SELO-SELR-${id}`, "seller", o.sellerUid, s.sellerNetNgwee, seller.payoutWallet, id);
-    await db.doc(`sellerStats/${o.sellerUid}`).set({ earningsNgwee: FieldValue.increment(s.sellerNetNgwee), todayNgwee: FieldValue.increment(s.sellerNetNgwee),
-      monthNgwee: FieldValue.increment(s.sellerNetNgwee), monthOrders: FieldValue.increment(1) }, { merge: true });
-    await notify(o.sellerUid, "Payment released", `Rider collected ${id}. K${(s.sellerNetNgwee / 100).toFixed(2)} is on its way to your wallet.`, "PAYOUT");
-  } else if (!o.isParcel) await notify(o.sellerUid, "Order collected", `Rider collected ${id}. You'll be paid as soon as the buyer confirms delivery with their code.`, "COLLECTED");
+    await notify(o.sellerUid, "Payment released", `Rider collected ${id}. K${(s.sellerNetNgwee / 100).toFixed(2)} is now in your Selo Ledger.`, "PAYOUT");
+  }
   await db.runTransaction(async (tx) => move(tx, id, "PICKED_UP", "IN_TRANSIT"));
   await notify(o.buyerUid, "Your order is on the way!", "You'll get a 5-digit delivery code when the rider arrives. Only share it once you have your order.", "IN_TRANSIT", `selo://orders/${id}`);
   // Pickup SMS only when the buyer opted in (and paid K1.50 or used a coupon); sent once, never blocks the pickup.

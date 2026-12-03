@@ -98,11 +98,12 @@ describe("collection order: accept → stations → packing → ready → pickup
     lipilaCalls = [];
     expect(await call(K.merchant_order, as(owner, { orgId, orderId: id, action: "collected", code }))).toEqual({ status: "collected" });
     const o = (await db.doc(`orders/${id}`).get()).data()!;
-    expect(o).toMatchObject({ state: "DELIVERED", escrowStatus: "RELEASED", riderPayoutStatus: "NONE", sellerPayoutStatus: "RELEASING", kitchen: { status: "collected" } });
+    expect(o).toMatchObject({ state: "DELIVERED", escrowStatus: "RELEASED", riderPayoutStatus: "NONE", sellerPayoutStatus: "CREDITED", kitchen: { status: "collected" } });
     const legs = (await db.collection("escrow_ledger").where("orderId", "==", id).where("type", "==", "RELEASED").get()).docs.map((d) => d.get("leg")).sort();
     expect(legs).toEqual(["platform_fee", "seller_proceeds"]);
     expect((await db.doc(`escrow_releases/order_${id}`).get()).exists).toBe(true);
-    expect(lipilaCalls.some((u) => u.includes("disburse"))).toBe(true); // seller payout sent
+    expect(lipilaCalls.some((u) => u.includes("disburse"))).toBe(false); // no mobile money payout: credited to the Selo Ledger
+    expect((await db.doc(`ledgers/${o.sellerUid}/entries/sale_${id}`).get()).get("net")).toBe(o.sellerCreditNgwee);
     await expect(call(K.merchant_order, as(owner, { orgId, orderId: id, action: "collected", code }))).rejects.toThrow(/collected/);
   });
 });

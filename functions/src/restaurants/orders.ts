@@ -15,7 +15,7 @@ import { onCall } from "../activity";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { DB_ID, LIPILA_API_KEY, db, loadConfig, SMS_SECRETS } from "../config";
 import { canTransition, split } from "../domain";
-import { releaseGuard, writeLedger } from "../ledger";
+import { creditSellerInTx, releaseGuard, writeLedger } from "../ledger";
 import { sendTemplate } from "../sms";
 import { notify, requireUser, str } from "../util";
 import {
@@ -232,11 +232,7 @@ export const merchant_order = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY]
         const release = await releaseCollectionInTx(tx, orderId, o, uid);
         tx.update(orderRef(orderId), { "kitchen.status": "collected", "kitchen.collectedAt": FieldValue.serverTimestamp(), "kitchen.collectedBy": uid });
         after.notify = async () => {
-          if (release) {
-            const { disburse } = await import("../escrow");
-            const seller = (await db.doc(`users/${o.sellerUid}`).get()).data() ?? {};
-            await disburse(`SELO-SELR-${orderId}`, "seller", o.sellerUid, release, seller.payoutWallet, orderId);
-          }
+          if (release) await notify(o.sellerUid, "Payment released", `Order ${orderId} was collected. K${(release / 100).toFixed(2)} is now in your Selo Ledger.`, "PAYOUT");
           await notify(o.buyerUid, "Order collected", `Enjoy your meal from ${o.sellerName}! Tap to rate it.`, "COLLECTED", `selo://orders/${orderId}`);
         };
         return { status: "collected" };
@@ -262,18 +258,14 @@ async function releaseCollectionInTx(tx: Transaction, orderId: string, o: Docume
   const hold = Number((cfg as any).sellerDisputeHoldHours ?? 0);
   writeLedger(tx, { kind: "order", orderId, type: "RELEASED", leg: "platform_fee", party: "platform", amountNgwee: s.platformFeeNgwee, note: "seller flat fee · collection", by });
   let now = 0;
-  if (hold <= 0) {
-    writeLedger(tx, { kind: "order", orderId, type: "RELEASED", leg: "seller_proceeds", party: "seller", partyUid: o.sellerUid, amountNgwee: s.sellerNetNgwee, note: "collected at counter", by });
-    now = s.sellerNetNgwee;
-  }
+  if (hold <= 0) now = s.sellerNetNgwee;
   tx.set(db.doc(`platformRevenue/rev_release_order_${orderId}`), { source: "order_collection_fees", kind: "order", orderId, amountNgwee: s.platformFeeNgwee,
     breakdown: { seller_platform_fee: s.platformFeeNgwee }, override: false, at: FieldValue.serverTimestamp() });
   tx.create(releaseGuard("order", orderId), { kind: "order", orderId, riderUid: null, collection: true, by, override: false, at: FieldValue.serverTimestamp() });
   moveState(tx, orderId, o.state, "DELIVERED", { deliveredAt: FieldValue.serverTimestamp(), escrowStatus: "RELEASED", riderPayoutStatus: "NONE",
-    sellerPayoutStatus: hold <= 0 ? "RELEASING" : "HELD_DISPUTE_WINDOW", ...(hold > 0 ? { sellerReleaseAt: Timestamp.fromMillis(Date.now() + hold * 3_600_000) } : {}),
+    ...(hold > 0 ? { sellerPayoutStatus: "HELD_DISPUTE_WINDOW" } : {}), ...(hold > 0 ? { sellerReleaseAt: Timestamp.fromMillis(Date.now() + hold * 3_600_000) } : {}),
     verification: { method: "pickup_code", by }, completeAfter: Timestamp.fromMillis(Date.now() + Number((cfg as any).disputeWindowHours ?? 24) * 3_600_000) });
-  tx.set(db.doc(`sellerStats/${o.sellerUid}`), { earningsNgwee: FieldValue.increment(now), todayNgwee: FieldValue.increment(now), monthNgwee: FieldValue.increment(now),
-    monthOrders: FieldValue.increment(1) }, { merge: true });
+  if (hold <= 0) creditSellerInTx(tx, orderId, o, now, { note: "collected at counter", by, platformFeeNgwee: s.platformFeeNgwee });
   return now;
 }
 

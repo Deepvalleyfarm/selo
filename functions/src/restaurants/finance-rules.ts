@@ -66,7 +66,7 @@ export function statement(o: OrderRow, ledger: LedgerRow[], payouts: PayoutRow[]
   const ded = o.finance ? restaurantDeduction(o.goodsNgwee, o.finance) : { commissionNgwee: Math.min(o.flatPlatformFeeNgwee ?? 0, o.goodsNgwee), processingNgwee: 0, totalNgwee: Math.min(o.flatPlatformFeeNgwee ?? 0, o.goodsNgwee) };
   const expectedPayable = cancelled ? 0 : o.goodsNgwee - ded.totalNgwee;
   const sellerPayouts = payouts.filter((p) => p.leg === "seller");
-  const settled = sellerPayouts.filter((p) => p.status === "DISBURSED").reduce((a, p) => a + p.amountNgwee, 0);
+  const settled = sellerPayouts.filter((p) => p.status === "DISBURSED" || p.status === "CREDITED").reduce((a, p) => a + p.amountNgwee, 0);
   return {
     orderId: o.id, createdMs: o.createdMs, branchId: o.branchId ?? null, branchName: o.branchName ?? null, state: o.state, kitchenStatus: o.kitchenStatus ?? null,
     fulfilment: o.fulfilment ?? "delivery", paidRef: o.paidRef ?? null,

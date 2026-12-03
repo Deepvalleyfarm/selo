@@ -20,7 +20,7 @@ async function order(id: string, extra: Record<string, unknown> = {}) {
   await db.doc(`orders/${id}`).set({ state: "INITIATED", isParcel: false, buyerUid: buyer, sellerUid: seller, sellerName: "Test Agritech", buyerMsisdn: "+260971000001",
     walletMsisdn: "+260971000001", items: [{ listingId: `nolisting-${T}`, title: "Maize", qty: 1, unitNgwee: 10000 }], goodsNgwee: 10000, deliveryNgwee: 1100,
     totalNgwee: 11100, feeSnapshot: { riderPlatformFeePct: 8, socialFundPct: 5, flatPlatformFeeKwacha: 0 }, pickup: "Lilanda", dropoff: "Matero", distanceKm: 3,
-    pickupGeo: pickup, dropoffGeo: { lat: -15.37, lng: 28.25 }, notifiedRiders: [], riderUid: null, timeline: {}, ...extra });
+    pickupGeo: pickup, dropoffGeo: { lat: -15.37, lng: 28.25 }, notifiedRiders: [], riderUid: null, timeline: {}, sellerPayoutStatus: "HELD", riderPayoutStatus: "HELD", ...extra });
 }
 
 beforeAll(async () => {
@@ -57,6 +57,20 @@ describe("Confirm & pack dispatch", () => {
     await call(E.rider_acceptOrder, as(zoneRider, { orderId: id }, "RIDER"));
     expect((await db.doc(`orders/${id}`).get()).data()).toMatchObject({ state: "RIDER_ASSIGNED", riderUid: zoneRider });
     expect((await call(E.order_confirmPack, as(seller, { orderId: id }, "SELLER"))).ok).toBe(true);
+    // Until pickup everything stays locked in escrow.
+    expect((await db.doc(`orders/${id}`).get()).get("sellerPayoutStatus")).toBe("HELD");
+    expect((await db.collection("escrow_ledger").where("orderId", "==", id).where("type", "==", "RELEASED").get()).size).toBe(0);
+    const before = (await db.doc(`riderWallets/${zoneRider}`).get()).get("availableNgwee") ?? 0;
+    // Rider collects → seller credited to the Selo Ledger (no mobile money payout); the rider is not paid yet.
+    await call(E.rider_markCollected, as(zoneRider, { orderId: id }, "RIDER"));
+    o = (await db.doc(`orders/${id}`).get()).data()!;
+    expect(o).toMatchObject({ state: "IN_TRANSIT", sellerPayoutStatus: "CREDITED" });
+    expect((await db.doc(`sellerStats/${seller}`).get()).get("earningsNgwee")).toBe(o.sellerCreditNgwee);
+    expect((await db.doc(`ledgers/${seller}/entries/sale_${id}`).get()).get("net")).toBe(o.sellerCreditNgwee);
+    expect((await db.doc(`payouts/SELO-SELR-${id}`).get()).exists).toBe(false);
+    const released = (await db.collection("escrow_ledger").where("orderId", "==", id).where("type", "==", "RELEASED").get()).docs.map((d) => d.get("leg")).sort();
+    expect(released).toEqual(["platform_fee", "seller_proceeds"]);
+    expect((await db.doc(`riderWallets/${zoneRider}`).get()).get("availableNgwee") ?? 0).toBe(before);
     await db.doc(`riderPresence/${zoneRider}`).update({ activeCount: 0 });
   });
 

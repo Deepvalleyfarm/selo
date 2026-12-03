@@ -36,3 +36,21 @@ export function writeLedger(tx: Transaction | FirebaseFirestore.WriteBatch, e: L
 export const releaseGuard = (kind: OrderKind, id: string) => db.doc(`escrow_releases/${kind}_${id}`);
 export const coll = (kind: OrderKind) => (kind === "parcel" ? "parcels" : "orders");
 export const statusField = (kind: OrderKind) => (kind === "parcel" ? "status" : "state");
+
+/**
+ * Seller proceeds leave escrow into the seller's Selo Ledger (sellerStats.earningsNgwee, the balance the app shows and
+ * the seller withdraws from), never straight to mobile money. Writes the RELEASED escrow entry, the seller's ledger
+ * line and the balance in the caller's transaction; the order's sellerPayoutStatus becomes CREDITED.
+ */
+export function creditSellerInTx(tx: Transaction, orderId: string, o: FirebaseFirestore.DocumentData, amountNgwee: number,
+  meta: { note: string; by?: string; platformFeeNgwee?: number; countOrder?: boolean }) {
+  if (amountNgwee > 0) writeLedger(tx, { kind: "order", orderId, type: "RELEASED", leg: "seller_proceeds", party: "seller", partyUid: o.sellerUid,
+    amountNgwee, note: `${meta.note} · to Selo Ledger`, by: meta.by ?? "system" });
+  const inc = FieldValue.increment(amountNgwee);
+  tx.set(db.doc(`sellerStats/${o.sellerUid}`), { earningsNgwee: inc, todayNgwee: inc, monthNgwee: inc,
+    ...(meta.countOrder !== false ? { monthOrders: FieldValue.increment(1) } : {}), lastCreditAt: FieldValue.serverTimestamp() }, { merge: true });
+  tx.set(db.collection(`ledgers/${o.sellerUid}/entries`).doc(`sale_${orderId}`), { type: "sale_credit", kind: "order", orderId, gross: o.goodsNgwee ?? 0,
+    platformFee: meta.platformFeeNgwee ?? 0, net: amountNgwee, item: (o.items ?? []).map((i: { title: string; qty: number }) => `${i.qty} × ${i.title}`).join(", "),
+    note: meta.note, at: FieldValue.serverTimestamp() });
+  tx.update(db.doc(`orders/${orderId}`), { sellerPayoutStatus: "CREDITED", sellerCreditedAt: FieldValue.serverTimestamp(), sellerCreditNgwee: amountNgwee });
+}

@@ -188,7 +188,27 @@ describe("QA 9 · marketplace order uses the same flow (buyer is the receiver)",
     expect(v).toEqual({ result: "verified", riderEarningsNgwee: 3_480 });
     const legs = (await db.collection("escrow_ledger").where("orderId", "==", id).get()).docs.map((d) => d.get("leg"));
     expect(legs).toEqual(expect.arrayContaining(["rider_earnings", "seller_proceeds", "social_fund", "platform_fee"]));
-    expect((await db.doc(`orders/${id}`).get()).get("state")).toBe("DELIVERED");
+    expect((await db.doc(`orders/${id}`).get()).data()).toMatchObject({ state: "DELIVERED", sellerPayoutStatus: "CREDITED", sellerCreditNgwee: expect.any(Number) });
+    // Both paid into their Selo Ledger: rider wallet balance and the seller's earnings balance.
+    expect((await db.doc(`riderWallets/${rider}`).get()).get("availableNgwee")).toBe(3_480);
+    expect((await db.doc("sellerStats/seller-9").get()).get("earningsNgwee")).toBeGreaterThan(0);
+    expect((await db.doc(`payouts/SELO-SELR-${id}`).get()).exists).toBe(false);
+  });
+  it("seller already credited at pickup is not credited again on delivery", async () => {
+    const id = `SNC-T${++n}`;
+    const rider = `rider-mkt-${n}`;
+    await db.doc(`orders/${id}`).set({ buyerUid: "buyer-9b", buyerMsisdn: "+260971234513", sellerUid: "seller-9b", riderUid: rider, state: "IN_TRANSIT",
+      goodsNgwee: 20_000, deliveryNgwee: 4_000, totalNgwee: 24_000, dropoffGeo: DROP, sellerPayoutStatus: "CREDITED", isParcel: false, items: [{ title: "Tomatoes", qty: 2 }],
+      feeSnapshot: { ...domain.DEFAULT_CONFIG } });
+    await db.doc("sellerStats/seller-9b").set({ earningsNgwee: 19_500 });
+    await db.doc(`riderWallets/${rider}`).set({ availableNgwee: 0, pendingNgwee: 3_480, activeCount: 1 });
+    await db.doc(`riderLocations/${rider}`).set({ ...AT_DOOR, at: Timestamp.now() });
+    await dc.requestDeliveryCodeCore({ kind: "order", id, riderUid: rider }, deps());
+    expect((await dc.verifyDeliveryCodeCore({ kind: "order", id, riderUid: rider, code: lastCode() }, deps())).result).toBe("verified");
+    expect((await db.doc("sellerStats/seller-9b").get()).get("earningsNgwee")).toBe(19_500);
+    const sellerLegs = (await db.collection("escrow_ledger").where("orderId", "==", id).where("leg", "==", "seller_proceeds").get()).size;
+    expect(sellerLegs).toBe(0);
+    expect((await db.doc(`riderWallets/${rider}`).get()).get("availableNgwee")).toBe(3_480);
   });
 });
 

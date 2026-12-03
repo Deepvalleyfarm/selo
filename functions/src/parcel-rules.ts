@@ -52,7 +52,7 @@ export const PARCEL_DEFAULTS: ParcelConfig = {
   parcelInsuranceMin: 5, deliveryGeofenceM: 150, deliveryCodeExpiryMin: 15, deliveryCodeMaxAttempts: 5, deliveryCodeCooldownMin: 2,
   deliveryCodeMaxPerOrder: 3, pushAckTimeoutSec: 30, receiverWaitMin: 10, senderResponseMin: 20, disputeWindowHours: 2,
   disputeReportHours: 24, failedDeliveryFeePct: 0, riderLockFlagCount: 3, parcelBroadcastMin: 5, parcelMaxBroadcastMin: 60,
-  batchPickupRadiusKm: 3, maxBatch: 4, maxActiveOrdersPerUser: 10, sellerReleaseOn: "delivery_code", sellerDisputeHoldHours: 0,
+  batchPickupRadiusKm: 3, maxBatch: 4, maxActiveOrdersPerUser: 10, sellerReleaseOn: "pickup", sellerDisputeHoldHours: 0,
   referralCreditKwacha: 5, chatCloseAfterMin: 60, riderAutoOfflineMin: 30, failedDeliveryAction: "return_to_sender",
 };
 

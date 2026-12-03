@@ -17,7 +17,7 @@ import { logger } from "firebase-functions/v2";
 import { coverProblem } from "./safety";
 import { DELIVERY_CODE_SECRET, LIPILA_API_KEY, SMS_API_KEY, db, loadConfig, type PlatformConfig, SMS_SECRETS } from "./config";
 import { heroBonus, normaliseMsisdn, riderTier, split } from "./domain";
-import { coll, releaseGuard, statusField, writeLedger, type OrderKind } from "./ledger";
+import { coll, creditSellerInTx, releaseGuard, statusField, writeLedger, type OrderKind } from "./ledger";
 import {
   applyAttempt, canIssueCode, codeMatches, codeMessage, generateDeliveryCode, hashCode, haversineKm, withinGeofence, type CodeState, type LL,
 } from "./parcel-rules";
@@ -292,10 +292,10 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
     const sellerPolicy = d.feeSnapshot?.sellerReleaseOn ?? cfg.sellerReleaseOn;
     if (!d.isParcel && d.sellerPayoutStatus === "HELD") {
       L("platform_fee", "platform", s.platformFeeNgwee, { note: "seller flat fee" }); revenue.seller_platform_fee = s.platformFeeNgwee;
-      if (sellerPolicy === "delivery_code" && (cfg.sellerDisputeHoldHours ?? 0) <= 0) {
-        L("seller_proceeds", "seller", s.sellerNetNgwee, { partyUid: d.sellerUid });
+      // Normally already credited at pickup; orders collected before that rule (or under a dispute hold) are credited here.
+      if ((sellerPolicy === "delivery_code" || sellerPolicy === "pickup") && (cfg.sellerDisputeHoldHours ?? 0) <= 0) {
+        creditSellerInTx(tx, id, d, s.sellerNetNgwee, { note: "delivery confirmed", by: o.by, platformFeeNgwee: s.platformFeeNgwee });
         seller = { uid: d.sellerUid, amountNgwee: s.sellerNetNgwee, wallet: "" };
-        tx.update(docRef(kind, id), { sellerPayoutStatus: "RELEASING" });
       } else tx.update(docRef(kind, id), { sellerPayoutStatus: "HELD_DISPUTE_WINDOW",
         sellerReleaseAt: Timestamp.fromMillis(now() + (cfg.sellerDisputeHoldHours ?? 0) * 3_600_000) });
     }
@@ -360,19 +360,7 @@ async function afterRelease(kind: OrderKind, id: string, p: ReleasePost) {
     jobs.push(referralCredit(p.senderUid, id));
   } else {
     jobs.push(notify(p.payerUid, "Order delivered", "Delivery confirmed with your code. Tap to rate your rider.", "DELIVERED", deepLink(kind, id)));
-    if (p.seller) jobs.push((async () => {
-      const { disburse } = await import("./escrow");
-      const u = (await db.doc(`users/${p.seller!.uid}`).get()).data();
-      if (!u?.payoutWallet) { // never call the gateway without a wallet: park it for finance
-        await db.doc(`payouts/SELO-SELR-${id}`).set({ ref: `SELO-SELR-${id}`, leg: "seller", uid: p.seller!.uid, amountNgwee: p.seller!.amountNgwee, orderId: id,
-          status: "ESCALATED", reason: "Seller has no payout wallet", attempts: 0, createdAt: FieldValue.serverTimestamp() });
-        return;
-      }
-      await disburse(`SELO-SELR-${id}`, "seller", p.seller!.uid, p.seller!.amountNgwee, u.payoutWallet, id);
-      await db.doc(`sellerStats/${p.seller!.uid}`).set({ earningsNgwee: FieldValue.increment(p.seller!.amountNgwee), todayNgwee: FieldValue.increment(p.seller!.amountNgwee),
-        monthNgwee: FieldValue.increment(p.seller!.amountNgwee), monthOrders: FieldValue.increment(1) }, { merge: true });
-      await notify(p.seller!.uid, "Payment released", `Order ${id} was delivered. K${(p.seller!.amountNgwee / 100).toFixed(2)} is on its way to your wallet.`, "PAYOUT");
-    })());
+    if (p.seller) jobs.push(notify(p.seller.uid, "Payment released", `Order ${id} was delivered. K${(p.seller.amountNgwee / 100).toFixed(2)} is now in your Selo Ledger.`, "PAYOUT"));
   }
   const results = await Promise.allSettled(jobs);
   results.filter((r) => r.status === "rejected").forEach((r) => logger.warn("post-release step failed", kind, id, String((r as PromiseRejectedResult).reason)));
@@ -627,11 +615,7 @@ export const scheduled_deliveryConfirmation = onSchedule({ schedule: "every 1 mi
     await db.runTransaction(async (tx) => {
       const fresh = (await tx.get(o.ref)).data();
       if (fresh?.sellerPayoutStatus !== "HELD_DISPUTE_WINDOW") return;
-      tx.update(o.ref, { sellerPayoutStatus: "RELEASING" });
-      writeLedger(tx, { kind: "order", orderId: o.id, type: "RELEASED", leg: "seller_proceeds", party: "seller", partyUid: o.get("sellerUid"), amountNgwee: s.sellerNetNgwee, note: "after dispute hold" });
+      creditSellerInTx(tx, o.id, fresh, s.sellerNetNgwee, { note: "after dispute hold" });
     });
-    const { disburse } = await import("./escrow");
-    const u = (await db.doc(`users/${o.get("sellerUid")}`).get()).data();
-    await disburse(`SELO-SELR-${o.id}`, "seller", o.get("sellerUid"), s.sellerNetNgwee, u?.payoutWallet, o.id);
   }
 });

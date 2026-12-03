@@ -52,7 +52,13 @@ export async function load(orgId: string, m: Membership | null, from: number, to
     for (const e of l.docs) if (e.get("kind") === "order") ledger.set(e.get("orderId"), [...(ledger.get(e.get("orderId")) ?? []), { type: e.get("type"), leg: e.get("leg"), party: e.get("party"), amountNgwee: e.get("amountNgwee") }]);
     for (const e of p.docs) payouts.set(e.get("orderId"), [...(payouts.get(e.get("orderId")) ?? []), { ref: e.get("ref") ?? e.id, leg: e.get("leg"), amountNgwee: e.get("amountNgwee"), status: e.get("status") }]);
   }
-  return docs.map((d) => ({ order: orderRow(d.id, d.data()), ledger: ledger.get(d.id) ?? [], payouts: payouts.get(d.id) ?? [], raw: d.data() }));
+  // Seller proceeds are credited to the restaurant's Selo Ledger (not paid out per order): that credit is the settlement.
+  const settledRows = (id: string, o: FirebaseFirestore.DocumentData): PayoutRow[] => {
+    const rows = payouts.get(id) ?? [];
+    return o.sellerPayoutStatus === "CREDITED" && !rows.some((p) => p.leg === "seller")
+      ? [...rows, { ref: `SELO-LEDGER-${id}`, leg: "seller", amountNgwee: o.sellerCreditNgwee ?? 0, status: "CREDITED" }] : rows;
+  };
+  return docs.map((d) => ({ order: orderRow(d.id, d.data()), ledger: ledger.get(d.id) ?? [], payouts: settledRows(d.id, d.data()), raw: d.data() }));
 }
 
 /** Runs the comparison for a period and stores new or changed exceptions (resolved ones stay resolved unless the amount changes). */
@@ -152,7 +158,7 @@ export const merchant_settlements = onCall(async (req) => {
   const rows = await load(orgId, m, start, end, req.data?.branchId);
   const out = rows.flatMap((r) => r.payouts.filter((p) => p.leg === "seller").map((p) => ({ orderId: r.order.id, branchName: r.order.branchName, ...p })));
   const total = (s: string[]) => out.filter((p) => s.includes(p.status)).reduce((a, p) => a + p.amountNgwee, 0);
-  return { settlements: out, paidNgwee: total(["DISBURSED"]), inProgressNgwee: total(["PENDING"]), failedNgwee: total(["FAILED_RETRY", "ESCALATED"]) };
+  return { settlements: out, paidNgwee: total(["DISBURSED", "CREDITED"]), inProgressNgwee: total(["PENDING"]), failedNgwee: total(["FAILED_RETRY", "ESCALATED"]) };
 });
 
 /** Every night (02:30 Lusaka): reconcile the last 7 days for every active restaurant, so late refunds and payouts are caught. */
