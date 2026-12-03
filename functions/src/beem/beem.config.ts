@@ -21,6 +21,8 @@ const P = {
   smsBaseUrl: defineString("BEEM_SMS_BASE_URL", { default: "https://apisms.beem.africa/v1" }),
   balanceUrl: defineString("BEEM_BALANCE_URL", { default: "https://apisms.beem.africa/public/v1/vendors/balance" }),
   // Delivery reports: a sign-up code the network didn't deliver is followed by a backup code through Beem OTP.
+  // Other sender IDs on the Beem account, tried (same code) when the network doesn't deliver from the main one.
+  altSenderIds: defineString("BEEM_ALT_SENDER_IDS", { default: "" }),
   dlrUrl: defineString("BEEM_DLR_URL", { default: "https://dlrapi.beem.africa/public/v1/delivery-reports" }),
   countryCodes: defineString("BEEM_COUNTRY_CODES", { default: "260" }),
   healthMode: defineString("BEEM_HEALTH_MODE", { default: "probe" }),             // probe | send
@@ -48,6 +50,8 @@ export interface BeemConfig {
   otpPrimary?: "sms" | "otp";
   /** Beem SMS delivery-report endpoint. */
   dlrUrl?: string;
+  /** Alternate Beem sender IDs for re-sending an undelivered code. */
+  altSenderIds?: string[];
 }
 
 const read = (p: { value(): string }, env: string) => { try { return p.value() || process.env[env] || ""; } catch { return process.env[env] || ""; } };
@@ -65,6 +69,7 @@ export function beemConfig(): BeemConfig {
     otpPrimary: read(P.otpPrimary, "OTP_PRIMARY_CHANNEL") === "otp" ? "otp" : "sms",
     healthMsisdn: read(P.healthMsisdn, "BEEM_HEALTH_TEST_MSISDN"),
     appHash: read(P.appHash, "OTP_SMS_APP_HASH"),
+    altSenderIds: read(P.altSenderIds, "BEEM_ALT_SENDER_IDS").split(",").map((x) => x.trim()).filter((x) => /^[A-Za-z0-9 .-]{2,11}$/.test(x)).slice(0, 3),
     dlrUrl: read(P.dlrUrl, "BEEM_DLR_URL") || "https://dlrapi.beem.africa/public/v1/delivery-reports",
   };
 }

@@ -308,7 +308,7 @@ describe("delivery check: an SMS code the network didn't deliver is followed by 
   const smsCfg = { ...cfg, otpPrimary: "sms" as const, dlrUrl: "https://dlrapi.beem.africa/public/v1/delivery-reports" };
   beforeEach(() => {
     store = memoryStore(); texts = [];
-    svc = new BeemOtpService(store, () => smsCfg, async (_to, text) => { texts.push(text); return { success: true, requestId: "9001", provider: "beem" }; });
+    svc = new BeemOtpService(store, () => smsCfg, async (_to, text) => { texts.push(text); return { success: true, requestId: "9001", provider: "beem" }; }, { routes: async () => [] });
   });
   const later = (s: number) => Date.now() + s * 1000;
   const dlr = (status: string) => (url: string) => url.includes("delivery-reports") ? { status: 200, json: [{ dest_addr: "260961665483", request_id: 9001, status }] }
@@ -368,5 +368,44 @@ describe("delivery check: an SMS code the network didn't deliver is followed by 
     expect(["DELIVERED", "Delivered", "DELIVRD"].map(dlrState)).toEqual(["delivered", "delivered", "delivered"]);
     expect(["UNDELIVERED", "REJECTED", "EXPIRED", "FAILED"].map(dlrState)).toEqual(["failed", "failed", "failed", "failed"]);
     expect(["PENDING", "", "SENT", "ACCEPTED"].map(dlrState)).toEqual(["pending", "pending", "pending", "pending"]);
+  });
+});
+
+describe("an undelivered code is re-sent unchanged through the next SMS route before falling back to Beem OTP", () => {
+  let store: ReturnType<typeof memoryStore>, svc: BeemOtpService, texts: string[], sent: { route: string; text: string }[], failRoute: string | null;
+  const smsCfg = { ...cfg, otpPrimary: "sms" as const, dlrUrl: "https://dlrapi.beem.africa/public/v1/delivery-reports", appHash: "iG9m3JgxsP3" };
+  const route = (id: string, label: string) => ({ id, label, send: async (_to: string, text: string) => { sent.push({ route: id, text }); return id === failRoute ? { ok: false, error: "HTTP 500" } : { ok: true, requestId: `${id}-req` }; } });
+  beforeEach(() => {
+    store = memoryStore(); texts = []; sent = []; failRoute = null;
+    svc = new BeemOtpService(store, () => smsCfg, async (_to, text) => { texts.push(text); return { success: true, requestId: "9001", provider: "beem", routeId: "env" }; },
+      { routes: async () => [route("env", "Beem"), route("zamtel", "Zamtel Bulk SMS"), route("env:INFO", "Beem (INFO)")], seal: (x) => `sealed:${[...x].reverse().join("")}`, open: (x) => [...x.slice(7)].reverse().join("") });
+    transport((url) => url.includes("delivery-reports") ? { status: 200, json: [{ dest_addr: "260964558430", status: "UNDELIVERED" }] }
+      : url.endsWith("/request") ? { status: 400, json: { data: { message: { code: 101, message: "Failed to send SMS" } } } } : { status: 404 });
+  });
+  const later = (s: number) => Date.now() + s * 1000;
+  const first = () => /code is (\d{6})/.exec(texts[0])![1];
+
+  it("same code (with the auto-fill hash) goes through the other provider; the code is never stored in clear", async () => {
+    const r = await svc.request("0964558430", "rider"); const pinId = r.success ? r.pinId : "";
+    const sess = store.sessions.get("260964558430")!;
+    expect(sess.codeEnc).toMatch(/^sealed:/); expect(JSON.stringify(sess)).not.toContain(first());
+    expect(await svc.checkDelivery(later(35))).toMatchObject({ resends: 1, backups: 0 });
+    expect(sent).toEqual([{ route: "zamtel", text: texts[0] }]); // Beem (already used) skipped
+    expect(sent[0].text.endsWith("iG9m3JgxsP3")).toBe(true);
+    expect(store.sessions.get("260964558430")).toMatchObject({ sentVia: "Zamtel Bulk SMS", smsRequestId: "zamtel-req", watch: true, routesTried: ["env", "zamtel"] });
+    expect(store.otp.at(-1)).toMatchObject({ success: true, beem_message: "Same code re-sent via Zamtel Bulk SMS (request zamtel-req)" });
+    expect((await svc.verify(pinId, first(), "260964558430")).success).toBe(true);
+  });
+  it("walks the routes (a failing one is skipped), then Beem OTP; the user's code stays the same throughout", async () => {
+    failRoute = "zamtel";
+    await svc.request("0964558430", "rider");
+    expect(await svc.checkDelivery(later(35))).toMatchObject({ resends: 1 });
+    expect(sent.map((x) => x.route)).toEqual(["zamtel", "env:INFO"]);
+    expect(new Set(sent.map((x) => /code is (\d{6})/.exec(x.text)![1]))).toEqual(new Set([first()]));
+    // INFO route also undelivered 35 s later → nothing left by SMS → Beem OTP (which fails 101 here, and is logged)
+    expect(await svc.checkDelivery(later(75))).toMatchObject({ resends: 0, backups: 0 });
+    expect(calls.filter((c) => c.url.endsWith("/request"))).toHaveLength(1);
+    expect(store.otp.at(-1)!.error_detail).toMatch(/backup via Beem OTP failed .*Beem \(INFO\)/);
+    expect(store.sessions.get("260964558430")!.watch).toBe(false);
   });
 });

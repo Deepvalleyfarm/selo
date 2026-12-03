@@ -11,10 +11,10 @@ import { BeemSmsService } from "../beem/beem-sms.service";
 import { beemConfig } from "../beem/beem.config";
 import { SENSITIVE_EVENTS, redactBody } from "../beem/sms-templates";
 import { formatMsisdn, getPath, renderBody, renderString, type Vars } from "./rails-core";
-import { healthId, recordHealth, routeFor, type Pick, type RailProvider } from "./store";
+import { getProvider, healthId, recordHealth, routeFor, type Pick, type RailProvider } from "./store";
 
 export interface RailSms { to: string; text: string; eventType?: string; referenceId?: string; sensitive?: boolean }
-export interface RailSmsResult { ok: boolean; provider: string; error?: string; requestId?: string }
+export interface RailSmsResult { ok: boolean; provider: string; error?: string; requestId?: string; /** "env" or the railProviders id */ providerId?: string }
 
 let fetchImpl: typeof fetch = (...a) => fetch(...a);
 export function _setSmsRailTransport(f: typeof fetch) { fetchImpl = f; }
@@ -69,7 +69,8 @@ export async function smsRailActive() { const r = await routeFor("sms").catch(()
 export async function railSendSms(m: RailSms): Promise<RailSmsResult | null> {
   const route = await routeFor("sms").catch(() => null);
   if (!route || (route.active === "env" && !route.backup)) return null;
-  const send = async (p: Pick): Promise<RailSmsResult> => {
+  const send = async (p: Pick): Promise<RailSmsResult> => ({ ...(await sendRaw(p)), providerId: p === "env" ? "env" : p.id });
+  const sendRaw = async (p: Pick): Promise<RailSmsResult> => {
     if (p === "env") { const { smsService } = await import("../beem"); const r = await smsService.send({ to: m.to, message: m.text, eventType: m.eventType ?? "NOTICE", referenceId: m.referenceId, sensitive: m.sensitive });
       return { ok: r.success, provider: "beem", error: r.error, requestId: r.requestId }; }
     return sendWith(p, m);
@@ -80,4 +81,33 @@ export async function railSendSms(m: RailSms): Promise<RailSmsResult | null> {
   const b = await send(route.backup);
   await recordHealth(healthId("sms", route.backup), b.ok, b.error);
   return b;
+}
+
+export interface SmsRoute { id: string; label: string; send: (m: RailSms) => Promise<RailSmsResult> }
+/**
+ * Every route a sign-up code can be re-sent through when the network didn't deliver it: the active and backup providers,
+ * deployment Beem, the other enabled SMS providers saved in the back office, then Beem with alternate sender IDs.
+ */
+export async function smsRoutes(): Promise<SmsRoute[]> {
+  const route = await routeFor("sms").catch(() => null);
+  const pid = (p: Pick | null | undefined) => (!p ? null : p === "env" ? "env" : p.id);
+  const others = ((await db.collection("railProviders").where("kind", "==", "sms").get().catch(() => null))?.docs ?? [])
+    .filter((d) => d.get("status") !== "disabled").map((d) => d.id);
+  const out: SmsRoute[] = [];
+  for (const id of [...new Set([pid(route?.active), pid(route?.backup), "env", ...others].filter(Boolean) as string[])]) {
+    if (id === "env") {
+      out.push({ id, label: "Beem", send: async (m) => { const { smsService } = await import("../beem"); const r = await smsService.send({ to: m.to, message: m.text, eventType: m.eventType ?? "NOTICE", referenceId: m.referenceId, sensitive: m.sensitive });
+        return { ok: r.success, provider: "beem", error: r.error, requestId: r.requestId, providerId: "env" }; } });
+      continue;
+    }
+    const p = await getProvider(id).catch(() => null);
+    if (p && p.kind === "sms") out.push({ id, label: p.name, send: async (m) => ({ ...(await sendWith(p, m)), providerId: id }) });
+  }
+  const { beemStore } = await import("../beem");
+  for (const sid of beemConfig().altSenderIds ?? []) {
+    const svc = new BeemSmsService(beemStore, () => ({ ...beemConfig(), senderId: sid }));
+    out.push({ id: `env:${sid}`, label: `Beem (${sid})`, send: async (m) => { const r = await svc.send({ to: m.to, message: m.text, eventType: m.eventType ?? "NOTICE", referenceId: m.referenceId, sensitive: m.sensitive });
+      return { ok: r.success, provider: `beem:${sid}`, error: r.error, requestId: r.requestId, providerId: `env:${sid}` }; } });
+  }
+  return out;
 }

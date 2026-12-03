@@ -17,7 +17,9 @@ export interface OtpSession { msisdn: string; pinId: string; appContext: string;
   codeExpiresAt?: number;
   /** Delivery follow-up for a code sent by SMS: request id for Beem delivery reports, which route sent it, whether the
    *  delivery check is still pending, and the Beem OTP pinId of a backup code sent when the first SMS didn't arrive. */
-  smsRequestId?: string | null; sentVia?: string | null; watch?: boolean; delivery?: string | null; backupPinId?: string | null; backupAt?: number | null }
+  smsRequestId?: string | null; sentVia?: string | null; watch?: boolean; delivery?: string | null; backupPinId?: string | null; backupAt?: number | null;
+  /** The code, encrypted, so an undelivered SMS can be re-sent unchanged by another route; routes already used; time of the latest send. */
+  codeEnc?: string | null; routesTried?: string[]; lastSentAt?: number | null }
 
 export interface BeemStore {
   logOtp(e: OtpLog): Promise<void>;
