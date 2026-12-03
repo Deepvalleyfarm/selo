@@ -120,6 +120,12 @@ object SeloAiDirector {
             headline = "Combo deal", description = "& 2 cold drinks", details = "Combo deal · while stocks last", cta = "Order now", anim = "pop"),
         Style("menu_board", "Menu board", "studio", "#FFF7ED", "#FDE68A", listOf("light_leaks"), listOf("dolly_in", "pan_left", "pan_right", "push_in"), "slide_left", "bright", "split", "bold", "#B3121F",
             headline = "What's your favourite?", description = "Tell us in the comments", details = "", cta = "Order now", textColour = "#111827", anim = "slide"))
+    /** Building & hardware: size/price-list poster and a "new stock · limited offer" product hero. Unbranded; also served by motion_localDesign. */
+    private val HARDWARE = listOf(
+        Style("price_list", "Price list · Sizes", "gradient", "#1E3A8A", "#0B1B45", listOf("god_rays"), listOf("push_in", "pan_left", "pan_right", "dolly_in"), "slide_up", "vivid", "poster", "condensed", "#FFFFFF",
+            description = "Strong & durable for stronger builds", details = "All sizes in stock · Transport & installation available", cta = "Order now", anim = "slide"),
+        Style("new_stock_offer", "New stock · Limited offer", "studio", "#F1F5F9", "#94A3B8", listOf("light_leaks"), listOf("dolly_in", "orbit", "crane_down"), "wipe", "natural", "lower_third", "bold", "#B3121F",
+            description = "New stock · Limited offer", details = "Durable · Transport & installation available", cta = "Buy now", textColour = "#FFFFFF"))
 
     private val FOOD = listOf(
         Style("fiery", "Fiery & crispy", "poster", "#B3121F", "#2A0606", listOf("flames", "embers"), listOf("push_in", "arc_left", "dolly_in"), "flash", "vivid", "poster", "bold", "#FACC15"),
@@ -155,6 +161,7 @@ object SeloAiDirector {
         return when {
             Regex("ice cream|ice-cream|frozen|juice|drink|soda|water|smoothie|yogh?urt|milkshake|chill|beer").containsMatchIn(c) -> COLD + PROMO
             Regex("fast food|food|chicken|burger|pizza|chips|grill|braai|meat|sausage|nshima|salad|bread|cake|snack|restaurant").containsMatchIn(c) -> FOOD + PROMO
+            Regex("hardware|building|construction|nail|cement|roof|pipe|liner|tank|plumb|tool|paint|timber|steel|iron sheet|brick|tile|fenc").containsMatchIn(c) -> HARDWARE + GENERAL.first()
             Regex("beauty|cosmetic|perfume|skin|hair|nail|salon|lotion|make ?up").containsMatchIn(c) -> BEAUTY
             Regex("electronic|phone|laptop|tv|speaker|headphone|gadget|charger|tech|computer").containsMatchIn(c) -> TECH
             Regex("fashion|cloth|shoe|dress|shirt|bag|chitenge|jewel|watch").containsMatchIn(c) -> FASHION

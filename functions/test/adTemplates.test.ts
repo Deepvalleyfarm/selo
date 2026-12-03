@@ -13,14 +13,14 @@ const ANIMS = ["rise", "pop", "slide", "fade", "type", "none"];
 const pizza = { id: "L1", title: "Large Pepperoni Pizza", category: "Fast food", sellerName: "Mama's Kitchen", priceNgwee: 24900, photoUrls: ["a", "b", "c", "d", "e", "f", "g"] };
 
 describe("ad studio promo templates", () => {
-  it("has five unbranded templates using only renderer ids", () => {
-    expect(AD_TEMPLATES).toHaveLength(5);
-    expect(new Set(AD_TEMPLATES.map((t) => t.id)).size).toBe(5);
+  it("has seven unbranded templates using only renderer ids", () => {
+    expect(AD_TEMPLATES).toHaveLength(7);
+    expect(new Set(AD_TEMPLATES.map((t) => t.id)).size).toBe(7);
     for (const t of AD_TEMPLATES) {
       expect(SCENES).toContain(t.scene); expect(TRANSITIONS).toContain(t.transition); expect(LOOKS).toContain(t.look);
       expect(FONTS).toContain(t.font); expect(ANIMS).toContain(t.anim);
       t.cameras.forEach((c) => expect(CAMERAS).toContain(c)); t.effects.forEach((e) => expect(EFFECTS).toContain(e));
-      expect(JSON.stringify(t)).not.toMatch(/kfc|hungry lion|coca|coke|fruiticana|streetwise|debonairs/i);
+      expect(JSON.stringify(t)).not.toMatch(/kfc|hungry lion|coca|coke|fruiticana|streetwise|debonairs|mika/i);
     }
   });
 
@@ -51,6 +51,10 @@ describe("ad studio promo templates", () => {
     expect(pickTemplate({ title: "Phone charger", category: "Electronics", promoLabel: "Buy 1 Get 1 Free" })!.id).toBe("day_bogo");
     expect(pickTemplate({ title: "Chicken wraps", category: "Fast food", promoLabel: "Black Friday" })!.id).toBe("bogo_black_friday");
     expect(pickTemplate({ title: "Phone charger", category: "Electronics" })).toBeNull();
+    expect(pickTemplate({ id: "n1", title: "Roofing nails 3 inch", category: "Hardware" })!.group).toBe("hardware");
+    expect(pickTemplate({ id: "d1", title: "Dam liner 500 microns", category: "Building materials" })!.group).toBe("hardware");
+    expect(buildTemplateDesign(AD_TEMPLATES[5], { title: "Roofing Nails", photoUrls: ["a", "b", "c", "d", "e", "f"], priceNgwee: 3500 }).shots).toHaveLength(6);
+    expect(buildTemplateDesign(AD_TEMPLATES[6], { title: "Dam Liner", priceNgwee: 986000 }).text).toMatchObject({ headline: "Dam Liner", price: "K9,860.00", layout: "lower_third" });
     expect(templateDesignFor({ title: "Shoes", category: "Fashion" })).toBeNull();
     expect(JSON.parse(templateDesignFor(pizza)!.design).text.brand).toBe("Mama's Kitchen");
   });

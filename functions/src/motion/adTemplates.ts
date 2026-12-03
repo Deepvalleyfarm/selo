@@ -6,11 +6,11 @@
  * shop name). The JSON matches the app's AdDesign.toJson() exactly, and uses only ids the app's renderer knows.
  *
  * The templates follow common quick-service promo patterns (buy-one-get-one, day deals, combo + drinks, menu board).
- * They are deliberately unbranded: no third-party names, logos, mascots or photos.
+ * Food & drink plus building/hardware (price list, new-stock offer). They are deliberately unbranded: no third-party names, logos, mascots or photos.
  */
 
 export type AdTemplate = {
-  id: string; label: string;
+  id: string; label: string; group: "food" | "hardware";
   scene: string; c1: string; c2: string; effects: string[]; cameras: string[]; transition: string; look: string;
   layout: "poster" | "lower_third" | "promo" | "minimal" | "split"; font: string; brandColour: string; textColour: string; anim: string;
   /** Copy; {title} is replaced with a short product name. */
@@ -20,22 +20,30 @@ export type AdTemplate = {
 };
 
 export const AD_TEMPLATES: AdTemplate[] = [
-  { id: "bogo_black_friday", label: "Black Friday · Buy one get one", scene: "spotlight", c1: "#2B2B2E", c2: "#0B0B0C", effects: ["god_rays", "sparkle"],
+  { id: "bogo_black_friday", group: "food", label: "Black Friday · Buy one get one", scene: "spotlight", c1: "#2B2B2E", c2: "#0B0B0C", effects: ["god_rays", "sparkle"],
     cameras: ["push_in", "dolly_in", "arc_left"], transition: "flash", look: "cinematic", layout: "poster", font: "condensed", brandColour: "#FACC15",
     textColour: "#FFFFFF", anim: "pop", headline: "Buy one, get one free", details: "Black Friday · App-only deal · T&Cs apply", cta: "Order now" },
-  { id: "day_bogo", label: "Day deal · Buy 1 Get 1 Free", scene: "spotlight", c1: "#141414", c2: "#000000", effects: ["embers"],
+  { id: "day_bogo", group: "food", label: "Day deal · Buy 1 Get 1 Free", scene: "spotlight", c1: "#141414", c2: "#000000", effects: ["embers"],
     cameras: ["dolly_in", "float"], transition: "dip", look: "moody", layout: "poster", font: "condensed", brandColour: "#FFFFFF",
     textColour: "#FFFFFF", anim: "rise", headline: "Buy 1 Get 1 Free", details: "Today only · Limited to 1 per customer", cta: "Order now" },
-  { id: "saving_spree", label: "Saving spree combo", scene: "poster", c1: "#B3121F", c2: "#1A0505", effects: ["sparkle", "confetti"],
+  { id: "saving_spree", group: "food", label: "Saving spree combo", scene: "poster", c1: "#B3121F", c2: "#1A0505", effects: ["sparkle", "confetti"],
     cameras: ["push_in", "float", "arc_right"], transition: "flash", look: "vivid", layout: "promo", font: "bold", brandColour: "#FFFFFF",
     textColour: "#FFFFFF", anim: "pop", headline: "Time for your saving spree", details: "{title} + 2 free drinks · while stocks last", cta: "Order now" },
-  { id: "combo_sunset", label: "Combo & drinks", scene: "gradient", c1: "#6D28D9", c2: "#F97316", effects: ["bubbles", "sparkle"],
+  { id: "combo_sunset", group: "food", label: "Combo & drinks", scene: "gradient", c1: "#6D28D9", c2: "#F97316", effects: ["bubbles", "sparkle"],
     cameras: ["float", "dolly_in"], transition: "zoom", look: "vivid", layout: "poster", font: "rounded", brandColour: "#FACC15",
     textColour: "#FFFFFF", anim: "pop", headline: "{title} combo", description: "& 2 cold drinks", details: "Combo deal · while stocks last", cta: "Order now" },
-  { id: "menu_board", label: "Menu board · Your favourite?", scene: "studio", c1: "#FFF7ED", c2: "#FDE68A", effects: ["light_leaks"],
+  { id: "menu_board", group: "food", label: "Menu board · Your favourite?", scene: "studio", c1: "#FFF7ED", c2: "#FDE68A", effects: ["light_leaks"],
     cameras: ["dolly_in", "pan_left", "pan_right", "push_in"], transition: "slide_left", look: "bright", layout: "split", font: "bold", brandColour: "#B3121F",
     textColour: "#111827", anim: "slide", headline: "What's your favourite?", description: "Tell us in the comments", details: "", cta: "Order now",
     shotSec: 2.4, maxShots: 6 },
+  // Building & hardware: a size/price-list poster (navy, bold condensed) and a "new stock · limited offer" product hero.
+  { id: "price_list", group: "hardware", label: "Price list · Sizes", scene: "gradient", c1: "#1E3A8A", c2: "#0B1B45", effects: ["god_rays"],
+    cameras: ["push_in", "pan_left", "pan_right", "dolly_in"], transition: "slide_up", look: "vivid", layout: "poster", font: "condensed", brandColour: "#FFFFFF",
+    textColour: "#FFFFFF", anim: "slide", headline: "{title}", description: "Strong & durable for stronger builds", details: "All sizes in stock · Transport & installation available",
+    cta: "Order now", shotSec: 2.4, maxShots: 6 },
+  { id: "new_stock_offer", group: "hardware", label: "New stock · Limited offer", scene: "studio", c1: "#F1F5F9", c2: "#94A3B8", effects: ["light_leaks"],
+    cameras: ["dolly_in", "orbit", "crane_down"], transition: "wipe", look: "natural", layout: "lower_third", font: "bold", brandColour: "#B3121F",
+    textColour: "#FFFFFF", anim: "rise", headline: "{title}", description: "New stock · Limited offer", details: "Durable · Transport & installation available", cta: "Buy now" },
 ];
 
 export type TemplateListing = {
@@ -44,6 +52,7 @@ export type TemplateListing = {
 };
 
 const FOOD = /fast food|food|chicken|burger|pizza|chips|grill|braai|meat|sausage|nshima|salad|bread|cake|snack|restaurant|wrap|combo|meal|drink|juice|soda|takeaway|bakery/i;
+const HARDWARE = /hardware|building|construction|nail|cement|roof|pipe|liner|tank|plumb|tool|paint|timber|steel|iron sheet|brick|tile|wire|fenc|solar|irrigation/i;
 const BOGO = /buy\s*(1|one)\s*get\s*(1|one)|bogo|2\s*for\s*1|black friday/i;
 
 /** "K1,249.00" — same as the app's Fees.formatK without the space. */
@@ -74,8 +83,10 @@ export function pickTemplate(l: TemplateListing): AdTemplate | null {
   const text = `${l.category ?? ""} ${l.title ?? ""}`;
   const promo = `${l.promoLabel ?? ""} ${l.title ?? ""} ${l.description ?? ""}`;
   if (BOGO.test(promo)) return AD_TEMPLATES[/black friday/i.test(promo) ? 0 : 1];
-  if (!FOOD.test(text)) return null;
-  return AD_TEMPLATES[hash(String(l.id ?? l.title ?? "")) % AD_TEMPLATES.length];
+  const group = FOOD.test(text) ? "food" : HARDWARE.test(text) ? "hardware" : null;
+  if (!group) return null;
+  const list = AD_TEMPLATES.filter((t) => t.group === group);
+  return list[hash(String(l.id ?? l.title ?? "")) % list.length];
 }
 
 /** A design JSON object in the exact shape of the app's AdDesign.toJson(). */

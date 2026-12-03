@@ -250,7 +250,7 @@ fun AdPreview(design: AdDesign, assets: AdAssets, time: Float, modifier: Modifie
 @Composable
 private fun StylesTab(d: AdDesign, a: AdAssets, l: selo.Nachipa01.data.model.Listing?, onPick: (SeloAiDirector.Style) -> Unit) {
     val recommended = remember(l) { SeloAiDirector.styles(l?.category ?: "", l?.title ?: "") }
-    val more = remember(l) { listOf("Fast food", "Ice cream", "Beauty", "Electronics", "Fashion", "Fresh produce", "Other").flatMap { SeloAiDirector.styles(it, "") }.distinctBy { it.id }.filter { s -> recommended.none { it.id == s.id } } }
+    val more = remember(l) { listOf("Fast food", "Ice cream", "Beauty", "Electronics", "Fashion", "Fresh produce", "Hardware", "Other").flatMap { SeloAiDirector.styles(it, "") }.distinctBy { it.id }.filter { s -> recommended.none { it.id == s.id } } }
     Text("Selo AI styles for your product — tap one to try it. Your text and photos stay.", color = Selo.Mute, fontSize = 12.sp)
     Group("Recommended") { StyleRow(recommended, d, a, onPick) }
     Group("More styles") { StyleRow(more, d, a, onPick) }
