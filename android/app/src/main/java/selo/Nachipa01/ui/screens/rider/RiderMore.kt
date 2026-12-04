@@ -283,6 +283,11 @@ private fun ZoneThumb(modifier: Modifier) {
 fun NotificationsScreen(back: () -> Unit) {
     val app = LocalAppState.current
     val notes by app.backend.notifications().collectAsState(emptyList())
+    // Opening the inbox reads what's new: unread items are marked read after a moment (the highlight stays until then).
+    LaunchedEffect(notes.count { !it.read }) {
+        val unread = notes.filter { !it.read }.map { it.id }
+        if (unread.isNotEmpty()) { kotlinx.coroutines.delay(1500); runCatching { app.backend.markNotificationsRead(unread) } }
+    }
     val today = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0) }.timeInMillis
     Column(Modifier.fillMaxSize()) {
         RiderTitle("Notifications", onBack = back)
@@ -306,6 +311,7 @@ fun NotificationRow(n: AppNotification) {
         "TIER_MILESTONE" -> Icons.Outlined.EmojiEvents to Selo.Red
         "ACCEPTANCE_WARNING" -> Icons.Outlined.Warning to Color(0xFFF97316)
         "INCIDENT_ACK" -> Icons.Outlined.Shield to Selo.Grey
+        "BROADCAST" -> Icons.Outlined.Campaign to Selo.Red
         else -> Icons.Outlined.Notifications to Selo.Mute
     }
     Row(Modifier.fillMaxWidth().background(if (!n.read) Selo.RedTint.copy(.5f) else Color.Transparent).padding(12.dp)) {

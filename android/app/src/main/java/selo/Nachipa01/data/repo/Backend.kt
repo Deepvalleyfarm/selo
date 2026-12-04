@@ -115,6 +115,8 @@ interface Backend {
     fun chatMessages(threadId: String): Flow<List<ChatMessage>>
     suspend fun sendChat(threadId: String, text: String)
     fun notifications(): Flow<List<AppNotification>>
+    /** Marks inbox items as read (the unread dot and counts go away). */
+    suspend fun markNotificationsRead(ids: List<String>) {}
     /** Full-balance withdrawal (riders, sellers, agents). The server reads the balance; the PIN is checked server-side. */
     suspend fun withdrawFull(pin: String): WithdrawOutcome
     /** Balance, locked amount, minimum and any in-flight withdrawal (drives the Withdraw button). */

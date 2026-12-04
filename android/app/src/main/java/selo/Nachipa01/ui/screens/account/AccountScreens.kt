@@ -72,8 +72,10 @@ fun AccountSettingsCard(open: (String) -> Unit, extra: List<Triple<ImageVector, 
     val saved by app.backend.savedAddresses().collectAsState(emptyList())
     val wallets by app.backend.paymentWallets().collectAsState(emptyList())
     val tickets by app.backend.supportTickets().collectAsState(emptyList())
+    val notes by app.backend.notifications().collectAsState(emptyList())
+    val unread = notes.count { !it.read }
     SeloCard(padding = 4.dp) {
-        val rows = extra + listOf(
+        val rows = listOf(Triple(Icons.Outlined.Notifications, "Notifications" + (if (unread > 0) " ($unread new)" else "")) { app.navRequest.value = "account?r=inbox" }) + extra + listOf(
             Triple(Icons.Outlined.Groups, "My Growth Network · invite & earn") { app.navRequest.value = "growth" },
             Triple(Icons.Outlined.Person, "Edit profile & picture") { open("profile") },
             Triple(Icons.Outlined.Receipt, "My receipts") { app.navRequest.value = "receipts" },
@@ -81,7 +83,7 @@ fun AccountSettingsCard(open: (String) -> Unit, extra: List<Triple<ImageVector, 
             Triple(Icons.Outlined.AccountBalanceWallet, "Payment wallets (${1 + wallets.size})") { open("wallets") },
             Triple(Icons.Outlined.Lock, "Change 5-digit PIN") { open("pin") },
             Triple(Icons.Outlined.Shield, "Security questions") { open("questions") },
-            Triple(Icons.Outlined.Notifications, "Notification settings") { open("notifications") },
+            Triple(Icons.Outlined.NotificationsActive, "Notification settings & sounds") { open("notifications") },
             Triple(Icons.Outlined.SupportAgent, "Help & support" + (tickets.sumOf { it.unread }.takeIf { it > 0 }?.let { " ($it new)" } ?: "")) { open("support") },
             Triple(Icons.Outlined.Gavel, "Terms of Use & policies") { app.navRequest.value = "legal/terms" },
         )
@@ -320,6 +322,17 @@ private fun NotificationPrefsScreen(onBack: () -> Unit) {
                 }
             }
             Sub("Delivery codes are always sent — you can't receive an order without one.")
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val enabled = remember { androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled() }
+            SeloCard {
+                Text(if (enabled) "Notifications are on for this phone" else "Notifications are off for this phone", fontWeight = FontWeight.Bold)
+                Sub(if (enabled) "Alerts play your phone's notification sound. Change the sound or vibration in your phone's settings."
+                    else "Turn them on to hear new orders, deliveries and messages from SeloNaChipa.")
+                OutlineButton(if (enabled) "Sound & vibration settings" else "Turn on notifications") {
+                    ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
         }
     }
 }

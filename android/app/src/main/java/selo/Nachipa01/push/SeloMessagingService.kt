@@ -47,8 +47,8 @@ class SeloMessagingService : FirebaseMessagingService() {
         val pi = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notif = NotificationCompat.Builder(this, "orders")
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(n.title).setContentText(n.body).setAutoCancel(true).setContentIntent(pi)
-            .setPriority(NotificationCompat.PRIORITY_HIGH).build()
+            .setContentTitle(n.title).setContentText(n.body).setStyle(NotificationCompat.BigTextStyle().bigText(n.body)).setAutoCancel(true).setContentIntent(pi)
+            .setDefaults(NotificationCompat.DEFAULT_ALL).setPriority(NotificationCompat.PRIORITY_HIGH).build()
         getSystemService(NotificationManager::class.java).notify(message.messageId.hashCode(), notif)
     }
 }

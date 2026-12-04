@@ -852,6 +852,15 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
                 it.getTimestamp("createdAt")?.toDate()?.time ?: 0, it.get("readAt") != null) } }.catch { emit(emptyList()) }
     } ?: flowOf(emptyList())
 
+    override suspend fun markNotificationsRead(ids: List<String>) {
+        val u = uid() ?: return
+        ids.chunked(400).forEach { part ->
+            val b = db.batch()
+            part.forEach { b.update(db.collection("notifications").document(u).collection("items").document(it), "readAt", FieldValue.serverTimestamp()) }
+            runCatching { b.commit().await() }
+        }
+    }
+
     override suspend fun withdrawFull(pin: String): WithdrawOutcome {
         val r = call("wallet_withdraw", mapOf("pin" to pin))
         return WithdrawOutcome(r["withdrawalId"] as String, r["status"] as? String ?: "PENDING", (r["amountNgwee"] as? Number)?.toLong() ?: 0, r["message"] as? String ?: "")

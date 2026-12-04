@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        askNotificationPermission()
         val prefs = getSharedPreferences("selo", Context.MODE_PRIVATE)
         if (state.rememberedMsisdn.value == null) {
             state.rememberedMsisdn.value = prefs.getString("msisdn", null)
@@ -96,6 +97,18 @@ class MainActivity : ComponentActivity() {
                 override fun onInstallReferrerServiceDisconnected() {}
             })
         }
+    }
+
+    private val notificationPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+
+    /** Android 13+: notifications (with sound) are blocked until the person allows them, so ask once on first launch. */
+    private fun askNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val prefs = getSharedPreferences("selo", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("askedNotifications", false)) return
+        prefs.edit { putBoolean("askedNotifications", true) }
+        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
 
     /** Delivery-code notifications open the protected code screen: selo://code/{kind}/{id}. */
