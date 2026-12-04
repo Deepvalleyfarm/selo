@@ -2,6 +2,7 @@ export * from "./auth";
 export * from "./escrow";
 export * from "./listings";
 export * from "./admin";
+export { onBroadcastCreated } from "./broadcasts";
 export * from "./scheduled";
 export * from "./discovery";
 export * from "./algoJobs";

@@ -198,20 +198,29 @@ export const admin_endPromotion = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_
   return { ok: true, refundNgwee: unused };
 });
 
+/**
+ * Notifications page: records the broadcast and returns at once; onBroadcastCreated (broadcasts.ts) sends the inbox
+ * items and pushes (with sound) in the background, for any audience size, and writes delivery counts back.
+ */
 export const admin_sendNotification = onCall(async (req) => {
   const a = requireAdmin(req, "operations", "moderator");
   const title = str(req.data?.title, "title", 80), body = str(req.data?.body, "message", 300);
-  const audience = req.data?.audience as { role?: string; uid?: string; city?: string };
-  let q: FirebaseFirestore.Query = db.collection("users");
-  if (audience?.uid) { await notify(audience.uid, title, body, "BROADCAST"); }
-  else {
-    if (audience?.role) q = q.where("role", "==", audience.role);
-    if (audience?.city) q = q.where("district", "==", audience.city);
-    const users = await q.select().limit(5000).get();
-    for (const u of users.docs) await notify(u.id, title, body, "BROADCAST");
-  }
-  await audit(a, "notification.send", "users", null, { title, audience }, ip(req));
-  return { ok: true };
+  const { cleanAudience, audienceLabel } = await import("./broadcasts");
+  const audience = cleanAudience(req.data?.audience);
+  const ref = db.collection("broadcasts").doc();
+  await ref.set({ title, body, audience, audienceLabel: audienceLabel(audience), status: "QUEUED", by: a.email ?? a.uid, createdAt: FieldValue.serverTimestamp() });
+  await audit(a, "notification.send", `broadcasts/${ref.id}`, null, { title, audience }, ip(req));
+  return { ok: true, broadcastId: ref.id };
+});
+
+/** Recent broadcasts with their delivery counts (Notifications page). */
+export const admin_broadcasts = onCall(async (req) => {
+  requireAdmin(req, "operations", "moderator");
+  const docs = await db.collection("broadcasts").orderBy("createdAt", "desc").limit(20).get();
+  const ms = (t: any) => (t?.toMillis ? t.toMillis() : null);
+  return { broadcasts: docs.docs.map((d) => { const b = d.data(); return { id: d.id, title: b.title, body: b.body, audienceLabel: b.audienceLabel ?? "", status: b.status,
+    users: b.users ?? null, usersWithDevice: b.usersWithDevice ?? null, devices: b.devices ?? null, delivered: b.delivered ?? null, failed: b.failed ?? null,
+    by: b.by ?? null, createdAt: ms(b.createdAt), finishedAt: ms(b.finishedAt), error: b.error ?? null }; }) };
 });
 
 /** Super Admin only: grant or remove an admin role (custom claim). */

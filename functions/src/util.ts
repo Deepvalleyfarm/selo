@@ -38,10 +38,25 @@ export async function notify(uid: string, title: string, body: string, type: str
     createdAt: FieldValue.serverTimestamp() });
   const tokens = ((await db.doc(`users/${uid}/private/devices`).get()).data()?.fcmTokens as string[] | undefined) ?? [];
   if (!tokens.length) return;
-  const r = await getMessaging().sendEachForMulticast({ tokens, notification: { title, body },
-    data: { type, deepLink: deepLink ?? "" }, android: { priority: "high", notification: { channelId: "orders" } } }).catch(() => undefined);
+  const r = await getMessaging().sendEachForMulticast({ tokens, ...pushMessage(title, body, type, deepLink) }).catch(() => undefined);
   const dead = r ? deadTokens(tokens, r.responses) : [];
   if (dead.length) await db.doc(`users/${uid}/private/devices`).set({ fcmTokens: FieldValue.arrayRemove(...dead) }, { merge: true }).catch(() => undefined);
+}
+
+/**
+ * The push every notification uses: a visible notification on the app's high-importance "orders" channel (heads-up,
+ * with the phone's default notification sound and vibration), shown by Android itself when the app is closed or in the
+ * background, so it works on every installed version of the app.
+ */
+export function pushMessage(title: string, body: string, type: string, deepLink?: string) {
+  return {
+    notification: { title, body },
+    data: { type, deepLink: deepLink ?? "" },
+    android: { priority: "high" as const, ttl: 24 * 3_600_000,
+      notification: { channelId: "orders", sound: "default", defaultSound: true, defaultVibrateTimings: true, notificationPriority: "PRIORITY_HIGH" as const,
+        visibility: "public" as const } },
+    apns: { payload: { aps: { sound: "default" } } },
+  };
 }
 
 /** Tokens FCM says are gone for good (app uninstalled, data cleared): removed so pushes don't keep failing. */

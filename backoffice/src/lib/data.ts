@@ -85,7 +85,11 @@ const demoFns: Record<string, (d: any) => unknown> = {
     demo.coverRemittances = [{ id, insurer: rows[0].insurer, reference: d.reference, amountNgwee: total, count: rows.length, by: "you (demo)", note: d.note || null, at: new Date() }, ...demo.coverRemittances];
     demoAudit("riderCover.remit", `coverRemittances/${id}`, null, { amountNgwee: total, reference: d.reference }); demoChanged(); return { ok: true }; },
   admin_setRiderCover: (d) => { demoPatch("riderCover", "active", { ...d, updatedAt: new Date() }); demoAudit(d.enabled ? "riderCover.enable" : "riderCover.disable", "riderCover/active", null, d); },
-  admin_sendNotification: () => { demoAudit("notification.send", "users", null, null); },
+  admin_sendNotification: (d: any) => { demoAudit("notification.send", "users", null, null);
+    demoBroadcasts.unshift({ id: `bc${demoBroadcasts.length + 1}`, title: d.title, body: d.body, audienceLabel: d.audience?.uid ? `user ${d.audience.uid}` : [d.audience?.role ? `${String(d.audience.role).toLowerCase()}s` : "everyone", d.audience?.city ? `in ${d.audience.city}` : ""].filter(Boolean).join(" "),
+      status: "SENT", users: 1240, usersWithDevice: 1103, devices: 1188, delivered: 1161, failed: 27, by: "demo@selo", createdAt: Date.now(), finishedAt: Date.now() + 9000, error: null });
+    return { ok: true, broadcastId: demoBroadcasts[0].id }; },
+  admin_broadcasts: () => ({ broadcasts: demoBroadcasts }),
   admin_updateGuardrails: (d) => { const cur = demo.platformConfig.find((r) => r.id === "guardrails")!;
     if (d.changes.enabled === false) throw new Error("Turning guardrails off needs a CEO-level override.");
     if (Number(d.changes.sessionCapMinutes ?? 0) > 145) throw new Error("A cap above 145 minutes needs a CEO-level override.");
@@ -144,6 +148,8 @@ const demoFns: Record<string, (d: any) => unknown> = {
     return { filename: `selonachipa-transactions-${new Date().toISOString().slice(0, 10)}.csv`, csv: "\uFEFF" + [cols.map((c) => c[0]).join(","), ...rows.map((r) => cols.map(([, k]) => cell(r[k])).join(","))].join("\r\n"), rows: rows.length }; },
   admin_setRole: (d) => { demoPatch("admins", d.email, { email: d.email, role: d.role }); demoAudit("admin.set_role", "admins", null, d); },
 };
+
+const demoBroadcasts: any[] = [];
 
 export async function callAdmin<T = any>(name: string, data: Record<string, unknown>): Promise<T> {
   if (isDemo) { await new Promise((r) => setTimeout(r, 350)); return (demoFns[name]?.(data) ?? { ok: true }) as T; } // demo stand-ins may throw like the real API
