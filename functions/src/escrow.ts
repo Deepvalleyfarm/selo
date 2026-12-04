@@ -88,6 +88,7 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   const lines = priced.lines.map((l, k) => {
     const modsNgwee = rest?.extras[k] ?? 0;
     return { listingId: l.listingId, title: l.title, qty: l.qty, unitNgwee: l.unitNgwee, listNgwee: l.listNgwee, freeQty: l.freeQty,
+      category: String(listings.find((x) => x.id === l.listingId)?.get("category") ?? "") || null,
       lineNgwee: l.lineNgwee + modsNgwee * Math.max(0, l.qty - (l.freeQty ?? 0)), promo: l.promo,
       ...(rest ? { mods: rest.modLabels[k], modPicks: rest.picks[k], modsNgwee } : {}) };
   });

@@ -13,6 +13,10 @@ export const DEFAULT_CONFIG = {
   broadcastOnPack: true, packedBroadcastTimeoutMin: 30, nearbyRiderKm: 10, packReminderMin: 30, packAlertMin: 45,
   // Paid orders the seller hasn't confirmed (Confirm & pack) are cancelled with a full refund this many minutes after placement.
   unconfirmedCancelMin: 60,
+  // Delivery demand map (all categories + parcels): heat thresholds on unassigned pressure, goods that need a motorbike or
+  // car (no product weights are recorded), and busy-zone alerts (riders choose categories; deduplicated and rate-limited).
+  demandLevelThresholds: [3, 8, 15], demandBulkyCategories: ["Furniture", "Building materials"], demandAlertsEnabled: true,
+  demandAlertMinUnassigned: 6, demandAlertZoneRepeatMin: 60, demandAlertGapMin: 20, demandAlertMaxPer3h: 3, demandAlertMaxKm: 12,
   autoConfirmHours: 48, maxConcurrentDeliveries: 4, dispatchCountdownSec: 15, pinMaxAttempts: 5,
   pinLockMinutes: 30, sqMaxAttempts: 5, sqLockMinutes: 30, referralSharePct: 20, referralFlatBonusKwacha: 0,
   shareLinkExpiryDays: 3, minAppVersion: 1,
