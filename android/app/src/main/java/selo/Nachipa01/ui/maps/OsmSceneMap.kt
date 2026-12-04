@@ -50,6 +50,7 @@ private class OsmState {
     val markers = HashMap<String, Marker>()
     val pins = HashMap<String, MapPin>()
     val lines = HashMap<String, Polyline>()
+    val circles = HashMap<String, Pair<org.osmdroid.views.overlay.Polygon, MapCircle>>()
     var lastCameraKey: String? = null
     var callbacks = MapCallbacks()
     var touching = false
@@ -116,6 +117,21 @@ private fun render(ctx: android.content.Context, mv: MapView, st: OsmState, scen
         m.rotation = -p.rotation
         m.title = p.title
         st.pins[p.id] = p
+    }
+    // demand zones (under routes and pins)
+    val keepC = scene.circles.map { it.id }.toSet()
+    st.circles.keys.filter { it !in keepC }.forEach { id -> st.circles.remove(id)?.let { mv.overlays.remove(it.first) } }
+    for (c in scene.circles) {
+        val old = st.circles[c.id]
+        if (old?.second == c) continue
+        val pg = old?.first ?: org.osmdroid.views.overlay.Polygon(mv).also { x ->
+            x.infoWindow = null
+            x.setOnClickListener { _, _, _ -> st.circles[c.id]?.second?.let { st.callbacks.onCircleClick?.invoke(it) }; st.callbacks.onCircleClick != null }
+            mv.overlays.add(0, x)
+        }
+        pg.points = org.osmdroid.views.overlay.Polygon.pointsAsCircle(gp(c.center), c.radiusM)
+        pg.fillPaint.color = c.fill; pg.outlinePaint.color = c.stroke; pg.outlinePaint.strokeWidth = c.strokeDp * ctx.resources.displayMetrics.density
+        st.circles[c.id] = pg to c
     }
     // routes
     val d = ctx.resources.displayMetrics.density

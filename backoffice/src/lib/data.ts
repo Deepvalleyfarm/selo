@@ -90,6 +90,7 @@ const demoFns: Record<string, (d: any) => unknown> = {
       status: "SENT", users: 1240, usersWithDevice: 1103, devices: 1188, delivered: 1161, failed: 27, by: "demo@selo", createdAt: Date.now(), finishedAt: Date.now() + 9000, error: null });
     return { ok: true, broadcastId: demoBroadcasts[0].id }; },
   admin_broadcasts: () => ({ broadcasts: demoBroadcasts }),
+  admin_demandIntelligence: (d: any) => demoDemand(String(d.filter ?? "all"), Number(d.hours ?? 24)),
   admin_updateGuardrails: (d) => { const cur = demo.platformConfig.find((r) => r.id === "guardrails")!;
     if (d.changes.enabled === false) throw new Error("Turning guardrails off needs a CEO-level override.");
     if (Number(d.changes.sessionCapMinutes ?? 0) > 145) throw new Error("A cap above 145 minutes needs a CEO-level override.");
@@ -162,4 +163,26 @@ export async function writeDoc(path: string, data: Record<string, unknown>) {
   const [coll, id] = [path.split("/").slice(0, -1).join("/"), path.split("/").pop()!];
   if (isDemo) { demoPatch(coll, id, data); demoAudit("content.write", path, null, data); return; }
   await setDoc(doc(db!, path), { ...data, updatedBy: auth?.currentUser?.uid ?? null, updatedAt: serverTimestamp() }, { merge: true });
+}
+
+/** Demo Demand Intelligence (illustrative numbers; production figures come from live orders and parcels). */
+function demoDemand(filter: string, hours: number) {
+  const groups: [string, string][] = [["food", "Food"], ["groceries", "Groceries"], ["retail", "Retail"], ["electronics", "Electronics"], ["household", "Household goods"], ["general", "General merchandise"], ["parcels", "Parcels"], ["other", "Other eligible deliveries"]];
+  const z = [["cbd", "Lusaka CBD", { food: 12, groceries: 8, retail: 7, parcels: 9, other: 2 }, 5, 2], ["woodlands", "Woodlands", { parcels: 9, food: 3 }, 2, 1],
+    ["kabulonga", "Kabulonga", { groceries: 5, retail: 4 }, 3, 0], ["chilenje", "Chilenje", { food: 12, parcels: 1 }, 4, 1]] as [string, string, Record<string, number>, number, number][];
+  const pick = (c: Record<string, number>) => filter === "all" ? Object.values(c).reduce((a, b) => a + b, 0) : c[filter] ?? 0;
+  const lvl = (n: number) => n >= 15 ? "very_high" : n >= 8 ? "high" : n >= 3 ? "moderate" : "low";
+  const zones = z.map(([id, name, c, r, inc]) => { const n = pick(c); return { zoneId: id, name, cityId: "lusaka", level: lvl(n), active: n + 3, unassigned: n, ready: n, new15: Math.round(n / 3), new30: Math.round(n / 2), new60: n,
+    availableRiders: r, incomingRiders: inc, score: Math.min(100, Math.round(n * 9 / (r + 1)) + 20), usual: Math.round(n * .8), demandPerRider: Math.round(n / Math.max(1, r) * 10) / 10,
+    breakdown: groups.filter(([g]) => c[g]).map(([g, l]) => ({ id: g, label: l, unassigned: c[g], active: c[g] + 1 })) }; }).sort((a, b) => b.unassigned - a.unassigned);
+  const sum = (k: "active" | "unassigned" | "new15" | "new30" | "new60" | "availableRiders" | "incomingRiders") => zones.reduce((a, x) => a + (x as any)[k], 0);
+  const now = Date.now();
+  return { generatedAtMs: now, filter, filters: [{ id: "all", label: "All categories" }, ...groups.map(([id, label]) => ({ id, label }))], cities: ["lusaka"], cityId: "lusaka", hours,
+    totals: { active: sum("active"), unassigned: sum("unassigned"), ready: sum("unassigned"), new15: sum("new15"), new30: sum("new30"), new60: sum("new60"), availableRiders: sum("availableRiders"), incomingRiders: sum("incomingRiders"), parcels: 22, parcelsUnassigned: 19 },
+    byGroup: groups.map(([id, label]) => ({ id, label, active: z.reduce((a, x) => a + (x[2][id] ?? 0), 0) + 1, unassigned: z.reduce((a, x) => a + (x[2][id] ?? 0), 0), score: 60 })),
+    byCategory: [{ name: "Fast food", active: 28, unassigned: 27, group: "food" }, { name: "Groceries", active: 14, unassigned: 13, group: "groceries" }, { name: "Parcels", active: 22, unassigned: 19, group: "parcels" }, { name: "Fashion", active: 12, unassigned: 11, group: "retail" }],
+    sources: { marketplace_order: 46, restaurant_order: 12, customer_parcel: 13, merchant_parcel: 7, partner_parcel: 2 }, zones,
+    trend: Array.from({ length: hours }, (_, i) => { const d = new Date(now - (hours - 1 - i) * 3600_000 + 2 * 3600_000); const h = d.getUTCHours();
+      const peak = h >= 11 && h <= 14 ? 1.6 : h >= 17 && h <= 20 ? 1.9 : h < 7 ? .3 : 1;
+      return { hour: d.toISOString().slice(0, 13).replace(/[-T]/g, ""), avgUnassigned: Math.round(18 * peak), avgActive: Math.round(30 * peak), newDeliveries: Math.round(25 * peak), avgRiders: Math.round(12 + 4 * peak) }; }) };
 }

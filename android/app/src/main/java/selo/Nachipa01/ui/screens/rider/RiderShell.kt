@@ -71,6 +71,10 @@ fun RiderShell(initialTab: String = "home", initialScreen: String? = null, initi
     }
     val offer = if (online) jobs.firstOrNull { it.id !in handled && active.none { a -> a.id == it.id } } else null
 
+    // Notification deep links (busy-zone alert → demand map)
+    val screenRequest = app.riderScreenRequest.value
+    LaunchedEffect(screenRequest) { if (screenRequest != null) { screen = screenRequest; navigating = false; app.riderScreenRequest.value = null } }
+
     BackHandler(enabled = screen != null || navigating) { if (navigating) navigating = false else screen = null }
 
     Box(Modifier.fillMaxSize().background(Selo.Surface)) {
@@ -125,6 +129,15 @@ fun RiderHome(profile: RiderProfile?, stats: RiderStats, online: Boolean, onTogg
                 scope.launch { runCatching { app.backend.setOnline(on) }.onFailure { onToggle(!on); toggleError = it.message } }
             }
             toggleError?.let { Text(it, color = Selo.Red, fontSize = 12.sp) }
+            Row(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).clickable { app.riderScreenRequest.value = "demand" }.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Whatshot, null, tint = Selo.Coral)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text("Demand map", fontWeight = FontWeight.Bold)
+                    Text("Where food, shop and parcel deliveries are waiting now", color = Selo.Mute, fontSize = 12.sp)
+                }
+                Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
+            }
             if (online) Text("You're in the dispatch pool for ${profile?.zoneName ?: "your zone"}. Job requests can arrive at any moment.", color = Selo.GreenDark, fontSize = 12.sp)
             else Text("Your position is hidden from dispatch. Go online to receive jobs.", color = Selo.Mute, fontSize = 12.sp)
 

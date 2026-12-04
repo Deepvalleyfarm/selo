@@ -22,6 +22,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.model.Circle
+import com.google.android.gms.maps.model.CircleOptions
 import com.google.android.gms.maps.MapView
 import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.BitmapDescriptor
@@ -76,6 +78,8 @@ object Maps {
 enum class PinKind { PICKUP, DROPOFF, RIDER, STORE, BUYER, DONE, RING, ETA, CAR }
 data class MapPin(val id: String, val at: GLatLng, val kind: PinKind, val label: String? = null, val title: String? = null, val rotation: Float = 0f)
 data class MapLine(val id: String, val points: List<GLatLng>, val color: Int, val widthDp: Float = 6f, val dashed: Boolean = false)
+/** Filled area (demand heat zone): [fill] includes alpha. */
+data class MapCircle(val id: String, val center: GLatLng, val radiusM: Double, val fill: Int, val stroke: Int, val strokeDp: Float = 2f)
 sealed interface MapCamera {
     /** Fit all points once per [key] (recomputed only when the key changes). */
     data class Fit(val points: List<GLatLng>, val key: String, val paddingDp: Int = 56) : MapCamera
@@ -85,12 +89,13 @@ sealed interface MapCamera {
     data class Center(val target: GLatLng, val zoom: Float = 16.5f, val key: String = "") : MapCamera
 }
 data class MapScene(val pins: List<MapPin> = emptyList(), val lines: List<MapLine> = emptyList(), val camera: MapCamera? = null,
-                    val clusterStores: Boolean = false, val myLocation: Boolean = false)
+                    val clusterStores: Boolean = false, val myLocation: Boolean = false, val circles: List<MapCircle> = emptyList())
 
 class MapCallbacks(
     val onCameraIdle: ((GLatLng) -> Unit)? = null,
     val onCameraMoveStarted: ((byUser: Boolean) -> Unit)? = null,
     val onPinClick: ((MapPin) -> Unit)? = null,
+    val onCircleClick: ((MapCircle) -> Unit)? = null,
 )
 
 /* ------------------------------------------------------------------ pool */
@@ -181,6 +186,7 @@ private class SceneRenderer(private val ctx: Context) {
     private val markers = HashMap<String, Marker>()
     private val pins = HashMap<String, MapPin>()
     private val lines = HashMap<String, Polyline>()
+    private val circles = HashMap<String, Pair<Circle, MapCircle>>()
     private var lastCameraKey: String? = null
     private var cluster: ClusterManager<StoreItem>? = null
     private var clusterIds: Set<String> = emptySet()
@@ -189,15 +195,17 @@ private class SceneRenderer(private val ctx: Context) {
 
     fun attach(gm: GoogleMap, scene: MapScene, cb: MapCallbacks, reset: Boolean) {
         if (reset || map !== gm) {
-            gm.clear(); markers.clear(); pins.clear(); lines.clear(); lastCameraKey = null; cluster = null; clusterIds = emptySet()
+            gm.clear(); markers.clear(); pins.clear(); lines.clear(); circles.clear(); lastCameraKey = null; cluster = null; clusterIds = emptySet()
             map = gm; callbacks = cb
             gm.setOnCameraMoveStartedListener { r -> userMoving = r == GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE; callbacks.onCameraMoveStarted?.invoke(userMoving) }
             gm.setOnCameraIdleListener { cluster?.onCameraIdle(); callbacks.onCameraIdle?.invoke(gm.cameraPosition.target) }
+            gm.setOnCircleClickListener { c -> circles[c.tag as? String]?.second?.let { callbacks.onCircleClick?.invoke(it) } }
             gm.setOnMarkerClickListener { m -> if (cluster?.onMarkerClick(m) == true) true else { pins[m.tag as? String]?.let { p -> callbacks.onPinClick?.invoke(p) }; callbacks.onPinClick != null } }
         }
         callbacks = cb
         renderPins(gm, scene)
         renderLines(gm, scene.lines)
+        renderCircles(gm, scene.circles)
         moveCamera(gm, scene.camera)
     }
 
@@ -252,6 +260,18 @@ private class SceneRenderer(private val ctx: Context) {
             if (pl == null) lines[l.id] = gm.addPolyline(PolylineOptions().addAll(l.points).color(l.color).width(l.widthDp * d).jointType(JointType.ROUND)
                 .startCap(RoundCap()).endCap(RoundCap()).apply { if (l.dashed) pattern(listOf(Dash(18f * d), Gap(10f * d))) })
             else if (pl.points != l.points) pl.points = l.points
+        }
+    }
+
+    private fun renderCircles(gm: GoogleMap, cs: List<MapCircle>) {
+        val keep = cs.map { it.id }.toSet()
+        circles.keys.filter { it !in keep }.forEach { circles.remove(it)?.first?.remove() }
+        val d = ctx.resources.displayMetrics.density
+        for (c in cs) {
+            val old = circles[c.id]
+            if (old == null) circles[c.id] = gm.addCircle(CircleOptions().center(c.center).radius(c.radiusM).fillColor(c.fill).strokeColor(c.stroke)
+                .strokeWidth(c.strokeDp * d).clickable(true).zIndex(0f))!!.also { it.tag = c.id } to c
+            else if (old.second != c) { old.first.center = c.center; old.first.radius = c.radiusM; old.first.fillColor = c.fill; old.first.strokeColor = c.stroke; circles[c.id] = old.first to c }
         }
     }
 

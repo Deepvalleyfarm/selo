@@ -852,6 +852,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
                 it.getTimestamp("createdAt")?.toDate()?.time ?: 0, it.get("readAt") != null) } }.catch { emit(emptyList()) }
     } ?: flowOf(emptyList())
 
+    override suspend fun demandMap(filter: String): DemandMap = DemoDemand.parse(call("rider_demandMap", mapOf("filter" to filter)))
+    override suspend fun setDemandAlerts(mode: String, groups: List<String>) { call("rider_setDemandAlerts", mapOf("mode" to mode, "groups" to groups)) }
     override suspend fun markNotificationsRead(ids: List<String>) {
         val u = uid() ?: return
         ids.chunked(400).forEach { part ->

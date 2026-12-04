@@ -61,6 +61,7 @@ fun MoreScreens(s: String, profile: RiderProfile?, stats: RiderStats, open: (Str
         s.startsWith("chat:") -> ChatThreadScreen(s.removePrefix("chat:")) { open("messages") }
         s == "messages" -> MessagesScreen(open, back)
         s == "zones" -> ZonesScreen(back)
+        s == "demand" -> DemandMapScreen(back)
         s == "notifications" -> NotificationsScreen(back)
         s == "profile" -> ProfileScreen(profile, back)
         s == "settings" -> SettingsScreen(profile, back, onLogout, open)
@@ -93,6 +94,7 @@ fun MoreMenu(profile: RiderProfile?, open: (String) -> Unit, onLogout: () -> Uni
                 MenuRow(Icons.Outlined.Groups, "My Growth Network · invite & earn") { app.navRequest.value = "growth" }
                 MenuRow(Icons.Outlined.Assessment, "Monthly performance report") { open("report") }
                 MenuRow(Icons.Outlined.Chat, "Messages", threads.sumOf { it.unread }) { open("messages") }
+                MenuRow(Icons.Outlined.Whatshot, "Demand map · where deliveries are waiting") { open("demand") }
                 MenuRow(Icons.Outlined.Map, "Zone & availability") { open("zones") }
                 MenuRow(Icons.Outlined.Notifications, "Notifications", notes.count { !it.read }) { open("notifications") }
                 MenuRow(Icons.Outlined.Person, "Rider profile") { open("profile") }

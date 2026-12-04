@@ -151,6 +151,8 @@ class AppState(val backend: Backend) : ViewModel() {
     val navRequest = mutableStateOf<String?>(null)
     /** A seller order notification (selo://seller/orders/{id}) opens the seller's Orders tab, where Confirm & pack is. */
     val sellerTabRequest = mutableStateOf<String?>(null)
+    /** Rider screen opened from a notification (e.g. "demand" for a busy-zone alert). */
+    val riderScreenRequest = mutableStateOf<String?>(null)
     /** Checkout link on another platform to open in the browser (Open Network listings). */
     val openExternal = mutableStateOf<String?>(null)
     /**

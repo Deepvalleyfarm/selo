@@ -114,6 +114,8 @@ class MainActivity : ComponentActivity() {
     /** Delivery-code notifications open the protected code screen: selo://code/{kind}/{id}. */
     private fun codeLink(i: Intent?): String? = i?.getStringExtra("deepLink")?.let { l ->
         if (l.startsWith("selo://seller/orders")) { state.sellerTabRequest.value = "orders"; return@let null }
+        if (l.startsWith("selo://rider/demand")) { state.riderScreenRequest.value = "demand"; return@let null }
+        if (l.startsWith("selo://rider/zones")) { state.riderScreenRequest.value = "zones"; return@let null }
         if (l == "selo://growth") "growth" else Regex("^selo://code/(parcel|order)/([A-Za-z0-9-]+)").find(l)?.let { "code/${it.groupValues[1]}/${it.groupValues[2]}" } }
 
     /** Session start/end events feed session-time KPIs and the daily-minutes guardrail. */

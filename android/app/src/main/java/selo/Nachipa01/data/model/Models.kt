@@ -290,3 +290,17 @@ data class Promotion(
 
 /** A 24-hour Feed Story shown in the stories row. */
 data class Story(val promoId: String, val listing: Listing, val sellerName: String, val followed: Boolean)
+
+/* Delivery demand map (all marketplace categories + parcels). Zone-level counts only. */
+data class DemandFilter(val id: String, val label: String, val unassigned: Int = 0)
+data class DemandCount(val id: String, val label: String, val unassigned: Int, val active: Int)
+data class DemandZone(
+    val zoneId: String, val name: String, val lat: Double, val lng: Double, val radiusM: Int, val level: String, val colour: String,
+    val active: Int, val unassigned: Int, val ready: Int, val preparing: Int, val new15: Int, val new30: Int, val new60: Int,
+    val availableRiders: Int, val incomingRiders: Int, val zoneScore: Int, val score: Int, val feasible: Int, val notFeasible: Int,
+    val distanceKm: Double?, val etaMin: Int?, val breakdown: List<DemandCount>, val myZone: Boolean,
+)
+data class DemandMap(
+    val generatedAtMs: Long, val filter: String, val filterLabel: String, val vehicle: String?, val filters: List<DemandFilter>,
+    val zones: List<DemandZone>, val best: String?, val alertMode: String, val alertGroups: List<String>, val alertChoices: List<DemandFilter>,
+)

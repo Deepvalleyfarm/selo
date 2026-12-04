@@ -117,6 +117,10 @@ interface Backend {
     fun notifications(): Flow<List<AppNotification>>
     /** Marks inbox items as read (the unread dot and counts go away). */
     suspend fun markNotificationsRead(ids: List<String>) {}
+    /** Rider demand map for a filter ("all", a group id or a category). */
+    suspend fun demandMap(filter: String): DemandMap = DemoDemand.map(filter)
+    /** Busy-zone alert choice: all, food, parcels, grocery_retail, custom (with groups) or off. */
+    suspend fun setDemandAlerts(mode: String, groups: List<String>) {}
     /** Full-balance withdrawal (riders, sellers, agents). The server reads the balance; the PIN is checked server-side. */
     suspend fun withdrawFull(pin: String): WithdrawOutcome
     /** Balance, locked amount, minimum and any in-flight withdrawal (drives the Withdraw button). */
