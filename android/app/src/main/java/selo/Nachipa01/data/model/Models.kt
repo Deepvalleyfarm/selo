@@ -304,3 +304,26 @@ data class DemandMap(
     val generatedAtMs: Long, val filter: String, val filterLabel: String, val vehicle: String?, val filters: List<DemandFilter>,
     val zones: List<DemandZone>, val best: String?, val alertMode: String, val alertGroups: List<String>, val alertChoices: List<DemandFilter>,
 )
+
+/** Weekly Earnings Target bonus (server: rider_targetBonus). */
+data class TargetBonus(val targetNgwee: Long, val earningsNgwee: Long, val platformRevenueNgwee: Long, val eligible: Boolean, val reached: Boolean,
+    val projectedNgwee: Long, val remainingNgwee: Long?, val pct: Int, val minTargetNgwee: Long, val ruleText: String, val nextWeekTargetNgwee: Long) {
+    companion object {
+        fun parse(m: Map<*, *>): TargetBonus {
+            val n = { k: String -> (m[k] as? Number)?.toLong() ?: 0L }
+            val rule = m["rule"] as? Map<*, *> ?: emptyMap<String, Any>()
+            return TargetBonus(n("targetNgwee"), n("earningsNgwee"), n("platformRevenueNgwee"), m["eligible"] == true, m["reached"] == true, n("projectedNgwee"),
+                (m["remainingNgwee"] as? Number)?.toLong(), (rule["pct"] as? Number)?.toInt() ?: 20, (rule["minTargetNgwee"] as? Number)?.toLong() ?: 300_000,
+                rule["text"] as? String ?: "", n("nextWeekTargetNgwee"))
+        }
+        /** Same rule as the server, for demo mode. */
+        fun demo(targetNgwee: Long, weekNetNgwee: Long): TargetBonus {
+            val eligible = targetNgwee > 300_000
+            val revenue = weekNetNgwee * 8 / 87 // platform share ≈ 8% of the fee; the rider gets ≈ 87%
+            val projected = if (eligible) revenue * 20 / 100 else 0
+            return TargetBonus(targetNgwee, weekNetNgwee, revenue, eligible, eligible && weekNetNgwee >= targetNgwee, projected,
+                if (eligible) maxOf(0, targetNgwee - weekNetNgwee) else null, 20, 300_000,
+                "Set a weekly target above K3,000 and reach it: you get 20% of the platform's share of your deliveries that week as a bonus, paid on Monday.", targetNgwee)
+        }
+    }
+}

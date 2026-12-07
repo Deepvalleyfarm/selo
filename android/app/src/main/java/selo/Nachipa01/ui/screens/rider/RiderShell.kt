@@ -150,6 +150,7 @@ fun RiderHome(profile: RiderProfile?, stats: RiderStats, online: Boolean, onTogg
                     Text("of ${zmw(weekTarget)} target", color = Selo.Mute, fontSize = 10.5.sp)
                 }
             }
+            TargetBonusCard(weekTarget, stats.weekNetNgwee)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val ar = stats.acceptanceRate
                 MiniStat("$ar%", "Acceptance rate", Modifier.weight(1f), if (ar > 80) Selo.Green else if (ar >= 60) Selo.Amber else Selo.Red,
@@ -200,5 +201,24 @@ fun DeliveryRow(d: RiderDelivery, showDate: Boolean = true, onClick: () -> Unit)
             Text(zmw(d.netNgwee), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Selo.Green)
             Text(if (showDate) java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.UK).format(java.util.Date(d.at)) else clock(d.at), fontSize = 12.sp, color = Selo.Mute)
         }
+    }
+}
+
+/** Weekly Earnings Target bonus: target above K3,000 and reached → 20% of the platform's share of the week's deliveries. */
+@Composable
+fun TargetBonusCard(weekTarget: Long, weekNetNgwee: Long) {
+    val app = LocalAppState.current
+    var b by remember { mutableStateOf<selo.Nachipa01.data.model.TargetBonus?>(null) }
+    LaunchedEffect(weekTarget, weekNetNgwee) { b = runCatching { app.backend.targetBonus(weekTarget, weekNetNgwee) }.getOrNull() }
+    val x = b ?: return
+    val (title, body, colour) = when {
+        x.pct <= 0 -> return
+        x.reached -> Triple("Target reached · bonus ${zmw(x.projectedNgwee)}", "Paid to your balance on Monday. Keep delivering — it grows with every job this week.", Selo.Green)
+        x.eligible -> Triple("Target bonus: ${zmw(x.projectedNgwee)} so far", "Earn ${zmw(x.remainingNgwee ?: 0)} more by Sunday to unlock it (${x.pct}% of the platform's share of your deliveries).", Selo.Amber)
+        else -> Triple("Unlock a ${x.pct}% weekly bonus", "Set a weekly target above ${zmw(x.minTargetNgwee)} in Settings and reach it.", Selo.Mute)
+    }
+    Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).border(1.5.dp, colour.copy(.35f), RoundedCornerShape(14.dp)).padding(12.dp)) {
+        Text(title, fontWeight = FontWeight.Bold, color = colour)
+        Text(body, color = Selo.Mute, fontSize = 12.sp)
     }
 }

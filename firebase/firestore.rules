@@ -269,6 +269,8 @@ service cloud.firestore {
     match /insurancePolicies/{id} { allow read: if adminIn(['finance', 'operations']); }
     match /registrationFees/{id} { allow read: if adminIn(['finance', 'compliance']); }
 
+    // Weekly Earnings Target bonus weeks (server-written): the rider and finance/operations may read.
+    match /riderWeeks/{id} { allow read: if request.auth != null && (resource.data.riderUid == request.auth.uid || adminIn(['finance', 'operations', 'support', 'analyst'])); allow write: if false; }
     match /riderWallets/{uid} { allow read: if me(uid) || adminIn(['finance', 'operations', 'support', 'analyst']); allow write: if false; }
     match /sellerStats/{uid} { allow read: if me(uid) || admin(); allow write: if false; }
     match /ledgers/{uid}/entries/{e} { allow read: if me(uid) || adminIn(['finance', 'support']); }

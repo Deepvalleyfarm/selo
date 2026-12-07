@@ -54,6 +54,9 @@ export const rider_updateProfile = onCall(async (req) => {
     const t = Math.round(Number(d.weeklyTargetNgwee));
     if (!(t >= 10_000 && t <= 5_000_000)) throw new HttpsError("invalid-argument", "Set a weekly target between K100 and K50,000.");
     u["riderSettings.weeklyTargetNgwee"] = t;
+    // The current week keeps the target it started with (bonus fairness); the new one applies from Monday.
+    const prev = (await db.doc(`users/${uid}`).get()).get("riderSettings.weeklyTargetNgwee");
+    if (prev !== t) await (await import("./targetBonus")).lockWeekTarget(uid, prev == null ? null : Number(prev));
   }
   if (typeof d.autoSettle === "boolean") u["riderSettings.autoSettle"] = d.autoSettle;
   if (typeof d.photoPath === "string" && d.photoPath.startsWith(`profiles/${uid}/`)) u.photoPath = d.photoPath;

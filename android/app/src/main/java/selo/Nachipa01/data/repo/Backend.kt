@@ -121,6 +121,8 @@ interface Backend {
     suspend fun demandMap(filter: String): DemandMap = DemoDemand.map(filter)
     /** Busy-zone alert choice: all, food, parcels, grocery_retail, custom (with groups) or off. */
     suspend fun setDemandAlerts(mode: String, groups: List<String>) {}
+    /** Weekly Earnings Target bonus progress (null when unavailable). */
+    suspend fun targetBonus(targetNgwee: Long, weekNetNgwee: Long): TargetBonus? = TargetBonus.demo(targetNgwee, weekNetNgwee)
     /** Full-balance withdrawal (riders, sellers, agents). The server reads the balance; the PIN is checked server-side. */
     suspend fun withdrawFull(pin: String): WithdrawOutcome
     /** Balance, locked amount, minimum and any in-flight withdrawal (drives the Withdraw button). */

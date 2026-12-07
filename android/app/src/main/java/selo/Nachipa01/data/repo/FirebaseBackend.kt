@@ -853,6 +853,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     } ?: flowOf(emptyList())
 
     override suspend fun demandMap(filter: String): DemandMap = DemoDemand.parse(call("rider_demandMap", mapOf("filter" to filter)))
+    override suspend fun targetBonus(targetNgwee: Long, weekNetNgwee: Long): TargetBonus? = runCatching { TargetBonus.parse(call("rider_targetBonus", emptyMap<String, Any>())) }.getOrNull()
     override suspend fun setDemandAlerts(mode: String, groups: List<String>) { call("rider_setDemandAlerts", mapOf("mode" to mode, "groups" to groups)) }
     override suspend fun markNotificationsRead(ids: List<String>) {
         val u = uid() ?: return

@@ -412,8 +412,10 @@ fun SettingsScreen(profile: RiderProfile?, back: () -> Unit, onLogout: () -> Uni
             Row(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SeloField("ZMW per week", target, { target = it.filter(Char::isDigit).take(6) }, Modifier.weight(1f), keyboard = KeyboardType.Number)
                 Button({ scope.launch { runCatching { app.backend.updateRiderProfile(mapOf("weeklyTargetNgwee" to (target.toLongOrNull() ?: 1000) * 100)) }
-                    .onSuccess { msg = "Weekly target set to ZMW $target." }.onFailure { msg = it.message } } }, colors = ButtonDefaults.buttonColors(containerColor = Selo.Red)) { Text("Save") }
+                    .onSuccess { msg = "Weekly target set to ZMW $target. It applies from next Monday." }.onFailure { msg = it.message } } }, colors = ButtonDefaults.buttonColors(containerColor = Selo.Red)) { Text("Save") }
             }
+            Text("Targets above ZMW 3,000 that you reach earn a bonus of 20% of the platform's share of that week's deliveries, paid on Monday. A new target applies from next Monday.",
+                color = Selo.Mute, fontSize = 12.sp)
             RedHeading("SUPPORT")
             Column(Modifier.background(Color.White, RoundedCornerShape(14.dp))) {
                 SettingRow(Icons.Outlined.SupportAgent, "Live chat", support?.let { (on, min) -> if (on) "● Online · replies in about $min min" else "● Offline · leave a message" },

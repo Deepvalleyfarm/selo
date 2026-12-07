@@ -5,7 +5,9 @@ import { MAPS_DEFAULTS } from "./maps/approved";
 export const DEFAULT_CONFIG = {
   ...PARCEL_DEFAULTS,
   flatPlatformFeeKwacha: 5, buyerServiceFeePct: 0, riderPlatformFeePct: 8, socialFundPct: 5,
-  socialFundMilestoneDeliveries: 0, heroBonusPct: 10, paymentProcessingPct: 0,
+  socialFundMilestoneDeliveries: 0, heroBonusPct: 10,
+  // Weekly Earnings Target bonus: target above the threshold and reached → pct of the platform's delivery revenue from that week (0 = off).
+  weeklyTargetBonusPct: 20, weeklyTargetBonusMinTargetNgwee: 300_000, paymentProcessingPct: 0,
   parcelListingFee: 5, insurancePremiumPct: 2, insuranceMaxDeclaredValue: 20000, agentPlatformCutPct: 5,
   sellerRegistrationFee: 10, riderWithdrawalFee: 15, minWithdrawal: 20, broadcastTimeoutMin: 5,
   // Seller orders: riders are called when the seller taps Confirm & pack (not at payment). Packed orders wait longer for a

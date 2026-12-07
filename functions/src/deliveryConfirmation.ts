@@ -17,6 +17,7 @@ import { logger } from "firebase-functions/v2";
 import { coverProblem } from "./safety";
 import { DELIVERY_CODE_SECRET, LIPILA_API_KEY, SMS_API_KEY, db, loadConfig, type PlatformConfig, SMS_SECRETS } from "./config";
 import { heroBonus, normaliseMsisdn, riderTier, split } from "./domain";
+import { recordWeekInTx } from "./targetBonus";
 import { coll, creditSellerInTx, releaseGuard, statusField, writeLedger, type OrderKind } from "./ledger";
 import {
   applyAttempt, canIssueCode, codeMatches, codeMessage, generateDeliveryCode, hashCode, haversineKm, withinGeofence, type CodeState, type LL,
@@ -308,6 +309,8 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
     tx.set(db.collection("riderCoverPremiums").doc(), { riderUid, kind, orderId: id, amountNgwee: premium, insurer: w.coverInsurer, policyNumber: w.coverPolicy,
       remitted: false, at: FieldValue.serverTimestamp() });
   }
+  // Weekly Earnings Target bonus (targetBonus.ts): the week's earnings and the platform's delivery revenue from this job.
+  recordWeekInTx(tx, riderUid, riderEarnings, riderPlatformFee);
   const before = w.availableNgwee ?? 0;
   L("rider_earnings", "rider", riderEarnings, { partyUid: riderUid, balanceBefore: before, balanceAfter: before + riderEarnings });
   L("social_fund", "rider_social_fund", fund, { partyUid: riderUid, balanceBefore: w.socialFundNgwee ?? 0, balanceAfter: (w.socialFundNgwee ?? 0) + fund });

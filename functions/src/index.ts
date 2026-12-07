@@ -51,3 +51,4 @@ export { onMotionJob, motion_poll, motion_catalogue, motion_create, motion_statu
 export * from "./geozones/admin";
 export * from "./demand";
 export * from "./tariffs-admin";
+export * from "./targetBonus";
