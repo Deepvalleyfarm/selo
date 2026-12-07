@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -66,6 +67,10 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
     var pickupSms by remember { mutableStateOf(false) }
     var useRewards by remember { mutableStateOf(false) }; var rewardsNgwee by remember { mutableLongStateOf(0L) }
     var smsCoupon by remember { mutableStateOf<String?>(null) }
+    // Vehicle tariffs: null = the smallest suitable vehicle; requote bumps when the server says the price moved.
+    var vehicle by remember { mutableStateOf<String?>(null) }
+    var requote by remember { mutableIntStateOf(0) }
+    var priceNotice by remember { mutableStateOf<String?>(null) }
     // Restaurant items (Phase 3–4): options per dish, delivery or collection, and a note for the kitchen.
     val restaurant = items.any { it.listing.restaurant }
     var fulfilment by remember { mutableStateOf("delivery") }
@@ -75,14 +80,14 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
     LaunchedEffect(items.map { it.listing.id }) { items.forEach { ci -> if (ci.listing.menuOptions.isNotEmpty() && ci.listing.id !in picks) picks[ci.listing.id] = MenuOptions.defaults(ci.listing.menuOptions) } }
     val modsProblem = items.firstNotNullOfOrNull { ci -> MenuOptions.problem(ci.listing.menuOptions, picks[ci.listing.id].orEmpty())?.let { "${ci.listing.title}: $it" } }
     fun orderItems() = items.map { OrderItem(it.listing.id, it.listing.title, it.qty, it.listing.priceNgwee, picks[it.listing.id].orEmpty(), MenuOptions.labels(it.listing.menuOptions, picks[it.listing.id].orEmpty())) }
-    val key = items.joinToString { "${it.listing.id}:${it.qty}:${picks[it.listing.id]}" } + dropoff?.let { "@${it.lat},${it.lng}" } + "|$pickupSms|$smsCoupon|$collection"
+    val key = items.joinToString { "${it.listing.id}:${it.qty}:${picks[it.listing.id]}" } + dropoff?.let { "@${it.lat},${it.lng}" } + "|$pickupSms|$smsCoupon|$collection|$vehicle|$requote"
     LaunchedEffect(key) {
         quote = null; quoteError = null
         if (items.isEmpty() || modsProblem != null) return@LaunchedEffect
         val d = if (collection) null else (dropoff ?: return@LaunchedEffect)
         if (d != null && !d.inServiceArea) return@LaunchedEffect
         quoting = true
-        runCatching { app.backend.orderQuote(orderItems(), d, pickupSms && !collection, smsCoupon.takeIf { !collection }, if (collection) "collection" else "delivery") }
+        runCatching { app.backend.orderQuote(orderItems(), d, pickupSms && !collection, smsCoupon.takeIf { !collection }, if (collection) "collection" else "delivery", vehicle.takeIf { !collection }) }
             .onSuccess { quote = it }.onFailure { quoteError = it.message ?: "Couldn't work out the delivery fee. Check your connection." }
         quoting = false
     }
@@ -134,6 +139,13 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
             else RouteAddressCard(null, dropoff, onFrom = {}, onTo = { dropoff = it }, fromEditable = false,
                 fixedFromTitle = seller.sellerName.ifBlank { "Seller's shop" }, fixedFromSub = "Pickup · the rider collects from the seller",
                 toHint = "Deliver to…")
+            quote?.takeIf { !collection && it.vehicleOptions.size > 1 }?.let { qq ->
+                Text("Delivery vehicle", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    qq.vehicleOptions.forEach { o -> SeloChip("${o.label} · ${Fees.formatK(o.deliveryNgwee)}", (qq.vehicleCategory ?: vehicle) == o.id) { vehicle = o.id; priceNotice = null } }
+                }
+                Text("We use the smallest vehicle that fits your order. Choose a bigger one for bulky items; only riders with that vehicle can take it.", color = Selo.Mute, fontSize = 12.sp)
+            }
             PaymentMethodPicker(choice)
             if (!collection) PickupSmsOption("Text me when the rider picks up my order", "SMS with the rider's name and arrival time", quote?.pickupSmsPriceNgwee ?: 150,
                 pickupSms, { pickupSms = it }, smsCoupon, { smsCoupon = it }, quote?.smsCouponProblem, quote?.smsCouponDiscountNgwee ?: 0)
@@ -153,12 +165,14 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                                 val other = q.savingsNgwee - q.deals.sumOf { it.second }; if (other > 0) add(AmountLine("Product discounts", -other)) }
                         }
                         if (q.modsNgwee != 0L) add(AmountLine("Options", q.modsNgwee))
-                        if (!collection) add(AmountLine("Delivery · ${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km", q.deliveryNgwee))
+                        if (!collection) add(AmountLine("Delivery · ${q.vehicleLabel?.let { "$it · " } ?: ""}${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km", q.deliveryNgwee))
                         if (q.serviceFeeNgwee > 0) add(AmountLine("Platform fee (${trimPct(cfg.buyerServiceFeePct)}%)", q.serviceFeeNgwee))
                         if (q.processingFeeNgwee > 0) add(AmountLine("Transaction fee (${trimPct(cfg.paymentProcessingPct)}%)", q.processingFeeNgwee))
                         if (q.pickupSmsFeeNgwee > 0) add(AmountLine("Pickup SMS notification", q.pickupSmsFeeNgwee))
                         if (q.smsCouponDiscountNgwee > 0) add(AmountLine("SMS coupon ${smsCoupon ?: ""}".trim(), -q.smsCouponDiscountNgwee))
                     })
+                    if (!collection) q.deliverySurcharges.filter { it.second > 0 }.forEach { (l, v) -> Text("Delivery includes $l: ${Fees.formatK(v)}", color = Selo.Mute, fontSize = 12.sp) }
+                    priceNotice?.let { NoteBox(it, Tone.WARN) }
                     q.freeItems.forEach { Text("🎁 $it", color = Selo.GreenDark, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                     if (q.savingsNgwee > 0) Text("You save ${Fees.formatK(q.savingsNgwee)} on this order", color = Selo.GreenDark, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                     if (q.approximate) Text("Distance is approximate (straight line × road factor) because live routing isn't available right now.", color = Selo.AmberDark, fontSize = 12.sp)
@@ -196,9 +210,15 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                             seller.sellerUid, d?.let { listOfNotNull(it.short, it.address.takeIf { a -> a != it.short }).joinToString(", ") } ?: "Collection", payer!!, q!!.distanceKm, seller.sellerName, d,
                             pickupSms = !collection && (pickupSms || (smsCoupon != null && q.smsCouponProblem == null)), smsCouponCode = smsCoupon?.takeIf { !collection && q.smsCouponProblem == null },
                             shareId = items.firstNotNullOfOrNull { app.shareIdFor[it.listing.id] },
-                            fulfilment = if (collection) "collection" else "delivery", instructions = kitchenNote.trim().ifBlank { null }.takeIf { restaurant }, useGrowthCredits = useRewards && rewardsNgwee > 0))
+                            fulfilment = if (collection) "collection" else "delivery", instructions = kitchenNote.trim().ifBlank { null }.takeIf { restaurant }, useGrowthCredits = useRewards && rewardsNgwee > 0,
+                            vehicleCategory = q.vehicleCategory.takeIf { !collection }, expectedDeliveryNgwee = q.deliveryNgwee.takeIf { !collection }))
                     }.onSuccess { app.removeFromCart(items.map { it.listing.id }); onPaid(it) }
-                        .onFailure { error = it.message ?: "Payment could not be started. Try again." }
+                        .onFailure { e ->
+                            val m = e.message ?: ""
+                            // Stale-price guard: the delivery price changed since this quote — fetch the new price and let the buyer review it.
+                            if (m.contains("delivery price is now", ignoreCase = true)) { priceNotice = "$m The total below has been updated."; requote++ }
+                            else error = m.ifBlank { "Payment could not be started. Try again." }
+                        }
                     paying = false
                 }
             }

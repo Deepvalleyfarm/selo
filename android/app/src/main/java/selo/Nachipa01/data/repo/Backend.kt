@@ -40,7 +40,9 @@ data class CheckoutRequest(val items: List<OrderItem>, val sellerUid: String, va
     /** Pay part (up to the configured share) with Growth Rewards credits; the server works out the amount. */
     val useGrowthCredits: Boolean = false,
     /** Restaurant orders: "delivery" or "collection", and a note for the kitchen. */
-    val fulfilment: String = "delivery", val instructions: String? = null)
+    val fulfilment: String = "delivery", val instructions: String? = null,
+    /** Vehicle chosen at checkout (null = smallest suitable) and the delivery price the buyer saw; the server refuses a stale price. */
+    val vehicleCategory: String? = null, val expectedDeliveryNgwee: Long? = null)
 
 
 /** Everything the screens need. FirebaseBackend talks to project Mabala; DemoBackend serves sample data. */
@@ -193,7 +195,7 @@ interface Backend {
     fun savedAddresses(): Flow<List<SavedAddress>>
     suspend fun saveMyAddress(nickname: String, p: Place, makeDefault: Boolean = false): String
     suspend fun deleteMyAddress(id: String)
-    suspend fun orderQuote(items: List<OrderItem>, dropoff: Place?, pickupSms: Boolean = false, smsCouponCode: String? = null, fulfilment: String = "delivery"): OrderQuoteResult
+    suspend fun orderQuote(items: List<OrderItem>, dropoff: Place?, pickupSms: Boolean = false, smsCouponCode: String? = null, fulfilment: String = "delivery", vehicleCategory: String? = null): OrderQuoteResult
     /** The buyer's 4-digit pickup code for a restaurant collection order. */
     suspend fun orderPickupCode(orderId: String): String? = null
 

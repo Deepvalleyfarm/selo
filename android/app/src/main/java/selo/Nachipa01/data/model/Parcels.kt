@@ -58,7 +58,13 @@ data class OrderQuoteResult(
     val pickupSmsFeeNgwee: Long = 0, val smsCouponDiscountNgwee: Long = 0, val pickupSmsPriceNgwee: Long = 150, val smsCouponProblem: String? = null,
     /** Restaurant orders: options total, the branch that will make it, delivery or collection. */
     val modsNgwee: Long = 0, val branchName: String? = null, val fulfilment: String = "delivery",
+    /** Vehicle tariffs (when published): the vehicle this price is for, the vehicles the buyer may choose, and surcharges included in delivery. */
+    val vehicleCategory: String? = null, val vehicleLabel: String? = null, val vehicleOptions: List<VehicleOption> = emptyList(),
+    val deliverySurcharges: List<Pair<String, Long>> = emptyList(),
 )
+
+/** A delivery vehicle the buyer can choose at checkout, with its delivery fee for this order. */
+data class VehicleOption(val id: String, val label: String, val deliveryNgwee: Long)
 
 /* ------------------------------------------------------------------ parcels v2 */
 

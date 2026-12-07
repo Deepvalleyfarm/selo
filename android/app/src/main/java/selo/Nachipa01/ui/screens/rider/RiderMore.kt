@@ -371,7 +371,9 @@ fun ProfileScreen(profile: RiderProfile?, back: () -> Unit) {
                 KvRow("Emergency contact", "${p.emergencyName} · ${p.emergencyPhone.replace("+260", "0")}")
                 KvRow("Payout wallet", if (p.payoutWallet.isBlank()) "—" else walletBadge(p.payoutWallet)); KvRow("Member since", p.memberSince)
             } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Motorbike", "Bicycle", "Car").forEach { v -> SeloChip(v, vehicle == v) { vehicle = v } } }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (listOf("Motorbike", "Bicycle", "On foot") + selo.Nachipa01.ui.screens.auth.RIDER_LARGE_VEHICLES).forEach { v -> SeloChip(v, vehicle == v) { vehicle = v } } }
+                Text("Orders booked for a larger vehicle go only to riders with that vehicle or a larger one.", color = Selo.Mute, fontSize = 12.sp)
                 SeloField("Number plate", plate, { plate = it.uppercase().take(12) })
                 SeloField("Emergency contact name", eName, { eName = it.take(60) })
                 SeloField("Emergency contact phone", ePhone, { ePhone = it.take(16) }, keyboard = KeyboardType.Phone)

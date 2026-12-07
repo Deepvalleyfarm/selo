@@ -8,6 +8,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -683,6 +685,9 @@ private fun RiderLicence(s: RegState) {
     NoteBox("Photos are compressed to under 1 MB before upload. Our team checks the face matches your NRC.")
 }
 
+/** Vehicles beyond motorbike/bicycle, matching the server's rider vehicle list (functions/src/tariffs.ts RIDER_VEHICLES). */
+val RIDER_LARGE_VEHICLES = listOf("Car", "SUV", "Pickup", "Van", "Small truck", "Medium truck", "Heavy truck")
+
 @Composable
 private fun RiderVehicle(s: RegState) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -695,6 +700,11 @@ private fun RiderVehicle(s: RegState) {
                 Text(v, fontWeight = FontWeight.ExtraBold, color = if (on) Selo.Red else Selo.Ink); Text(sub, fontSize = 11.sp, color = Selo.Mute)
             }
         }
+    }
+    // Larger vehicles take bigger loads (delivery tariffs by vehicle category); a buyer who books one is matched to these riders.
+    Text("Or a larger vehicle", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        RIDER_LARGE_VEHICLES.forEach { v -> SeloChip(v, s["vehicleType"] == v) { s.set("vehicleType", v) } }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { F(s, "make", "Make", m = Modifier.weight(1f), ph = "Honda"); F(s, "model", "Model", m = Modifier.weight(1f), ph = "CB125") }
     F(s, "plate", "Number plate", ph = "ABC 1234 ZM")
