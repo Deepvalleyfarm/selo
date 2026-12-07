@@ -139,7 +139,11 @@ describe("postpaid account", () => {
     expect(held).toBe(p.fees.totalNgwee);
   });
   it("a booking over the available credit is refused; cancelling reverses the charge once", async () => {
+    // Independent of prices (tariffs.integration changes platformConfig while suites run in parallel): leave 1 ngwee of credit.
+    const out = (await call(A.postpaid_account, u.owner, { orgId })).account.outstandingNgwee;
+    await admin(A.admin_postpaidAction, "finance", { accountId: orgId, action: "set_limit", creditLimitNgwee: out + 1, reason: "Test: almost no credit left" });
     await expect(call(S.logistics_book, u.owner, { orgId, shipment: ship({ siteId, weightBand: "20–30 kg", payment: "account" }) })).rejects.toThrow(/Not enough credit/);
+    await admin(A.admin_postpaidAction, "finance", { accountId: orgId, action: "set_limit", creditLimitNgwee: 1_000_000, reason: "Test: limit raised for the invoicing steps" });
     const before = (await call(A.postpaid_account, u.owner, { orgId })).account.outstandingNgwee;
     await call(S.logistics_cancel, u.owner, { orgId, parcelId: onAccount });
     const acc = (await call(A.postpaid_account, u.owner, { orgId })).account;

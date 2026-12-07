@@ -54,3 +54,5 @@ export * from "./tariffs-admin";
 export * from "./targetBonus";
 export * from "./franchise/admin";
 export * from "./franchise/buyerFees";
+export * from "./franchise/partners";
+export * from "./franchise/commissions";

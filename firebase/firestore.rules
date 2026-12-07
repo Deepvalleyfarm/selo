@@ -157,6 +157,18 @@ service cloud.firestore {
     }
     match /orgMembers/{id} { allow read: if (signedIn() && resource.data.uid == request.auth.uid) || headOffice(resource.data.orgId) || adminIn(['operations', 'compliance']); allow write: if false; }
     match /orgInvites/{id} { allow read: if adminIn(['operations']); allow write: if false; }
+    // Franchise Phases 5–6: applications (with KYC paths), agreements and acceptance evidence, commission lines,
+    // earnings and payouts. Server functions only; each call checks partner membership, role and territory.
+    match /franchiseApplications/{id} { allow read, write: if false; }
+    match /territoryReservations/{id} { allow read, write: if false; }
+    match /franchiseAgreementTemplates/{id} { allow read, write: if false; }
+    match /franchiseAgreements/{id} { allow read, write: if false; match /evidence/{doc} { allow read, write: if false; } }
+    match /franchiseConfig/{id} { allow read, write: if false; }
+    match /commissionSchedules/{id} { allow read, write: if false; }
+    match /franchiseRevenueEvents/{id} { allow read, write: if false; }
+    match /franchiseCommissions/{id} { allow read, write: if false; }
+    match /partnerEarnings/{id} { allow read, write: if false; }
+    match /partnerPayouts/{id} { allow read, write: if false; }
     match /orgAudit/{id} { allow read: if orgRoleIn(resource.data.orgId, ['owner', 'corporate_admin']) || adminIn(['operations', 'compliance']); allow write: if false; }
     // Restaurant integrations, notifications, settlement requests and assistant usage: read and written only by
     // server functions that check the person's membership and permissions (and encrypt integration secrets).

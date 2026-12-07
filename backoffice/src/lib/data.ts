@@ -6,6 +6,7 @@ import { demo, demoAudit, demoChanged, demoPatch, demoSubscribe } from "./demo";
 import { liveMapDemoFns } from "../pages/livemap/demo";
 import { tariffDemoFns } from "../pages/tariffs/demo";
 import { franchiseDemoFns } from "../pages/franchise/demo";
+import { partnerDemoFns } from "../pages/franchise/partnerDemo";
 
 export type Row = Record<string, any> & { id: string };
 
@@ -56,6 +57,7 @@ const demoFns: Record<string, (d: any) => unknown> = {
   ...liveMapDemoFns,
   ...tariffDemoFns,
   ...franchiseDemoFns,
+  ...partnerDemoFns,
   admin_growthConfig: () => ({ config: growthDemoCfg, updatedAt: null }),
   admin_growthOverview: () => ({ config: { enabled: true, accrualEnabled: true, campaignsEnabled: true, level2Enabled: false },
     liabilities: { availableNgwee: 1842050, reservedNgwee: 12000, pendingNgwee: 431200, outstandingNgwee: 2285250, debtNgwee: 3400 },

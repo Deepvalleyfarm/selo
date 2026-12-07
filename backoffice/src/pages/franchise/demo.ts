@@ -25,9 +25,9 @@ function t(id: string, name: string, type: string, areaIds: string[], marketCate
     status: "active", operatingMode: "platform", currentAssignmentId: `asg_${id}` };
 }
 for (const x of st.territories) st.assignments.push({ id: `asg_${x.id}`, territoryId: x.id, operatorType: "platform", orgId: null, operatorName: "SeloNaChipa (platform-managed)", fromMs: now - 60 * DAY, toMs: null, reason: "Territory created", by: "demo@selonachipa.zm" });
-assign("ter_copperbelt", "partner", "org_cbgp", "Copperbelt Growth Partners Ltd", now - 32 * DAY, "Partner approved");
-assign("ter_ndola", "partner", "org_cbgp", "Copperbelt Growth Partners Ltd", now - 32 * DAY, "Partner approved");
-st.subs.push({ id: "sub_cb1", partnerOrgId: "org_cbgp", partnerName: "Copperbelt Growth Partners Ltd", legalEntity: "Copperbelt Growth Partners Ltd", territoryIds: ["ter_copperbelt", "ter_ndola"], countryCode: "ZM", currency: "ZMW",
+assign("ter_copperbelt", "partner", "org_cbgp", "Copperbelt Territory Partners Ltd", now - 32 * DAY, "Partner approved");
+assign("ter_ndola", "partner", "org_cbgp", "Copperbelt Territory Partners Ltd", now - 32 * DAY, "Partner approved");
+st.subs.push({ id: "sub_cb1", partnerOrgId: "org_cbgp", partnerName: "Copperbelt Territory Partners Ltd", legalEntity: "Copperbelt Territory Partners Ltd", territoryIds: ["ter_copperbelt", "ter_ndola"], countryCode: "ZM", currency: "ZMW",
   annualNgwee: 15_000_000, paidNgwee: 15_000_000, outstandingNgwee: 0, startMs: now - 30 * DAY, expiresMs: now + 335 * DAY, renewalMs: now + 305 * DAY, graceDays: 14, status: "ACTIVE",
   statusHistory: [{ status: "PENDING", atMs: now - 32 * DAY, by: "demo@selonachipa.zm", reason: "Created" }, { status: "ACTIVE", atMs: now - 30 * DAY, by: "system", reason: "Paid in full" }], remindersSent: [], createdAt: now - 32 * DAY,
   invoices: [{ id: "inv1", number: "FRS-2026-DEMO1", kind: "initial", term: "First year", currency: "ZMW", lines: [{ territoryId: "ter_copperbelt", name: "Copperbelt Province", basis: "market_size", amount: 15_000_000, note: "Market size XL" },
@@ -77,7 +77,7 @@ export const franchiseDemoFns: Record<string, (d: any) => unknown> = {
       expiringIn30Days: st.subs.filter((s) => s.expiresMs && s.expiresMs - Date.now() < 30 * DAY && s.expiresMs > Date.now()).length,
       activePartners: new Set(st.subs.filter((s) => ["ACTIVE", "RENEWAL_DUE", "OVERDUE", "GRACE_PERIOD"].includes(s.status)).map((s) => s.partnerOrgId)).size,
       subscriptionRevenueNgwee: st.subs.reduce((a, s) => a + s.payments.reduce((b: number, p: any) => b + p.amountNgwee, 0), 0),
-      notYetBuilt: ["partner applications (Phase 5)", "succession cases (Phase 7)", "partner commissions (Phase 6)"] };
+      notYetBuilt: ["future-dated handovers and succession (Phase 7)", "other countries (Phase 8)"] };
   },
   admin_territories: () => ({ countries: st.countries, territories: [...st.territories].sort((a, b) => a.name.localeCompare(b.name)).map((x) => {
     const a = st.assignments.find((y) => y.id === x.currentAssignmentId);
@@ -97,8 +97,8 @@ export const franchiseDemoFns: Record<string, (d: any) => unknown> = {
   },
   admin_territory_assign: (d) => {
     if ((d.reason ?? "").length < 5) err("Give a reason (at least 5 characters).");
-    if (d.operatorType !== "platform" && !d.orgId) err("Choose an active Growth Partner organisation.");
-    assign(d.territoryId, d.operatorType, d.operatorType === "platform" ? null : d.orgId, d.operatorType === "platform" ? "SeloNaChipa (platform-managed)" : d.orgId === "org_cbgp" ? "Copperbelt Growth Partners Ltd" : d.orgId, Date.now(), d.reason);
+    if (d.operatorType !== "platform" && !d.orgId) err("Choose an active Territory Partner organisation.");
+    assign(d.territoryId, d.operatorType, d.operatorType === "platform" ? null : d.orgId, d.operatorType === "platform" ? "SeloNaChipa (platform-managed)" : d.orgId === "org_cbgp" ? "Copperbelt Territory Partners Ltd" : d.orgId, Date.now(), d.reason);
     return { ok: true };
   },
   admin_feeRules: () => ({ rules: [...st.rules].reverse() }),

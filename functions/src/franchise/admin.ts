@@ -38,6 +38,8 @@ const ms = (t: any) => (t?.toMillis ? t.toMillis() : typeof t === "number" ? t :
 const SUBS = () => db.collection("franchiseSubscriptions");
 const superOnly = (req: CallableRequest) => requireScopedAdmin(req, "super_admin" as any);
 const READ_ROLES = ["operations", "finance", "analyst", "compliance"] as const;
+/** Franchise partner organisations (decision B1: "Territory Partner", kept apart from the Growth Network). */
+export const PARTNER_KIND = "territory_partner";
 
 /* ------------------------------------------------------------------ countries */
 
@@ -69,7 +71,7 @@ export const admin_country_save = onCall(async (req) => {
 });
 function clampInt(v: unknown, lo: number, hi: number, dflt: number) { const n = int(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dflt; }
 
-async function country(code: string) {
+export async function country(code: string) {
   const c = (await db.doc(`countries/${code}`).get()).data();
   if (!c) throw new HttpsError("failed-precondition", `Country ${code} isn't set up. Add it under Countries first.`);
   return { ...c, tax: (c.tax ?? DEFAULT_TAX) as TaxConfig, policy: { ...DEFAULT_SUB_POLICY, ...(c.policy ?? {}) } as SubPolicy } as any;
@@ -78,7 +80,7 @@ async function country(code: string) {
 /* ------------------------------------------------------------------ territories */
 
 /** Territory visible to a scoped admin when any of its areas is in scope. */
-async function territoryVisible(scope: Scope, t: { areaIds?: string[] }) {
+export async function territoryVisible(scope: Scope, t: { areaIds?: string[] }) {
   if (scope === null) return true;
   const h = await geoData();
   return (t.areaIds ?? []).some((k) => {
@@ -139,7 +141,10 @@ export const admin_territory_save = onCall(async (req) => {
     marketCategory: MARKET_CATEGORIES.includes(d.marketCategory) ? d.marketCategory : null, indicators,
     terms: { responsibilities: str(d.terms?.responsibilities, 1000), performance: str(d.terms?.performance, 1000), capacity: str(d.terms?.capacity, 1000),
       minimumStandards: str(d.terms?.minimumStandards, 1000), renewalConditions: str(d.terms?.renewalConditions, 1000), mayAppointSubOperators: d.terms?.mayAppointSubOperators === true },
-    status: d.status === "inactive" ? "inactive" : "active", updatedBy: a.email, updatedAt: FieldValue.serverTimestamp(),
+    status: d.status === "inactive" ? "inactive" : "active",
+    // Phase 5: open for partner applications on the public page; the indicative fee shows only if publishFee.
+    published: d.published === true, publishFee: d.publishFee === true, publicDescription: str(d.publicDescription, 600),
+    updatedBy: a.email, updatedAt: FieldValue.serverTimestamp(),
   };
   const ref = db.doc(`territories/${id}`);
   const before = await db.runTransaction(async (tx) => {
@@ -160,35 +165,37 @@ export const admin_territory_save = onCall(async (req) => {
 });
 
 /** Hand a territory to an operator now. Closes the current assignment and appends a new one (history is never rewritten). */
-export const admin_territory_assign = onCall(async (req) => {
-  const a = await superOnly(req);
-  const territoryId = str(req.data?.territoryId, 60);
-  const operatorType = req.data?.operatorType as "platform" | "partner" | "temporary";
+export async function assignTerritory(by: string, territoryId: string, operatorType: "platform" | "partner" | "temporary", orgIdIn: string | null, reason: string) {
   if (!["platform", "partner", "temporary"].includes(operatorType)) throw new HttpsError("invalid-argument", "Choose platform, partner or temporary operator.");
-  const reason = str(req.data?.reason, 300);
   if (reason.length < 5) throw new HttpsError("invalid-argument", "Give a reason (at least 5 characters).");
   let orgId: string | null = null, operatorName = "SeloNaChipa (platform-managed)";
   if (operatorType !== "platform") {
-    orgId = str(req.data?.orgId, 80);
-    const org = (await db.doc(`orgs/${orgId}`).get()).data();
-    if (!org || org.kind !== "growth_partner" || org.status !== "active") throw new HttpsError("failed-precondition", "Choose an active Growth Partner organisation.");
+    orgId = str(orgIdIn, 80);
+    const org = orgId ? (await db.doc(`orgs/${orgId}`).get()).data() : null;
+    if (!org || org.kind !== PARTNER_KIND || org.status !== "active") throw new HttpsError("failed-precondition", "Choose an active Territory Partner organisation.");
     operatorName = org.name ?? orgId;
   }
   const tRef = db.doc(`territories/${territoryId}`);
   const now = Date.now();
-  const r = await db.runTransaction(async (tx) => {
+  return db.runTransaction(async (tx) => {
     const t = await tx.get(tRef);
     if (!t.exists) throw new HttpsError("not-found", "Territory not found.");
     const curId = t.get("currentAssignmentId") as string | undefined;
     const cur = curId ? await tx.get(db.doc(`territoryAssignments/${curId}`)) : null;
     if (cur?.exists && cur.get("operatorType") === operatorType && cur.get("orgId") === orgId) throw new HttpsError("already-exists", "That operator already runs this territory.");
-    if (cur?.exists) tx.update(cur.ref, { toMs: now, endedBy: a.email, endReason: reason });
+    if (cur?.exists) tx.update(cur.ref, { toMs: now, endedBy: by, endReason: reason });
     const asg = db.collection("territoryAssignments").doc();
-    tx.set(asg, { territoryId, operatorType, orgId, operatorName, fromMs: now, toMs: null, reason, by: a.email, previousAssignmentId: curId ?? null, createdAt: FieldValue.serverTimestamp() });
+    tx.set(asg, { territoryId, operatorType, orgId, operatorName, fromMs: now, toMs: null, reason, by, previousAssignmentId: curId ?? null, createdAt: FieldValue.serverTimestamp() });
     tx.update(tRef, { currentAssignmentId: asg.id, operatingMode: operatorType, updatedAt: FieldValue.serverTimestamp() });
     return { id: asg.id, previous: cur?.exists ? { id: cur.id, operatorType: cur.get("operatorType"), orgId: cur.get("orgId") } : null };
   });
-  await audit(a, "franchise.territory_assign", `territories/${territoryId}`, r.previous, { assignmentId: r.id, operatorType, orgId, reason }, ip(req));
+}
+
+export const admin_territory_assign = onCall(async (req) => {
+  const a = await superOnly(req);
+  const territoryId = str(req.data?.territoryId, 60), operatorType = req.data?.operatorType, reason = str(req.data?.reason, 300);
+  const r = await assignTerritory(a.email, territoryId, operatorType, req.data?.orgId ?? null, reason);
+  await audit(a, "franchise.territory_assign", `territories/${territoryId}`, r.previous, { assignmentId: r.id, operatorType, orgId: req.data?.orgId ?? null, reason }, ip(req));
   return { ok: true, assignmentId: r.id };
 });
 
@@ -226,6 +233,9 @@ export async function partnerOperatingAccess(orgId: string, territoryId: string,
   if (!t) return { allowed: false, reason: "no_territory" };
   const asg = t.currentAssignmentId ? (await db.doc(`territoryAssignments/${t.currentAssignmentId}`).get()).data() : null;
   if (!asg || asg.orgId !== orgId || asg.operatorType === "platform" || asg.fromMs > nowMs || (asg.toMs != null && asg.toMs <= nowMs)) return { allowed: false, reason: "not_assigned" };
+  // Spec §8.1 / test 53: no operating rights without an accepted (or active) agreement covering this territory.
+  const agr = await db.collection("franchiseAgreements").where("partnerOrgId", "==", orgId).where("territoryIds", "array-contains", territoryId).get();
+  if (!agr.docs.some((d) => ["ACCEPTED", "ACTIVE"].includes(d.get("status")))) return { allowed: false, reason: "no_agreement" };
   const subs = await SUBS().where("partnerOrgId", "==", orgId).where("territoryIds", "array-contains", territoryId).get();
   const c = await country(t.countryCode);
   const live = subs.docs.map((s) => s.get("status") as SubStatus).find((s) => hasOperatingAccess(s, c.policy));
@@ -234,7 +244,7 @@ export async function partnerOperatingAccess(orgId: string, territoryId: string,
 
 /* ------------------------------------------------------------------ fee rules */
 
-const loadRules = async (countryCode: string) =>
+export const loadRules = async (countryCode: string) =>
   (await db.collection("franchiseFeeRules").where("countryCode", "==", countryCode).get()).docs.map((d) => ({ id: d.id, ...d.data() }) as FeeRule);
 
 /** Save a new fee rule version. A rule already used by an invoice can't be changed: retire it and add a new one. */
@@ -280,7 +290,7 @@ export const admin_feeRules = onCall(async (req) => {
   return { rules: s.docs.map((d) => ({ id: d.id, ...d.data(), createdAt: ms(d.get("createdAt")), usedAt: ms(d.get("usedAt")), retiredAt: ms(d.get("retiredAt")) })) };
 });
 
-async function territoriesById(ids: string[]): Promise<Territory[]> {
+export async function territoriesById(ids: string[]): Promise<Territory[]> {
   if (!ids.length) return [];
   const snaps = await db.getAll(...ids.map((x) => db.doc(`territories/${x}`)));
   const missing = snaps.filter((s) => !s.exists).map((s) => s.id);
@@ -323,19 +333,24 @@ async function buildInvoice(territoryIds: string[], opts: { renewal: boolean; ne
     issuedAt: FieldValue.serverTimestamp(), receipts: [] }, rule, policy: c.policy as SubPolicy, countryCode: cc };
 }
 
-export const admin_subscription_create = onCall(async (req) => {
-  const a = await superOnly(req);
-  const d = req.data ?? {};
+/**
+ * Create a PENDING subscription with its first invoice. From the back office the territories must already be assigned
+ * to the partner; from an approved application (Phase 5) they are assigned only at activation, after acceptance and payment.
+ */
+export async function createSubscription(by: string, d: { partnerOrgId: string; territoryIds: string[]; negotiatedNgwee?: number | null; negotiatedReason?: string; legalEntity?: string;
+  applicationId?: string | null }, opts: { requireAssigned: boolean }) {
   const partnerOrgId = str(d.partnerOrgId, 80);
   const org = (await db.doc(`orgs/${partnerOrgId}`).get()).data();
-  if (!org || org.kind !== "growth_partner") throw new HttpsError("failed-precondition", "Choose a Growth Partner organisation.");
+  if (!org || org.kind !== PARTNER_KIND) throw new HttpsError("failed-precondition", "Choose a Territory Partner organisation.");
   const territoryIds = [...new Set(((d.territoryIds ?? []) as unknown[]).map(String))].slice(0, 50);
   if (!territoryIds.length) throw new HttpsError("invalid-argument", "Choose at least one territory.");
-  // Each territory must be assigned to this partner and not already in another live subscription.
   const ts = await territoriesById(territoryIds);
-  const asgs = await db.getAll(...ts.map((t: any) => db.doc(`territoryAssignments/${t.currentAssignmentId}`)));
-  const notMine = ts.filter((t, i) => asgs[i].get("orgId") !== partnerOrgId || asgs[i].get("operatorType") === "platform");
-  if (notMine.length) throw new HttpsError("failed-precondition", `Assign these territories to the partner first: ${notMine.map((t) => t.name).join(", ")}.`);
+  if (ts.length !== territoryIds.length) throw new HttpsError("not-found", "A territory wasn't found.");
+  if (opts.requireAssigned) {
+    const asgs = await db.getAll(...ts.map((t: any) => db.doc(`territoryAssignments/${t.currentAssignmentId}`)));
+    const notMine = ts.filter((t, i) => asgs[i].get("orgId") !== partnerOrgId || asgs[i].get("operatorType") === "platform");
+    if (notMine.length) throw new HttpsError("failed-precondition", `Assign these territories to the partner first: ${notMine.map((t) => t.name).join(", ")}.`);
+  }
   if (new Set(ts.map((t) => t.countryCode)).size > 1) throw new HttpsError("invalid-argument", "One subscription per country (one currency).");
   const live = await SUBS().where("territoryIds", "array-contains-any", territoryIds.slice(0, 30)).get();
   const clash = live.docs.find((s) => !["EXPIRED", "TERMINATED"].includes(s.get("status")));
@@ -351,22 +366,27 @@ export const admin_subscription_create = onCall(async (req) => {
       territoryIds, countryCode: b.countryCode, currency: b.invoice.currency, marketCategories: ts.map((t) => t.marketCategory ?? null),
       annualNgwee: b.invoice.totalNgwee, paidNgwee: 0, outstandingNgwee: b.invoice.totalNgwee, startMs: null, expiresMs: null, renewalMs: null,
       graceDays: b.policy.graceDays, status: "PENDING", manual: null, currentInvoiceId: inv.id, renewalInvoiceId: null, remindersSent: [],
-      statusHistory: [{ status: "PENDING", atMs: Date.now(), by: a.email, reason: "Created" }], suspensions: [], reinstatements: [],
-      createdBy: a.email, createdAt: FieldValue.serverTimestamp() });
+      statusHistory: [{ status: "PENDING", atMs: Date.now(), by, reason: d.applicationId ? `Application ${d.applicationId} approved` : "Created" }], suspensions: [], reinstatements: [],
+      applicationId: d.applicationId ?? null, createdBy: by, createdAt: FieldValue.serverTimestamp() });
     tx.set(inv, b.invoice);
     tx.update(db.doc(`franchiseFeeRules/${b.rule!.id}`), { usedAt: FieldValue.serverTimestamp() });
   });
-  await audit(a, "franchise.subscription_create", `franchiseSubscriptions/${sub.id}`, null, { partnerOrgId, territoryIds, totalNgwee: b.invoice.totalNgwee, negotiated }, ip(req));
-  return { ok: true, id: sub.id, invoiceId: inv.id, totalNgwee: b.invoice.totalNgwee };
+  return { id: sub.id, invoiceId: inv.id, totalNgwee: b.invoice.totalNgwee as number, negotiated, invoice: b.invoice, ruleId: b.rule!.id };
+}
+
+export const admin_subscription_create = onCall(async (req) => {
+  const a = await superOnly(req);
+  const d = req.data ?? {};
+  const r = await createSubscription(a.email, { partnerOrgId: d.partnerOrgId, territoryIds: d.territoryIds ?? [], negotiatedNgwee: d.negotiatedNgwee, negotiatedReason: d.negotiatedReason,
+    legalEntity: d.legalEntity }, { requireAssigned: true });
+  await audit(a, "franchise.subscription_create", `franchiseSubscriptions/${r.id}`, null, { partnerOrgId: d.partnerOrgId, territoryIds: d.territoryIds, totalNgwee: r.totalNgwee, negotiated: r.negotiated }, ip(req));
+  return { ok: true, id: r.id, invoiceId: r.invoiceId, totalNgwee: r.totalNgwee };
 });
 
-/** Send a mobile money prompt for an invoice to the partner's wallet (Lipila, mobile money only — decision B6). */
-export const admin_subscription_requestPayment = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async (req) => {
-  const a = await requireScopedAdmin(req, "finance");
-  if (a.scope !== null) throw new HttpsError("permission-denied", "Area-limited admins can't request payments.");
-  const subId = str(req.data?.subscriptionId, 60), invId = str(req.data?.invoiceId, 60);
-  const wallet = normaliseMsisdn(req.data?.walletMsisdn);
-  if (!wallet) throw new HttpsError("invalid-argument", "Enter the partner's mobile money number.");
+/** Start a mobile money collection for an invoice's outstanding amount (finance from the back office, or the partner from its portal). */
+export async function requestInvoicePayment(subId: string, invId: string, walletIn: unknown, by: string) {
+  const wallet = normaliseMsisdn(walletIn);
+  if (!wallet) throw new HttpsError("invalid-argument", "Enter the mobile money number to pay from.");
   const ref = SUBS().doc(subId).collection("invoices").doc(invId);
   const inv = (await ref.get()).data();
   if (!inv) throw new HttpsError("not-found", "Invoice not found.");
@@ -374,11 +394,19 @@ export const admin_subscription_requestPayment = onCall({ secrets: [...SMS_SECRE
   if (outstanding <= 0 || inv.status === "PAID") throw new HttpsError("failed-precondition", "This invoice is already paid.");
   const n = Number(inv.attempts ?? 0) + 1;
   const reference = `SELO-FRS-${subId}-${invId}-${n}`;
-  await ref.update({ attempts: n, [`pending.${n}`]: { amountNgwee: outstanding, wallet, at: Timestamp.now(), by: a.email } });
+  await ref.update({ attempts: n, [`pending.${n}`]: { amountNgwee: outstanding, wallet, at: Timestamp.now(), by } });
   const r = await lipila.collect(reference, outstanding, wallet, `SeloNaChipa franchise invoice ${inv.number}`).catch(() => ({ ok: false }));
-  await audit(a, "franchise.payment_request", `franchiseSubscriptions/${subId}/invoices/${invId}`, null, { reference, amountNgwee: outstanding, ok: r.ok }, ip(req));
+  return { reference, amountNgwee: outstanding as number, ok: r.ok };
+}
+
+export const admin_subscription_requestPayment = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async (req) => {
+  const a = await requireScopedAdmin(req, "finance");
+  if (a.scope !== null) throw new HttpsError("permission-denied", "Area-limited admins can't request payments.");
+  const subId = str(req.data?.subscriptionId, 60), invId = str(req.data?.invoiceId, 60);
+  const r = await requestInvoicePayment(subId, invId, req.data?.walletMsisdn, a.email);
+  await audit(a, "franchise.payment_request", `franchiseSubscriptions/${subId}/invoices/${invId}`, null, { reference: r.reference, amountNgwee: r.amountNgwee, ok: r.ok }, ip(req));
   if (!r.ok) throw new HttpsError("unavailable", "The payment couldn't start. Try again or use another number.");
-  return { reference, amountNgwee: outstanding };
+  return { reference: r.reference, amountNgwee: r.amountNgwee };
 });
 
 /** Lipila callback (routed from processLipilaEvent for SELO-FRS-). Idempotent per reference. */
@@ -423,10 +451,10 @@ export async function onFranchisePayment(reference: string, ok: boolean, paidAtM
   return res;
 }
 
-async function notifyPartner(subId: string, title: string, body: string) {
+export async function notifyPartner(subId: string, title: string, body: string) {
   const s = (await SUBS().doc(subId).get()).data();
   if (!s) return;
-  const owners = await db.collection("orgMembers").where("orgId", "==", s.partnerOrgId).where("role", "in", ["owner", "partner_owner"]).get().catch(() => null);
+  const owners = await db.collection("orgMembers").where("orgId", "==", s.partnerOrgId).where("role", "in", ["owner"]).get().catch(() => null);
   for (const m of owners?.docs ?? []) await notify(String(m.get("uid")), title, body, "FRANCHISE").catch(() => undefined);
 }
 
@@ -598,6 +626,6 @@ export const admin_franchise_overview = onCall(async (req) => {
     expiringIn30Days: mySubs.filter((s) => s.get("expiresMs") && s.get("expiresMs") > now && s.get("expiresMs") <= now + 30 * DAY).length,
     activePartners: new Set(mySubs.filter((s) => hasOperatingAccess(s.get("status"))).map((s) => s.get("partnerOrgId"))).size,
     subscriptionRevenueNgwee: ledger ? ledger.docs.reduce((a, d) => a + Number(d.get("amountNgwee") ?? 0), 0) : null,
-    notYetBuilt: ["partner applications (Phase 5)", "succession cases (Phase 7)", "partner commissions (Phase 6)"],
+    notYetBuilt: ["future-dated handovers and succession (Phase 7)", "other countries (Phase 8)"],
   };
 });

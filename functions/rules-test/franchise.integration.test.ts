@@ -34,8 +34,11 @@ beforeAll(async () => {
   await db.doc(`geoProvinces/${P}`).set({ name: "Franchise Province", slug: P, countryCode: "ZM", centroid: { lat: -14, lng: 28 }, isActive: true });
   for (const c of ["a", "b", "c", "d"]) await db.doc(`geoCities/${P}-${c}`).set({ provinceId: P, name: `City ${c}`, slug: `${P}-${c}`, centroid: { lat: -14, lng: 28 }, radiusM: 9000, defaultZoom: 12, isActive: true });
   await db.doc("geoMeta/state").set({ version: Date.now() }, { merge: true });
-  for (const [id, name] of [[partner, "Copper Growth Ltd"], [other, "Northern Partners"]]) await db.doc(`orgs/${id}`).set({ kind: "growth_partner", status: "active", name, legalName: `${name}` });
-  await db.doc(`orgMembers/${partner}_${owner}`).set({ orgId: partner, uid: owner, role: "partner_owner", status: "active" });
+  for (const [id, name] of [[partner, "Copper Growth Ltd"], [other, "Northern Partners"]]) await db.doc(`orgs/${id}`).set({ kind: "territory_partner", status: "active", name, legalName: `${name}` });
+  await db.doc(`orgMembers/${partner}_${owner}`).set({ orgId: partner, uid: owner, kind: "territory_partner", role: "owner", status: "active" });
+  // Phase 5: operating access also needs an accepted agreement covering the territory.
+  await db.doc(`franchiseAgreements/agr_${T}`).set({ partnerOrgId: partner, territoryIds: [tid("citya"), tid("cityb")], status: "ACTIVE" });
+  await db.doc(`franchiseAgreements/agr2_${T}`).set({ partnerOrgId: other, territoryIds: [tid("cityc")], status: "ACTIVE" });
 });
 
 describe("setup", () => {
@@ -70,7 +73,7 @@ describe("1–6. fee configuration and pricing", () => {
     await call(F.admin_feeRule_save, SA({ countryCode: "ZM", effectiveFromMs: Date.now() - 1000, fixedByType: { city: 1_000_000, province: 4_000_000, country: 15_000_000 },
       byMarketCategory: { L: 1_800_000 }, territoryOverrides: { [tid("cityc")]: 900_000 }, bundles: [{ minTerritories: 2, discountPct: 10 }], renewalDiscountPct: 5,
       indicatorWeights: { population: 1 }, indicatorMin: 500_000, indicatorMax: 5_000_000,
-      parties: { liable: "growth_partner", charged: "growth_partner", collector: "platform", remitter: "growth_partner", recipient: "platform" } }));
+      parties: { liable: "territory_partner", charged: "territory_partner", collector: "platform", remitter: "territory_partner", recipient: "platform" } }));
   });
   it("quote: fixed, market size, override, multi-territory bundle and included subordinates", async () => {
     const q = await call(F.admin_franchise_quote, as("finance", { territoryIds: [tid("prov"), tid("citya"), tid("cityb"), tid("cityc")] }));

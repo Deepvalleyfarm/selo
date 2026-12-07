@@ -83,7 +83,7 @@ describe("5. parent and subordinate territories are not charged twice", () => {
 describe("6. fee liability, charged party, collector, remitter and recipient", () => {
   it("are separate fields; the partner pays and the platform receives", () => {
     expect(feePartyProblems(DEFAULT_FEE_PARTIES)).toEqual([]);
-    expect(feePartyProblems({ ...DEFAULT_FEE_PARTIES, collector: "growth_partner", remitter: "growth_partner" })).toEqual([]);
+    expect(feePartyProblems({ ...DEFAULT_FEE_PARTIES, collector: "territory_partner", remitter: "territory_partner" })).toEqual([]);
     expect(feePartyProblems({ ...DEFAULT_FEE_PARTIES, charged: "buyer" }).length).toBeGreaterThan(0);
     expect(feePartyProblems({ ...DEFAULT_FEE_PARTIES, liable: "seller" }).length).toBeGreaterThan(0);
     expect(feePartyProblems({ ...DEFAULT_FEE_PARTIES, remitter: "rider" }).length).toBeGreaterThan(0);

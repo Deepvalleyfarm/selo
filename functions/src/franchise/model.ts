@@ -1,7 +1,7 @@
 /**
  * Franchise Phase 4 — pure rules (no I/O, unit-tested): territories, fee rules and pricing, subscription states, invoices.
  *
- * The annual territorial franchise subscription is a fee a Growth Partner pays the platform for operating rights in
+ * The annual territorial franchise subscription is a fee a Territory Partner pays the platform for operating rights in
  * territories. It is NOT a wallet, float, merchant or rider balance, and it is never deducted from transaction money.
  * Its ledger (franchiseLedger) is separate from platformRevenue, escrow, rider and merchant ledgers.
  *
@@ -30,14 +30,14 @@ export type Indicator = "population" | "commercialActivity" | "addressableMarket
 export const INDICATORS: Indicator[] = ["population", "commercialActivity", "addressableMarket", "transactionPotential", "merchants", "economicActivity"];
 
 /** Who is liable, charged, collects, remits, and receives a fee, and how it's accounted — independently configured (spec §4.3). */
-export type Party = "growth_partner" | "platform" | "seller" | "restaurant" | "courier_company" | "rider" | "buyer";
+export type Party = "territory_partner" | "platform" | "seller" | "restaurant" | "courier_company" | "rider" | "buyer";
 export interface FeeParties { liable: Party; charged: Party; collector: Party; remitter: Party; recipient: Party; accounting: "franchise_subscription_revenue" }
-export const DEFAULT_FEE_PARTIES: FeeParties = { liable: "growth_partner", charged: "growth_partner", collector: "platform", remitter: "growth_partner", recipient: "platform", accounting: "franchise_subscription_revenue" };
+export const DEFAULT_FEE_PARTIES: FeeParties = { liable: "territory_partner", charged: "territory_partner", collector: "platform", remitter: "territory_partner", recipient: "platform", accounting: "franchise_subscription_revenue" };
 /** The annual subscription can only be charged to the partner and received by the platform (spec §4.3, §4.4). */
 export function feePartyProblems(p: FeeParties): string[] {
   const out: string[] = [];
-  if (p.charged !== "growth_partner") out.push("The franchise subscription can only be charged to the Growth Partner.");
-  if (p.liable !== "growth_partner") out.push("Only the Growth Partner can be liable for its franchise subscription.");
+  if (p.charged !== "territory_partner") out.push("The franchise subscription can only be charged to the Territory Partner.");
+  if (p.liable !== "territory_partner") out.push("Only the Territory Partner can be liable for its franchise subscription.");
   if (p.recipient !== "platform") out.push("The franchise subscription is received by the platform.");
   if ((["buyer", "seller", "restaurant", "courier_company", "rider"] as Party[]).some((x) => [p.liable, p.charged, p.remitter].includes(x)))
     out.push("Buyers, sellers, restaurants, couriers and riders are never made responsible for a partner's franchise subscription.");

@@ -4,6 +4,7 @@ import { callAdmin } from "../lib/data";
 import { useSession } from "../lib/session";
 import { Drawer, Kpi, Page, Panel, StatePill, Table, useAction } from "../lib/ui";
 import { AreaPicker, areaLabel, useHierarchy } from "./franchise/AreaPicker";
+import { Agreements, Applications, Commissions, Partners } from "./franchise/Partners";
 
 /**
  * Global Franchise Control Centre (franchise Phases 3–4). Server: functions/src/franchise/admin.ts and buyerFees.ts.
@@ -13,7 +14,8 @@ import { AreaPicker, areaLabel, useHierarchy } from "./franchise/AreaPicker";
 const K = (n?: number | null) => n == null ? "—" : `K${(n / 100).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (ms?: number | null) => ms ? new Date(ms).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—";
 const toNgwee = (k: string) => k.trim() === "" ? null : Math.round(Number(k) * 100);
-const TABS = [["", "Overview"], ["territories", "Territories"], ["subscriptions", "Subscriptions"], ["fees", "Fee rules & quote"], ["countries", "Countries & tax"], ["notification-fees", "Buyer notification fees"]] as const;
+const TABS = [["", "Overview"], ["territories", "Territories"], ["subscriptions", "Subscriptions"], ["fees", "Fee rules & quote"], ["countries", "Countries & tax"], ["applications", "Partner applications"], ["partners", "Partners"], ["agreements", "Agreements"],
+  ["commissions", "Commissions & payouts"], ["notification-fees", "Buyer notification fees"]] as const;
 const TYPES = ["country", "province", "city", "zone", "custom"];
 const CATS = ["S", "M", "L", "XL"];
 const SUB_STATES = ["PENDING", "ACTIVE", "RENEWAL_DUE", "OVERDUE", "GRACE_PERIOD", "SUSPENDED", "EXPIRED", "TERMINATED"];
@@ -58,6 +60,10 @@ export default function Franchise() {
     {tab === "fees" && <Fees territories={ts?.territories ?? []} sa={sa} />}
     {tab === "countries" && <Countries rows={ts?.countries ?? []} sa={sa} reload={load} />}
     {tab === "notification-fees" && <NotificationFees sa={sa} />}
+    {tab === "applications" && <Applications sa={sa} role={admin?.role ?? ""} />}
+    {tab === "partners" && <Partners sa={sa} role={admin?.role ?? ""} />}
+    {tab === "agreements" && <Agreements sa={sa} />}
+    {tab === "commissions" && <Commissions sa={sa} role={admin?.role ?? ""} scoped={!!admin?.scoped} />}
   </Page>;
 }
 
@@ -125,6 +131,8 @@ function TerritoryForm({ v, all, countries, done }: { v: any; all: any[]; countr
       {d.subordinatePolicy === "combined_fee" && d.parentTerritoryId && <div className="field"><label htmlFor="tpc">% of own price</label><input id="tpc" type="number" min={0} max={100} value={d.subordinateFeePct} onChange={(e) => set("subordinateFeePct", Number(e.target.value))} size={5} /></div>}
     </div>
     <label className="check"><input type="checkbox" checked={d.exclusive} onChange={(e) => set("exclusive", e.target.checked)} />Exclusive rights (no other active exclusive territory may overlap)</label>
+    <label className="check"><input type="checkbox" checked={!!d.published} onChange={(e) => set("published", e.target.checked)} />Open for Territory Partner applications (listed in the partner portal)</label>
+    {d.published && <label className="check"><input type="checkbox" checked={!!d.publishFee} onChange={(e) => set("publishFee", e.target.checked)} />Show applicants the indicative annual fee</label>}
     <div className="field"><label htmlFor="tr">Partner responsibilities</label><textarea id="tr" rows={3} value={d.terms?.responsibilities ?? ""} onChange={(e) => set("terms", { ...d.terms, responsibilities: e.target.value })} /></div>
     <div className="field"><label htmlFor="tms">Minimum standards</label><textarea id="tms" rows={2} value={d.terms?.minimumStandards ?? ""} onChange={(e) => set("terms", { ...d.terms, minimumStandards: e.target.value })} /></div>
     <p style={{ color: "var(--mute)" }}>A new territory starts platform-managed. Hand it to a partner from the territory's page.</p>
@@ -153,7 +161,7 @@ function TerritoryDrawer({ t, sa, onClose, onEdit, reload }: { t: any; sa: boole
     {sa && <>
       <h4>Change operator</h4>
       <div className="toolbar">
-        <div className="field"><label htmlFor="ao">Operator</label><select id="ao" value={a.operatorType} onChange={(e) => setA({ ...a, operatorType: e.target.value })}><option value="partner">Growth Partner</option><option value="temporary">Temporary operator</option><option value="platform">SeloNaChipa (platform-managed)</option></select></div>
+        <div className="field"><label htmlFor="ao">Operator</label><select id="ao" value={a.operatorType} onChange={(e) => setA({ ...a, operatorType: e.target.value })}><option value="partner">Territory Partner</option><option value="temporary">Temporary operator</option><option value="platform">SeloNaChipa (platform-managed)</option></select></div>
         {a.operatorType !== "platform" && <div className="field"><label htmlFor="ag">Partner organisation ID</label><input id="ag" value={a.orgId} onChange={(e) => setA({ ...a, orgId: e.target.value })} placeholder="org_…" /></div>}
       </div>
       <div className="field"><label htmlFor="ar">Reason (kept in the history)</label><input id="ar" value={a.reason} onChange={(e) => setA({ ...a, reason: e.target.value })} /></div>
@@ -196,7 +204,7 @@ function NewSubscription({ territories, done }: { territories: any[]; done: () =
   const mine = territories.filter((t) => t.operator?.orgId === p && !t.subscription);
   useEffect(() => { setSel([]); setQ(null); }, [p]);
   useEffect(() => { if (sel.length) callAdmin("admin_franchise_quote", { territoryIds: sel }).then(setQ).catch(() => setQ(null)); else setQ(null); }, [sel.join()]);
-  if (!partners.length) return <p>Assign a territory to a Growth Partner first (Territories → choose a territory → Change operator).</p>;
+  if (!partners.length) return <p>Assign a territory to a Territory Partner first (Territories → choose a territory → Change operator).</p>;
   return <div className="form">
     <div className="field"><label htmlFor="sp">Partner</label><select id="sp" value={p} onChange={(e) => setP(e.target.value)}>{partners.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></div>
     <div className="field"><label>Territories assigned to this partner without a live subscription</label>
@@ -290,7 +298,8 @@ function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
   const blank = () => ({ countryCode: "ZM", effectiveFrom: new Date().toISOString().slice(0, 10), fixedByType: Object.fromEntries(TYPES.map((t) => [t, ""])), byMarketCategory: Object.fromEntries(CATS.map((c) => [c, ""])), bundleMin: "3", bundlePct: "", renewalDiscountPct: "" });
   const money = (o: Record<string, string>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== "").map(([k, v]) => [k, toNgwee(v)]));
   return <>
-    <Panel title="Fee rules" right={sa && <button className="btn" onClick={() => setForm(blank())}>New fee rule</button>}>
+    <Panel title="Fee rules" right={sa && <span className="toolbar"><button className="btn ghost" onClick={() => setForm({ ...blank(), recommended: true, byMarketCategory: { S: "15000", M: "30000", L: "60000", XL: "150000" }, bundleMin: "3", bundlePct: "10", renewalDiscountPct: "5" })}>Use recommended starting rule</button>
+      <button className="btn" onClick={() => setForm(blank())}>New fee rule</button></span>}>
       <p style={{ color: "var(--mute)" }}>Rules are never edited: a new rule takes over from its effective date and old invoices keep the rule they were priced with. Price order: territory price, then market size, then the fixed fee for the territory type.</p>
       <Table rows={rules ?? []} empty="No fee rules yet." cols={[
         { h: "Effective", r: (r) => `${day(r.effectiveFromMs)}${r.effectiveToMs ? ` – ${day(r.effectiveToMs)}` : ""}` }, { h: "Country", r: (r) => r.countryCode },
@@ -307,7 +316,9 @@ function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
       <label className="check"><input type="checkbox" checked={renewal} onChange={(e) => setRenewal(e.target.checked)} />Price as a renewal</label>
       {q && <Quote q={q} />}
     </Panel>
-    {form && <Drawer title="New fee rule" onClose={() => setForm(null)}><div className="form">
+    {form && <Drawer title={form.recommended ? "Recommended starting fee rule" : "New fee rule"} onClose={() => setForm(null)}><div className="form">
+      {form.recommended && <div className="banner">Recommended start: by market size S K15,000 · M K30,000 · L K60,000 · XL K150,000 a year; 10% off 3 or more territories; 5% off renewals.
+        Set smaller territories inside a larger one the same partner holds to "Included in the parent's fee" on the territory. Price the pilot partner by negotiation on the subscription. Review the figures, then save.</div>}
       <div className="field"><label htmlFor="ef">Effective from</label><input id="ef" type="date" value={form.effectiveFrom} onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })} /></div>
       <h4>Fixed annual fee by territory type (K)</h4>
       <div className="toolbar">{TYPES.map((t) => <div key={t} className="field"><label htmlFor={`ft-${t}`}>{t}</label><input id={`ft-${t}`} type="number" min={0} size={9} value={form.fixedByType[t]} onChange={(e) => setForm({ ...form, fixedByType: { ...form.fixedByType, [t]: e.target.value } })} /></div>)}</div>
@@ -319,7 +330,7 @@ function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
         <div className="field"><label htmlFor="bp">Bundle discount %</label><input id="bp" type="number" min={0} max={50} size={4} value={form.bundlePct} onChange={(e) => setForm({ ...form, bundlePct: e.target.value })} /></div>
         <div className="field"><label htmlFor="rd">Renewal discount %</label><input id="rd" type="number" min={0} max={50} size={4} value={form.renewalDiscountPct} onChange={(e) => setForm({ ...form, renewalDiscountPct: e.target.value })} /></div>
       </div>
-      <p style={{ color: "var(--mute)" }}>The fee is owed by the Growth Partner, collected by SeloNaChipa by mobile money and recorded as franchise subscription revenue. It is never charged to buyers.</p>
+      <p style={{ color: "var(--mute)" }}>The fee is owed by the Territory Partner, collected by SeloNaChipa by mobile money and recorded as franchise subscription revenue. It is never charged to buyers.</p>
       <button className="btn" disabled={busy} onClick={async () => {
         if (await run("admin_feeRule_save", { countryCode: form.countryCode, effectiveFromMs: new Date(form.effectiveFrom).getTime(), fixedByType: money(form.fixedByType), byMarketCategory: money(form.byMarketCategory),
           bundles: form.bundlePct ? [{ minTerritories: Number(form.bundleMin), discountPct: Number(form.bundlePct) }] : [], renewalDiscountPct: Number(form.renewalDiscountPct || 0) }, "Fee rule saved.")) { setForm(null); load(); } }}>Save fee rule</button>
@@ -349,7 +360,8 @@ function Countries({ rows, sa, reload }: { rows: any[]; sa: boolean; reload: () 
         <div className="field"><label htmlFor="cu">Currency</label><input id="cu" size={4} value={e.currency} onChange={(x) => setE({ ...e, currency: x.target.value.toUpperCase() })} /></div>
       </div>
       <h4>Tax on partner subscriptions</h4>
-      <p style={{ color: "var(--mute)" }}>Confirm the rate with your tax adviser. Until it is set, subscriptions in this country can't be invoiced.</p>
+      {e.code === "ZM" && <button className="btn ghost" type="button" onClick={() => setE({ ...e, tax: { mode: "exclusive", ratePct: 16, label: "VAT" } })}>Use recommended Zambia VAT (16%, added on top)</button>}
+      <p style={{ color: "var(--mute)" }}>Confirm the rate with your tax adviser before saving. Until it is set, subscriptions in this country can't be invoiced.</p>
       <div className="toolbar">
         <div className="field"><label htmlFor="tx">Mode</label><select id="tx" value={e.tax.mode} onChange={(x) => setE({ ...e, tax: { ...e.tax, mode: x.target.value } })}>{Object.entries(TAX).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
         {["inclusive", "exclusive"].includes(e.tax.mode) && <><div className="field"><label htmlFor="txl">Label</label><input id="txl" size={6} value={e.tax.label} onChange={(x) => setE({ ...e, tax: { ...e.tax, label: x.target.value } })} placeholder="VAT" /></div>

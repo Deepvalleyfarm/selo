@@ -1,0 +1,242 @@
+import { useEffect, useState } from "react";
+import { ref, uploadBytes } from "firebase/storage";
+import { auth, storage } from "../../lib/firebase";
+import { call, download, K, signOutNow, when } from "../api";
+import { Msg, Pill, useMsg } from "../components";
+
+/**
+ * Territory Partner portal (franchise Phases 5–6) inside the Business portal: same SeloNaChipa number and PIN.
+ * Server: functions/src/franchise/partners.ts and commissions.ts — every call checks membership, role and territory.
+ */
+const day = (ms?: number | null) => (ms ? new Date(ms).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—");
+const APP_STATUS: Record<string, string> = { SUBMITTED: "Submitted", UNDER_REVIEW: "Under review", INFO_REQUESTED: "We need more information", APPROVED_IN_PRINCIPLE: "Approved in principle — accept the agreement",
+  AGREEMENT_ACCEPTED: "Agreement accepted — pay the first invoice", ACTIVATED: "Active", REJECTED: "Not approved", WITHDRAWN: "Withdrawn" };
+
+/** Home-screen block: partner organisations, applications in progress, and the way to apply. */
+export function PartnerHome({ onOpen }: { onOpen: (orgId: string) => void }) {
+  const [mine, setMine] = useState<any>(null), [apps, setApps] = useState<any[] | null>(null), [applying, setApplying] = useState(false);
+  const load = () => Promise.all([call("partner_mine").then(setMine), call("partner_applicationMine").then((r: any) => setApps(r.applications))]).catch(() => { setMine({ orgs: [] }); setApps([]); });
+  useEffect(() => { load(); }, []);
+  if (!mine || !apps) return null;
+  const open = apps.filter((a) => !["ACTIVATED", "REJECTED", "WITHDRAWN"].includes(a.status));
+  return <>
+    {(mine.orgs.length > 0 || apps.length > 0) && <h3>Territory Partner</h3>}
+    {mine.orgs.map((o: any) => <div className="card row between" key={o.orgId}>
+      <div><b>{o.name}</b><div className="small mute">Territory Partner · {o.role.replace(/_/g, " ")} · {o.status}</div></div>
+      <button className="btn sm" onClick={() => onOpen(o.orgId)}>Open</button></div>)}
+    {apps.map((a) => <Application key={a.id} a={a} reload={load} />)}
+    {!open.length && (applying ? <Apply onDone={() => { setApplying(false); load(); }} /> : <button className="btn out" onClick={() => setApplying(true)}>Apply to become a Territory Partner</button>)}
+  </>;
+}
+
+function Application({ a, reload }: { a: any; reload: () => void }) {
+  const { m, run } = useMsg();
+  const [answer, setAnswer] = useState("");
+  const pendingInfo = a.infoRequests.find((r: any) => !r.response);
+  return <div className="card stack">
+    <div className="row between"><b>Application · {a.territoryNames.join(", ")}</b><Pill s={APP_STATUS[a.status] ?? a.status} /></div>
+    <div className="small mute">Submitted {day(a.createdAtMs)}{a.reservation?.expiresMs && !["ACTIVATED", "REJECTED", "WITHDRAWN"].includes(a.status) ? ` · territory held until ${day(a.reservation.expiresMs)}` : ""}</div>
+    <div className="small">Checks: identity {a.checks.identity}, business {a.checks.business}, suitability {a.checks.suitability}</div>
+    {a.decisionReason && <div className="banner err">{a.decisionReason}</div>}
+    {pendingInfo && <div className="stack"><div className="banner">{pendingInfo.message}</div>
+      <textarea rows={3} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Your answer" />
+      <button className="btn sm" onClick={() => run(async () => { await call("partner_applicationRespond", { applicationId: a.id, infoRequestId: pendingInfo.id, response: answer }); reload(); }, "Sent.")}>Send answer</button></div>}
+    {["APPROVED_IN_PRINCIPLE", "AGREEMENT_ACCEPTED"].includes(a.status) && <p className="small">Open your partner organisation above to read and accept the agreement and pay the first invoice.</p>}
+    {["SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(a.status) && <button className="link" onClick={() => confirm("Withdraw this application? The territory hold is released.") && run(async () => { await call("partner_applicationWithdraw", { applicationId: a.id }); reload(); }, "Withdrawn.")}>Withdraw</button>}
+    <details><summary className="small">History</summary>{a.history.map((h: any, i: number) => <div key={i} className="small">{when(h.atMs)} · {APP_STATUS[h.status] ?? h.status}{h.note ? ` — ${h.note}` : ""}</div>)}</details>
+    <Msg m={m} /></div>;
+}
+
+async function upload(kind: string, file: File) {
+  const uid = auth?.currentUser?.uid;
+  if (!uid || !storage) throw new Error("Sign in again.");
+  if (!file.type.startsWith("image/")) throw new Error("Upload a photo (JPG or PNG).");
+  if (file.size > 5 * 1024 * 1024) throw new Error("Photos must be under 5 MB.");
+  const path = `kyc/${uid}/partner_${kind}_${Date.now()}.${file.type.split("/")[1] || "jpg"}`;
+  await uploadBytes(ref(storage, path), file, { contentType: file.type });
+  return path;
+}
+
+function Apply({ onDone }: { onDone: () => void }) {
+  const [ts, setTs] = useState<any[] | null>(null);
+  const [f, setF] = useState<any>({ territoryIds: [], fullName: "", nationalId: "", email: "", legalName: "", registrationNumber: "", tpin: "", address: "", operatingPlan: "", staffCount: "", supportCapacity: "", officeAddress: "" });
+  const [kyc, setKyc] = useState<Record<string, string>>({});
+  const { m, run } = useMsg();
+  useEffect(() => { call("partner_publicTerritories").then((r: any) => setTs(r.territories)).catch(() => setTs([])); }, []);
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const doc = (k: string, label: string) => <label>{label}{kyc[k] ? <span className="small ok"> ✓ uploaded</span> : null}
+    <input type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (file) run(async () => { const p = await upload(k, file); setKyc((x) => ({ ...x, [k]: p })); }); }} /></label>;
+  return <div className="card stack"><h3>Apply to become a Territory Partner</h3>
+    <p className="small mute">A Territory Partner runs SeloNaChipa in an area: recruiting and supporting sellers and riders. You pay an annual subscription and earn a share of the platform's revenue in your territory.
+      Applying doesn't give you any rights: SeloNaChipa checks your identity, business and plan first, then issues an agreement.</p>
+    <b>Territory</b>
+    {!ts ? <p className="mute">Loading…</p> : !ts.length ? <p className="mute">No territories are open for applications right now.</p> :
+      <div className="stack">{ts.map((t) => <label key={t.id} className={`check ${f.territoryIds.includes(t.id) ? "on" : ""}`}>
+        <input type="checkbox" disabled={t.reserved} checked={f.territoryIds.includes(t.id)} onChange={(e) => setF({ ...f, territoryIds: e.target.checked ? [...f.territoryIds, t.id] : f.territoryIds.filter((x: string) => x !== t.id) })} />
+        {t.name} <span className="small mute">({t.type}{t.marketCategory ? `, size ${t.marketCategory}` : ""}{t.exclusive ? ", exclusive" : ""}){t.indicativeFeeNgwee != null ? ` · from ${K(t.indicativeFeeNgwee)} a year before tax` : ""}{t.reserved ? " · being considered for another applicant" : ""}</span></label>)}</div>}
+    <b>You</b>
+    <div className="grid3"><label>Full name (as on your NRC)<input value={f.fullName} onChange={set("fullName")} /></label><label>NRC or passport number<input value={f.nationalId} onChange={set("nationalId")} /></label>
+      <label>Email<input type="email" value={f.email} onChange={set("email")} /></label></div>
+    <b>Your business</b>
+    <div className="grid3"><label>Registered name<input value={f.legalName} onChange={set("legalName")} /></label><label>PACRA registration number<input value={f.registrationNumber} onChange={set("registrationNumber")} /></label>
+      <label>TPIN<input value={f.tpin} onChange={set("tpin")} /></label><label>Business address<input value={f.address} onChange={set("address")} /></label></div>
+    <b>Documents (photos, under 5 MB)</b>
+    <div className="grid3">{doc("idDocument", "NRC or passport")}{doc("selfie", "Selfie holding your NRC")}{doc("businessCertificate", "PACRA certificate")}</div>
+    <b>Your plan</b>
+    <label>How will you grow SeloNaChipa in this territory? (sellers, riders, marketing, support)<textarea rows={4} value={f.operatingPlan} onChange={set("operatingPlan")} /></label>
+    <div className="grid3"><label>Staff<input inputMode="numeric" value={f.staffCount} onChange={(e) => setF({ ...f, staffCount: e.target.value.replace(/\D/g, "") })} /></label>
+      <label>Office address<input value={f.officeAddress} onChange={set("officeAddress")} /></label><label>Support you'll offer (hours, channels)<input value={f.supportCapacity} onChange={set("supportCapacity")} /></label></div>
+    <Msg m={m} />
+    <div className="row"><button className="btn" onClick={() => run(async () => { await call("partner_applicationSubmit", { territoryIds: f.territoryIds,
+      personal: { fullName: f.fullName, nationalId: f.nationalId, email: f.email }, business: { legalName: f.legalName, registrationNumber: f.registrationNumber, tpin: f.tpin, address: f.address }, kyc,
+      operatingPlan: f.operatingPlan, staffing: { staffCount: Number(f.staffCount || 0), supportCapacity: f.supportCapacity, officeAddress: f.officeAddress } }); onDone(); }, "Application sent.")}>Submit application</button>
+      <button className="btn out" onClick={onDone}>Cancel</button></div></div>;
+}
+
+/* ------------------------------------------------------------------ workspace */
+
+const NAV: [string, string, string][] = [["overview", "Overview", "view_territories"], ["agreements", "Agreement", "view_territories"], ["subscription", "Subscription", "view_subscription"],
+  ["earnings", "Earnings & payouts", "view_earnings"], ["team", "Team", "manage_team"], ["profile", "Support contacts", "edit_profile"]];
+
+export function PartnerWorkspace({ orgId, onBack }: { orgId: string; onBack: () => void }) {
+  const [o, setO] = useState<any>(null), [err, setErr] = useState<string | null>(null), [page, setPage] = useState("overview");
+  const load = () => call("partner_overview", { orgId }).then(setO).catch((e) => setErr(e.message));
+  useEffect(() => { load(); }, [orgId]);
+  if (err) return <main className="center"><div className="card narrow"><p className="banner err">{err}</p><button className="btn out" onClick={onBack}>Back</button></div></main>;
+  if (!o) return <main className="center"><div className="card narrow"><p>Loading…</p></div></main>;
+  const perms = new Set<string>(o.permissions);
+  const pages = NAV.filter(([, , p]) => perms.has(p));
+  const ws = { orgId, o, perms, reload: load };
+  return <div className="shell">
+    <aside className="side"><div className="brand"><span className="dot" /><div><b>{o.org.name}</b><small>Territory Partner · {o.role.replace(/_/g, " ")}</small></div></div>
+      <nav>{pages.map(([id, label]) => <a key={id} href="#" className={page === id ? "on" : ""} onClick={(e) => { e.preventDefault(); setPage(id); }}>{label}</a>)}</nav>
+      <div className="side-foot"><button className="link" onClick={onBack}>Switch account</button><button className="link" onClick={signOutNow}>Sign out</button></div></aside>
+    <section className="main">
+      {o.org.status === "onboarding" && <div className="banner">Onboarding: accept your agreement and pay the first invoice. SeloNaChipa then activates your territory.</div>}
+      {page === "overview" && <Overview {...ws} />}{page === "agreements" && <Agreements {...ws} />}{page === "subscription" && <Subscription {...ws} />}
+      {page === "earnings" && <Earnings {...ws} />}{page === "team" && <TeamPage {...ws} />}{page === "profile" && <Profile {...ws} />}
+    </section></div>;
+}
+type Ws = { orgId: string; o: any; perms: Set<string>; reload: () => void };
+
+function Overview({ o }: Ws) {
+  return <div className="stack"><h2>Overview</h2>
+    <div className="card"><b>Territories</b>{o.territories.map((t: any) => <div key={t.id} className="row between"><span>{t.name} <span className="small mute">({t.type}{t.exclusive ? ", exclusive" : ""})</span></span>
+      <Pill s={t.operatingAccess ? "Operating" : `Not operating (${t.accessReason.replace(/_/g, " ")})`} /></div>)}</div>
+    {o.performance && <div className="card"><b>Last {o.performance.days} days in your territories</b>
+      <div className="grid3"><div><div className="small mute">Transactions</div><b>{o.performance.transactions}</b></div><div><div className="small mute">Qualifying platform revenue</div><b>{K(o.performance.qualifyingRevenueNgwee)}</b></div></div>
+      <div className="small mute">{Object.entries(o.performance.byStream).map(([k, v]) => `${k} ${K(v as number)}`).join(" · ") || "No revenue yet."}</div></div>}
+    {o.earnings && <div className="card"><b>Earnings</b><div className="grid3"><div><div className="small mute">Pending (hold period)</div><b>{K(o.earnings.pendingNgwee)}</b></div>
+      <div><div className="small mute">Withdrawable</div><b>{K(o.earnings.withdrawableNgwee)}</b></div><div><div className="small mute">Paid to you</div><b>{K(o.earnings.paidNgwee)}</b></div></div></div>}
+  </div>;
+}
+
+function Agreements({ orgId, reload }: Ws) {
+  const [d, setD] = useState<any>(null), [read, setRead] = useState<string | null>(null), [name, setName] = useState(""), [ok, setOk] = useState(false);
+  const { m, run } = useMsg();
+  const load = () => call("partner_agreements", { orgId }).then(setD);
+  useEffect(() => { load(); }, []);
+  if (!d) return <p>Loading…</p>;
+  const a = d.agreements.find((x: any) => x.id === read);
+  return <div className="stack"><h2>Agreement</h2>
+    {d.agreements.map((x: any) => <div className="card row between" key={x.id}><div><b>{x.kind === "variation" ? "Variation" : "Territorial Franchise and Platform Operating Agreement"}</b>
+      <div className="small mute">{x.territoryNames.join(", ")} · version {x.templateVersion} · issued {day(x.issuedAtMs)}{x.acceptedAtMs ? ` · accepted ${day(x.acceptedAtMs)}` : ""}{x.pilot ? " · pilot, pending legal review" : ""}</div></div>
+      <div className="row"><Pill s={x.status} /><button className="btn sm out" onClick={() => setRead(x.id)}>Read</button></div></div>)}
+    {a && <div className="card stack">
+      {a.pilot && <div className="banner">This pilot agreement hasn't been approved by SeloNaChipa's legal counsel yet. {a.refundPromise}</div>}
+      <pre className="agreement" style={{ whiteSpace: "pre-wrap", maxHeight: 420, overflow: "auto", font: "inherit" }}>{a.text}</pre>
+      <div className="row"><button className="btn sm out" onClick={() => download(`agreement-${a.id}.txt`, a.text, "text/plain")}>Download</button><span className="small mute">Fingerprint {a.contentHash.slice(0, 16)}…</span></div>
+      {a.status === "ISSUED" && d.canAccept && <div className="stack">
+        <label className="check"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />I have read this agreement and accept it on behalf of the organisation.</label>
+        <label>Type your full name, as verified<input value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <Msg m={m} />
+        <button className="btn" disabled={!ok || name.trim().length < 3} onClick={() => run(async () => { await call("partner_agreementAccept", { orgId, agreementId: a.id, contentHash: a.contentHash, confirm: true, fullName: name }); load(); reload(); }, "Accepted. A copy is kept with your acceptance record.")}>Accept agreement</button>
+        {m && !m.ok && /sign in again/i.test(m.text) && <button className="link" onClick={signOutNow}>Sign out and sign in again</button>}
+      </div>}
+      {a.status === "ISSUED" && !d.canAccept && <p className="small mute">Only the organisation's owner can accept the agreement.</p>}
+    </div>}
+  </div>;
+}
+
+function Subscription({ orgId, perms }: Ws) {
+  const [d, setD] = useState<any>(null), [wallet, setWallet] = useState("");
+  const { m, run } = useMsg();
+  const load = () => call("partner_subscription", { orgId }).then(setD);
+  useEffect(() => { load(); }, []);
+  if (!d) return <p>Loading…</p>;
+  return <div className="stack"><h2>Subscription</h2><Msg m={m} />
+    {d.subscriptions.map((s: any) => <div className="card stack" key={s.id}>
+      <div className="row between"><b>Annual subscription</b><Pill s={s.status} /></div>
+      <div className="small mute">{s.startMs ? `Term ${day(s.termStartMs ?? s.startMs)} – ${day(s.expiresMs)}` : "Starts when the first invoice is paid."}</div>
+      {s.invoices.map((i: any) => <div key={i.id} className="card">
+        <div className="row between"><b>Invoice {i.number}</b><Pill s={i.status} /></div>
+        {i.lines.map((l: any, k: number) => <div key={k} className="row between small"><span>{l.name} <span className="mute">({l.note})</span></span><span>{K(l.amount)}</span></div>)}
+        {i.discounts.map((x: any, k: number) => <div key={k} className="row between small"><span>{x.label}</span><span>−{K(x.amount)}</span></div>)}
+        {i.negotiated && <div className="row between small"><span>Agreed fee</span><span>{K(i.negotiated.amount)}</span></div>}
+        {i.taxNgwee > 0 && <div className="row between small"><span>{i.taxLabel || "Tax"}</span><span>{K(i.taxNgwee)}</span></div>}
+        <div className="row between"><b>Total</b><b>{K(i.totalNgwee)}</b></div>
+        <div className="small mute">Paid {K(i.paidNgwee)} · due {day(i.dueMs)}</div>
+        {perms.has("pay_subscription") && i.paidNgwee < i.totalNgwee && <div className="row">
+          <input inputMode="tel" placeholder="Mobile money number" value={wallet} onChange={(e) => setWallet(e.target.value)} />
+          <button className="btn sm" onClick={() => run(async () => { await call("partner_payInvoice", { orgId, subscriptionId: s.id, invoiceId: i.id, walletMsisdn: wallet }); }, "Check your phone and approve the payment.")}>Pay {K(i.totalNgwee - i.paidNgwee)}</button></div>}
+      </div>)}
+    </div>)}
+    {!d.subscriptions.length && <p className="mute">No subscription yet.</p>}
+  </div>;
+}
+
+function Earnings({ orgId, perms }: Ws) {
+  const [d, setD] = useState<any>(null), [month, setMonth] = useState(new Date().toISOString().slice(0, 7)), [st, setSt] = useState<any>(null);
+  const { m, run } = useMsg();
+  const load = () => call("partner_earnings", { orgId }).then(setD);
+  useEffect(() => { load(); }, []);
+  useEffect(() => { call("partner_statement", { orgId, month }).then(setSt).catch(() => setSt(null)); }, [month]);
+  if (!d) return <p>Loading…</p>;
+  const e = d.earnings, s = d.schedule;
+  return <div className="stack"><h2>Earnings & payouts</h2><Msg m={m} />
+    <div className="card grid3">{[["Pending", e.pendingNgwee, `held ${s?.holdDays ?? 14} days for refunds and disputes`], ["On hold (dispute)", e.heldNgwee, ""], ["Withdrawable", e.withdrawableNgwee, ""],
+      ["Payout in progress", e.requestedNgwee, ""], ["Paid to you", e.paidNgwee, ""], ["Reversed (refunds)", e.reversedNgwee, ""]].map(([l, v, n]) => <div key={l as string}><div className="small mute">{l}</div><b>{K(v as number)}</b>{n && <div className="small mute">{n}</div>}</div>)}</div>
+    {s && <p className="small mute">Your share: {Object.entries(s.ratesPct).map(([k, v]) => `${k} ${v}%`).join(", ")} of qualifying platform revenue{s.parentOverrideEnabled ? `; ${s.parentOverridePct}% override on subordinate territories run by another partner` : ""}. Minimum payout {K(s.minPayoutNgwee)}.</p>}
+    {perms.has("request_payout") && <div className="card row between"><div><b>Withdraw</b><div className="small mute">Paid by mobile money to {d.payoutWallet ? `the registered number ending ${d.payoutWallet.slice(-3)}` : "— no payout number registered yet, contact SeloNaChipa"}. SeloNaChipa finance approves each payout.</div></div>
+      <button className="btn sm" disabled={!d.payoutWallet || e.withdrawableNgwee <= 0} onClick={() => run(async () => { const r = await call("partner_payoutRequest", { orgId }); load(); return r; }, "Payout requested.")}>Request {K(e.withdrawableNgwee)}</button></div>}
+    {d.payouts.length > 0 && <div className="card"><b>Payouts</b>{d.payouts.map((p: any) => <div key={p.id} className="row between small"><span>{day(p.requestedAtMs)} · {K(p.amountNgwee)}{p.withholdingNgwee ? ` (net ${K(p.netNgwee)} after ${K(p.withholdingNgwee)} withholding tax)` : ""}</span><Pill s={p.status} /></div>)}</div>}
+    <div className="card stack"><div className="row between"><b>Monthly statement</b><input type="month" value={month} onChange={(x) => setMonth(x.target.value)} /></div>
+      {st && <><div className="small">Earned {K(st.summary.earnedNgwee)} · reversed {K(st.summary.reversedNgwee)} · net {K(st.summary.netNgwee)} · paid out {K(st.summary.paidNgwee)}</div>
+        {perms.has("export") && <button className="btn sm out" onClick={() => run(async () => { const r = await call("partner_statement", { orgId, month, format: "csv" }); download(`statement-${month}.csv`, r.csv); })}>Download CSV</button>}</>}</div>
+    <div className="card"><b>Recent commission</b>{d.lines.slice(0, 40).map((l: any) => <div key={l.id} className="row between small">
+      <span>{day(l.createdAtMs)} · {l.kind === "parent_override" ? "override" : l.kind} · {l.stream}{l.reversedNgwee ? ` · ${K(l.reversedNgwee)} reversed` : ""}</span><span>{K(l.amountNgwee)} <Pill s={l.status} /></span></div>)}
+      {!d.lines.length && <p className="small mute">No commission yet. Commission is earned only while you have operating access to a territory.</p>}</div>
+  </div>;
+}
+
+const ROLES = ["manager", "finance", "support", "field_agent"];
+function TeamPage({ orgId, o }: Ws) {
+  const [d, setD] = useState<any>(null), [f, setF] = useState<any>({ msisdn: "", role: "field_agent", territoryIds: [] as string[] });
+  const { m, run } = useMsg();
+  const load = () => call("partner_team", { orgId }).then(setD);
+  useEffect(() => { load(); }, []);
+  if (!d) return <p>Loading…</p>;
+  const tName = (id: string) => o.territories.find((t: any) => t.id === id)?.name ?? id;
+  return <div className="stack"><h2>Team</h2><Msg m={m} />
+    <div className="card">{d.members.map((x: any) => <div key={x.uid} className="row between"><span><b>{x.name || x.msisdn}</b> <span className="small mute">{x.role.replace(/_/g, " ")} · {x.territoryIds.map(tName).join(", ") || "all"} · {x.status}</span></span>
+      {x.role !== "owner" && x.status === "active" && <button className="link" onClick={() => run(async () => { await call("partner_teamRemove", { orgId, uid: x.uid }); load(); }, "Removed.")}>Remove</button>}</div>)}</div>
+    <div className="card stack"><b>Add or change a staff member</b><p className="small mute">They sign in with their own SeloNaChipa number and PIN. You can only give roles below your own and territories you hold.</p>
+      <div className="grid3"><label>SeloNaChipa number<input inputMode="tel" value={f.msisdn} onChange={(e) => setF({ ...f, msisdn: e.target.value })} /></label>
+        <label>Role<select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{ROLES.map((r) => <option key={r} value={r}>{r.replace("_", " ")}</option>)}</select></label></div>
+      <div>{d.myTerritoryIds.map((id: string) => <label key={id} className="check"><input type="checkbox" checked={f.territoryIds.includes(id)} onChange={(e) => setF({ ...f, territoryIds: e.target.checked ? [...f.territoryIds, id] : f.territoryIds.filter((x: string) => x !== id) })} />{tName(id)}</label>)}</div>
+      <button className="btn sm" onClick={() => run(async () => { await call("partner_teamSave", { orgId, ...f }); load(); }, "Saved.")}>Save</button></div>
+  </div>;
+}
+
+function Profile({ orgId, o, reload }: Ws) {
+  const cur = o.org.pendingSupport ?? o.org.support ?? {};
+  const [f, setF] = useState<any>({ officeAddress: cur.officeAddress ?? "", phone: cur.phone ?? "", whatsapp: cur.whatsapp ?? "", email: cur.email ?? "", hours: cur.hours ?? "" });
+  const { m, run } = useMsg();
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  return <div className="stack"><h2>Support contacts</h2>
+    <p className="small mute">Shown to sellers, riders and buyers in your territory. SeloNaChipa approves changes before they go live.</p>
+    {o.org.pendingSupport && <div className="banner">Changes waiting for SeloNaChipa's approval.</div>}
+    <div className="grid3"><label>Office address<input value={f.officeAddress} onChange={set("officeAddress")} /></label><label>Support phone<input value={f.phone} onChange={set("phone")} /></label>
+      <label>WhatsApp<input value={f.whatsapp} onChange={set("whatsapp")} /></label><label>Email<input value={f.email} onChange={set("email")} /></label><label>Hours<input value={f.hours} onChange={set("hours")} placeholder="Mon–Sat 08:00–17:00" /></label></div>
+    <Msg m={m} /><button className="btn sm" onClick={() => run(async () => { await call("partner_profileSave", { orgId, support: f }); reload(); }, "Sent for approval.")}>Save</button></div>;
+}

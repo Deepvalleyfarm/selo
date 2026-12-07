@@ -13,6 +13,7 @@ import { Customers, Fleet, Pricing, Settings } from "./pages/Courier";
 import { CustomerPortal } from "./pages/Customer";
 import { Api } from "./pages/Api";
 import { HubConsole } from "./pages/Hub";
+import { PartnerHome, PartnerWorkspace } from "./pages/Partner";
 import "../merchant/merchant.css";
 import "./business.css";
 
@@ -32,7 +33,7 @@ function Centered({ children }: { children: React.ReactNode }) { return <main cl
 function Login() {
   const [msisdn, setMsisdn] = useState(""), [pin, setPin] = useState(""), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null);
   return <Centered><div className="bar" /><h1>Business Logistics</h1>
-    <p className="mute">Corporate shipping, courier companies and their customers. Sign in with your SeloNaChipa mobile number and PIN — no separate account needed.</p>
+    <p className="mute">Corporate shipping, courier companies, their customers and Territory Partners. Sign in with your SeloNaChipa mobile number and PIN — no separate account needed.</p>
     <form className="stack" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setErr(null); try { await signIn(msisdn, pin); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } }}>
       <label>Mobile number<input inputMode="tel" autoComplete="username" value={msisdn} onChange={(e) => setMsisdn(e.target.value)} required /></label>
       <label>PIN<input type="password" inputMode="numeric" autoComplete="current-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
@@ -42,7 +43,7 @@ function Login() {
 }
 
 function Home() {
-  const [d, setD] = useState<any>(null), [open, setOpen] = useState<{ kind: "org"; org: Org } | { kind: "customer"; orgId: string } | { kind: "hub" } | null>(null), [applying, setApplying] = useState(false);
+  const [d, setD] = useState<any>(null), [open, setOpen] = useState<{ kind: "org"; org: Org } | { kind: "customer"; orgId: string } | { kind: "hub" } | { kind: "partner"; orgId: string } | null>(null), [applying, setApplying] = useState(false);
   const [hubs, setHubs] = useState<any>(null);
   useEffect(() => { call("hub_mine").then(setHubs).catch(() => setHubs(null)); }, []);
   const { m, run } = useMsg();
@@ -52,6 +53,7 @@ function Home() {
   if (open?.kind === "org") return <Workspace org={open.org} onSwitch={() => { localStorage.removeItem("biz.org"); setOpen(null); load(); }} />;
   if (open?.kind === "customer") return <CustomerPortal orgId={open.orgId} onBack={() => setOpen(null)} />;
   if (open?.kind === "hub") return <HubConsole onBack={() => setOpen(null)} />;
+  if (open?.kind === "partner") return <PartnerWorkspace orgId={open.orgId} onBack={() => setOpen(null)} />;
   if (!d) return <Centered><p>Loading…</p></Centered>;
   return <main className="center"><div className="card" style={{ maxWidth: 760, width: "100%" }}>
     <div className="row between"><h1>Business Logistics</h1><button className="link" onClick={signOutNow}>Sign out</button></div>
@@ -67,6 +69,7 @@ function Home() {
       <div className="small mute">{hubs.hubs.map((h: any) => h.name).join(", ") || hubs.operators.map((o: any) => o.name).join(", ")} · scan parcels, manifests, hand-overs</div></div>
       <button className="btn sm" onClick={() => setOpen({ kind: "hub" })}>Open</button></div>}
     {!applying ? <button className="btn out" onClick={() => setApplying(true)}>Open a corporate or courier account</button> : <Apply onDone={() => { setApplying(false); load(); }} />}
+    <PartnerHome onOpen={(orgId) => setOpen({ kind: "partner", orgId })} />
   </div></main>;
 }
 
