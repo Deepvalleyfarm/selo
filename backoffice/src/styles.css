@@ -79,10 +79,12 @@ tr.click { cursor: pointer; } tr.click:hover td { background: #faf9fb; }
 .banner { background: #fff4dc; border: 1px solid #f6d58f; color: #7a4a00; border-radius: 10px; padding: 10px 14px; font-size: 12px; display: flex; gap: 10px; align-items: center; }
 .banner.ok { background: var(--ok-bg); border-color: #a7f0d2; color: var(--ok); }
 .banner.err { background: var(--brand-tint); border-color: #f6b8c3; color: var(--brand); }
+.banner:has(ul), .banner:has(.toolbar) { display: block; }
+.banner + .banner, .banner + .tabs, .banner + .panel { margin-top: 10px; }
 .flow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11.5px; }
 .flow span { background: #fff; border: 1px solid #e5e2e8; border-radius: 8px; padding: 6px 10px; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.toolbar input, .toolbar select, .field input, .field select, .field textarea { border: 1.3px solid #dcd8e0; border-radius: 8px; padding: 7px 10px; background: #fff; outline: none; }
+.toolbar input:not([type=checkbox]), .toolbar select, .field input, .field select, .field textarea { border: 1.3px solid #dcd8e0; border-radius: 8px; padding: 7px 10px; background: #fff; outline: none; }
 .toolbar input:focus, .field input:focus, .field textarea:focus { border-color: var(--brand); }
 .field { display: grid; gap: 4px; } .field label { font-size: 11px; font-weight: 700; color: var(--mute); }
 .drawer-bg { position: fixed; inset: 0; background: rgba(20,18,24,.35); z-index: 20; display: flex; justify-content: flex-end; }
@@ -135,6 +137,7 @@ tr.click { cursor: pointer; } tr.click:hover td { background: #faf9fb; }
 .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 8px 0; min-width: 0; }
 .stack, .card.stack { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
 .panel label, .card label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; font-weight: 700; color: var(--mute); min-width: 0; }
+.panel label.check, .card label.check { flex-direction: row; align-items: center; font-size: 13px; font-weight: 500; color: inherit; }
 .panel label.row, .card label.row { flex-direction: row; align-items: center; }
 .panel input:not([type=checkbox]):not([type=radio]), .panel select, .panel textarea, .card input:not([type=checkbox]):not([type=radio]), .card select, .card textarea {
   border: 1.3px solid #dcd8e0; border-radius: 8px; padding: 7px 10px; background: #fff; color: var(--ink); font-weight: 500; font-size: 13px; min-width: 0; max-width: 100%; }

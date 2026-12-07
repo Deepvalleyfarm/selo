@@ -4,6 +4,7 @@ import { httpsCallable } from "firebase/functions";
 import { auth, db, fns, isDemo } from "./firebase";
 import { demo, demoAudit, demoChanged, demoPatch, demoSubscribe } from "./demo";
 import { liveMapDemoFns } from "../pages/livemap/demo";
+import { tariffDemoFns } from "../pages/tariffs/demo";
 
 export type Row = Record<string, any> & { id: string };
 
@@ -52,6 +53,7 @@ const growthDemoCfg = { enabled: true, accrualEnabled: true, campaignsEnabled: t
   termsVersion: "2026-12-v1", notifySms: false };
 const demoFns: Record<string, (d: any) => unknown> = {
   ...liveMapDemoFns,
+  ...tariffDemoFns,
   admin_growthConfig: () => ({ config: growthDemoCfg, updatedAt: null }),
   admin_growthOverview: () => ({ config: { enabled: true, accrualEnabled: true, campaignsEnabled: true, level2Enabled: false },
     liabilities: { availableNgwee: 1842050, reservedNgwee: 12000, pendingNgwee: 431200, outstandingNgwee: 2285250, debtNgwee: 3400 },
