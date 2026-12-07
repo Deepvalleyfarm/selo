@@ -53,12 +53,16 @@ export interface FeeConfig {
   flatPlatformFeeKwacha: number; buyerServiceFeePct: number; riderPlatformFeePct: number; socialFundPct: number;
   deliveryFeePerKm: number; deliveryBaseFee: number; insurancePremiumPct: number; insuranceMaxDeclaredValue: number;
   agentPlatformCutPct: number; paymentProcessingPct?: number;
+  /** Vehicle tariffs (tariffs.ts): minimum delivery fee (K) and surcharges known before payment (ngwee). Absent = legacy. */
+  deliveryMinFee?: number; deliverySurchargeNgwee?: number;
   /** Restaurant orders (Phase 5): the restaurant's contract — commission and a restaurant-borne processing fee replace the flat fee. */
   restaurant?: { commissionPct: number; restaurantProcessingNgwee: number } | null;
 }
 
+/** fee = max(base + km × rate, minimum) + surcharges, in ngwee. Without a minimum or surcharge: exactly the original fee. */
 export function deliveryFee(distanceKm: number, c: FeeConfig) {
-  return kwachaToNgwee(c.deliveryBaseFee + distanceKm * c.deliveryFeePerKm);
+  const km = Number.isFinite(distanceKm) ? Math.max(0, distanceKm) : 0;
+  return Math.max(kwachaToNgwee(c.deliveryMinFee ?? 0), kwachaToNgwee(c.deliveryBaseFee + km * c.deliveryFeePerKm)) + Math.max(0, Math.round(c.deliverySurchargeNgwee ?? 0));
 }
 
 export function quote(goodsNgwee: number, distanceKm: number, c: FeeConfig, declaredValueNgwee = 0, withDelivery = true) {

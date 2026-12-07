@@ -8,7 +8,7 @@ import { onCall } from "./activity";
 import { logger } from "firebase-functions/v2";
 import { getDatabase } from "firebase-admin/database";
 import { DB_ID, LIPILA_API_KEY, LIPILA_WEBHOOK_SECRET, MAPS_API_KEY, PlatformConfig, db, loadConfig, SMS_SECRETS } from "./config";
-import { acceptanceRate, haversineKm, withinWorkingHours, canTransition, collectionFailureReason, network, nextRetryMinutes, normaliseMsisdn, operatorLabel, OrderState, quote, split } from "./domain";
+import { acceptanceRate, haversineKm, withinWorkingHours, canTransition, collectionFailureReason, network, nextRetryMinutes, normaliseMsisdn, operatorLabel, OrderState, quote, split, deliveryFee } from "./domain";
 import { onPromoCollection } from "./promotions";
 import { creditSellerInTx, writeLedger, type Leg } from "./ledger";
 import { isFailed, isSuccessful, lipila } from "./lipila";
@@ -32,6 +32,25 @@ function feeSnapshot(c: PlatformConfig) {
   return { flatPlatformFeeKwacha, buyerServiceFeePct, riderPlatformFeePct, socialFundPct, deliveryFeePerKm, deliveryBaseFee,
     insurancePremiumPct, insuranceMaxDeclaredValue, agentPlatformCutPct, socialFundMilestoneDeliveries, paymentProcessingPct, heroBonusPct,
     sellerReleaseOn: c.sellerReleaseOn };
+}
+
+/**
+ * Vehicle tariff for a marketplace delivery (tariffs.ts). Returns the FeeConfig the existing quote()/split() read — the
+ * category's base, per-km, minimum and platform share plus pre-payment surcharges — or the platform config unchanged when
+ * no tariff set is published (legacy fees).
+ */
+async function deliveryPricing(cfg: PlatformConfig, km: number, drop: { lat: number; lng: number } | null, vehicleCategory: unknown) {
+  const T = await import("./tariffs");
+  const set = T.activeSet(cfg as any);
+  if (!set || !set.scope?.marketplace) return { feeCfg: cfg, tariff: null as null | ReturnType<typeof T.snapshotOf>, options: [] as { categoryId: string; label: string; deliveryNgwee: number }[], invalidChoice: false };
+  const needZones = drop && (set.surcharges?.difficultAccessZoneIds ?? []).length;
+  const dropZoneIds = needZones ? (await (await import("./geozones/store")).zonesContaining(drop!).catch(() => [])).map((z) => z.id) : [];
+  const r = T.resolveDelivery(cfg as any, "marketplace", km, { vehicleCategory: typeof vehicleCategory === "string" ? vehicleCategory : null, dropZoneIds });
+  if (!r) return { feeCfg: cfg, tariff: null, options: [], invalidChoice: false };
+  const feeCfg = T.feeConfigFor(cfg, r.category, r.surcharges);
+  const options = r.eligible.map((c) => { const lines = T.surchargeLines(r.set.surcharges, km, { difficultAccess: r.surcharges.some((x) => x.code === "difficult_access") });
+    return { categoryId: c.id, label: c.label, deliveryNgwee: deliveryFee(km, T.feeConfigFor(cfg, c, lines)) }; });
+  return { feeCfg, tariff: T.snapshotOf(r.set, r.category, r.surcharges), options, invalidChoice: r.invalidChoice };
 }
 
 /**
@@ -97,8 +116,13 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   const route = !collection && pickGeo && dropGeo ? await routeDistance(pickGeo, dropGeo) : null; // Routes API matrix, cached
   const distanceKm = collection ? 0 : route?.distanceKm ?? 6;
   // Restaurant contract (Phase 5): who pays the processing fee; commission is taken at release via the fee snapshot.
-  const contracted = rest?.contract ? (await import("./restaurants/finance-rules")).applyContract(quote(goods, distanceKm, cfg, 0, !collection), rest.contract) : null;
-  const q = contracted?.quote ?? quote(goods, distanceKm, cfg, 0, !collection);
+  const pricing = collection ? { feeCfg: cfg, tariff: null, options: [], invalidChoice: false } : await deliveryPricing(cfg, distanceKm, dropGeo, req.data?.vehicleCategory);
+  if (pricing.invalidChoice) throw new HttpsError("invalid-argument", "That delivery vehicle isn't available for this order. Choose another.");
+  const contracted = rest?.contract ? (await import("./restaurants/finance-rules")).applyContract(quote(goods, distanceKm, pricing.feeCfg, 0, !collection), rest.contract) : null;
+  const q = contracted?.quote ?? quote(goods, distanceKm, pricing.feeCfg, 0, !collection);
+  // Stale checkout guard: a client that shows a delivery price sends it; if the authoritative price moved, re-quote first.
+  if (typeof req.data?.expectedDeliveryNgwee === "number" && req.data.expectedDeliveryNgwee !== q.deliveryNgwee)
+    throw new HttpsError("failed-precondition", `The delivery price is now K${(q.deliveryNgwee / 100).toFixed(2)}. Please review your order before paying.`);
   const id = shortId("SNC");
   const pickup = rest?.mode === "collection" ? newPickupCode(id) : null;
   // WhatsApp "Buy now" attribution: only a share of one of these listings counts.
@@ -131,7 +155,8 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
     dropoffLandmark: typeof req.data?.dropoffLandmark === "string" ? req.data.dropoffLandmark.slice(0, 80) : null,
     etaMinutes: (route?.durationMin ?? 20) + 10, deliveryFee: q.deliveryNgwee / 100, distanceApproximate: route?.approximate ?? true, addressId: req.data?.addressId ?? null, zoneName: seller.area ?? "", walletMsisdn: wallet,
     state: "INITIATED", isParcel: false, riderUid: null, notifiedRiders: [],
-    feeSnapshot: { ...feeSnapshot(cfg), ...(contracted ? { restaurant: { commissionPct: contracted.finance.commissionPct, restaurantProcessingNgwee: contracted.finance.restaurantProcessingNgwee } } : {}) },
+    deliveryTariff: pricing.tariff, deliveryVehicleCategory: pricing.tariff?.categoryId ?? null,
+    feeSnapshot: { ...feeSnapshot(pricing.feeCfg as PlatformConfig), deliveryMinFee: (pricing.feeCfg as any).deliveryMinFee ?? 0, deliverySurchargeNgwee: (pricing.feeCfg as any).deliverySurchargeNgwee ?? 0, ...(contracted ? { restaurant: { commissionPct: contracted.finance.commissionPct, restaurantProcessingNgwee: contracted.finance.restaurantProcessingNgwee } } : {}) },
     finance: contracted?.finance ?? null,
     shareId: shareRef,
     ...(rest ? { orgId: rest.orgId, branchId: rest.branchId, branchName: rest.branchName, fulfilment: rest.mode, kitchen: initialKitchen(rest, pickup?.hash ?? null),
@@ -187,8 +212,9 @@ export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, a
   const seller = (await db.doc(`users/${listings[0].get("sellerUid")}`).get()).data() ?? {};
   const from = rest?.branchGeo ?? sellerPoint(seller);
   const route = collection ? { distanceKm: 0, durationMin: 0, approximate: false } : from && drop ? await routeDistance(from, drop) : { distanceKm: 6, durationMin: 20, approximate: true };
-  const q0 = rest?.contract ? (await import("./restaurants/finance-rules")).applyContract(quote(goods, route.distanceKm, cfg, 0, !collection), rest.contract).quote
-    : quote(goods, route.distanceKm, cfg, 0, !collection);
+  const pricing = collection ? { feeCfg: cfg, tariff: null, options: [], invalidChoice: false } : await deliveryPricing(cfg, route.distanceKm, drop, req.data?.vehicleCategory);
+  const q0 = rest?.contract ? (await import("./restaurants/finance-rules")).applyContract(quote(goods, route.distanceKm, pricing.feeCfg, 0, !collection), rest.contract).quote
+    : quote(goods, route.distanceKm, pricing.feeCfg, 0, !collection);
   // Pickup SMS lines as order_create will charge them; a coupon is checked here so checkout can show why it can't be used.
   const me = (await db.doc(`users/${req.auth!.uid}`).get()).data() ?? {};
   const code = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
@@ -198,7 +224,9 @@ export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, a
   return { ...q, pickupSmsAvailableFeeNgwee: Number((cfg as any).pickupSmsFeeNgwee ?? 150), smsCouponProblem: couponIssue, fullGoodsNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, deals: priced.applied.map((a) => ({ title: a.title, type: a.type, savingNgwee: a.savingNgwee })),
     restaurant: rest ? { branchId: rest.branchId, branchName: rest.branchName, mode: rest.mode, modsNgwee, modLabels: rest.modLabels } : null,
     freeItems: priced.lines.filter((l) => l.freeQty > 0).map((l) => ({ title: l.title, qty: l.freeQty })), distanceKm: route.distanceKm, approximate: route.approximate || !from, etaMin: route.durationMin + 10, unavailable,
-    feeBreakdown: { baseFee: cfg.deliveryBaseFee, perKm: cfg.deliveryFeePerKm, km: route.distanceKm } };
+    feeBreakdown: { baseFee: pricing.feeCfg.deliveryBaseFee, perKm: pricing.feeCfg.deliveryFeePerKm, km: route.distanceKm, minFee: (pricing.feeCfg as any).deliveryMinFee ?? 0,
+      vehicle: pricing.tariff?.label ?? null, surcharges: pricing.tariff?.surcharges ?? [] },
+    vehicleCategory: pricing.tariff?.categoryId ?? null, vehicleOptions: pricing.options, vehicleChoiceInvalid: pricing.invalidChoice };
 });
 
 /** Default number had no funds (or was declined): pay the same order, same amount, from another number. */
@@ -250,10 +278,12 @@ async function eligibleRiders(o: Record<string, any>, round = 0) {
     if (!inZone.length && !nearby.length) anyOnline = all.filter(free).map((d) => d.id).slice(0, 50);
   }
   const candidates = [...new Set([...inZone, ...nearby, ...anyOnline])];
+  const tariffs = await import("./tariffs");
+  const tset = tariffs.activeSet(cfg as any); // a buyer who booked a car is only offered car-or-larger riders
   const [hours, users] = candidates.length ? await Promise.all([db.getAll(...candidates.map((id) => db.doc(`riderZones/${id}`))), db.getAll(...candidates.map((id) => db.doc(`users/${id}`)))]) : [[], []];
   // Riders in a courier company's own fleet only take that company's shipments (Logistics Phase 4).
   const riders = candidates.filter((_, i) => withinWorkingHours(hours[i]?.get("workingHours")) && !(users[i]?.get("fleetOrgId") && users[i]?.get("fleetExclusive") !== false)
-    && users[i]?.get("accountStatus") === "ACTIVE");
+    && users[i]?.get("accountStatus") === "ACTIVE" && tariffs.riderEligible(tset, users[i]?.get("vehicle"), o.deliveryVehicleCategory));
   const diag = { round, zoneId: zone?.id ?? null, zonesAtPickup: zoneIds.length, inZone: inZone.length, nearby: nearby.length, anyOnline: anyOnline.length,
     online: onlineCount, eligible: riders.length, at: Timestamp.now() };
   return { zone, cfg, riders, diag };
@@ -309,11 +339,13 @@ export async function offerOpenOrdersTo(uid: string, opts: { notifyRider?: boole
     zoneIds: (zonesDoc.get("activeZoneIds") ?? p.zoneIds ?? []) as string[], geo: p.geo ? { lat: Number(p.geo.lat), lng: Number(p.geo.lng) } : null };
   if (!rider.online || !rider.accountActive || rider.fleetExclusive) return { orderIds: [] as string[], added: [] as string[] };
   const open = await db.collection("orders").where("state", "==", "BROADCASTING").limit(200).get();
+  const T = await import("./tariffs");
+  const tset = T.activeSet(cfg as any);
   const { zonesContaining } = await import("./geozones/store");
   const orderIds: string[] = [], added: string[] = [];
   for (const d of open.docs) {
     const o = d.data();
-    if (o.riderUid) continue;
+    if (o.riderUid || !T.riderEligible(tset, u.vehicle, o.deliveryVehicleCategory)) continue;
     const pickupZoneIds = o.pickupGeo ? (await zonesContaining(o.pickupGeo).catch(() => [])).map((z: { id: string }) => z.id) : [];
     if (!riderMaySee(o, rider, { maxConcurrent: cfg.maxConcurrentDeliveries, nearbyKm: cfg.nearbyRiderKm ?? 10, pickupZoneIds })) continue;
     orderIds.push(d.id);
@@ -667,11 +699,14 @@ export const rider_acceptOrder = onCall(async (req) => {
   const rider = (await db.doc(`users/${uid}`).get()).data()!;
   if (rider.accountStatus !== "ACTIVE") throw new HttpsError("permission-denied", "Your account isn't verified yet.");
   if (rider.fleetOrgId && rider.fleetExclusive !== false) throw new HttpsError("failed-precondition", "Riders in a courier company's fleet take that company's shipments only.");
+  const tariffs = await import("./tariffs");
   const o = await db.runTransaction(async (tx) => {
     const snap = await tx.get(orderRef(id));
     const wallet = await tx.get(db.doc(`riderWallets/${uid}`));
     const o = snap.data();
     if (!o || o.state !== "BROADCASTING" || o.riderUid) throw new HttpsError("already-exists", "Order already taken.");
+    if (!tariffs.riderEligible(tariffs.activeSet(cfg as any), rider.vehicle, o.deliveryVehicleCategory))
+      throw new HttpsError("failed-precondition", `The buyer booked a ${o.deliveryTariff?.label ?? "larger vehicle"} for this order; your vehicle (${rider.vehicle ?? "not set"}) isn't in that category.`);
     if ((wallet.get("activeCount") ?? 0) >= cfg.maxConcurrentDeliveries) throw new HttpsError("resource-exhausted", `You already have ${cfg.maxConcurrentDeliveries} active deliveries.`);
     if (o.isInsured && (wallet.get("collateralNgwee") ?? 0) < o.declaredValueNgwee * 0.1)
       throw new HttpsError("failed-precondition", "Your rider fund must exceed 10% of this parcel's declared value.");

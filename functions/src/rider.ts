@@ -48,7 +48,7 @@ export const rider_updateProfile = onCall(async (req) => {
     if (!m) throw new HttpsError("invalid-argument", "Enter a valid emergency contact number.");
     u["emergencyContact.phone"] = m;
   }
-  if (typeof d.vehicle === "string" && ["Motorbike", "Bicycle", "Car", "On foot"].includes(d.vehicle)) u.vehicle = d.vehicle;
+  if (typeof d.vehicle === "string" && (await import("./tariffs")).RIDER_VEHICLES.includes(d.vehicle)) u.vehicle = d.vehicle;
   if (typeof d.plate === "string") u["vehicleDetails.plate"] = d.plate.toUpperCase().replace(/[^A-Z0-9 ]/g, "").slice(0, 12);
   if (d.weeklyTargetNgwee != null) {
     const t = Math.round(Number(d.weeklyTargetNgwee));

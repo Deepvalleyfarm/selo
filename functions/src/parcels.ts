@@ -61,7 +61,15 @@ async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg: Pl
   const problem = sameCityProblem(pickup, dropoff);
   if (problem) throw new HttpsError("failed-precondition", problem);
   const r = await routeDistance(pickup, dropoff);
-  return { ...quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, cfg, weightBand), approximate: r.approximate, cityId: cityOf(pickup)!.id, cityName: cityOf(pickup)!.name };
+  // Vehicle tariff (tariffs.ts): the smallest suitable category for the weight feeds the same quoteParcel; legacy if none published.
+  const T = await import("./tariffs");
+  const set = T.activeSet(cfg as any);
+  const dropZoneIds = set && (set.surcharges?.difficultAccessZoneIds ?? []).length
+    ? (await (await import("./geozones/store")).zonesContaining(dropoff).catch(() => [])).map((z) => z.id) : [];
+  const t = T.resolveDelivery(cfg as any, "parcels", r.distanceKm, { loadKg: weightBand ? bandMaxKg(weightBand) : 0, dropZoneIds });
+  const pcfg = t ? T.parcelConfigFor(cfg, t.set, t.category, t.surcharges) : cfg;
+  return { ...quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, pcfg, weightBand), approximate: r.approximate, cityId: cityOf(pickup)!.id, cityName: cityOf(pickup)!.name,
+    pcfg, tariff: t ? T.snapshotOf(t.set, t.category, t.surcharges) : null };
 }
 
 /** What the sender sees: delivery fee, service fee, insurance, total, ETA. Never a per-km rate or percentages (§3.4). */
@@ -143,7 +151,7 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
       pickupSms: sms.optIn ? { optIn: true, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, couponCode, status: "PENDING" } : { optIn: false, feeNgwee: 0, discountNgwee: 0, couponCode: null, status: null },
       fees: { deliveryNgwee: q.deliveryNgwee, sendingNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee, pickupSmsNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, totalNgwee: pay, grossTotalNgwee: total,
         riderEarningsNgwee: q.riderEarningsNgwee, platformFeeNgwee: q.platformFeeNgwee, socialFundNgwee: q.socialFundNgwee,
-        rates: { base: cfg.parcelBaseFee, perKm: cfg.parcelPerKmRate, sendingPct: cfg.sendingFeeRate, platformPct: cfg.parcelPlatformFeePct, fundPct: cfg.parcelSocialFundPct } },
+        tariff: (q as any).tariff ?? null, rates: { base: ((q as any).pcfg ?? cfg).parcelBaseFee, perKm: ((q as any).pcfg ?? cfg).parcelPerKmRate, sendingPct: cfg.sendingFeeRate, platformPct: ((q as any).pcfg ?? cfg).parcelPlatformFeePct, fundPct: cfg.parcelSocialFundPct } },
       status: "PENDING_PAYMENT", paymentStatus: "PENDING", walletMsisdn: wallet, riderUid: null, notifiedRiders: [], broadcastRound: 0, scheduledFor: scheduledFor ? Timestamp.fromMillis(scheduledFor) : null,
       trackingToken, codeSummary: null, timeline: { PENDING_PAYMENT: FieldValue.serverTimestamp() }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
     });
@@ -221,7 +229,7 @@ export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string;
         ...(itq ? { intertown: { linehaulNgwee: itq.linehaulNgwee, operatorNgwee: itq.operatorNgwee, linehaulMarginNgwee: itq.marginNgwee, firstMileNgwee: itq.firstMileNgwee,
           lastMile: itq.last ? { deliveryNgwee: itq.last.deliveryNgwee, riderEarningsNgwee: itq.last.riderEarningsNgwee, platformFeeNgwee: itq.last.platformFeeNgwee,
             socialFundNgwee: itq.last.socialFundNgwee, distanceKm: itq.last.distanceKm, etaMin: itq.last.etaMin } : null } } : {}),
-        rates: { base: cfg.parcelBaseFee, perKm: cfg.parcelPerKmRate, sendingPct: cfg.sendingFeeRate, platformPct: cfg.parcelPlatformFeePct, fundPct: cfg.parcelSocialFundPct, heavyPerKg: cfg.parcelHeavyPerKgFee } },
+        tariff: (q as any).tariff ?? null, rates: { base: ((q as any).pcfg ?? cfg).parcelBaseFee, perKm: ((q as any).pcfg ?? cfg).parcelPerKmRate, sendingPct: cfg.sendingFeeRate, platformPct: ((q as any).pcfg ?? cfg).parcelPlatformFeePct, fundPct: cfg.parcelSocialFundPct, heavyPerKg: cfg.parcelHeavyPerKgFee } },
       payment: d.payment.mode === "account" ? { mode: "account", accountId: d.payment.accountId } : d.payment.mode === "batch" ? { mode: "batch", batchId: d.payment.batchId } : { mode: "mobile_money" },
       ...(d.org ? { orgId: d.org.orgId, orgKind: d.org.kind, siteId: d.org.siteId ?? null, departmentId: d.org.departmentId ?? null, bookedBy: d.org.bookedBy, reference: d.org.reference ?? null,
         batchId: d.org.batchId ?? null, requestId: d.org.requestId ?? null } : {}),
@@ -356,6 +364,8 @@ export async function broadcastParcel(id: string) {
   const [areas, zones] = ids.length ? await Promise.all([db.getAll(...ids.map((u) => db.doc(`riderAreas/${u}`))), db.getAll(...ids.map((u) => db.doc(`riderZones/${u}`)))]) : [[], []];
   // Heavier parcels only go to riders whose vehicle can carry them (≤ 5 kg: every rider, exactly as before).
   const heavy = bandMaxKg(p.weightBand ?? "") > 5;
+  const { activeSet, riderEligible } = await import("./tariffs");
+  const tset = activeSet(cfg as any);
   const users = ids.length ? await db.getAll(...ids.map((u) => db.doc(`users/${u}`))) : [];
   const widen = (p.broadcastRound ?? 0) >= 2; // after the neighbourhood waves, any rider in the city may see it
   const riders = ids.filter((_, i) => {
@@ -363,6 +373,7 @@ export async function broadcastParcel(id: string) {
     if (!a || a.cityId !== p.cityId) return false; // hard city lock (§11)
     if (!widen && !a.wholeCity && !(a.neighbourhoods ?? []).includes(p.pickup.neighbourhood)) return false;
     if (heavy && !vehicleCanCarry(users[i]?.get("vehicle"), p.weightBand)) return false;
+    if (!riderEligible(tset, users[i]?.get("vehicle"), p.fees?.tariff?.categoryId)) return false; // vehicle tariff the sender paid for
     if (!fleetAllows(users[i]?.data(), p)) return false;
     if (ids[i] === p.senderUid) return false; // never offer riders their own parcel
     return withinWorkingHours(zones[i]?.get("workingHours"));
@@ -429,6 +440,7 @@ export const rider_acceptParcel = onCall(async (req) => {
   if (!rider || rider.accountStatus !== "ACTIVE") throw new HttpsError("permission-denied", "Your account isn't verified yet.");
   const area = (await db.doc(`riderAreas/${uid}`).get()).data();
   const mine = await db.collection("parcels").where("riderUid", "==", uid).where("status", "in", ["RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"]).get();
+  const tariffs = await import("./tariffs");
   const p = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref(id));
     const p = snap.data();
@@ -437,6 +449,8 @@ export const rider_acceptParcel = onCall(async (req) => {
     if (!fleetAllows(rider, p)) throw new HttpsError("failed-precondition", "This job isn't available to your fleet.");
     if (!vehicleCanCarry(rider.vehicle, p.weightBand ?? "Under 1 kg") && bandMaxKg(p.weightBand ?? "") > 5)
       throw new HttpsError("failed-precondition", `This parcel is ${p.weightBand}; your vehicle (${rider.vehicle ?? "not set"}) can't carry it.`);
+    if (!tariffs.riderEligible(tariffs.activeSet(cfg as any), rider.vehicle, p.fees?.tariff?.categoryId))
+      throw new HttpsError("failed-precondition", `This delivery was booked for a ${p.fees?.tariff?.label ?? "larger vehicle"}; your vehicle (${rider.vehicle ?? "not set"}) isn't in that category.`);
     if (area?.cityId && area.cityId !== p.cityId) throw new HttpsError("failed-precondition", INTERCITY_MESSAGE);
     const problem = batchProblem(mine.docs.map((m) => m.get("pickup")), p.pickup, cfg);
     if (problem) throw new HttpsError("failed-precondition", problem);
@@ -805,7 +819,7 @@ export async function partnerQuote(pickupIn: any, dropoffIn: any, express: boole
   const q = await quote(pickup, dropoff, 0, cfg);
   const { seloDeliveryFee } = await import("./open/model");
   const fee = seloDeliveryFee(q, express, Number((cfg as unknown as Record<string, unknown>).openExpressPremiumPct ?? 25));
-  return { pickup, dropoff, cfg, q, fee };
+  return { pickup, dropoff, cfg: q.pcfg as typeof cfg, q, fee };
 }
 
 /**
@@ -835,7 +849,7 @@ export async function createPartnerParcel(d: PartnerDeliveryInput): Promise<{ id
       // SeloNachipa's own tariff and split (the platform collected this from its buyer and owes it in full)
       fees: { deliveryNgwee: fee.deliveryNgwee, sendingNgwee: fee.serviceFeeNgwee, insuranceNgwee: 0, totalNgwee: fee.totalNgwee, riderEarningsNgwee: fee.split.riderEarningsNgwee,
         platformFeeNgwee: fee.split.platformFeeNgwee, socialFundNgwee: fee.split.socialFundNgwee,
-        rates: { base: cfg.parcelBaseFee, perKm: cfg.parcelPerKmRate, sendingPct: cfg.sendingFeeRate, platformPct: cfg.parcelPlatformFeePct, fundPct: cfg.parcelSocialFundPct, express: !!d.express } },
+        tariff: (q as any).tariff ?? null, rates: { base: ((q as any).pcfg ?? cfg).parcelBaseFee, perKm: ((q as any).pcfg ?? cfg).parcelPerKmRate, sendingPct: cfg.sendingFeeRate, platformPct: ((q as any).pcfg ?? cfg).parcelPlatformFeePct, fundPct: cfg.parcelSocialFundPct, express: !!d.express } },
       status: "AWAITING_RIDER", paymentStatus: "PARTNER_ACCOUNT", escrowStatus: "HELD", paidAt: FieldValue.serverTimestamp(), walletMsisdn: null, riderUid: null,
       notifiedRiders: [], broadcastRound: d.express ? 2 : 0, scheduledFor: null, trackingToken, codeSummary: null,
       timeline: { AWAITING_RIDER: FieldValue.serverTimestamp() }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
