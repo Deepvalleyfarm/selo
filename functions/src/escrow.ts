@@ -12,6 +12,7 @@ import { acceptanceRate, haversineKm, withinWorkingHours, canTransition, collect
 import { onPromoCollection } from "./promotions";
 import { creditSellerInTx, writeLedger, type Leg } from "./ledger";
 import { isFailed, isSuccessful, lipila } from "./lipila";
+import { recordNotificationChargeInTx } from "./franchise/buyerFees";
 import { DEFAULT_TOLERANCE_SECONDS, isSuccessStatus, parseSecrets, toPayload, verifyLipilaSignature } from "./payments/lipila-webhook";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { notify, requireUser, str } from "./util";
@@ -81,6 +82,7 @@ async function createCollection(orderId: string, totalNgwee: number, msisdn: str
 
 export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, MAPS_API_KEY] }, async (req) => {
   const { uid } = requireUser(req, "BUYER");
+  (await import("./franchise/buyerFees")).assertNoBuyerAccessFee(req.data); // buyers never pay subscription/membership/access fees
   const items = (req.data?.items ?? []) as { listingId: string; qty: number; mods?: Record<string, string[]> }[];
   if (!items.length || items.length > 20) throw new HttpsError("invalid-argument", "Your cart is empty.");
   const wallet = normaliseMsisdn(req.data?.walletMsisdn);
@@ -131,7 +133,7 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   const shareRef = share && items.some((i) => i.listingId === share.listingId) ? sid : null;
   // Opt-in pickup SMS (K1.50 line); an SMS coupon implies opting in and adds a matching discount line.
   const couponCode = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
-  const sms = pickupSmsLines(req.data?.pickupSms === true || !!couponCode, Number((cfg as any).pickupSmsFeeNgwee ?? 150), !!couponCode);
+  const sms = pickupSmsLines(req.data?.pickupSms === true || !!couponCode, await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any), !!couponCode);
   const grossNgwee = q.totalNgwee + sms.netNgwee;
   // Growth Rewards: credits reserved server-side (capped share of the order); the buyer pays the rest by mobile money.
   let growthCredit = 0;
@@ -167,6 +169,7 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   try {
     await db.runTransaction(async (tx) => {
       if (couponCode) await redeemCouponTx(tx, couponCode, { uid, msisdn: buyer.msisdn }, "order", id);
+      if (sms.optIn && sms.feeNgwee > 0) recordNotificationChargeInTx(tx, "pickup_sms", id, { payerUid: uid, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, kind: "order" });
       tx.set(orderRef(id), orderDoc);
       if (pickup) tx.set(orderRef(id).collection("buyerOnly").doc("pickup"), { code: pickup.code, createdAt: FieldValue.serverTimestamp() });
       if (shareRef) tx.update(db.doc(`shareLinks/${shareRef}`), { orders: FieldValue.increment(1), lastOrderAt: FieldValue.serverTimestamp() });
@@ -196,6 +199,7 @@ const sellerPoint = (s: any) => s?.storeLocation?.geo && Number.isFinite(s.store
 /** Checkout preview: delivery fee from the road distance between the seller and the chosen drop-off (§ address system). */
 export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, async (req) => {
   requireUser(req);
+  (await import("./franchise/buyerFees")).assertNoBuyerAccessFee(req.data); // buyers never pay subscription/membership/access fees
   const items = (req.data?.items ?? []) as { listingId: string; qty: number; mods?: Record<string, string[]> }[];
   if (!items.length) throw new HttpsError("invalid-argument", "Your cart is empty.");
   const collection = req.data?.fulfilment === "collection";
@@ -219,9 +223,9 @@ export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, a
   const me = (await db.doc(`users/${req.auth!.uid}`).get()).data() ?? {};
   const code = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
   const couponIssue = code ? (await previewCoupon(code, { uid: req.auth!.uid, msisdn: me.msisdn })).problem : null;
-  const sms = pickupSmsLines(req.data?.pickupSms === true || (!!code && !couponIssue), Number((cfg as any).pickupSmsFeeNgwee ?? 150), !!code && !couponIssue);
+  const sms = pickupSmsLines(req.data?.pickupSms === true || (!!code && !couponIssue), await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any), !!code && !couponIssue);
   const q = { ...q0, pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, totalNgwee: q0.totalNgwee + sms.netNgwee };
-  return { ...q, pickupSmsAvailableFeeNgwee: Number((cfg as any).pickupSmsFeeNgwee ?? 150), smsCouponProblem: couponIssue, fullGoodsNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, deals: priced.applied.map((a) => ({ title: a.title, type: a.type, savingNgwee: a.savingNgwee })),
+  return { ...q, pickupSmsAvailableFeeNgwee: await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any), smsCouponProblem: couponIssue, fullGoodsNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, deals: priced.applied.map((a) => ({ title: a.title, type: a.type, savingNgwee: a.savingNgwee })),
     restaurant: rest ? { branchId: rest.branchId, branchName: rest.branchName, mode: rest.mode, modsNgwee, modLabels: rest.modLabels } : null,
     freeItems: priced.lines.filter((l) => l.freeQty > 0).map((l) => ({ title: l.title, qty: l.freeQty })), distanceKm: route.distanceKm, approximate: route.approximate || !from, etaMin: route.durationMin + 10, unavailable,
     feeBreakdown: { baseFee: pricing.feeCfg.deliveryBaseFee, perKm: pricing.feeCfg.deliveryFeePerKm, km: route.distanceKm, minFee: (pricing.feeCfg as any).deliveryMinFee ?? 0,
@@ -433,6 +437,7 @@ export async function processLipilaEvent(referenceId: string, status: string, me
     if (referenceId.startsWith("SELO-WD-")) { const { applyLipilaStatus } = await import("./payments/withdrawals"); await applyLipilaStatus(referenceId, status, message, body, "lipila", lipilaRef); }
     else if (referenceId.startsWith("SELO-COL-PCL-")) { const { onParcelCollection } = await import("./parcels"); await onParcelCollection(referenceId, ok, status, message); }
     else if (referenceId.startsWith("SELO-BULK-")) { const { onBulkCollection } = await import("./logistics/shipments"); await onBulkCollection(referenceId, ok, message); }
+    else if (referenceId.startsWith("SELO-FRS-")) { const { onFranchisePayment } = await import("./franchise/admin"); await onFranchisePayment(referenceId, ok); }
     else if (referenceId.startsWith("SELO-INV-")) { const { onInvoicePayment } = await import("./logistics/accounts"); await onInvoicePayment(referenceId, ok); }
     else if (referenceId.startsWith("SELO-COL-")) await onCollection(referenceId, ok, status, message);
     else if (referenceId.startsWith("SELO-BST-") || referenceId.startsWith("SELO-STY-")) await onPromoCollection(referenceId, ok, status, message);

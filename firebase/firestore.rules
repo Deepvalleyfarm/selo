@@ -6,7 +6,7 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function me(uid) { return signedIn() && request.auth.uid == uid; }
     function role() { return request.auth.token.role; }
-    function admin() { return signedIn() && request.auth.token.admin != null; }
+    function admin() { return signedIn() && request.auth.token.admin != null && request.auth.token.get('adminScoped', false) != true; }
     function adminIn(roles) { return admin() && (request.auth.token.admin == 'super_admin' || request.auth.token.admin in roles); }
     function onlyChanges(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
 

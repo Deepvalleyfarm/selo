@@ -18,6 +18,8 @@ export function requireUser(req: CallableRequest, ...roles: AppRole[]): { uid: s
 export function requireAdmin(req: CallableRequest, ...roles: AdminRole[]): { uid: string; role: AdminRole; email: string } {
   const role = req.auth?.token.admin as AdminRole | undefined;
   if (!req.auth || !role) throw new HttpsError("permission-denied", "Admin access required.");
+  // Area-limited admins (franchise/scope.ts) may only use endpoints that filter by area; every other endpoint refuses them.
+  if (role !== "super_admin" && req.auth.token.adminScoped === true) throw new HttpsError("permission-denied", "This isn't available to area-limited admins.");
   if (role !== "super_admin" && roles.length && !roles.includes(role)) throw new HttpsError("permission-denied", "Your admin role can't do this.");
   return { uid: req.auth.uid, role, email: (req.auth.token.email as string) ?? "" };
 }

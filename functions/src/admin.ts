@@ -27,6 +27,8 @@ export const admin_updateConfig = onCall(async (req) => {
     if (typeof def === "boolean") { if (typeof v !== "boolean") throw new HttpsError("invalid-argument", `${k} must be on or off.`); clean[k] = v; continue; }
     if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new HttpsError("invalid-argument", `${k} must be a positive number.`);
     if (k === "mapsCacheDays" && v > 30) throw new HttpsError("invalid-argument", "Google results may be cached for at most 30 days.");
+    const buyerProblem = (await import("./franchise/buyerFees")).buyerConfigProblem(k, v);
+    if (buyerProblem) throw new HttpsError("invalid-argument", buyerProblem);
     clean[k] = v;
   }
   const ref = db.doc("platformConfig/default");
@@ -229,11 +231,26 @@ export const admin_setRole = onCall(async (req) => {
   if (a.role !== "super_admin") throw new HttpsError("permission-denied", "Only a Super Admin can change admin roles.");
   const email = str(req.data?.email, "email");
   const role = (req.data?.role ?? null) as AdminRole | null;
+  // Geographic scope (franchise/scope.ts): null/absent = global. A Super Admin is always global.
+  let scope: string[] | null = null;
+  if (role && req.data?.scope != null) {
+    if (role === "super_admin") throw new HttpsError("invalid-argument", "A Super Admin always has global access; remove the area limit.");
+    const { validateScope } = await import("./franchise/scope");
+    const { geoData } = await import("./geozones/store");
+    const v = validateScope(req.data.scope, await geoData(), (await db.collection("countries").get().catch(() => null))?.docs.map((d) => d.id).concat("ZM") ?? ["ZM"]);
+    if (v.problems.length) throw new HttpsError("invalid-argument", v.problems.join(" "));
+    scope = v.scope;
+  }
   const user = await getAuth().getUserByEmail(email).catch(() => getAuth().createUser({ email }));
-  // Firebase Auth is shared with Mabala: keep its claims (e.g. Mabala's own role) and change only `admin`.
-  await getAuth().setCustomUserClaims(user.uid, withAdminClaim(user.customClaims, role));
-  await db.doc(`admins/${user.uid}`).set({ email, role, updatedBy: a.email, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-  await audit(a, "admin.set_role", `admins/${user.uid}`, null, { email, role }, ip(req));
+  const before = (await db.doc(`admins/${user.uid}`).get()).data() ?? null;
+  // Firebase Auth is shared with Mabala: keep its claims (e.g. Mabala's own role) and change only `admin` (+ adminScoped).
+  const claims = withAdminClaim(user.customClaims, role);
+  if (role && scope) claims.adminScoped = true; else delete claims.adminScoped;
+  await getAuth().setCustomUserClaims(user.uid, claims);
+  // Existing sessions keep old claims for up to an hour; revoking forces a fresh token with the new scope.
+  if (scope || before?.scope) await getAuth().revokeRefreshTokens(user.uid).catch(() => undefined);
+  await db.doc(`admins/${user.uid}`).set({ email, role, scope, updatedBy: a.email, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  await audit(a, "admin.set_role", `admins/${user.uid}`, before ? { role: before.role ?? null, scope: before.scope ?? null } : null, { email, role, scope }, ip(req));
   return { ok: true };
 });
 

@@ -15,6 +15,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onCall } from "../activity";
 import { db } from "../config";
 import { audit, requireAdmin } from "../util";
+import { areaChain, assertInScope, cityAccess, inScope, requireScopedAdmin, visibleCities } from "../franchise/scope";
 import { clusterPoints, defaultRadiusM, geohash, inBbox, inZambia, parseBbox, PING_RULES, slugify, validateGeometry, ZONE_TYPES, type RiderMapStatus, type ZoneType } from "./core";
 import { countrySnapshot, sweepRiderLocations } from "./ingest";
 import { importBoundaries, seedGeoHierarchy } from "./seed";
@@ -48,9 +49,22 @@ async function snapshot() {
   return data;
 }
 
+/** A rider is in an admin's area when their current (or last online) zone/city is. */
+async function assertRiderInScope(scope: string[] | null, riderId: string) {
+  if (scope === null) return;
+  const l = (await db.doc(`riderLocations/${riderId}`).get()).data() ?? {};
+  const off = l.status === "offline";
+  assertInScope(scope, areaChain(await geoData(), { zoneId: (off ? l.lastOnlineZoneId : l.zoneId) ?? l.zoneId ?? null, cityId: (off ? l.lastOnlineCityId : l.cityId) ?? l.cityId ?? null }), "this rider");
+}
+
 export const admin_geoHierarchy = onCall(async (req) => {
-  requireAdmin(req, ...MAP_ROLES);
-  const [{ provinces, cities, zones }, locs] = await Promise.all([geoData(), db.collection("riderLocations").select("status", "zoneId", "lastOnlineZoneId", "cityId").limit(10_000).get()]);
+  const { scope } = await requireScopedAdmin(req, ...MAP_ROLES);
+  const [geo, locs] = await Promise.all([geoData(), db.collection("riderLocations").select("status", "zoneId", "lastOnlineZoneId", "cityId").limit(10_000).get()]);
+  // Area-limited admins see only the provinces, cities and zones in their scope.
+  const vis = (z: { id: string; cityId: string }) => inScope(scope, areaChain(geo, { zoneId: z.id }));
+  const zones = geo.zones.filter(vis), cityIds = visibleCities(scope, geo);
+  const cities = geo.cities.filter((c) => !cityIds || cityIds.has(c.id));
+  const provinces = geo.provinces.filter((p) => scope === null || cities.some((c) => c.provinceId === p.id));
   const per: Record<string, { active: number; inactive: number }> = {};
   for (const d of locs.docs) {
     const s = d.get("status") as RiderMapStatus, z = isActiveStatus(s) ? d.get("zoneId") : d.get("lastOnlineZoneId") ?? d.get("zoneId");
@@ -69,13 +83,17 @@ export const admin_geoHierarchy = onCall(async (req) => {
 });
 
 export const admin_mapCity = onCall(async (req) => {
-  requireAdmin(req, ...MAP_ROLES);
+  const { scope } = await requireScopedAdmin(req, ...MAP_ROLES);
   const cityId = String(req.data?.cityId ?? "lusaka").slice(0, 60);
   const status = statusFilter(req.data?.status), zoneId = req.data?.zoneId ? String(req.data.zoneId) : null;
   const bbox = parseBbox(req.data?.bbox), limit = Math.min(2000, Math.max(1, Number(req.data?.limit) || 1000));
-  const { cities, zones } = await geoData();
+  const geo = await geoData();
+  const { cities } = geo;
   const city = cities.find((c) => c.id === cityId);
   if (!city) throw new HttpsError("not-found", "City not found.");
+  const access = cityAccess(scope, geo, cityId);
+  if (access === "none") throw new HttpsError("permission-denied", "You don't have access to this city.");
+  const zones = access === "full" ? geo.zones : geo.zones.filter((z) => scope!.includes(`zone:${z.id}`));
   let q = db.collection("riderLocations").where("cityId", "==", cityId);
   if (status === "active") q = q.where("status", "in", ["online", "on_delivery"]);
   if (status === "inactive") q = q.where("status", "==", "offline");
@@ -85,6 +103,7 @@ export const admin_mapCity = onCall(async (req) => {
   const now = Date.now();
   let riders = snap.docs.map((d) => riderView(d.id, d.data(), now)).filter((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng));
   if (zoneId) riders = riders.filter((r) => r.zone_id === zoneId);
+  if (access === "partial") riders = riders.filter((r) => r.zone_id && zones.some((z) => z.id === r.zone_id));
   if (bbox) riders = riders.filter((r) => inBbox(r, bbox));
   const counts: Record<string, { active: number; on_delivery: number; inactive: number }> = {};
   for (const r of riders) { if (!r.zone_id) continue; const c = counts[r.zone_id] ??= { active: 0, on_delivery: 0, inactive: 0 };
@@ -99,14 +118,17 @@ export const admin_mapCity = onCall(async (req) => {
 });
 
 export const admin_mapCountry = onCall(async (req) => {
-  requireAdmin(req, ...MAP_ROLES);
+  const { scope } = await requireScopedAdmin(req, ...MAP_ROLES);
   const status = statusFilter(req.data?.status), zoom = Math.max(4, Math.min(20, Number(req.data?.zoom) || 6)), bbox = parseBbox(req.data?.bbox);
   const cityIds = Array.isArray(req.data?.cityIds) ? (req.data.cityIds as unknown[]).map(String).slice(0, 30) : null;
   const s = await snapshot();
   const keep = (st: RiderMapStatus) => status === "all" || (status === "active" ? isActiveStatus(st) : !isActiveStatus(st));
-  let pts = s.points.filter((p) => keep(p.status) && (!cityIds || (p.cityId && cityIds.includes(p.cityId))));
+  // Area-limited admins: only cities fully in scope appear on the country view (zone-limited scopes use the city view).
+  const geo = scope === null ? null : await geoData();
+  const full = (cityId: string | null) => scope === null || (!!cityId && cityAccess(scope, geo!, cityId) === "full");
+  let pts = s.points.filter((p) => keep(p.status) && full(p.cityId) && (!cityIds || (p.cityId && cityIds.includes(p.cityId))));
   if (bbox) pts = pts.filter((p) => inBbox(p, bbox));
-  const cities = s.cities.filter((c) => !cityIds || cityIds.includes(c.id)).map((c) => ({ ...c, rider_counts: s.counts[c.id] ?? { active: 0, on_delivery: 0, inactive: 0 } }));
+  const cities = s.cities.filter((c) => full(c.id) && (!cityIds || cityIds.includes(c.id))).map((c) => ({ ...c, rider_counts: s.counts[c.id] ?? { active: 0, on_delivery: 0, inactive: 0 } }));
   // Individual riders only when zoomed in on an area; otherwise clusters keep the payload small.
   if (bbox && zoom >= 10) {
     const ids = pts.slice(0, 1000).map((p) => p.id);
@@ -117,8 +139,9 @@ export const admin_mapCountry = onCall(async (req) => {
 });
 
 export const admin_riderTrail = onCall(async (req) => {
-  requireAdmin(req, ...MAP_ROLES);
+  const { scope } = await requireScopedAdmin(req, ...MAP_ROLES);
   const riderId = String(req.data?.riderId ?? ""); if (!riderId) throw new HttpsError("invalid-argument", "Rider required.");
+  await assertRiderInScope(scope, riderId);
   const to = Date.parse(req.data?.to ?? "") || Date.now(), from = Date.parse(req.data?.from ?? "") || to - 8 * 3_600_000;
   if (to - from > 7 * 86_400_000) throw new HttpsError("invalid-argument", "Choose at most 7 days.");
   const snap = await db.collection("riderLocationHistory").where("riderId", "==", riderId)
@@ -130,8 +153,9 @@ export const admin_riderTrail = onCall(async (req) => {
 
 /** Full phone number only on an explicit click, and every reveal is audit-logged. */
 export const admin_revealRiderPhone = onCall(async (req) => {
-  const a = requireAdmin(req, ...MAP_ROLES);
+  const a = await requireScopedAdmin(req, ...MAP_ROLES);
   const riderId = String(req.data?.riderId ?? "");
+  await assertRiderInScope(a.scope, riderId);
   const u = (await db.doc(`users/${riderId}`).get()).data();
   if (!u || u.role !== "RIDER") throw new HttpsError("not-found", "Rider not found.");
   await audit(a, "rider.phone_reveal", `users/${riderId}`, null, { context: "live_map" }, ip(req));

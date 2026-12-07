@@ -198,7 +198,8 @@ const DONE = new Set(["DELIVERED", "COMPLETED"]), CANCELLED = new Set(["REFUNDED
  * range, vehicle category, rider, city, status. Estimates use the current category assumptions and fuel prices.
  */
 export const admin_deliveryEconomics = onCall(async (req) => {
-  requireAdmin(req, "finance", "operations", "analyst");
+  const sc = await import("./franchise/scope");
+  const { scope } = await sc.requireScopedAdmin(req, "finance", "operations", "analyst");
   const cfg: any = await loadConfig();
   const toMs = Number(req.data?.toMs) || Date.now(), fromMs = Number(req.data?.fromMs) || toMs - 30 * 86_400_000;
   if (toMs - fromMs > 93 * 86_400_000) throw new HttpsError("invalid-argument", "Choose a period of at most 3 months.");
@@ -211,7 +212,10 @@ export const admin_deliveryEconomics = onCall(async (req) => {
   const { geoData } = await import("./geozones/store");
   const { resolveZone } = await import("./geozones/core");
   const geo = await geoData();
-  const cityAt = (p: any) => p && Number.isFinite(Number(p.lat)) ? resolveZone(geo.index, Number(p.lat), Number(p.lng))?.cityId ?? null : null;
+  const zoneAt = (p: any) => p && Number.isFinite(Number(p.lat)) ? resolveZone(geo.index, Number(p.lat), Number(p.lng)) : null;
+  const cityAt = (p: any) => zoneAt(p)?.cityId ?? null;
+  // Area-limited admins: only deliveries picked up in their area (zone where known, else city).
+  const visible = (p: any, cityId: string | null) => scope === null || sc.inScope(scope, sc.areaChain(geo, { zoneId: zoneAt(p)?.zoneId ?? null, cityId }));
   const set = activeSet(cfg) ?? ({ ...proposedSet(), version: 0, effectiveFromMs: 0 } as TariffSet);
   const draftCats = (await loadDraft(cfg)).draft.categories;
   const catById = (id: string) => set.categories.find((c) => c.id === id) ?? draftCats.find((c) => c.id === id);
@@ -225,6 +229,7 @@ export const admin_deliveryEconomics = onCall(async (req) => {
     rows.push({ kind: "order", category: o.deliveryVehicleCategory ?? "legacy", state: String(o.state), paid: o.paymentStatus === "PAID" || !["INITIATED", "CANCELLED"].includes(o.state),
       km: Number(o.distanceKm ?? 0), chargeNgwee: o.deliveryNgwee, goodsNgwee: Number(o.goodsNgwee ?? 0), payoutNgwee: s.riderNetNgwee, platformNgwee: s.riderPlatformFeeNgwee,
       riderUid: o.riderUid ?? null, cityId: cityAt(o.pickupGeo) });
+    if (!visible(o.pickupGeo, rows[rows.length - 1].cityId)) rows.pop();
   }
   for (const d of parcels.docs) {
     const p = d.data();
@@ -232,6 +237,7 @@ export const admin_deliveryEconomics = onCall(async (req) => {
     rows.push({ kind: "parcel", category: p.fees.tariff?.categoryId ?? "legacy", state: String(p.status), paid: p.status !== "PENDING_PAYMENT" && !(p.status === "CANCELLED" && !p.paidAt),
       km: Number(p.distanceKm ?? 0), chargeNgwee: Number(p.fees.deliveryNgwee ?? 0), goodsNgwee: 0, payoutNgwee: Number(p.fees.riderEarningsNgwee ?? 0),
       platformNgwee: Number(p.fees.platformFeeNgwee ?? 0), riderUid: p.riderUid ?? null, cityId: p.cityId ?? cityAt(p.pickup) });
+    if (!visible(p.pickup, rows[rows.length - 1].cityId)) rows.pop();
   }
   const filtered = rows.filter((r) => (!want.category || r.category === want.category) && (!want.rider || r.riderUid === want.rider) && (!want.city || r.cityId === want.city)
     && (want.status === "all" || (want.status === "completed" ? DONE.has(r.state) : want.status === "cancelled" ? CANCELLED.has(r.state) : !DONE.has(r.state) && !CANCELLED.has(r.state))));

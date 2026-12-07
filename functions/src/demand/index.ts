@@ -12,7 +12,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions/v2";
 import { onCall } from "../activity";
 import { db, loadConfig } from "../config";
-import { notify, requireAdmin, requireUser } from "../util";
+import { notify, requireUser } from "../util";
 import { haversineKm } from "../domain";
 import {
   aggregate, ALERT_MODES, breakdown, DEFAULT_ALERT_RULES, filtersFor, fromOrder, fromParcel, dedupe, GROUP_ORDER, groupOf, levelOf, LEVEL_COLOUR,
@@ -249,13 +249,16 @@ export const rider_setDemandAlerts = onCall(async (req) => {
  * demand, and the hourly trend for the chosen period, filtered by category and city.
  */
 export const admin_demandIntelligence = onCall(async (req) => {
-  requireAdmin(req, "operations", "dispatcher", "analyst");
+  const { scope } = await (await import("../franchise/scope")).requireScopedAdmin(req, "operations", "dispatcher", "analyst");
+  const sc = await import("../franchise/scope");
+  const geo = scope === null ? null : await (await import("../geozones/store")).geoData();
+  const zoneVisible = (z: { zoneId: string; cityId: string }) => scope === null || sc.inScope(scope, sc.areaChain(geo!, { zoneId: z.zoneId, cityId: z.cityId }));
   const snap = await currentSnapshot(req.data?.refresh ? 0 : 4 * 60_000);
   const filters = filtersFor(await taxonomy(), snap.seenCategories);
   const filter = validFilter(req.data?.filter, filters);
   const hours = Math.max(1, Math.min(168, Math.round(Number(req.data?.hours ?? 24))));
   const cityId = typeof req.data?.cityId === "string" && req.data.cityId ? req.data.cityId : null;
-  const zones = snap.zones.filter((z) => !cityId || z.cityId === cityId);
+  const zones = snap.zones.filter((z) => zoneVisible(z) && (!cityId || z.cityId === cityId));
   const histKey = (GROUP_ORDER as string[]).includes(filter) ? filter : filter === "all" ? "all" : groupOf(filter);
   const rows = zones.map((z) => {
     const c = slice(z, filter);
@@ -281,7 +284,7 @@ export const admin_demandIntelligence = onCall(async (req) => {
   const docs = await db.getAll(...keys.map((k) => HIST(k)));
   const trend = docs.map((d, i) => {
     const n = Number(d.get("samples") ?? 0);
-    const zs = Object.entries((d.get("zones") ?? {}) as Record<string, HistZone>).filter(([, z]) => !cityId || z.cityId === cityId);
+    const zs = Object.entries((d.get("zones") ?? {}) as Record<string, HistZone>).filter(([id, z]) => zoneVisible({ zoneId: id, cityId: String(z.cityId ?? "") }) && (!cityId || z.cityId === cityId));
     const sum = (f: (z: HistZone) => number) => zs.reduce((a, [, z]) => a + f(z), 0);
     return { hour: keys[i], avgUnassigned: n ? Math.round((sum((z) => Number(z.s?.[histKey]?.u ?? 0)) / n) * 10) / 10 : 0,
       avgActive: n ? Math.round((sum((z) => Number(z.s?.[histKey]?.a ?? 0)) / n) * 10) / 10 : 0,
@@ -290,7 +293,7 @@ export const admin_demandIntelligence = onCall(async (req) => {
   const sumNew = (k: "n15" | "n30" | "n60") => zones.reduce((a, z) => a + slice(z, filter)[k], 0);
   return {
     generatedAtMs: snap.generatedAtMs, filter, filters: filters.map((f) => ({ id: f.id, label: f.label })),
-    cities: [...new Set(snap.zones.map((z) => z.cityId))].sort(), cityId, hours,
+    cities: [...new Set(snap.zones.filter(zoneVisible).map((z) => z.cityId))].sort(), cityId, hours,
     totals: { active: rows.reduce((a, r) => a + r.active, 0), unassigned: rows.reduce((a, r) => a + r.unassigned, 0), ready: rows.reduce((a, r) => a + r.ready, 0),
       new15: sumNew("n15"), new30: sumNew("n30"), new60: sumNew("n60"), availableRiders: zones.reduce((a, z) => a + z.availableRiders, 0),
       incomingRiders: zones.reduce((a, z) => a + z.incomingRiders, 0), parcels: zones.reduce((a, z) => a + (z.groups.parcels?.active ?? 0), 0),

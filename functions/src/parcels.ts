@@ -75,6 +75,7 @@ async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg: Pl
 /** What the sender sees: delivery fee, service fee, insurance, total, ETA. Never a per-km rate or percentages (§3.4). */
 export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, async (req) => {
   requireUser(req); // every registered user may send parcels (buyers, sellers, agents, riders, restaurant and corporate staff)
+  (await import("./franchise/buyerFees")).assertNoBuyerAccessFee(req.data); // buyers never pay subscription/membership/access fees
   const cfg = await loadConfig();
   const declared = Math.max(0, Math.round(Number(req.data?.declaredValueNgwee) || 0));
   const band = weightOk(req.data?.weightBand, cfg.parcelMaxWeightKg) ? String(req.data.weightBand) : undefined;
@@ -82,9 +83,9 @@ export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, 
   const me = (await db.doc(`users/${req.auth!.uid}`).get()).data() ?? {};
   const code = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
   const couponIssue = code ? (await previewCoupon(code, { uid: req.auth!.uid, msisdn: me.msisdn })).problem : null;
-  const sms = pickupSmsLines(req.data?.pickupSms === true || (!!code && !couponIssue), Number((cfg as any).pickupSmsFeeNgwee ?? 150), !!code && !couponIssue);
+  const sms = pickupSmsLines(req.data?.pickupSms === true || (!!code && !couponIssue), await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any), !!code && !couponIssue);
   return { distanceKm: q.distanceKm, approximate: q.approximate, deliveryFeeNgwee: q.deliveryNgwee, serviceFeeNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee,
-    pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, pickupSmsAvailableFeeNgwee: Number((cfg as any).pickupSmsFeeNgwee ?? 150), smsCouponProblem: couponIssue,
+    pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, pickupSmsAvailableFeeNgwee: await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any), smsCouponProblem: couponIssue,
     totalNgwee: q.totalNgwee + sms.netNgwee, etaMin: q.etaMin, cityName: q.cityName };
 });
 
@@ -92,6 +93,7 @@ export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, 
 
 export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, MAPS_API_KEY] }, async (req) => {
   const { uid, role } = requireUser(req); // any registered user
+  (await import("./franchise/buyerFees")).assertNoBuyerAccessFee(req.data); // buyers never pay subscription/membership/access fees
   const d = req.data ?? {};
   if (d.intertown?.routeId) {
     // Inter-town (Logistics Phase 6): one booking for first mile + line-haul + last mile, through the shared booking core.
@@ -132,7 +134,7 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
   const credit = Math.min(s.parcelCreditNgwee ?? 0, q.sendingNgwee);
   // Opt-in "text the receiver when it's picked up" (K1.50 line); an SMS coupon implies opting in and waives it.
   const couponCode = d.smsCouponCode ? normaliseCode(d.smsCouponCode) : null;
-  const sms = pickupSmsLines(d.notifyReceiverOnPickup === true || !!couponCode, Number((cfg as any).pickupSmsFeeNgwee ?? 150), !!couponCode);
+  const sms = pickupSmsLines(d.notifyReceiverOnPickup === true || !!couponCode, await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any), !!couponCode);
   const total = q.totalNgwee - credit + sms.netNgwee;
   const id = shortId();
   const pin = generatePickupPin();
@@ -143,6 +145,7 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
   const pay = total - growthCredit;
   try { await db.runTransaction(async (tx) => {
     if (couponCode) await redeemCouponTx(tx, couponCode, { uid, msisdn: s.msisdn }, "parcel", id);
+    if (sms.optIn && sms.feeNgwee > 0) (await import("./franchise/buyerFees")).recordNotificationChargeInTx(tx, "pickup_sms", id, { payerUid: uid, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, kind: "parcel" });
     tx.create(ref(id), {
       senderUid: uid, senderRole: role, senderName: s.fullName ?? "", senderMsisdn: s.msisdn ?? null, cityId: q.cityId, cityName: q.cityName,
       pickup, dropoff, weightBand: d.weightBand, description, category, handlingNotes: String(d.handlingNotes ?? "").slice(0, 200),

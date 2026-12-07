@@ -4,7 +4,7 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    function admin(roles) { return request.auth != null && request.auth.token.get('admin', null) != null &&
+    function admin(roles) { return request.auth != null && request.auth.token.get('admin', null) != null && request.auth.token.get('adminScoped', false) != true &&
       (request.auth.token.get('admin', null) == 'super_admin' || request.auth.token.get('admin', null) in roles); }
 
     // KYC: owner uploads, only compliance can read. Images under 5 MB.

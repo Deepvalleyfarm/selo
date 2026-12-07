@@ -52,3 +52,5 @@ export * from "./geozones/admin";
 export * from "./demand";
 export * from "./tariffs-admin";
 export * from "./targetBonus";
+export * from "./franchise/admin";
+export * from "./franchise/buyerFees";

@@ -2,13 +2,13 @@
   "rules": {
     "presence": {
       "$uid": {
-        ".read": "auth != null && (auth.uid === $uid || auth.token.admin != null)",
+        ".read": "auth != null && (auth.uid === $uid || (auth.token.admin != null && auth.token.adminScoped !== true))",
         ".write": "auth != null && auth.uid === $uid && auth.token.role === 'RIDER'"
       }
     },
     "riderLocations": {
       "$uid": {
-        ".read": "auth != null && (auth.uid === $uid || auth.token.admin != null || root.child('orderViewers').child($uid).child(auth.uid).exists())",
+        ".read": "auth != null && (auth.uid === $uid || (auth.token.admin != null && auth.token.adminScoped !== true) || root.child('orderViewers').child($uid).child(auth.uid).exists())",
         ".write": "auth != null && auth.uid === $uid && auth.token.role === 'RIDER'",
         ".validate": "newData.hasChildren(['lat', 'lng', 'at'])"
       }
@@ -24,7 +24,7 @@
       }
     },
     "map": {
-      ".read": "auth != null && (auth.token.admin === 'super_admin' || auth.token.admin === 'operations' || auth.token.admin === 'dispatcher')",
+      ".read": "auth != null && auth.token.adminScoped !== true && (auth.token.admin === 'super_admin' || auth.token.admin === 'operations' || auth.token.admin === 'dispatcher')",
       ".write": false
     }
   }

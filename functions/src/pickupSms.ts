@@ -202,7 +202,7 @@ export const coupon_check = onCall(async (req) => {
   const { problem, coupon } = await previewCoupon(code, { uid, msisdn: me.msisdn });
   if (problem) throw new HttpsError("failed-precondition", problem);
   const cfg = await loadConfig();
-  return { code, waivesNgwee: Number((cfg as any).pickupSmsFeeNgwee ?? 150), expiresAt: coupon!.expiresAt };
+  return { code, waivesNgwee: await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any), expiresAt: coupon!.expiresAt };
 });
 
 /* ------------------------------------------------------------------ scheduled: expiry + one reminder */
