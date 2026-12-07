@@ -205,3 +205,13 @@ pre.code, textarea.code { background: #f7f6f9; border: 1px solid var(--line); bo
   .livemap, .livemap.has-card { grid-template-columns: 1fr; height: auto; } .livemap-map { height: 60vh; min-height: 360px; } .livemap-zones { max-height: 220px; order: 2; }
   .livemap.has-card .livemap-card { position: static; width: auto; max-height: none; box-shadow: none; order: 1; } .livemap-legend { margin-left: 0; }
 }
+
+/* Franchise control centre */
+.form { display: flex; flex-direction: column; gap: 10px; }
+.form h4 { margin: 8px 0 0; }
+td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.areapick { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; max-height: 320px; overflow: auto; }
+.areapick label.check, .form label.check, .drawer label.check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; font-weight: 400; }
+.tabs a { text-decoration: none; padding: 10px 14px; color: var(--mute); border-bottom: 2px solid transparent; white-space: nowrap; flex: none; }
+.tabs a.on { color: var(--ink); border-bottom-color: var(--brand); font-weight: 600; }
+.filterbar { margin: 0 0 12px; }

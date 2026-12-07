@@ -5,6 +5,7 @@ import { auth, db, fns, isDemo } from "./firebase";
 import { demo, demoAudit, demoChanged, demoPatch, demoSubscribe } from "./demo";
 import { liveMapDemoFns } from "../pages/livemap/demo";
 import { tariffDemoFns } from "../pages/tariffs/demo";
+import { franchiseDemoFns } from "../pages/franchise/demo";
 
 export type Row = Record<string, any> & { id: string };
 
@@ -54,6 +55,7 @@ const growthDemoCfg = { enabled: true, accrualEnabled: true, campaignsEnabled: t
 const demoFns: Record<string, (d: any) => unknown> = {
   ...liveMapDemoFns,
   ...tariffDemoFns,
+  ...franchiseDemoFns,
   admin_growthConfig: () => ({ config: growthDemoCfg, updatedAt: null }),
   admin_growthOverview: () => ({ config: { enabled: true, accrualEnabled: true, campaignsEnabled: true, level2Enabled: false },
     liabilities: { availableNgwee: 1842050, reservedNgwee: 12000, pendingNgwee: 431200, outstandingNgwee: 2285250, debtNgwee: 3400 },
@@ -149,7 +151,7 @@ const demoFns: Record<string, (d: any) => unknown> = {
     const cols = [["Date/Time", "processedAt"], ["Reference ID", "referenceId"], ["Internal ID", "identifier"], ["External ID (MNO)", "externalId"], ["Mobile Number", "accountNumber"], ["Amount", "amount"],
       ["Currency", "currency"], ["Status", "status"], ["Payment Type", "paymentType"], ["Transaction Type", "type"], ["Message", "message"], ["Narration", "referenceData"]];
     return { filename: `selonachipa-transactions-${new Date().toISOString().slice(0, 10)}.csv`, csv: "\uFEFF" + [cols.map((c) => c[0]).join(","), ...rows.map((r) => cols.map(([, k]) => cell(r[k])).join(","))].join("\r\n"), rows: rows.length }; },
-  admin_setRole: (d) => { demoPatch("admins", d.email, { email: d.email, role: d.role }); demoAudit("admin.set_role", "admins", null, d); },
+  admin_setRole: (d) => { demoPatch("admins", d.email, { email: d.email, role: d.role, scope: d.scope ?? null }); demoAudit("admin.set_role", "admins", null, d); },
 };
 
 const demoBroadcasts: any[] = [];

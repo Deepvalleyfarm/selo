@@ -3,7 +3,8 @@ import { onIdTokenChanged, signInWithEmailAndPassword, signOut, type User } from
 import { auth, isDemo } from "./firebase";
 
 export type AdminRole = "super_admin" | "operations" | "finance" | "compliance" | "support" | "moderator" | "analyst" | "dispatcher";
-export interface Admin { uid: string; email: string; role: AdminRole; ceo?: boolean }
+/** scoped: an area-limited admin (claim adminScoped). The area itself lives server-side in admins/{uid}.scope. */
+export interface Admin { uid: string; email: string; role: AdminRole; ceo?: boolean; scoped?: boolean }
 
 const Ctx = createContext<{ admin: Admin | null; ready: boolean; login: (e: string, p: string) => Promise<void>; logout: () => void }>(null!);
 export const useSession = () => useContext(Ctx);
@@ -21,7 +22,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const t = await u.getIdTokenResult();
       const role = t.claims.admin as AdminRole | undefined;
       if (!role) { await signOut(auth!); setAdmin(null); setReady(true); return; }
-      setAdmin({ uid: u.uid, email: u.email ?? "", role, ceo: t.claims.ceo === true }); setReady(true);
+      setAdmin({ uid: u.uid, email: u.email ?? "", role, ceo: t.claims.ceo === true, scoped: role !== "super_admin" && t.claims.adminScoped === true }); setReady(true);
     });
   }, []);
 

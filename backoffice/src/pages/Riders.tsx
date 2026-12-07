@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onChildAdded, onChildChanged, onChildRemoved, onValue, ref } from "firebase/database";
 import { callAdmin, useCollection } from "../lib/data";
-import { rtdb } from "../lib/firebase";
+import { rtdb as rtdbAll } from "../lib/firebase";
 import { k, maskMsisdn } from "../lib/format";
 import { mapsFailed, mapsKey } from "../lib/gmaps";
 import { can, useSession } from "../lib/session";
@@ -19,6 +19,8 @@ const errText = (e: unknown) => String((e as { message?: string })?.message ?? e
 
 export default function Riders() {
   const { admin } = useSession();
+  // Area-limited admins can't read the live channel (it carries every city); they poll the area-filtered API instead.
+  const rtdb = admin?.scoped ? null : rtdbAll;
   const [view, setView] = useState<View>("city");
   const [cities, setCities] = useState<HierCity[]>([]);
   const [cityId, setCityId] = useState("lusaka");

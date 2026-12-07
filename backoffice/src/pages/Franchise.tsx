@@ -1,0 +1,397 @@
+import { useEffect, useMemo, useState } from "react";
+import { NavLink, useParams } from "react-router-dom";
+import { callAdmin } from "../lib/data";
+import { useSession } from "../lib/session";
+import { Drawer, Kpi, Page, Panel, StatePill, Table, useAction } from "../lib/ui";
+import { AreaPicker, areaLabel, useHierarchy } from "./franchise/AreaPicker";
+
+/**
+ * Global Franchise Control Centre (franchise Phases 3–4). Server: functions/src/franchise/admin.ts and buyerFees.ts.
+ * Super Admin creates countries, territories, fee rules and subscriptions; finance requests payments; area-limited
+ * admins see only territories inside their area (the server filters; this page never widens it).
+ */
+const K = (n?: number | null) => n == null ? "—" : `K${(n / 100).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const day = (ms?: number | null) => ms ? new Date(ms).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+const toNgwee = (k: string) => k.trim() === "" ? null : Math.round(Number(k) * 100);
+const TABS = [["", "Overview"], ["territories", "Territories"], ["subscriptions", "Subscriptions"], ["fees", "Fee rules & quote"], ["countries", "Countries & tax"], ["notification-fees", "Buyer notification fees"]] as const;
+const TYPES = ["country", "province", "city", "zone", "custom"];
+const CATS = ["S", "M", "L", "XL"];
+const SUB_STATES = ["PENDING", "ACTIVE", "RENEWAL_DUE", "OVERDUE", "GRACE_PERIOD", "SUSPENDED", "EXPIRED", "TERMINATED"];
+
+/** One filter shared by every franchise tab (kept for the browser session). */
+type Filter = { country: string; partner: string; status: string; q: string };
+const FKEY = "selo.franchise.filter";
+function useFilter(): [Filter, (f: Filter) => void] {
+  const [f, setF] = useState<Filter>(() => { try { return { country: "", partner: "", status: "", q: "", ...JSON.parse(sessionStorage.getItem(FKEY) ?? "{}") }; } catch { return { country: "", partner: "", status: "", q: "" }; } });
+  return [f, (n) => { setF(n); try { sessionStorage.setItem(FKEY, JSON.stringify(n)); } catch { /* private mode */ } }];
+}
+
+export default function Franchise() {
+  const { tab = "" } = useParams();
+  const { admin } = useSession();
+  const [f, setF] = useFilter();
+  const [ts, setTs] = useState<any>(null);
+  const [subs, setSubs] = useState<any[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = () => Promise.all([callAdmin("admin_territories", {}).then(setTs), callAdmin("admin_subscriptions", {}).then((r: any) => setSubs(r.subscriptions))]).catch((e) => setErr(String(e?.message ?? e)));
+  useEffect(() => { load(); }, []);
+  const sa = admin?.role === "super_admin";
+  const partners = useMemo(() => [...new Map((subs ?? []).map((s) => [s.partnerOrgId, s.partnerName])).entries()], [subs]);
+  const match = (text: string) => !f.q || text.toLowerCase().includes(f.q.toLowerCase());
+  const territories = (ts?.territories ?? []).filter((t: any) => (!f.country || t.countryCode === f.country) && (!f.partner || t.operator?.orgId === f.partner)
+    && (!f.status || t.subscription?.status === f.status) && match(`${t.name} ${t.operator?.name ?? ""}`));
+  const subsF = (subs ?? []).filter((s) => (!f.country || s.countryCode === f.country) && (!f.partner || s.partnerOrgId === f.partner) && (!f.status || s.status === f.status)
+    && match(`${s.partnerName} ${s.territories.map((t: any) => t.name).join(" ")}`));
+  return <Page title="Global Franchise Control Centre" sub={admin?.scoped ? "Area-limited view: only territories inside your assigned area are shown" : "Countries, territories, operators and annual partner subscriptions"}>
+    <div className="tabs" role="tablist">{TABS.map(([k, l]) => <NavLink key={k} role="tab" to={`/franchise${k ? `/${k}` : ""}`} end className={({ isActive }) => isActive ? "on" : ""}>{l}</NavLink>)}</div>
+    <div className="toolbar filterbar" aria-label="Filter">
+      <div className="field"><label htmlFor="fc">Country</label><select id="fc" value={f.country} onChange={(e) => setF({ ...f, country: e.target.value })}><option value="">All</option>{(ts?.countries ?? []).map((c: any) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></div>
+      <div className="field"><label htmlFor="fp">Partner</label><select id="fp" value={f.partner} onChange={(e) => setF({ ...f, partner: e.target.value })}><option value="">All</option>{partners.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></div>
+      <div className="field"><label htmlFor="fs">Subscription status</label><select id="fs" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">All</option>{SUB_STATES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}</select></div>
+      <div className="field"><label htmlFor="fq">Search</label><input id="fq" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder="Territory or partner" /></div>
+      {(f.country || f.partner || f.status || f.q) && <button className="link" style={{ alignSelf: "end" }} onClick={() => setF({ country: "", partner: "", status: "", q: "" })}>Clear</button>}
+    </div>
+    {err && <div className="banner err">{err}</div>}
+    {tab === "" && <Overview />}
+    {tab === "territories" && <Territories rows={territories} all={ts?.territories ?? []} countries={ts?.countries ?? []} sa={sa} reload={load} />}
+    {tab === "subscriptions" && <Subscriptions rows={subsF} territories={ts?.territories ?? []} sa={sa} finance={sa || admin?.role === "finance"} global={!admin?.scoped} reload={load} />}
+    {tab === "fees" && <Fees territories={ts?.territories ?? []} sa={sa} />}
+    {tab === "countries" && <Countries rows={ts?.countries ?? []} sa={sa} reload={load} />}
+    {tab === "notification-fees" && <NotificationFees sa={sa} />}
+  </Page>;
+}
+
+function Overview() {
+  const [o, setO] = useState<any>(null);
+  useEffect(() => { callAdmin("admin_franchise_overview", {}).then(setO); }, []);
+  if (!o) return <div className="empty">Loading…</div>;
+  const s = o.subscriptions;
+  return <>
+    <div className="kpis">
+      <Kpi label="Countries" value={o.countries} /><Kpi label="Active territories" value={o.territories} note={`${o.platformManaged} platform-managed`} />
+      <Kpi label="Partner-operated" value={o.partnerOperated} note={o.temporaryOperated ? `${o.temporaryOperated} temporary` : undefined} /><Kpi label="Active partners" value={o.activePartners} />
+    </div>
+    <div className="kpis">
+      <Kpi label="Active subscriptions" value={s.active} note={`${s.pending} awaiting payment`} /><Kpi label="Renewal due / overdue" value={`${s.renewalDue} / ${s.overdue}`} tone={s.overdue ? "wn" : undefined} note={`${o.expiringIn30Days} expire within 30 days`} />
+      <Kpi label="In grace / suspended" value={`${s.grace} / ${s.suspended}`} tone={s.grace || s.suspended ? "dn" : undefined} /><Kpi label="Subscription revenue received" value={o.subscriptionRevenueNgwee == null ? "Global admins only" : K(o.subscriptionRevenueNgwee)} />
+    </div>
+    <Panel title="How territories work">
+      <p>Every territory always has an operator: new territories start <b>platform-managed</b> by SeloNaChipa, and handing one to a partner closes the previous assignment and opens a new one, so the full history is kept.
+        A partner only gets operating access while its subscription is active, renewal-due, overdue or in grace (if the country allows access during grace).</p>
+      <p>Partners pay an annual subscription for their territories by mobile money. <b>Buyers never pay a subscription, membership or access fee</b>: the backend refuses any such charge.</p>
+      <p style={{ color: "var(--mute)" }}>Not built yet: {o.notYetBuilt.join(", ")}.</p>
+    </Panel>
+  </>;
+}
+
+/* ------------------------------------------------------------------ territories */
+
+function Territories({ rows, all, countries, sa, reload }: { rows: any[]; all: any[]; countries: any[]; sa: boolean; reload: () => void }) {
+  const h = useHierarchy();
+  const [open, setOpen] = useState<any>(null);
+  const [edit, setEdit] = useState<any>(null);
+  return <>
+    <Panel title={`Territories (${rows.length})`} right={sa && <button className="btn" onClick={() => setEdit({ name: "", type: "city", countryCode: countries[0]?.code ?? "ZM", areaIds: [], marketCategory: "M", exclusive: false, parentTerritoryId: "", subordinatePolicy: "included_in_parent", subordinateFeePct: 50 })}>New territory</button>}>
+      <Table rows={rows} onRow={setOpen} empty="No territories yet. A Super Admin creates them here." cols={[
+        { h: "Territory", r: (t) => <><b>{t.name}</b>{t.parentTerritoryId && <div style={{ color: "var(--mute)" }}>inside {all.find((p) => p.id === t.parentTerritoryId)?.name}</div>}</> },
+        { h: "Type", r: (t) => t.type }, { h: "Areas", r: (t) => t.areaIds.map((k: string) => areaLabel(h, k)).join(", ") },
+        { h: "Market", r: (t) => t.marketCategory ?? "—" }, { h: "Rights", r: (t) => t.exclusive ? "Exclusive" : "Non-exclusive" },
+        { h: "Operator", r: (t) => t.operator ? <>{t.operator.name}<div style={{ color: "var(--mute)" }}>{t.operator.type} since {day(t.operator.fromMs)}</div></> : "—" },
+        { h: "Subscription", r: (t) => t.subscription ? <><StatePill s={t.subscription.status} /><div style={{ color: "var(--mute)" }}>to {day(t.subscription.expiresMs)}</div></> : "—" },
+        { h: "Status", r: (t) => <StatePill s={t.status} /> }]} />
+    </Panel>
+    {open && <TerritoryDrawer t={open} sa={sa} onClose={() => setOpen(null)} onEdit={() => { setEdit({ ...open, parentTerritoryId: open.parentTerritoryId ?? "" }); setOpen(null); }} reload={reload} />}
+    {edit && <Drawer title={edit.id ? `Edit ${edit.name}` : "New territory"} onClose={() => setEdit(null)}><TerritoryForm v={edit} all={all} countries={countries} done={() => { setEdit(null); reload(); }} /></Drawer>}
+  </>;
+}
+
+function TerritoryForm({ v, all, countries, done }: { v: any; all: any[]; countries: any[]; done: () => void }) {
+  const [d, setD] = useState(v);
+  const { busy, run, Msg } = useAction();
+  const set = (k: string, x: unknown) => setD({ ...d, [k]: x });
+  const save = async () => { if (await run("admin_territory_save", { ...d, parentTerritoryId: d.parentTerritoryId || null }, "Saved.")) done(); };
+  return <div className="form">
+    <div className="field"><label htmlFor="tn">Name</label><input id="tn" value={d.name} onChange={(e) => set("name", e.target.value)} /></div>
+    <div className="toolbar">
+      <div className="field"><label htmlFor="tt">Type</label><select id="tt" value={d.type} onChange={(e) => set("type", e.target.value)}>{TYPES.map((x) => <option key={x}>{x}</option>)}</select></div>
+      <div className="field"><label htmlFor="tc">Country</label><select id="tc" value={d.countryCode} onChange={(e) => set("countryCode", e.target.value)}>{countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></div>
+      <div className="field"><label htmlFor="tm">Market size</label><select id="tm" value={d.marketCategory ?? ""} onChange={(e) => set("marketCategory", e.target.value || null)}><option value="">—</option>{CATS.map((x) => <option key={x}>{x}</option>)}</select></div>
+    </div>
+    <div className="field"><label>Areas covered</label><AreaPicker value={d.areaIds} onChange={(x) => set("areaIds", x)} /></div>
+    <div className="toolbar">
+      <div className="field"><label htmlFor="tp">Inside territory</label><select id="tp" value={d.parentTerritoryId} onChange={(e) => set("parentTerritoryId", e.target.value)}><option value="">None (top level)</option>{all.filter((t) => t.id !== d.id).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
+      {d.parentTerritoryId && <div className="field"><label htmlFor="ts">When sold with its parent</label><select id="ts" value={d.subordinatePolicy} onChange={(e) => set("subordinatePolicy", e.target.value)}>
+        <option value="included_in_parent">Included in the parent's fee</option><option value="charged_separately">Charged separately</option><option value="combined_fee">Combined fee (% of own price)</option></select></div>}
+      {d.subordinatePolicy === "combined_fee" && d.parentTerritoryId && <div className="field"><label htmlFor="tpc">% of own price</label><input id="tpc" type="number" min={0} max={100} value={d.subordinateFeePct} onChange={(e) => set("subordinateFeePct", Number(e.target.value))} size={5} /></div>}
+    </div>
+    <label className="check"><input type="checkbox" checked={d.exclusive} onChange={(e) => set("exclusive", e.target.checked)} />Exclusive rights (no other active exclusive territory may overlap)</label>
+    <div className="field"><label htmlFor="tr">Partner responsibilities</label><textarea id="tr" rows={3} value={d.terms?.responsibilities ?? ""} onChange={(e) => set("terms", { ...d.terms, responsibilities: e.target.value })} /></div>
+    <div className="field"><label htmlFor="tms">Minimum standards</label><textarea id="tms" rows={2} value={d.terms?.minimumStandards ?? ""} onChange={(e) => set("terms", { ...d.terms, minimumStandards: e.target.value })} /></div>
+    <p style={{ color: "var(--mute)" }}>A new territory starts platform-managed. Hand it to a partner from the territory's page.</p>
+    <button className="btn" disabled={busy || !d.name || !d.areaIds.length} onClick={save}>{d.id ? "Save changes" : "Create territory"}</button>
+    <Msg />
+  </div>;
+}
+
+function TerritoryDrawer({ t, sa, onClose, onEdit, reload }: { t: any; sa: boolean; onClose: () => void; onEdit: () => void; reload: () => void }) {
+  const h = useHierarchy();
+  const [hist, setHist] = useState<any[] | null>(null);
+  const [a, setA] = useState({ operatorType: "partner", orgId: "", reason: "" });
+  const { busy, run, Msg } = useAction();
+  const loadHist = () => callAdmin("admin_territory_history", { territoryId: t.id }).then((r: any) => setHist(r.assignments));
+  useEffect(() => { loadHist(); }, [t.id]);
+  return <Drawer title={t.name} onClose={onClose}>
+    <dl className="kv">
+      <dt>Type</dt><dd>{t.type} · {t.countryCode}</dd><dt>Areas</dt><dd>{t.areaIds.map((k: string) => areaLabel(h, k)).join(", ")}</dd>
+      <dt>Market size</dt><dd>{t.marketCategory ?? "—"}</dd><dt>Rights</dt><dd>{t.exclusive ? "Exclusive" : "Non-exclusive"}</dd>
+      <dt>Operator</dt><dd>{t.operator?.name ?? "—"} ({t.operatingMode})</dd>
+      {t.terms?.responsibilities && <><dt>Responsibilities</dt><dd>{t.terms.responsibilities}</dd></>}
+    </dl>
+    {sa && <button className="link" onClick={onEdit}>Edit territory</button>}
+    <h4>Operator history</h4>
+    <Table rows={hist ?? []} empty="Loading…" cols={[{ h: "Operator", r: (x) => x.operatorName }, { h: "Type", r: (x) => x.operatorType }, { h: "From", r: (x) => day(x.fromMs) }, { h: "To", r: (x) => x.toMs ? day(x.toMs) : "current" }, { h: "Reason", r: (x) => x.reason }, { h: "By", r: (x) => x.by }]} />
+    {sa && <>
+      <h4>Change operator</h4>
+      <div className="toolbar">
+        <div className="field"><label htmlFor="ao">Operator</label><select id="ao" value={a.operatorType} onChange={(e) => setA({ ...a, operatorType: e.target.value })}><option value="partner">Growth Partner</option><option value="temporary">Temporary operator</option><option value="platform">SeloNaChipa (platform-managed)</option></select></div>
+        {a.operatorType !== "platform" && <div className="field"><label htmlFor="ag">Partner organisation ID</label><input id="ag" value={a.orgId} onChange={(e) => setA({ ...a, orgId: e.target.value })} placeholder="org_…" /></div>}
+      </div>
+      <div className="field"><label htmlFor="ar">Reason (kept in the history)</label><input id="ar" value={a.reason} onChange={(e) => setA({ ...a, reason: e.target.value })} /></div>
+      <p style={{ color: "var(--mute)" }}>Takes effect now. The current assignment is closed; the partner gets operating access only once its subscription is paid.</p>
+      <button className="btn" disabled={busy || a.reason.trim().length < 5 || (a.operatorType !== "platform" && !a.orgId)} onClick={async () => { if (await run("admin_territory_assign", { territoryId: t.id, ...a }, "Operator changed.")) { loadHist(); reload(); } }}>Change operator</button>
+      <Msg />
+    </>}
+  </Drawer>;
+}
+
+/* ------------------------------------------------------------------ subscriptions */
+
+function Subscriptions({ rows, territories, sa, finance, global, reload }: { rows: any[]; territories: any[]; sa: boolean; finance: boolean; global: boolean; reload: () => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [create, setCreate] = useState(false);
+  const { busy, run, Msg } = useAction();
+  return <>
+    <Panel title={`Subscriptions (${rows.length})`} right={<>
+      {global && finance && <button className="btn ghost" disabled={busy} onClick={async () => { const r: any = await run("admin_subscription_reconcile", {}, "Checked."); if (r) reload(); }}>Run status check now</button>}
+      {sa && <button className="btn" onClick={() => setCreate(true)}>New subscription</button>}</>}>
+      <Msg />
+      <Table rows={rows} onRow={(s) => setOpen(s.id)} empty="No subscriptions yet." cols={[
+        { h: "Partner", r: (s) => <><b>{s.partnerName}</b><div style={{ color: "var(--mute)" }}>{s.id}</div></> },
+        { h: "Territories", r: (s) => s.territories.map((t: any) => t.name).join(", ") },
+        { h: "Annual fee", r: (s) => K(s.annualNgwee) }, { h: "Outstanding", r: (s) => s.outstandingNgwee ? <b>{K(s.outstandingNgwee)}</b> : K(0) },
+        { h: "Term", r: (s) => s.startMs ? `${day(s.startMs)} – ${day(s.expiresMs)}` : "Starts on payment" }, { h: "Status", r: (s) => <StatePill s={s.status} /> }]} />
+    </Panel>
+    {open && <SubscriptionDrawer id={open} sa={sa} finance={finance && global} onClose={() => setOpen(null)} reload={reload} />}
+    {create && <Drawer title="New subscription" onClose={() => setCreate(false)}><NewSubscription territories={territories} done={() => { setCreate(false); reload(); }} /></Drawer>}
+  </>;
+}
+
+function NewSubscription({ territories, done }: { territories: any[]; done: () => void }) {
+  const partners = [...new Map(territories.filter((t) => t.operator?.type !== "platform" && t.operator?.orgId).map((t) => [t.operator.orgId, t.operator.name])).entries()];
+  const [p, setP] = useState(partners[0]?.[0] ?? "");
+  const [sel, setSel] = useState<string[]>([]);
+  const [neg, setNeg] = useState({ amount: "", reason: "" });
+  const [q, setQ] = useState<any>(null);
+  const { busy, run, Msg } = useAction();
+  const mine = territories.filter((t) => t.operator?.orgId === p && !t.subscription);
+  useEffect(() => { setSel([]); setQ(null); }, [p]);
+  useEffect(() => { if (sel.length) callAdmin("admin_franchise_quote", { territoryIds: sel }).then(setQ).catch(() => setQ(null)); else setQ(null); }, [sel.join()]);
+  if (!partners.length) return <p>Assign a territory to a Growth Partner first (Territories → choose a territory → Change operator).</p>;
+  return <div className="form">
+    <div className="field"><label htmlFor="sp">Partner</label><select id="sp" value={p} onChange={(e) => setP(e.target.value)}>{partners.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></div>
+    <div className="field"><label>Territories assigned to this partner without a live subscription</label>
+      {mine.length ? mine.map((t) => <label key={t.id} className="check"><input type="checkbox" checked={sel.includes(t.id)} onChange={() => setSel(sel.includes(t.id) ? sel.filter((x) => x !== t.id) : [...sel, t.id])} />{t.name}</label>) : <p style={{ color: "var(--mute)" }}>None available.</p>}</div>
+    {q && <Quote q={q} />}
+    <div className="toolbar">
+      <div className="field"><label htmlFor="na">Negotiated annual fee (K, optional)</label><input id="na" type="number" min={0} value={neg.amount} onChange={(e) => setNeg({ ...neg, amount: e.target.value })} size={10} /></div>
+      {neg.amount !== "" && <div className="field" style={{ flex: 1 }}><label htmlFor="nr">Reason for the negotiated fee</label><input id="nr" value={neg.reason} onChange={(e) => setNeg({ ...neg, reason: e.target.value })} /></div>}
+    </div>
+    <p style={{ color: "var(--mute)" }}>Creates the subscription as PENDING with its first invoice (tax per the country's settings). The term starts when the invoice is paid in full.</p>
+    <button className="btn" disabled={busy || !sel.length || (neg.amount !== "" && neg.reason.trim().length < 5)} onClick={async () => {
+      if (await run("admin_subscription_create", { partnerOrgId: p, territoryIds: sel, ...(neg.amount !== "" ? { negotiatedNgwee: toNgwee(neg.amount), negotiatedReason: neg.reason } : {}) }, "Subscription created.")) done(); }}>Create subscription and invoice</button>
+    <Msg />
+  </div>;
+}
+
+function SubscriptionDrawer({ id, sa, finance, onClose, reload }: { id: string; sa: boolean; finance: boolean; onClose: () => void; reload: () => void }) {
+  const [d, setD] = useState<any>(null);
+  const [wallet, setWallet] = useState("");
+  const [act, setAct] = useState({ action: "suspend", reason: "" });
+  const { busy, run, Msg } = useAction();
+  const load = () => callAdmin("admin_subscription", { subscriptionId: id }).then(setD);
+  useEffect(() => { load(); }, [id]);
+  if (!d) return <Drawer title="Subscription" onClose={onClose}><div className="empty">Loading…</div></Drawer>;
+  const s = d.subscription;
+  const open = d.invoices.find((i: any) => i.status !== "PAID" && i.status !== "VOID");
+  return <Drawer title={s.partnerName} onClose={onClose}>
+    <dl className="kv">
+      <dt>Status</dt><dd><StatePill s={s.status} /></dd><dt>Territories</dt><dd>{s.territories.map((t: any) => t.name).join(", ")}</dd>
+      <dt>Annual fee</dt><dd>{K(s.annualNgwee)} · paid {K(s.paidNgwee)} · outstanding {K(s.outstandingNgwee)}</dd>
+      <dt>Term</dt><dd>{s.startMs ? `${day(s.startMs)} – ${day(s.expiresMs)}` : "Starts when the first invoice is paid"}</dd>
+      {s.renewalMs && <><dt>Renewal due</dt><dd>{day(s.renewalMs)} · grace {s.graceDays} days after expiry</dd></>}
+    </dl>
+    <h4>Invoices</h4>
+    {d.invoices.map((i: any) => <div key={i.id} className="card" style={{ marginBottom: 8 }}>
+      <b>{i.number}</b> · {i.term} · <StatePill s={i.status} /> · due {day(i.dueMs)}
+      <div className="tablewrap"><table><tbody>
+        {i.lines.map((l: any) => <tr key={l.territoryId}><td>{l.name}</td><td style={{ color: "var(--mute)" }}>{l.note}</td><td className="num">{K(l.amount)}</td></tr>)}
+        {i.discounts.map((x: any) => <tr key={x.label}><td colSpan={2}>{x.label}</td><td className="num">−{K(x.amount)}</td></tr>)}
+        {i.negotiated && <tr><td colSpan={2}>Negotiated fee: {i.negotiated.reason}</td><td className="num">{K(i.negotiated.amount)}</td></tr>}
+        {i.taxNgwee > 0 && <tr><td colSpan={2}>{i.taxLabel || "Tax"} ({i.taxMode})</td><td className="num">{K(i.taxNgwee)}</td></tr>}
+        <tr><td colSpan={2}><b>Total</b> (paid {K(i.paidNgwee)})</td><td className="num"><b>{K(i.totalNgwee)}</b></td></tr>
+      </tbody></table></div>
+    </div>)}
+    <h4>Payments</h4>
+    <Table<any> rows={d.payments} empty="No payments yet." cols={[{ h: "Paid", r: (p) => day(p.paidAtMs) }, { h: "Amount", r: (p) => K(p.amountNgwee) }, { h: "Method", r: (p) => p.method?.replace("_", " ") ?? "mobile money" }, { h: "Reference", r: (p) => p.reference }]} />
+    {finance && open && <>
+      <h4>Request payment</h4>
+      <p>Sends a Lipila mobile money request for the outstanding {K(open.totalNgwee - open.paidNgwee)} on {open.number}. The partner approves it on their phone.</p>
+      <div className="toolbar"><div className="field"><label htmlFor="w">Partner's mobile money number</label><input id="w" value={wallet} onChange={(e) => setWallet(e.target.value)} placeholder="097…" /></div>
+        <button className="btn" style={{ alignSelf: "end" }} disabled={busy || wallet.length < 9} onClick={() => run("admin_subscription_requestPayment", { subscriptionId: id, invoiceId: open.id, walletMsisdn: wallet }, "Payment request sent. The invoice updates when Lipila confirms.")}>Send request</button></div>
+    </>}
+    {finance && s.renewalMs && !open && <button className="btn ghost" disabled={busy} onClick={async () => { if (await run("admin_subscription_issueRenewal", { subscriptionId: id }, "Renewal invoice ready.")) load(); }}>Issue renewal invoice</button>}
+    {sa && !["TERMINATED", "EXPIRED"].includes(s.status) && <>
+      <h4>Suspend, reinstate or terminate</h4>
+      <div className="toolbar">
+        <div className="field"><label htmlFor="sa">Action</label><select id="sa" value={act.action} onChange={(e) => setAct({ ...act, action: e.target.value })}>
+          {s.status !== "SUSPENDED" && <option value="suspend">Suspend</option>}{s.status === "SUSPENDED" && <option value="reinstate">Reinstate</option>}<option value="terminate">Terminate</option></select></div>
+        <div className="field" style={{ flex: 1 }}><label htmlFor="sr">Reason</label><input id="sr" value={act.reason} onChange={(e) => setAct({ ...act, reason: e.target.value })} /></div>
+      </div>
+      {act.action === "terminate" && <p className="banner err">Termination is permanent. The partner loses operating access; the territories stay with their current operator record until reassigned.</p>}
+      <button className="btn" disabled={busy || act.reason.trim().length < 5} onClick={async () => { if (await run("admin_subscription_setStatus", { subscriptionId: id, ...act }, "Status changed.")) { load(); reload(); } }}>Apply</button>
+    </>}
+    <Msg />
+    <h4>Status history</h4>
+    <Table<any> rows={(s.statusHistory ?? []).map((x: any, i: number) => ({ ...x, id: String(i) })).reverse()} cols={[{ h: "When", r: (x) => day(x.atMs) }, { h: "Status", r: (x) => <StatePill s={x.status} /> }, { h: "By", r: (x) => x.by }, { h: "Reason", r: (x) => x.reason }]} />
+  </Drawer>;
+}
+
+function Quote({ q }: { q: any }) {
+  if (q.problems?.length) return <div className="banner err">{q.problems.join(" ")}</div>;
+  return <div className="tablewrap"><table><tbody>
+    {q.lines.map((l: any) => <tr key={l.territoryId}><td>{l.name}</td><td style={{ color: "var(--mute)" }}>{l.note}</td><td className="num">{K(l.amount)}</td></tr>)}
+    {q.discounts.map((x: any) => <tr key={x.label}><td colSpan={2}>{x.label}</td><td className="num">−{K(x.amount)}</td></tr>)}
+    <tr><td colSpan={2}><b>Annual fee before tax</b></td><td className="num"><b>{K(q.total)}</b></td></tr>
+  </tbody></table></div>;
+}
+
+/* ------------------------------------------------------------------ fee rules */
+
+function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
+  const [rules, setRules] = useState<any[] | null>(null);
+  const [sel, setSel] = useState<string[]>([]);
+  const [renewal, setRenewal] = useState(false);
+  const [q, setQ] = useState<any>(null);
+  const [form, setForm] = useState<any>(null);
+  const { busy, run, Msg } = useAction();
+  const load = () => callAdmin("admin_feeRules", {}).then((r: any) => setRules(r.rules));
+  useEffect(() => { load(); }, []);
+  useEffect(() => { if (sel.length) callAdmin("admin_franchise_quote", { territoryIds: sel, renewal }).then(setQ).catch((e) => setQ({ problems: [String(e.message)] })); else setQ(null); }, [sel.join(), renewal]);
+  const blank = () => ({ countryCode: "ZM", effectiveFrom: new Date().toISOString().slice(0, 10), fixedByType: Object.fromEntries(TYPES.map((t) => [t, ""])), byMarketCategory: Object.fromEntries(CATS.map((c) => [c, ""])), bundleMin: "3", bundlePct: "", renewalDiscountPct: "" });
+  const money = (o: Record<string, string>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== "").map(([k, v]) => [k, toNgwee(v)]));
+  return <>
+    <Panel title="Fee rules" right={sa && <button className="btn" onClick={() => setForm(blank())}>New fee rule</button>}>
+      <p style={{ color: "var(--mute)" }}>Rules are never edited: a new rule takes over from its effective date and old invoices keep the rule they were priced with. Price order: territory price, then market size, then the fixed fee for the territory type.</p>
+      <Table rows={rules ?? []} empty="No fee rules yet." cols={[
+        { h: "Effective", r: (r) => `${day(r.effectiveFromMs)}${r.effectiveToMs ? ` – ${day(r.effectiveToMs)}` : ""}` }, { h: "Country", r: (r) => r.countryCode },
+        { h: "By type", r: (r) => Object.entries(r.fixedByType ?? {}).map(([k, v]) => `${k} ${K(v as number)}`).join(" · ") || "—" },
+        { h: "By market size", r: (r) => Object.entries(r.byMarketCategory ?? {}).map(([k, v]) => `${k} ${K(v as number)}`).join(" · ") || "—" },
+        { h: "Discounts", r: (r) => [...(r.bundles ?? []).map((b: any) => `${b.minTerritories}+ territories ${b.discountPct}%`), r.renewalDiscountPct ? `renewal ${r.renewalDiscountPct}%` : ""].filter(Boolean).join(" · ") || "—" },
+        { h: "Status", r: (r) => <StatePill s={r.status} /> },
+        { h: "", r: (r) => sa && r.status === "active" && <button className="link" disabled={busy} onClick={async () => { if (await run("admin_feeRule_retire", { ruleId: r.id }, "Rule retired.")) load(); }}>Retire</button> }]} />
+      <Msg />
+    </Panel>
+    <Panel title="Quote">
+      <p>Pick territories to see the annual fee a partner would pay with today's rule.</p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 16px" }}>{territories.map((t) => <label key={t.id} className="check"><input type="checkbox" checked={sel.includes(t.id)} onChange={() => setSel(sel.includes(t.id) ? sel.filter((x) => x !== t.id) : [...sel, t.id])} />{t.name}</label>)}</div>
+      <label className="check"><input type="checkbox" checked={renewal} onChange={(e) => setRenewal(e.target.checked)} />Price as a renewal</label>
+      {q && <Quote q={q} />}
+    </Panel>
+    {form && <Drawer title="New fee rule" onClose={() => setForm(null)}><div className="form">
+      <div className="field"><label htmlFor="ef">Effective from</label><input id="ef" type="date" value={form.effectiveFrom} onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })} /></div>
+      <h4>Fixed annual fee by territory type (K)</h4>
+      <div className="toolbar">{TYPES.map((t) => <div key={t} className="field"><label htmlFor={`ft-${t}`}>{t}</label><input id={`ft-${t}`} type="number" min={0} size={9} value={form.fixedByType[t]} onChange={(e) => setForm({ ...form, fixedByType: { ...form.fixedByType, [t]: e.target.value } })} /></div>)}</div>
+      <h4>Annual fee by market size (K) — used when a territory has a size</h4>
+      <div className="toolbar">{CATS.map((c) => <div key={c} className="field"><label htmlFor={`fm-${c}`}>{c}</label><input id={`fm-${c}`} type="number" min={0} size={9} value={form.byMarketCategory[c]} onChange={(e) => setForm({ ...form, byMarketCategory: { ...form.byMarketCategory, [c]: e.target.value } })} /></div>)}</div>
+      <h4>Discounts</h4>
+      <div className="toolbar">
+        <div className="field"><label htmlFor="bm">Bundle from (territories)</label><input id="bm" type="number" min={2} size={4} value={form.bundleMin} onChange={(e) => setForm({ ...form, bundleMin: e.target.value })} /></div>
+        <div className="field"><label htmlFor="bp">Bundle discount %</label><input id="bp" type="number" min={0} max={50} size={4} value={form.bundlePct} onChange={(e) => setForm({ ...form, bundlePct: e.target.value })} /></div>
+        <div className="field"><label htmlFor="rd">Renewal discount %</label><input id="rd" type="number" min={0} max={50} size={4} value={form.renewalDiscountPct} onChange={(e) => setForm({ ...form, renewalDiscountPct: e.target.value })} /></div>
+      </div>
+      <p style={{ color: "var(--mute)" }}>The fee is owed by the Growth Partner, collected by SeloNaChipa by mobile money and recorded as franchise subscription revenue. It is never charged to buyers.</p>
+      <button className="btn" disabled={busy} onClick={async () => {
+        if (await run("admin_feeRule_save", { countryCode: form.countryCode, effectiveFromMs: new Date(form.effectiveFrom).getTime(), fixedByType: money(form.fixedByType), byMarketCategory: money(form.byMarketCategory),
+          bundles: form.bundlePct ? [{ minTerritories: Number(form.bundleMin), discountPct: Number(form.bundlePct) }] : [], renewalDiscountPct: Number(form.renewalDiscountPct || 0) }, "Fee rule saved.")) { setForm(null); load(); } }}>Save fee rule</button>
+      <Msg />
+    </div></Drawer>}
+  </>;
+}
+
+/* ------------------------------------------------------------------ countries */
+
+function Countries({ rows, sa, reload }: { rows: any[]; sa: boolean; reload: () => void }) {
+  const [e, setE] = useState<any>(null);
+  const { busy, run, Msg } = useAction();
+  const TAX: Record<string, string> = { not_configured: "Not configured — invoicing blocked", none: "No tax", inclusive: "Included in the fee", exclusive: "Added on top of the fee" };
+  return <>
+    <Panel title="Countries" right={sa && <button className="btn" onClick={() => setE({ code: "", name: "", currency: "", timezone: "Africa/Lusaka", callingCode: "", tax: { mode: "not_configured", ratePct: 0, label: "" }, policy: { renewalDueDays: 30, invoiceDueDays: 14, graceDays: 14, accessDuringGrace: true, reminderDays: [60, 30, 14, 7, 1] } })}>Add country</button>}>
+      <Table rows={rows.map((c) => ({ ...c, id: c.code }))} onRow={sa ? setE : undefined} empty="No countries configured. Zambia is used until one is added." cols={[
+        { h: "Country", r: (c) => <><b>{c.name}</b> ({c.code})</> }, { h: "Currency", r: (c) => c.currency },
+        { h: "Tax on subscriptions", r: (c) => c.tax?.mode === "not_configured" ? <span className="pill red">{TAX.not_configured}</span> : `${TAX[c.tax?.mode]}${c.tax?.ratePct ? ` · ${c.tax.label || "tax"} ${c.tax.ratePct}%` : ""}` },
+        { h: "Renewal / grace", r: (c) => `${c.policy?.renewalDueDays ?? 30} days before expiry · ${c.policy?.graceDays ?? 14} days grace${c.policy?.accessDuringGrace === false ? " (no access)" : ""}` },
+        { h: "Reminders (days before)", r: (c) => (c.policy?.reminderDays ?? []).join(", ") }, { h: "Status", r: (c) => <StatePill s={c.status} /> }]} />
+    </Panel>
+    {e && <Drawer title={e.name || "New country"} onClose={() => setE(null)}><div className="form">
+      <div className="toolbar">
+        <div className="field"><label htmlFor="cc">Code</label><input id="cc" size={3} value={e.code} disabled={rows.some((r) => r.code === e.code) && !!e.updatedAt} onChange={(x) => setE({ ...e, code: x.target.value.toUpperCase() })} /></div>
+        <div className="field"><label htmlFor="cn">Name</label><input id="cn" value={e.name} onChange={(x) => setE({ ...e, name: x.target.value })} /></div>
+        <div className="field"><label htmlFor="cu">Currency</label><input id="cu" size={4} value={e.currency} onChange={(x) => setE({ ...e, currency: x.target.value.toUpperCase() })} /></div>
+      </div>
+      <h4>Tax on partner subscriptions</h4>
+      <p style={{ color: "var(--mute)" }}>Confirm the rate with your tax adviser. Until it is set, subscriptions in this country can't be invoiced.</p>
+      <div className="toolbar">
+        <div className="field"><label htmlFor="tx">Mode</label><select id="tx" value={e.tax.mode} onChange={(x) => setE({ ...e, tax: { ...e.tax, mode: x.target.value } })}>{Object.entries(TAX).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
+        {["inclusive", "exclusive"].includes(e.tax.mode) && <><div className="field"><label htmlFor="txl">Label</label><input id="txl" size={6} value={e.tax.label} onChange={(x) => setE({ ...e, tax: { ...e.tax, label: x.target.value } })} placeholder="VAT" /></div>
+          <div className="field"><label htmlFor="txr">Rate %</label><input id="txr" type="number" min={0} max={50} size={4} value={e.tax.ratePct} onChange={(x) => setE({ ...e, tax: { ...e.tax, ratePct: Number(x.target.value) } })} /></div></>}
+      </div>
+      <h4>Renewal and grace</h4>
+      <div className="toolbar">
+        <div className="field"><label htmlFor="rdd">Renewal due (days before expiry)</label><input id="rdd" type="number" size={4} value={e.policy.renewalDueDays} onChange={(x) => setE({ ...e, policy: { ...e.policy, renewalDueDays: Number(x.target.value) } })} /></div>
+        <div className="field"><label htmlFor="idd">Invoice due (days)</label><input id="idd" type="number" size={4} value={e.policy.invoiceDueDays} onChange={(x) => setE({ ...e, policy: { ...e.policy, invoiceDueDays: Number(x.target.value) } })} /></div>
+        <div className="field"><label htmlFor="gd">Grace (days after expiry)</label><input id="gd" type="number" size={4} value={e.policy.graceDays} onChange={(x) => setE({ ...e, policy: { ...e.policy, graceDays: Number(x.target.value) } })} /></div>
+        <div className="field"><label htmlFor="rm">Reminders (days before)</label><input id="rm" size={14} value={e.policy.reminderDays.join(", ")} onChange={(x) => setE({ ...e, policy: { ...e.policy, reminderDays: x.target.value.split(/[ ,]+/).map(Number).filter((n) => n > 0) } })} /></div>
+      </div>
+      <label className="check"><input type="checkbox" checked={e.policy.accessDuringGrace} onChange={(x) => setE({ ...e, policy: { ...e.policy, accessDuringGrace: x.target.checked } })} />Partner keeps operating access during grace</label>
+      <button className="btn" disabled={busy || !/^[A-Z]{2}$/.test(e.code) || !/^[A-Z]{3}$/.test(e.currency)} onClick={async () => { if (await run("admin_country_save", e, "Saved.")) { setE(null); reload(); } }}>Save country</button>
+      <Msg />
+    </div></Drawer>}
+  </>;
+}
+
+/* ------------------------------------------------------------------ buyer notification fees */
+
+function NotificationFees({ sa }: { sa: boolean }) {
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [e, setE] = useState<any>(null);
+  const { busy, run, Msg } = useAction();
+  const load = () => callAdmin("admin_notificationFees", {}).then((r: any) => setRows(r.services));
+  useEffect(() => { load(); }, []);
+  return <>
+    <Panel title="Buyer notification fees">
+      <p>Buyers pay only for the goods, delivery and any notification they choose. Each notification fee is shown before the buyer opts in, charged at most once per order or parcel, and listed on the receipt.
+        Subscription, membership, access or franchise fees can't be charged to buyers.</p>
+      <Table rows={(rows ?? []).map((r) => ({ ...r, id: r.service }))} onRow={sa ? (r) => setE({ service: r.service, label: r.label, free: r.configured?.free ?? false, fee: r.configured ? String((r.configured.feeNgwee ?? 0) / 100) : "1.50", disclosure: r.configured?.disclosure ?? "" }) : undefined} cols={[
+        { h: "Notification", r: (r) => <><b>{r.label}</b><div style={{ color: "var(--mute)" }}>{r.purpose}</div></> },
+        { h: "Fee", r: (r) => r.configured ? (r.configured.free ? "Free" : K(r.configured.feeNgwee)) : "Platform default (Configuration)" },
+        { h: "What the buyer is told", r: (r) => r.configured?.disclosure || "—" }]} />
+    </Panel>
+    {e && <Drawer title={e.label} onClose={() => setE(null)}><div className="form">
+      <label className="check"><input type="checkbox" checked={e.free} onChange={(x) => setE({ ...e, free: x.target.checked })} />Free (no charge, no charge record)</label>
+      {!e.free && <div className="field"><label htmlFor="nf">Fee (K)</label><input id="nf" type="number" min={0} max={100} step={0.5} size={6} value={e.fee} onChange={(x) => setE({ ...e, fee: x.target.value })} /></div>}
+      {!e.free && <div className="field"><label htmlFor="nd">Disclosure shown before the buyer opts in</label><textarea id="nd" rows={2} value={e.disclosure} onChange={(x) => setE({ ...e, disclosure: x.target.value })} /></div>}
+      <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_notificationFee_save", { service: e.service, free: e.free, feeNgwee: toNgwee(e.fee) ?? 0, disclosure: e.disclosure }, "Saved. Applies to new checkouts within a minute.")) { setE(null); load(); } }}>Save</button>
+      <Msg />
+    </div></Drawer>}
+  </>;
+}

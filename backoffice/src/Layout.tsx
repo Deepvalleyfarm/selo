@@ -7,7 +7,9 @@ import { useSession } from "./lib/session";
 import { where } from "firebase/firestore";
 
 const NAV: [string, [string, string, string, string?, string?][]][] = [
-  ["MAIN", [["/", "home", "Overview"], ["/users", "users", "Users"], ["/kyc", "idcard", "KYC queue", "kyc"], ["/restaurants", "box", "Restaurants"], ["/restaurant-ops", "report", "Restaurant operations"], ["/logistics", "box", "Logistics Control Centre"], ["/growth", "users", "Growth Network"]]],
+  ["MAIN", [["/", "home", "Overview"], ["/users", "users", "Users"], ["/kyc", "idcard", "KYC queue", "kyc"], ["/restaurants", "box", "Restaurants"], ["/restaurant-ops", "report", "Restaurant operations"], ["/logistics", "box", "Logistics Control Centre"]]],
+  ["GLOBAL FRANCHISE CONTROL CENTRE", [["/franchise", "pin", "Franchise overview"], ["/franchise/territories", "pin", "Territories & operators"], ["/franchise/subscriptions", "coins", "Partner subscriptions"],
+    ["/franchise/fees", "sliders", "Franchise fee rules"], ["/franchise/countries", "sliders", "Countries & tax", "", "super"], ["/franchise/notification-fees", "coins", "Buyer notification fees"], ["/growth", "users", "Growth Network"]]],
   ["OPERATIONS", [["/orders", "box", "Orders"], ["/parcels", "box", "Parcels"], ["/delivery-codes", "lock", "Delivery codes"], ["/riders", "bike", "Riders & live map"], ["/demand", "pin", "Demand intelligence"], ["/safety", "heart", "Rider safety · SOS", "sos"], ["/zones", "pin", "Zones & cities"]]],
   ["MONEY", [["/payouts", "coins", "Escrow & payouts", "payouts"], ["/disputes", "gavel", "Disputes", "disputes"], ["/social-fund", "heart", "Social Fund"], ["/rider-cover", "heart", "Rider cover (insurer)"], ["/sms-coupons", "coins", "SMS coupons"], ["/promotions", "report", "Boosts & revenue"], ["/escrow-ledger", "log", "Escrow ledger"], ["/overrides", "gavel", "Override log"],
     ["/withdrawals", "coins", "Withdrawals", "withdrawals"], ["/transactions", "report", "Transactions (Lipila)", "", "super"]]],
@@ -15,6 +17,9 @@ const NAV: [string, [string, string, string, string?, string?][]][] = [
   ["CONTENT", [["/listings", "flag", "Listings moderation", "moderation"], ["/content", "image", "Banners & content"], ["/notify", "send", "Notifications"], ["/support", "users", "Support inbox"]]],
   ["SYSTEM", [["/config", "sliders", "Configuration"], ["/tariffs", "coins", "Delivery tariffs"], ["/reports", "report", "Reports"], ["/audit", "log", "Audit log"], ["/activity", "log", "Activity log"], ["/admins", "lock", "Admin users"], ["/maps-usage", "pin", "Google Maps usage"], ["/providers", "sliders", "Payment & SMS providers"], ["/beem", "send", "Beem OTP & SMS", "", "super"], ["/integrations", "sliders", "Developer & Platform Integrations", "open", "super"]]],
 ];
+
+/** Pages an area-limited admin can use: each one's endpoints filter by the admin's area. */
+const SCOPED_PAGES = ["/riders", "/demand", "/franchise"];
 
 export default function Layout() {
   const { admin, logout } = useSession();
@@ -31,14 +36,17 @@ export default function Layout() {
   };
   const loc = useLocation();
   const initials = (admin?.email ?? "?").slice(0, 2).toUpperCase();
-  // Dispatchers only have the live map.
-  if (admin?.role === "dispatcher" && !loc.pathname.startsWith("/riders") && !loc.pathname.startsWith("/demand")) return <Navigate to="/riders" replace />;
+  // Dispatchers only have the live map. Area-limited admins only get the pages whose server endpoints filter by area
+  // (everything else refuses them server-side anyway).
+  const under = (to: string, pages: string[]) => pages.some((p) => to === p || to.startsWith(`${p}/`));
+  const allowed = (to: string) => admin?.role === "dispatcher" ? under(to, ["/riders", "/demand"]) : !admin?.scoped || under(to, SCOPED_PAGES);
+  if (!allowed(loc.pathname)) return <Navigate to={admin?.scoped ? "/franchise" : "/riders"} replace />;
   return <div className="app">
     <nav className="side" aria-label="Back office">
       <div className="brandrow"><span className="logo"><Logo /></span>SeloNaChipa Admin</div>
-      {NAV.filter(([, items]) => admin?.role !== "dispatcher" || items.some((it) => it[0] === "/riders")).map(([g, items]) => <div key={g} style={{ display: "contents" }}>
+      {NAV.filter(([, items]) => items.some((it) => allowed(it[0]))).map(([g, items]) => <div key={g} style={{ display: "contents" }}>
         <div className="grp">{g}</div>
-        {items.filter((it) => (it[4] !== "super" || admin?.role === "super_admin") && (admin?.role !== "dispatcher" || it[0] === "/riders")).map(([to, icon, label, c]) => <NavLink key={to} to={to} end={to === "/"}>
+        {items.filter((it) => (it[4] !== "super" || admin?.role === "super_admin") && allowed(it[0])).map(([to, icon, label, c]) => <NavLink key={to} to={to} end={to === "/" || to === "/franchise"}>
           <Icon n={icon} />{label}{c && counts[c] ? <span className="cnt">{counts[c]}</span> : null}
         </NavLink>)}
       </div>)}
@@ -50,7 +58,7 @@ export default function Layout() {
         </form>
         <span className={`env ${isDemo ? "demo" : ""}`}>{isDemo ? "DEMO DATA" : "PRODUCTION"}</span>
         <span className="sync"><i />{isDemo ? "Demo · local data" : "Live · Firestore synced"}</span>
-        <div className="me"><Icon n="bell" size={18} /><span className="av">{initials}</span>{admin?.email} · {admin?.role.replace("_", " ")}
+        <div className="me"><Icon n="bell" size={18} /><span className="av">{initials}</span>{admin?.email} · {admin?.role.replace("_", " ")}{admin?.scoped && <span className="pill info" style={{ marginLeft: 6 }}>area-limited</span>}
           {!isDemo && <button className="link" onClick={logout}>Log out</button>}</div>
       </header>
       <Outlet />
