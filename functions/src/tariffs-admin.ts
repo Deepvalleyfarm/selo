@@ -14,6 +14,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "./activity";
 import { db, loadConfig } from "./config";
+import { DEFAULT_CONFIG } from "./domain-defaults";
 import { audit, requireAdmin } from "./util";
 import { deliveryFee, split } from "./domain";
 import { quoteParcel, WEIGHT_BANDS, bandMaxKg } from "./parcel-rules";
@@ -46,9 +47,9 @@ function cleanDraft(raw: any): Draft {
 }
 
 const fuelOf = (cfg: any): FuelPrices => ({ petrol: Number(cfg.fuelPrices?.petrol ?? DEFAULT_FUEL.petrol), diesel: Number(cfg.fuelPrices?.diesel ?? DEFAULT_FUEL.diesel) });
-const legacyValues = (cfg: any) => ({ deliveryBaseFee: cfg.deliveryBaseFee, deliveryFeePerKm: cfg.deliveryFeePerKm, riderPlatformFeePct: cfg.riderPlatformFeePct,
+const legacyValues = (c0: any) => { const cfg = { ...DEFAULT_CONFIG, ...c0 } as any; return { deliveryBaseFee: cfg.deliveryBaseFee, deliveryFeePerKm: cfg.deliveryFeePerKm, riderPlatformFeePct: cfg.riderPlatformFeePct,
   parcelBaseFee: cfg.parcelBaseFee, parcelPerKmRate: cfg.parcelPerKmRate, parcelMinFee: cfg.parcelMinFee, parcelPlatformFeePct: cfg.parcelPlatformFeePct,
-  parcelHeavyPerKgFee: cfg.parcelHeavyPerKgFee, socialFundPct: cfg.socialFundPct, parcelSocialFundPct: cfg.parcelSocialFundPct, sendingFeeRate: cfg.sendingFeeRate });
+  parcelHeavyPerKgFee: cfg.parcelHeavyPerKgFee, socialFundPct: cfg.socialFundPct, parcelSocialFundPct: cfg.parcelSocialFundPct, sendingFeeRate: cfg.sendingFeeRate ?? null }; };
 
 async function loadDraft(cfg: any): Promise<{ draft: Draft; proposal: boolean; meta: Record<string, unknown> }> {
   const d = await DRAFT().get();
@@ -143,7 +144,7 @@ export const admin_tariffs_publish = onCall(async (req) => {
     const immediate = effectiveFromMs <= now + 60_000;
     const set: TariffSet = { ...draft, version, effectiveFromMs: immediate ? now : effectiveFromMs, publishedAt: now, publishedBy: a.email, reason };
     const previous = cur.vehicleTariffs ? { kind: "vehicle_tariffs", version: cur.vehicleTariffs.version, categories: cur.vehicleTariffs.categories, scope: cur.vehicleTariffs.scope }
-      : { kind: "legacy", ...legacyValues({ ...cur }) };
+      : { kind: "legacy", ...legacyValues(cur) };
     tx.set(CFG(), { ...(immediate ? { vehicleTariffs: set, vehicleTariffsNext: FieldValue.delete() } : { vehicleTariffsNext: set }),
       tariffVersionSeq: version, version: (cur.version ?? 0) + 1, updatedBy: a.email, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     tx.set(db.doc(`tariffVersions/v${version}`), { ...set, status: immediate ? "published" : "scheduled", previous, publishedAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp() });
