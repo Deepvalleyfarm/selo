@@ -43,6 +43,7 @@ export * from "./logistics/shipments";
 export * from "./logistics/courier";
 export * from "./logistics/api";
 export * from "./logistics/intertown";
+export * from "./logistics/phase7";
 export { admin_navStats, nav_route, onOrderNavLearn, onParcelNavLearn } from "./nav/selonav";
 export * from "./rails/admin";
 export { payments_webhook } from "./rails/payments";

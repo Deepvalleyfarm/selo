@@ -220,7 +220,9 @@ export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string;
   const declared = Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0));
   const itq = d.intertown?.routeId
     ? await (await import("./logistics/intertown")).intertownQuote(pickup, d.dropoff, d.weightBand, d.intertown.routeId, d.intertown.mode === "hub_collect" ? "hub_collect" : "door", declared, cfg) : null;
-  const q = itq ? { ...itq.first, totalNgwee: itq.totalNgwee } : await quote(pickup, dropoff, declared, cfg, d.weightBand);
+  const q0 = itq ? { ...itq.first, totalNgwee: itq.totalNgwee } : await quote(pickup, dropoff, declared, cfg, d.weightBand);
+  // Logistics Phase 7: an organisation's contract lowers SeloNaChipa's service fee only (rider pay and insurance unchanged).
+  const q = d.org?.orgId ? await (await import("./logistics/phase7")).withContract(d.org.orgId, q0) : { ...q0, contractSavingNgwee: 0 };
   const scheduledFor = d.scheduledFor ? Number(d.scheduledFor) : null;
   if (scheduledFor && (scheduledFor < Date.now() + 30 * 60_000 || scheduledFor > Date.now() + 30 * 86_400_000)) throw new HttpsError("invalid-argument", "Schedule between 30 minutes and 30 days from now.");
   const margin = Math.max(0, Math.round(d.courier?.marginNgwee ?? 0));
@@ -239,7 +241,7 @@ export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string;
       deliveryInstructions: String(d.instructions ?? "").slice(0, 300), distanceKm: q.distanceKm, distanceApproximate: q.approximate, etaMin: q.etaMin, declaredValueNgwee: declared,
       creditAppliedNgwee: 0, pickupSms: { optIn: false, feeNgwee: 0, discountNgwee: 0, couponCode: null, status: null },
       fees: { deliveryNgwee: q.deliveryNgwee, sendingNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee, pickupSmsNgwee: 0, smsCouponDiscountNgwee: 0, totalNgwee: total,
-        riderEarningsNgwee: q.riderEarningsNgwee, platformFeeNgwee: q.platformFeeNgwee, socialFundNgwee: q.socialFundNgwee, courierMarginNgwee: margin,
+        riderEarningsNgwee: q.riderEarningsNgwee, platformFeeNgwee: q.platformFeeNgwee, socialFundNgwee: q.socialFundNgwee, courierMarginNgwee: margin, contractSavingNgwee: q.contractSavingNgwee,
         ...(itq ? { intertown: { linehaulNgwee: itq.linehaulNgwee, operatorNgwee: itq.operatorNgwee, linehaulMarginNgwee: itq.marginNgwee, firstMileNgwee: itq.firstMileNgwee,
           lastMile: itq.last ? { deliveryNgwee: itq.last.deliveryNgwee, riderEarningsNgwee: itq.last.riderEarningsNgwee, platformFeeNgwee: itq.last.platformFeeNgwee,
             socialFundNgwee: itq.last.socialFundNgwee, distanceKm: itq.last.distanceKm, etaMin: itq.last.etaMin } : null } } : {}),

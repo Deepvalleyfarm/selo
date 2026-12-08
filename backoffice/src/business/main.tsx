@@ -7,6 +7,7 @@ import { call, signIn, signOutNow, type Org } from "./api";
 import { Msg, RoutePicker, TownPicker, useMsg } from "./components";
 import { Book } from "./pages/Book";
 import { Shipments } from "./pages/Shipments";
+import { Claims, Recurring } from "./pages/Phase7";
 import { Bulk } from "./pages/Bulk";
 import { Approvals, Billing, Reports, Sites, Team } from "./pages/Admin";
 import { Customers, Fleet, Pricing, Settings } from "./pages/Courier";
@@ -105,7 +106,7 @@ function Apply({ onDone }: { onDone: () => void }) {
 
 const NAV: [string, string, string | null, ("corporate" | "courier")[]][] = [
   ["reports", "Overview", "reports.view", ["corporate", "courier"]], ["book", "Book", "shipments.book", ["corporate", "courier"]], ["shipments", "Shipments", null, ["corporate", "courier"]],
-  ["bulk", "Bulk booking", "shipments.book", ["corporate", "courier"]], ["approvals", "Approvals", null, ["corporate"]], ["customers", "Customers", "customers.manage", ["courier"]],
+  ["bulk", "Bulk booking", "shipments.book", ["corporate", "courier"]], ["recurring", "Recurring", "shipments.book", ["corporate", "courier"]], ["claims", "Claims & contract", null, ["corporate", "courier"]], ["approvals", "Approvals", null, ["corporate"]], ["customers", "Customers", "customers.manage", ["courier"]],
   ["fleet", "Fleet", "fleet.manage", ["courier"]], ["pricing", "Pricing & support", "pricing.manage", ["courier"]], ["sites", "Sites & departments", "sites.manage", ["corporate", "courier"]],
   ["team", "Team", "members.manage", ["corporate", "courier"]], ["billing", "Billing", "billing.view", ["corporate", "courier"]], ["api", "API", "api.manage", ["corporate", "courier"]], ["settings", "Settings", null, ["corporate", "courier"]],
 ];
@@ -131,7 +132,7 @@ function Workspace({ org, onSwitch }: { org: Org; onSwitch: () => void }) {
       {cur === "reports" && <Reports {...ws} />}
       {cur === "book" && <Book {...ws} onBooked={(id) => { setFocus(id); location.hash = "shipments"; }} />}
       {cur === "shipments" && <Shipments {...ws} focus={focus} />}
-      {cur === "bulk" && <Bulk {...ws} />}{cur === "approvals" && <Approvals {...ws} />}{cur === "customers" && <Customers {...ws} />}
+      {cur === "bulk" && <Bulk {...ws} />}{cur === "recurring" && <Recurring {...ws} />}{cur === "claims" && <Claims {...ws} />}{cur === "approvals" && <Approvals {...ws} />}{cur === "customers" && <Customers {...ws} />}
       {cur === "fleet" && <Fleet {...ws} />}{cur === "pricing" && <Pricing {...ws} />}{cur === "sites" && <Sites {...ws} />}{cur === "team" && <Team {...ws} />}
       {cur === "billing" && <Billing {...ws} />}{cur === "api" && <Api {...ws} />}{cur === "settings" && <Settings {...ws} />}
     </PageGuard></section></div>;

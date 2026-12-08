@@ -69,8 +69,8 @@ export async function createOrgShipment(orgId: string, org: any, bookedBy: strin
 export const logistics_quote = onCall({ secrets: SECRETS }, async (req) => {
   const { orgId, m, org } = await requireLogistics(req, req.data?.orgId, "shipments.book");
   const { input, pickup } = await resolveInput(orgId, m, org, req.data?.shipment);
-  const q = await quoteFor(pickup, input);
-  return { deliveryFeeNgwee: q.deliveryNgwee, serviceFeeNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee, totalNgwee: q.totalNgwee, distanceKm: q.distanceKm,
+  const q = await (await import("./phase7")).withContract(orgId, await quoteFor(pickup, input));
+  return { contractSavingNgwee: q.contractSavingNgwee, deliveryFeeNgwee: q.deliveryNgwee, serviceFeeNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee, totalNgwee: q.totalNgwee, distanceKm: q.distanceKm,
     approximate: q.approximate, etaMin: q.etaMin, cityName: q.cityName, needsApproval: needsApproval(m, q.totalNgwee), validMinutes: 30 };
 });
 
@@ -79,7 +79,7 @@ export const logistics_book = onCall({ secrets: SECRETS }, async (req) => {
   const { uid, orgId, m, org } = await requireLogistics(req, req.data?.orgId, "shipments.book");
   const { input, pickup, site } = await resolveInput(orgId, m, org, req.data?.shipment);
   const key = String(req.data?.idempotencyKey ?? "").slice(0, 80);
-  const q = await quoteFor(pickup, input);
+  const q = await (await import("./phase7")).withContract(orgId, await quoteFor(pickup, input));
   if (needsApproval(m, q.totalNgwee)) {
     const requestId = key ? `req_${createHash("sha256").update(`${orgId}|${uid}|${key}`).digest("hex").slice(0, 16)}` : `req_${randomBytes(8).toString("hex")}`;
     const ref = db.doc(`bookingRequests/${requestId}`);
@@ -161,7 +161,7 @@ export const logistics_shipment = onCall(async (req) => {
   return { shipment: { ...summary(id, p), pickup: p.pickup, dropoff: { label: p.dropoff?.label, address: p.dropoff?.address, neighbourhood: p.dropoff?.neighbourhood },
       instructions: p.deliveryInstructions ?? "", handlingNotes: p.handlingNotes ?? "", fees: p.fees, riderPlate: p.riderPlate ?? null,
       proofOfDelivery: p.verification ? { method: p.verification.method ?? "delivery_code", at: ms(p.verification.verifiedAt) ?? ms(p.timeline?.DELIVERED), channel: p.verification.channel ?? null } : null,
-      failure: p.failureReason ?? null, pickupPin: showPin ? await pickupPin(id) : null },
+      failure: p.failureReason ?? null, returnParcelId: p.returnParcelId ?? null, returnOf: p.returnOf ?? null, pickupPin: showPin ? await pickupPin(id) : null },
     timeline: t.docs.map((d) => ({ event: d.get("event"), at: ms(d.get("at")), note: d.get("note") ?? null })) };
 });
 

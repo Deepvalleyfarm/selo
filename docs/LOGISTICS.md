@@ -126,8 +126,30 @@ wallet, two active hubs and an active route exist. Code: `logistics/intertown-ru
 - **Tracking** — public page and the app show the hub stages; webhooks emit `hub_arrival` (origin and destination),
   `in_transit` (line-haul) and `out_for_delivery` (last mile).
 
+## Phase 7 — recurring collections, returns, claims and contract pricing
+
+Code: `logistics/phase7-rules.ts` (pure, unit-tested) and `logistics/phase7.ts`. Portal: Recurring, Claims & contract,
+and Return / Claim in a shipment's details. Back office: Logistics Control Centre → Contract pricing and Claims.
+
+- **Contract pricing** — `logisticsContracts/{orgId}` set by finance (reference to the signed contract, % off or a fixed
+  service fee, start/end dates, reason; audited `logistics.contract_save`). It lowers only SeloNaChipa's service (sending)
+  fee on that organisation's quotes and bookings (portal, bulk, API, recurring). The delivery fee — the rider's pay — and
+  insurance never change. A fixed fee is never above the standard one. Quotes show `contractSavingNgwee`.
+- **Recurring collections** — `recurringCollections/{id}`: a saved shipment (site, destination, receiver, weight) and a
+  daily or weekly cadence in Lusaka time. `scheduled_recurringCollections` (every 15 minutes) books each due slot on the
+  postpaid account only (nobody is there to approve a mobile money prompt), with an idempotent id per slot
+  (`pclFrom("rec|id|slot")`), so a retried run never books twice. The person who set it up must still be allowed to
+  book. After 3 failures in a row the schedule pauses and they're notified; they can pause, resume or cancel it.
+- **Returns** — from a delivered or failed shipment, within 14 days: a new shipment from the receiver back to the site
+  it came from (receiver code goes to the site's contact phone), on account or mobile money. One per shipment
+  (`pclFrom("ret|parcelId")`); linked both ways (`returnOf` / `returnParcelId`).
+- **Claims** — `logisticsClaims/{id}` (one per shipment and type), within 30 days. Lost (not delivered), damaged or late
+  (after delivery). Cap: lost/damaged = fees paid plus the declared value if insured; late = the service fee. Flow:
+  submitted → under review → approved (amount ≤ cap, note) or rejected (note) → paid. Operations or finance review and
+  decide; only finance settles, as an ADJUSTMENT credit on the postpaid account or a mobile money payout
+  (`SELO-CLM-<id>`) to the organisation's payout number. Every step is audited and the claimant is notified.
+
 ## Not yet (later phases)
 
-Recurring collections, returns and claims, contract pricing (Phase 7). Booking inter-town from the Android app's own
-screens (the server already accepts it) follows once the first route is live. Email notifications need an email
-provider. Organisation subdomains for the portal follow when `selonachipa.com` is live.
+Email notifications need an email provider. Organisation subdomains for the portal follow when `selonachipa.com` is
+live. Claims don't yet take photo uploads (evidence is text/links). Parcels and logistics are Zambia-only for now.

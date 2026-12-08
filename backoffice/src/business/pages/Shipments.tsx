@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { call, download, K, STATUS, when, type Ws } from "../api";
 import { Labels, Msg, Pill, useMsg } from "../components";
+import { ShipmentAfterCare } from "./Phase7";
 
 const DAY = 86_400_000;
 /** Shipments the person may see, with filters, detail and history, cancel, and labels. */
@@ -49,6 +50,7 @@ export function Shipments({ orgId, detail, perms, focus }: Ws & { focus?: string
         {open.shipment.proofOfDelivery && <tr><td>Proof of delivery</td><td>Receiver's code confirmed · {when(open.shipment.proofOfDelivery.at)}</td></tr>}
         {open.shipment.failure && <tr><td>Problem</td><td className="bad">{open.shipment.failure}</td></tr>}
       </tbody></table>
+      <ShipmentAfterCare orgId={orgId} s={open.shipment} onDone={() => show(open.shipment.parcelId)} />
       <h4>History</h4><ol>{open.timeline.map((t: any, i: number) => <li key={i}>{(STATUS[t.event] ?? t.event.replace(/_/g, " ").toLowerCase())} · <span className="mute">{when(t.at)}</span>{t.note ? ` · ${t.note}` : ""}</li>)}</ol>
     </div></div>}
   </>;
