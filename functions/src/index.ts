@@ -61,3 +61,4 @@ export * from "./franchise/succession";
 export * from "./country/admin";
 export * from "./country/signup";
 export * from "./country/commerce";
+export * from "./dashboard/admin";

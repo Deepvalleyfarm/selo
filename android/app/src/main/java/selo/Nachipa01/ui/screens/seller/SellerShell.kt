@@ -228,7 +228,7 @@ private fun ListingManager(d: SellerDashboard, onPromote: (String, String) -> Un
         OutlinedButton({ act("resume", null, "Reactivated all") }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Reactivate", color = Selo.Red, fontSize = 12.sp, maxLines = 1) }
         OutlinedButton({
             val csv = "id,title,status,price_zmw,views,likes,shares,enquiries,posted\n" + d.listings.joinToString("\n") {
-                "${it.id},\"${it.title.replace("\"", "\"\"")}\",${it.status},${"%.2f".format(it.priceNgwee / 100.0)},${it.views},${it.likes},${it.shares},${it.enquiries},${SimpleDateFormat("yyyy-MM-dd", Locale.UK).format(Date(it.postedAt))}" }
+                "${it.id},\"${it.title.replace("\"", "\"\"")}\",${it.status},${Fees.plain(it.priceNgwee, grouping = false)},${it.views},${it.likes},${it.shares},${it.enquiries},${SimpleDateFormat("yyyy-MM-dd", Locale.UK).format(Date(it.postedAt))}" }
             ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/csv"; putExtra(Intent.EXTRA_SUBJECT, "SeloNaChipa listings"); putExtra(Intent.EXTRA_TEXT, csv) }, "Export listings"))
         }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Export CSV", color = Selo.Red, fontSize = 12.sp, maxLines = 1) }
     }
@@ -296,7 +296,7 @@ private fun QuickLink(text: String, enabled: Boolean = true, onClick: () -> Unit
 @Composable
 private fun EditListingDialog(c: SellerListingCard, onDismiss: () -> Unit, onSave: (Map<String, Any?>) -> Unit) {
     var title by remember { mutableStateOf(c.title) }
-    var price by remember { mutableStateOf("%.2f".format(c.priceNgwee / 100.0)) }
+    var price by remember { mutableStateOf(Fees.plain(c.priceNgwee, grouping = false)) }
     var offer by remember { mutableStateOf("") }
     var availability by remember { mutableStateOf("In Stock") }
     var qty by remember { mutableStateOf("") }; var qtyChanged by remember { mutableStateOf(false) }

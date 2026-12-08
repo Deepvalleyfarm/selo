@@ -66,4 +66,11 @@ class InternationalNumbersTest {
         try { Fees.currency = "MWK"; assertEquals("MWK 12.00", Fees.formatK(1_200)) } finally { Fees.currency = before }
         assertEquals("K 12.00", Fees.formatK(1_200))
     }
+
+    @Test fun dashboardsShowTheAccountsCurrency() {
+        assertEquals("ZMW 1,234.50", Fees.withCode(123_450, "ZMW"))
+        assertEquals("UGX 5,000", Fees.withCode(5_000, "UGX"))
+        assertEquals("1234.50", Fees.plain(123_450, "KES", grouping = false))
+        assertEquals("5000", Fees.plain(5_000, "UGX", grouping = false))
+    }
 }

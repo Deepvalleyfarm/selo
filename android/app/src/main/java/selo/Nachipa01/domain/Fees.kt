@@ -66,6 +66,15 @@ object Fees {
 
     fun formatK(ngwee: Long): String = format(ngwee, currency)
 
+    /** Minor units → a plain number in the account's currency ("1,234.50"; UGX "5,000"), for tables and CSV exports. */
+    fun plain(minor: Long, code: String = currency, grouping: Boolean = true): String {
+        val d = digits(code); var pow = 1.0; repeat(d) { pow *= 10 }
+        return (if (grouping) "%,.${d}f" else "%.${d}f").format(java.util.Locale.UK, minor / pow)
+    }
+
+    /** Balance cards spell the currency out: "ZMW 1,234.00", "KES 1,234.00". */
+    fun withCode(minor: Long, code: String = currency): String = "$code ${plain(minor, code)}"
+
     /** Minor-unit digits of the account's currency (ZMW 2, UGX 0). */
     fun digits(code: String = currency): Int = if (code == "ZMW") 2 else runCatching { java.util.Currency.getInstance(code).defaultFractionDigits }.getOrDefault(2).coerceAtLeast(0)
 

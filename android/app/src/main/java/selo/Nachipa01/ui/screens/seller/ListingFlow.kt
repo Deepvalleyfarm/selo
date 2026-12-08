@@ -266,7 +266,7 @@ fun AiProcessingScreen(onReady: () -> Unit, onFail: () -> Unit) {
                 photoByUri = if (video) emptyMap() else media.map { it.toString() }.zip(mediaPaths).toMap())
             draft.onSuccess { d ->
                 app.aiDraft.value = d; app.aiFallback.value = null
-                app.listingForm.value = StoreLocation.applyTo(ctx, app.session.value?.uid, ListingForm(d.title, d.description, "%.2f".format(d.priceNgwee / 100.0), d.category.ifBlank { category ?: "" }, d.condition,
+                app.listingForm.value = StoreLocation.applyTo(ctx, app.session.value?.uid, ListingForm(d.title, d.description, Fees.plain(d.priceNgwee, grouping = false), d.category.ifBlank { category ?: "" }, d.condition,
                     tags = d.tags, priceHint = if (d.priceHighNgwee > 0) "AI suggests ${Fees.formatK(d.priceLowNgwee)}–${Fees.formatK(d.priceHighNgwee)} from ${d.comparables} listings in ${d.priceScope.ifBlank { "Zambia" }}" else null,
                     aiUsed = true, province = "Lusaka", district = app.session.value?.area ?: ""))
             }.onFailure { e ->
@@ -527,7 +527,7 @@ private fun RetryAutofill() {
                     val cur = app.listingForm.value ?: ListingForm()
                     app.aiDraft.value = d; app.aiFallback.value = null
                     app.listingForm.value = cur.copy(title = cur.title.ifBlank { d.title }, description = cur.description.ifBlank { d.description },
-                        price = cur.price.ifBlank { "%.2f".format(d.priceNgwee / 100.0) }, category = d.category.ifBlank { cur.category }, condition = cur.condition.ifBlank { d.condition },
+                        price = cur.price.ifBlank { Fees.plain(d.priceNgwee, grouping = false) }, category = d.category.ifBlank { cur.category }, condition = cur.condition.ifBlank { d.condition },
                         tags = cur.tags.ifEmpty { d.tags }, aiUsed = true, reviewed = cur.reviewed - setOf("title", "description", "price", "category", "condition", "tags"),
                         priceHint = if (d.priceHighNgwee > 0) "AI suggests ${Fees.formatK(d.priceLowNgwee)}–${Fees.formatK(d.priceHighNgwee)} from ${d.comparables} listings in ${d.priceScope.ifBlank { "Zambia" }}" else cur.priceHint)
                     app.ok("Auto-filled — check each field.")

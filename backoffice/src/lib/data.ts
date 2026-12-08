@@ -6,6 +6,7 @@ import { demo, demoAudit, demoChanged, demoPatch, demoSubscribe } from "./demo";
 import { liveMapDemoFns } from "../pages/livemap/demo";
 import { tariffDemoFns } from "../pages/tariffs/demo";
 import { franchiseDemoFns } from "../pages/franchise/demo";
+import { dashboardDemoFns } from "../pages/dashboardDemo";
 import { partnerDemoFns } from "../pages/franchise/partnerDemo";
 import { successionDemoFns } from "../pages/franchise/successionDemo";
 import { countryDemoFns } from "../pages/franchise/countryDemo";
@@ -57,6 +58,7 @@ const growthDemoCfg = { enabled: true, accrualEnabled: true, campaignsEnabled: t
   termsVersion: "2026-12-v1", notifySms: false };
 const demoFns: Record<string, (d: any) => unknown> = {
   ...liveMapDemoFns,
+  ...dashboardDemoFns,
   ...tariffDemoFns,
   ...franchiseDemoFns,
   ...partnerDemoFns,

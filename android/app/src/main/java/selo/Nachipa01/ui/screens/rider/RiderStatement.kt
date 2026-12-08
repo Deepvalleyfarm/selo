@@ -111,8 +111,8 @@ fun drawStatement(profile: RiderProfile?, riderName: String, all: List<RiderDeli
         val c = canvas!!
         if (i % 2 == 1) c.drawRect(M, y, W - M, y + rowH, Paint().apply { color = ZEBRA })
         val cells = listOf(dt.format(Date(r.at)), r.orderId, "${r.pickupArea} → ${r.dropArea}", "%.1f".format(Locale.UK, r.km),
-            "%,.2f".format(Locale.UK, r.grossNgwee / 100.0), "%,.2f".format(Locale.UK, r.platformNgwee / 100.0), "%,.2f".format(Locale.UK, r.fundNgwee / 100.0),
-            "%,.2f".format(Locale.UK, r.bonusNgwee / 100.0), "%,.2f".format(Locale.UK, r.netNgwee / 100.0))
+            selo.Nachipa01.domain.Fees.plain(r.grossNgwee), selo.Nachipa01.domain.Fees.plain(r.platformNgwee), selo.Nachipa01.domain.Fees.plain(r.fundNgwee),
+            selo.Nachipa01.domain.Fees.plain(r.bonusNgwee), selo.Nachipa01.domain.Fees.plain(r.netNgwee))
         cells.forEachIndexed { j, t -> val col = cols[j]; val p = paint(8.5f, if (j == 8) GREEN else INK, j == 8, if (col.right) Paint.Align.RIGHT else Paint.Align.LEFT)
             c.drawText(fit(t, p, col.w - 6), if (col.right) col.x + col.w - 4 else col.x + 4, y + 13.5f, p) }
         y += rowH
@@ -120,8 +120,8 @@ fun drawStatement(profile: RiderProfile?, riderName: String, all: List<RiderDeli
     // totals row
     if (y + 28f > H - 70f) newPage(false)
     canvas!!.drawLine(M, y, W - M, y, Paint().apply { color = INK; strokeWidth = 1.2f })
-    listOf(2 to "Totals (K)", 3 to "%.1f".format(Locale.UK, tKm), 4 to "%,.2f".format(Locale.UK, tGross / 100.0), 5 to "%,.2f".format(Locale.UK, tFee / 100.0),
-        6 to "%,.2f".format(Locale.UK, tFund / 100.0), 7 to "%,.2f".format(Locale.UK, tBonus / 100.0), 8 to "%,.2f".format(Locale.UK, tNet / 100.0)).forEach { (j, t) ->
+    listOf(2 to "Totals (${selo.Nachipa01.domain.Fees.currency})", 3 to "%.1f".format(Locale.UK, tKm), 4 to selo.Nachipa01.domain.Fees.plain(tGross), 5 to selo.Nachipa01.domain.Fees.plain(tFee),
+        6 to selo.Nachipa01.domain.Fees.plain(tFund), 7 to selo.Nachipa01.domain.Fees.plain(tBonus), 8 to selo.Nachipa01.domain.Fees.plain(tNet)).forEach { (j, t) ->
         val col = cols[j]; canvas!!.drawText(t, if (col.right) col.x + col.w - 4 else col.x + 4, y + 16f, paint(9f, if (j == 8) GREEN else INK, true, if (col.right) Paint.Align.RIGHT else Paint.Align.LEFT)) }
     y += 34f
     if (y + 30f < H - 60f) {

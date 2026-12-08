@@ -48,9 +48,9 @@ beforeAll(async () => {
   C = await import("../src/franchise/commissions");
   const L = await import("../src/lipila");
   L._setLipilaTransport((async (_u: any, init: any) => { sent.push(JSON.parse(String(init?.body ?? "{}"))); return new Response(JSON.stringify({ status: "Pending", identifier: "LIP-P" }), { status: 200 }); }) as typeof fetch, async () => undefined);
-  await db.doc(`geoProvinces/${P}`).set({ name: "Test Province", slug: P, countryCode: CC, centroid: { lat: -10.5, lng: 25.5 }, isActive: true });
-  await db.doc(`geoCities/${CITY}`).set({ provinceId: P, name: "Test City", slug: CITY, centroid: { lat: -10.5, lng: 25.5 }, radiusM: 15000, defaultZoom: 12, isActive: true });
-  await db.doc(`zones/${ZONE}`).set({ cityId: CITY, name: "Test Zone", slug: ZONE, type: "suburb", centroid: { lat: -10.5, lng: 25.5 }, radiusM: 2000, isActive: true });
+  await db.doc(`geoProvinces/${P}`).set({ name: "Test Province", slug: P, countryCode: CC, centroid: { lat: -44.5, lng: -24.5 }, isActive: true });
+  await db.doc(`geoCities/${CITY}`).set({ provinceId: P, name: "Test City", slug: CITY, centroid: { lat: -44.5, lng: -24.5 }, radiusM: 15000, defaultZoom: 12, isActive: true });
+  await db.doc(`zones/${ZONE}`).set({ cityId: CITY, name: "Test Zone", slug: ZONE, type: "suburb", centroid: { lat: -44.5, lng: -24.5 }, radiusM: 2000, isActive: true });
   await db.doc("geoMeta/state").set({ version: Date.now() }, { merge: true });
   let k = 0;
   for (const [key, uid] of Object.entries(U)) { MS[key] = num(k++); await db.doc(`users/${uid}`).set({ fullName: key === "applicant" ? "Mwila Banda" : `User ${key}`, msisdn: MS[key], role: "BUYER" }); }
@@ -196,7 +196,7 @@ describe("57–58. partner staff", () => {
   });
 });
 
-const order = async (id: string, state = "COMPLETED") => db.doc(`orders/${id}`).set({ state, pickupGeo: { lat: -10.5, lng: 25.5 }, totalNgwee: 50_000 });
+const order = async (id: string, state = "COMPLETED") => db.doc(`orders/${id}`).set({ state, pickupGeo: { lat: -44.5, lng: -24.5 }, totalNgwee: 50_000 });
 const rev = async (id: string, data: Record<string, unknown>) => { await db.doc(`platformRevenue/${id}`).set(data); return (await db.doc(`platformRevenue/${id}`).get()).data()!; };
 const earnings = async (org: string) => (await db.doc(`partnerEarnings/${org}`).get()).data() ?? {};
 

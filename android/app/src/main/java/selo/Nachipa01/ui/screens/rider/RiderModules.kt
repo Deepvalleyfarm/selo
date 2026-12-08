@@ -293,7 +293,7 @@ fun FundChart(week: List<Long>) {
     val labels = (6 downTo 0).map { SimpleDateFormat("EEE", Locale.UK).format(Date(System.currentTimeMillis() - it * DAY)) }
     Row(Modifier.fillMaxWidth().height(130.dp).padding(top = 8.dp)) {
         Column(Modifier.fillMaxHeight().padding(bottom = 16.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            listOf(max, max / 2, 0L).forEach { Text("K${it / 100}", fontSize = 9.5.sp, color = Selo.Mute) }
+            listOf(max, max / 2, 0L).forEach { Text(selo.Nachipa01.domain.Fees.formatK(it).substringBefore("."), fontSize = 9.5.sp, color = Selo.Mute) }
         }
         Spacer(Modifier.width(6.dp))
         data.forEachIndexed { i, v ->
@@ -332,7 +332,7 @@ fun ClaimFlow(stats: RiderStats, back: () -> Unit) {
                     } }
                 2 -> { Text("How much do you need?", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                     Text("Fund balance ${zmw(stats.socialFundNgwee)}", color = Selo.Purple, fontWeight = FontWeight.Bold)
-                    SeloField("Amount (ZMW)", amount, { amount = it.filter { c -> c.isDigit() || c == '.' }.take(9) }, keyboard = KeyboardType.Decimal)
+                    SeloField("Amount (${selo.Nachipa01.domain.Fees.currency})", amount, { amount = it.filter { c -> c.isDigit() || c == '.' }.take(9) }, keyboard = KeyboardType.Decimal)
                     SeloField("What happened?", desc, { desc = it.take(1000) }, singleLine = false, placeholder = "e.g. Chain and sprocket broke on Leopards Hill Rd") }
                 3 -> { Text("Supporting photo", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                     Text(if (cat?.photoRequired == true) "Required for bike repair claims: the damage or the mechanic's quote." else "Optional: a hospital slip, receipt or letter helps us decide faster.", color = Selo.Mute)
@@ -343,7 +343,7 @@ fun ClaimFlow(stats: RiderStats, back: () -> Unit) {
                     }
                     TextButton(pick) { Text("Choose from gallery", color = Selo.Red) } }
                 4 -> { Text("Review", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                    SeloCard { KvRow("Category", cat?.label ?: ""); KvRow("Amount", "ZMW $amount", valueColor = Selo.Purple); KvRow("Photo", if (photo != null) "Attached" else "None")
+                    SeloCard { KvRow("Category", cat?.label ?: ""); KvRow("Amount", "${selo.Nachipa01.domain.Fees.currency} $amount", valueColor = Selo.Purple); KvRow("Photo", if (photo != null) "Attached" else "None")
                         Text(desc, color = Selo.Mute, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
                     Text("Claims are paid from your ring-fenced Social Fund after review.", color = Selo.Mute, fontSize = 12.sp) }
                 else -> Column(Modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -355,7 +355,7 @@ fun ClaimFlow(stats: RiderStats, back: () -> Unit) {
             ErrorText(error)
         }
         if (step < 5) Box(Modifier.background(Color.White).padding(12.dp)) {
-            val ngwee = ((amount.toDoubleOrNull() ?: 0.0) * 100).toLong()
+            val ngwee = selo.Nachipa01.domain.Fees.toMinor(amount.toDoubleOrNull() ?: 0.0)
             val ok = when (step) { 1 -> cat != null; 2 -> ngwee > 0 && desc.trim().length >= 10; 3 -> photo != null || cat?.photoRequired != true; else -> true }
             PrimaryButton(if (step == 4) "Submit claim" else "Next", whyDisabled = "Complete this step first.", enabled = ok, loading = busy) {
                 error = null

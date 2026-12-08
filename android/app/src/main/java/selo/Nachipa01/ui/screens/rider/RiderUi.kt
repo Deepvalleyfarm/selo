@@ -56,7 +56,7 @@ import kotlin.math.max
 
 internal val Inactive = Color(0xFF999999)
 internal val Blue = Color(0xFF2563EB)
-internal fun zmw(ngwee: Long) = "ZMW " + "%,.2f".format(Locale.UK, ngwee / 100.0)
+internal fun zmw(ngwee: Long) = selo.Nachipa01.domain.Fees.withCode(ngwee)
 internal fun km(v: Double) = if (v < 10) "%.1f km".format(Locale.UK, v) else "${v.toInt()} km"
 
 data class RiderTab(val route: String, val icon: ImageVector, val label: String)

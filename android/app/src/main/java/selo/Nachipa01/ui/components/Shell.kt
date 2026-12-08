@@ -58,7 +58,7 @@ fun WalletCard(tag: String, caption: String, balanceNgwee: Long?, actions: List<
             Text(caption, color = Selo.Mute, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp))
             // Buyers have no balance (they pay with mobile money): the card is just their shortcuts.
             if (balanceNgwee != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
-                Text(if (hidden) "ZMW ••••••" else Fees.formatK(balanceNgwee ?: 0).replace("K ", "ZMW "), fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+                Text(if (hidden) "${Fees.currency} ••••••" else Fees.withCode(balanceNgwee ?: 0), fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
                 IconButton({ hidden = !hidden }) { Icon(if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "Show balance", tint = Selo.Red) }
             } else Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = Selo.Line)

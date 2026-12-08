@@ -205,10 +205,33 @@ Zambia is always open, as before.
 
 App 7.17.1 debug build passes.
 
+## Buying and selling in local currency (app 7.18.0)
+
+Code: `functions/src/country/commerce.ts`, used by `escrow.ts` (order quote and create), `listings.ts`, `discovery.ts`
+and `order-lifecycle.ts`. Back office: Countries & tax → Country configuration → **Local prices (buying and selling)**.
+
+- **Seller's country sets the currency.** Each listing is stamped with the seller's `countryCode` and `currency`; an order
+  is priced, collected, held, released and refunded in that currency (`order.currency`, `order.countryCode`). Amount
+  fields keep their "Ngwee" names but hold minor units of the order's currency.
+- **No cross-border orders.** Buyer, seller and the paying mobile-money number must all be in the same country. The feed,
+  home rails, search and boosts show only the viewer's country. Riders only see and take jobs in their own country.
+- **Local fees** come from `countryCommerce/{cc}` in minor units: delivery base, per km and minimum, seller platform fee,
+  minimum order, and the buyer service, rider platform, Social Fund and payment-processing percentages. Only a Super
+  Admin can save them (reason required, audited `country.commerce_save`). Turning buying and selling on or off needs the
+  explicit production-change confirmation. A country can't reach **active** until these are set (new checklist item).
+- **Closed until set.** Until a country is pilot or active and its local prices are enabled in its own currency, ordering
+  there is refused with "Buying and selling in X isn't open yet."
+- **Zambia unchanged:** platform config, vehicle tariffs, restaurant contracts, pickup SMS, coupons and Growth credits.
+  These, restaurants and parcels/logistics stay Zambia-only for now.
+- **App:** prices, balances, rider earnings, statements and seller exports show the account's currency (`Fees.currency`
+  from the user's profile); price inputs convert with the currency's own decimals (UGX none).
+
 ## Still to decide or build
-- **Prices in local currency.** Listings, delivery fees and orders are still priced in kwacha. Buyers in another country can sign up, browse and log in, but paying a kwacha price from a non-Zambian wallet is refused by the currency guard. Selling and delivering in each country's own currency (listing currency, local fee rules and tariffs) is the next build. Until then, keep a country at pilot for sign-up and local sellers' onboarding.
+- **Still Zambia-only:** parcels and business logistics, restaurants, vehicle tariffs, pickup SMS, coupons and Growth
+  credits. SMS texts are written in kwacha terms and need local wording per country.
+- **Local prices per country** (`countryCommerce`) are yours to set: none are configured in production.
 - **Per country, before pilot:**
-  1. confirm the currency (Zimbabwe: ZWG or USD);
+  1. confirm the currency (Zimbabwe: ZWG or USD) and set local prices;
   2. set tax;
   3. add SMS and mobile-money providers under Payment & SMS providers;
   4. fill in Country configuration;
