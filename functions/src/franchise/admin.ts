@@ -51,8 +51,11 @@ export const admin_country_save = onCall(async (req) => {
   const code = str(req.data?.code, 2).toUpperCase();
   if (!/^[A-Z]{2}$/.test(code)) throw new HttpsError("invalid-argument", "Use the 2-letter country code.");
   const d = req.data ?? {};
-  const currency = str(d.currency, 3).toUpperCase();
-  if (!/^[A-Z]{3}$/.test(currency)) throw new HttpsError("invalid-argument", "Use the 3-letter currency code.");
+  // A symbol typed (or stored earlier) for the currency is read as its ISO code: "K" for Zambia is ZMW.
+  const SYMBOL: Record<string, string> = { K: "ZMW", ZK: "ZMW", MK: "MWK", P: "BWP", $: "USD", US$: "USD", R: "ZAR", N$: "NAD", MT: "MZN", TSH: "TZS", KSH: "KES", USH: "UGX", KZ: "AOA", "₦": "NGN" };
+  const typed = String(d.currency ?? "").trim().toUpperCase();
+  const currency = /^[A-Z]{3}$/.test(typed) ? typed : SYMBOL[typed] ?? typed;
+  if (!/^[A-Z]{3}$/.test(currency)) throw new HttpsError("invalid-argument", "Use the 3-letter currency code (e.g. ZMW).");
   const taxMode = ["not_configured", "none", "inclusive", "exclusive"].includes(d.tax?.mode) ? d.tax.mode : "not_configured";
   const ratePct = Number(d.tax?.ratePct ?? 0);
   if (!(ratePct >= 0 && ratePct <= 50)) throw new HttpsError("invalid-argument", "Tax rate must be 0–50%.");

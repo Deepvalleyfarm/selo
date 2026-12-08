@@ -16,6 +16,23 @@ import { CountryConfig, FxReports } from "./franchise/CountryConfig";
 const K = (n?: number | null) => n == null ? "—" : `K${(n / 100).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (ms?: number | null) => ms ? new Date(ms).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—";
 const toNgwee = (k: string) => k.trim() === "" ? null : Math.round(Number(k) * 100);
+/** ISO currency per launch country, and symbols people type: a stored "K" for Zambia is read as ZMW. */
+const CURRENCY_OF: Record<string, string> = { ZM: "ZMW", MW: "MWK", BW: "BWP", ZW: "USD", NA: "NAD", MZ: "MZN", TZ: "TZS", ZA: "ZAR", KE: "KES", UG: "UGX", AO: "AOA", NG: "NGN" };
+const SYMBOLS: Record<string, string> = { K: "ZMW", ZK: "ZMW", MK: "MWK", P: "BWP", $: "USD", US$: "USD", R: "ZAR", N$: "NAD", MT: "MZN", TSH: "TZS", KSH: "KES", USH: "UGX", KZ: "AOA", "₦": "NGN" };
+const isoCurrency = (code: string, cur: string) => {
+  const c = String(cur ?? "").trim().toUpperCase();
+  if (/^[A-Z]{3}$/.test(c)) return c;
+  if (!c) return CURRENCY_OF[code] ?? "";
+  return SYMBOLS[c] ?? c;
+};
+/** Why the country can't be saved yet (null = ready). */
+const countryProblem = (e: any) => !/^[A-Z]{2}$/.test(e.code) ? "Enter the 2-letter country code (e.g. ZM)."
+  : !/^[A-Z]{3}$/.test(e.currency) ? `Enter the 3-letter currency code (e.g. ${CURRENCY_OF[e.code] ?? "ZMW"}), not a symbol.`
+  : ["inclusive", "exclusive"].includes(e.tax?.mode) && !(Number(e.tax.ratePct) >= 0 && Number(e.tax.ratePct) <= 50) ? "The tax rate must be between 0 and 50%." : null;
+/** Opens a saved country for editing with every field filled (older records may lack tax or policy, or hold a symbol). */
+const editable = (c: any) => ({ ...c, currency: isoCurrency(c.code, c.currency), name: c.name ?? c.code, timezone: c.timezone ?? "Africa/Lusaka",
+  tax: { mode: "not_configured", ratePct: 0, label: "", ...(c.tax ?? {}) },
+  policy: { renewalDueDays: 30, invoiceDueDays: 14, graceDays: 14, accessDuringGrace: true, reminderDays: [60, 30, 14, 7, 1], ...(c.policy ?? {}) } });
 const TABS = [["", "Overview"], ["territories", "Territories"], ["subscriptions", "Subscriptions"], ["fees", "Fee rules & quote"], ["countries", "Countries & tax"], ["country-config", "Country configuration"], ["fx", "FX & consolidated reports"], ["applications", "Partner applications"], ["partners", "Partners"], ["agreements", "Agreements"],
   ["commissions", "Commissions & payouts"], ["succession", "Succession & takeover"], ["notification-fees", "Buyer notification fees"]] as const;
 const TYPES = ["country", "province", "city", "zone", "custom"];
@@ -353,7 +370,7 @@ function Countries({ rows, sa, reload }: { rows: any[]; sa: boolean; reload: () 
   return <>
     <Panel title="Countries" right={sa && <><button className="btn ghost" style={{ marginRight: 8 }} disabled={busy} onClick={async () => { const r: any = await run("admin_country_seedLaunchSet", {}, "Launch countries checked.");
       if (r) { alert(`Added: ${r.created.join(", ") || "none"}. Already set up: ${r.skipped.join(", ") || "none"}.`); reload(); } }}>Add launch countries</button><button className="btn" onClick={() => setE({ code: "", name: "", currency: "", timezone: "Africa/Lusaka", callingCode: "", tax: { mode: "not_configured", ratePct: 0, label: "" }, policy: { renewalDueDays: 30, invoiceDueDays: 14, graceDays: 14, accessDuringGrace: true, reminderDays: [60, 30, 14, 7, 1] } })}>Add country</button></>}>
-      <Table rows={rows.map((c) => ({ ...c, id: c.code }))} onRow={sa ? setE : undefined} empty="No countries configured. Zambia is used until one is added." cols={[
+      <Table rows={rows.map((c) => ({ ...c, id: c.code }))} onRow={sa ? (c: any) => setE(editable(c)) : undefined} empty="No countries configured. Zambia is used until one is added." cols={[
         { h: "Country", r: (c) => <><b>{c.name}</b> ({c.code})</> }, { h: "Currency", r: (c) => c.currency },
         { h: "Tax on subscriptions", r: (c) => c.tax?.mode === "not_configured" ? <span className="pill red">{TAX.not_configured}</span> : `${TAX[c.tax?.mode]}${c.tax?.ratePct ? ` · ${c.tax.label || "tax"} ${c.tax.ratePct}%` : ""}` },
         { h: "Renewal / grace", r: (c) => `${c.policy?.renewalDueDays ?? 30} days before expiry · ${c.policy?.graceDays ?? 14} days grace${c.policy?.accessDuringGrace === false ? " (no access)" : ""}` },
@@ -364,9 +381,10 @@ function Countries({ rows, sa, reload }: { rows: any[]; sa: boolean; reload: () 
     </Panel>
     {e && <Drawer title={e.name || "New country"} onClose={() => setE(null)}><div className="form">
       <div className="toolbar">
-        <div className="field"><label htmlFor="cc">Code</label><input id="cc" size={3} value={e.code} disabled={rows.some((r) => r.code === e.code) && !!e.updatedAt} onChange={(x) => setE({ ...e, code: x.target.value.toUpperCase() })} /></div>
+        <div className="field"><label htmlFor="cc">Code</label><input id="cc" size={3} value={e.code} disabled={rows.some((r) => r.code === e.code) && !!e.updatedAt} onChange={(x) => { const code = x.target.value.toUpperCase(); setE({ ...e, code, currency: e.currency || CURRENCY_OF[code] || "" }); }} /></div>
         <div className="field"><label htmlFor="cn">Name</label><input id="cn" value={e.name} onChange={(x) => setE({ ...e, name: x.target.value })} /></div>
-        <div className="field"><label htmlFor="cu">Currency</label><input id="cu" size={4} value={e.currency} onChange={(x) => setE({ ...e, currency: x.target.value.toUpperCase() })} /></div>
+        <div className="field"><label htmlFor="cu">Currency</label><input id="cu" size={4} maxLength={4} value={e.currency} placeholder={CURRENCY_OF[e.code] ?? "ZMW"} onChange={(x) => setE({ ...e, currency: x.target.value.toUpperCase() })}
+          onBlur={() => setE({ ...e, currency: isoCurrency(e.code, e.currency) })} /></div>
       </div>
       <h4>Tax on partner subscriptions</h4>
       {e.code === "ZM" && <button className="btn ghost" type="button" onClick={() => setE({ ...e, tax: { mode: "exclusive", ratePct: 16, label: "VAT" } })}>Use recommended Zambia VAT (16%, added on top)</button>}
@@ -384,7 +402,8 @@ function Countries({ rows, sa, reload }: { rows: any[]; sa: boolean; reload: () 
         <div className="field"><label htmlFor="rm">Reminders (days before)</label><input id="rm" size={14} value={e.policy.reminderDays.join(", ")} onChange={(x) => setE({ ...e, policy: { ...e.policy, reminderDays: x.target.value.split(/[ ,]+/).map(Number).filter((n) => n > 0) } })} /></div>
       </div>
       <label className="check"><input type="checkbox" checked={e.policy.accessDuringGrace} onChange={(x) => setE({ ...e, policy: { ...e.policy, accessDuringGrace: x.target.checked } })} />Partner keeps operating access during grace</label>
-      <button className="btn" disabled={busy || !/^[A-Z]{2}$/.test(e.code) || !/^[A-Z]{3}$/.test(e.currency)} onClick={async () => { if (await run("admin_country_save", e, "Saved.")) { setE(null); reload(); } }}>Save country</button>
+      {countryProblem(e) && <p className="small" style={{ color: "var(--red, #c8102e)" }}>{countryProblem(e)}</p>}
+      <button className="btn" disabled={busy || !!countryProblem(e)} onClick={async () => { if (await run("admin_country_save", { ...e, currency: isoCurrency(e.code, e.currency) }, "Saved.")) { setE(null); reload(); } }}>Save country</button>
       <Msg />
     </div></Drawer>}
   </>;

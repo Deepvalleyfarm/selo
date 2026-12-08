@@ -44,7 +44,8 @@ beforeAll(async () => {
 describe("setup", () => {
   it("only a Super Admin sets up a country; tax not yet decided blocks invoicing", async () => {
     expect((await errOf(call(F.admin_country_save, as("finance", { code: "ZM", currency: "ZMW" }))))?.code).toBe("permission-denied");
-    await call(F.admin_country_save, SA({ code: "ZM", name: "Zambia", currency: "ZMW", precision: 2, timezone: "Africa/Lusaka", callingCode: "+260", language: "en",
+    // A currency symbol ("K") is stored as its ISO code.
+    await call(F.admin_country_save, SA({ code: "ZM", name: "Zambia", currency: "K", precision: 2, timezone: "Africa/Lusaka", callingCode: "+260", language: "en",
       tax: { mode: "not_configured" }, policy: { renewalDueDays: 30, invoiceDueDays: 14, graceDays: 14, reminderDays: [60, 30, 7], accessDuringGrace: true } }));
     expect((await db.doc("countries/ZM").get()).get("currency")).toBe("ZMW");
   });
