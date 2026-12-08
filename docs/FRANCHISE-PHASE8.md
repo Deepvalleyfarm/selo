@@ -178,6 +178,7 @@ Zambia is always open, as before.
 **Phone numbers.**
 - Zambian numbers keep their existing rules. A local form such as 097… always means Zambia.
 - Other countries' numbers must be entered in international form (+265…). They are checked against Google's phone-number data (libphonenumber) and must be a valid mobile number in a launch country.
+- **Only activated countries are offered (app 7.17.1).** The sign-up country list contains Zambia plus the countries a Super Admin has moved to **pilot** or **active** in the back office with **Sign-up open** on. Countries in planning or suspended, or with sign-up paused, are never listed: they drop off the list as soon as their status changes, and return only when re-activated. If the list can't be loaded, the app offers Zambia only. A number typed or pasted for a country that isn't on the list can't continue past the sign-up step ("SeloNaChipa isn't open for sign-up in Kenya yet."), and the server refuses it as well. Logging in isn't restricted by this list. The demo build also offers Zambia only.
 - In the app, the country code in front of the phone field becomes a picker ("+260 ▾") once at least one other country is open; the list comes from `public_signupCountries`. While only Zambia is open, the field looks exactly as before.
 
 **Codes and accounts.**
@@ -196,13 +197,13 @@ Zambia is always open, as before.
 | Suite | Tests | Result |
 |---|---|---|
 | Server unit (international numbers, Zambian forms unchanged, Beem number check) | +3 | pass |
-| `rules-test/signup-intl.integration.test.ts` (launch countries, closed and open sign-up, buyer account in Malawi, seller fee in MWK never sent to Lipila, sign-up paused, currency guard, Zambia unchanged) | 9 | pass |
-| Android `InternationalNumbersTest` | 4 | pass |
-| Full server unit suite | 559 | pass |
-| Full emulator suite (35 files) | 384 | pass |
-| Full Android unit suite | 244 | pass |
+| `rules-test/signup-intl.integration.test.ts` (launch countries, closed and open sign-up, buyer account in Malawi, seller fee in MWK never sent to Lipila, sign-up paused, suspended and planning countries not listed, currency guard, Zambia unchanged) | 10 | pass |
+| Android `InternationalNumbersTest` (including: only activated countries can sign up) | 5 | pass |
+| Full server unit suite | 560 | pass |
+| Full emulator suite (35 files) | 385 | pass |
+| Full Android unit suite | 245 | pass |
 
-App 7.17.0 debug build passes.
+App 7.17.1 debug build passes.
 
 ## Still to decide or build
 - **Prices in local currency.** Listings, delivery fees and orders are still priced in kwacha. Buyers in another country can sign up, browse and log in, but paying a kwacha price from a non-Zambian wallet is refused by the currency guard. Selling and delivering in each country's own currency (listing currency, local fee rules and tariffs) is the next build. Until then, keep a country at pilot for sign-up and local sellers' onboarding.

@@ -251,7 +251,9 @@ private fun OtpPage(s: RegState) {
 /* ============================================================ validation */
 
 private fun req(s: RegState, vararg f: Pair<String, String>): String? = f.firstOrNull { s[it.first].isBlank() }?.let { "Enter your ${it.second}." }
-private fun mobileProblem(s: RegState) = if (s.msisdn() == null) (if (selo.Nachipa01.domain.Dialing.of(s["mobile"]).code == "ZM") "Enter a valid Airtel, MTN or Zamtel number." else "Enter a valid ${selo.Nachipa01.domain.Dialing.of(s["mobile"]).name} mobile number.") else null
+private fun mobileProblem(s: RegState) = if (s.msisdn() == null) (if (selo.Nachipa01.domain.Dialing.of(s["mobile"]).code == "ZM") "Enter a valid Airtel, MTN or Zamtel number." else "Enter a valid ${selo.Nachipa01.domain.Dialing.of(s["mobile"]).name} mobile number.")
+    // only countries activated in the back office (the picker's list) can sign up
+    else selo.Nachipa01.domain.Dialing.signupProblem(s.msisdn(), selo.Nachipa01.ui.components.MsisdnInput.countries.value)
 private fun docs(s: RegState, vararg keys: String) = keys.firstOrNull { it !in s.docs }?.let { "Add a photo of your ${docLabel(it)}." }
 private fun terms(s: RegState, vararg keys: String) = if (keys.any { s.ticks[it] != true }) "Tick each agreement to continue." else null
 private fun walletMode(s: RegState) = s["walletMode"].ifBlank { Payout.REGISTERED }

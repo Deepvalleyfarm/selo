@@ -108,6 +108,17 @@ describe("sign-up once the country is in pilot", () => {
     expect((await call(SU.public_signupCountries, {})).countries.map((c: any) => c.code)).not.toContain("MW");
     await setMW({ signupOpen: true });
   });
+  it("is removed from the list as soon as the country is suspended, and offered again only when re-activated", async () => {
+    const codes = async () => (await call(SU.public_signupCountries, {})).countries.map((c: any) => c.code);
+    await setMW({ operatingStatus: "suspended" });
+    expect(await codes()).not.toContain("MW");
+    const m = mw();
+    expect((await errOf(call(A.auth_register, buyer(m, await otpFor(m)))))?.message).toMatch(/isn't open/);
+    await setMW({ operatingStatus: "planning" });
+    expect(await codes()).not.toContain("MW");
+    await setMW({ operatingStatus: "pilot" });
+    expect(await codes()).toContain("MW");
+  });
 });
 
 describe("currency guard on payments", () => {

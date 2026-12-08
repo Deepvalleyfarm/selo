@@ -27,6 +27,16 @@ object Dialing {
         return KNOWN.filter { d.startsWith(it.callingCode) }.maxByOrNull { it.callingCode.length } ?: ZAMBIA
     }
 
+    /**
+     * Sign-up is only for countries activated in the back office: Zambia, plus those the server's list
+     * (public_signupCountries: pilot or active, sign-up on) returned. Null when [msisdn] may sign up.
+     */
+    fun signupProblem(msisdn: String?, open: List<DialCountry>): String? {
+        if (msisdn == null) return null
+        val c = of(msisdn)
+        return if (c.code == ZAMBIA.code || open.any { it.code == c.code }) null else "SeloNaChipa isn't open for sign-up in ${c.name} yet."
+    }
+
     /** "+265 99 123 4567", "00265…", "265991234567" → "+265991234567" for a launch country (not Zambia); null otherwise. */
     fun international(raw: String): String? {
         val t = raw.trim()

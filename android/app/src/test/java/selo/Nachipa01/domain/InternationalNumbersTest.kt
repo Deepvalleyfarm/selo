@@ -45,4 +45,14 @@ class InternationalNumbersTest {
         assertNull(Payout.problem(Payout.REGISTERED, "+265991234567", "", "", "Mobile money", "unavailable", true))
         assertEquals("+26599 ••• ••67", Validation.maskMsisdn("+265991234567"))
     }
+
+    @Test fun onlyActivatedCountriesCanSignUp() {
+        val mw = DialCountry("MW", "Malawi", "265", listOf(9))
+        // nothing activated: Zambia only
+        assertNull(Dialing.signupProblem("+260971234567", listOf(Dialing.ZAMBIA)))
+        assertEquals("SeloNaChipa isn't open for sign-up in Malawi yet.", Dialing.signupProblem("+265991234567", listOf(Dialing.ZAMBIA)))
+        assertEquals("SeloNaChipa isn't open for sign-up in Kenya yet.", Dialing.signupProblem("+254712345678", listOf(Dialing.ZAMBIA, mw)))
+        // Malawi activated in the back office
+        assertNull(Dialing.signupProblem("+265991234567", listOf(Dialing.ZAMBIA, mw)))
+    }
 }
