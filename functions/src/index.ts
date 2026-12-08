@@ -56,3 +56,4 @@ export * from "./franchise/admin";
 export * from "./franchise/buyerFees";
 export * from "./franchise/partners";
 export * from "./franchise/commissions";
+export * from "./franchise/succession";

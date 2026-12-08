@@ -169,6 +169,7 @@ service cloud.firestore {
     match /franchiseCommissions/{id} { allow read, write: if false; }
     match /partnerEarnings/{id} { allow read, write: if false; }
     match /partnerPayouts/{id} { allow read, write: if false; }
+    match /successionCases/{id} { allow read, write: if false; }
     match /orgAudit/{id} { allow read: if orgRoleIn(resource.data.orgId, ['owner', 'corporate_admin']) || adminIn(['operations', 'compliance']); allow write: if false; }
     // Restaurant integrations, notifications, settlement requests and assistant usage: read and written only by
     // server functions that check the person's membership and permissions (and encrypt integration secrets).

@@ -16,6 +16,7 @@
  * acceptance → payment (or an approved arrangement) → Super Admin activation → portal and operating access.
  * Operating access (admin.ts partnerOperatingAccess) also needs an accepted agreement covering the territory.
  */
+import { visibleTo } from "./successionModel";
 import { createHash } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
 import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
@@ -479,18 +480,24 @@ export const admin_partner_activate = onCall(async (req) => {
   const arrangement = str(req.data?.paymentArrangement, 500);
   const paid = sub.paidNgwee >= sub.annualNgwee && sub.annualNgwee > 0;
   if (!paid && arrangement.length < 10) throw new HttpsError("failed-precondition", "The first invoice isn't paid. Record an approved payment arrangement (at least 10 characters) to activate anyway.");
+  const viaSuccession: string[] = [];
   // The organisation becomes active first: assignTerritory only hands territories to an active partner.
   await db.doc(`orgs/${app.orgId}`).update({ status: "active", activatedBy: a.email, activatedAtMs: Date.now(), paymentArrangement: paid ? null : { note: arrangement, by: a.email, atMs: Date.now() } });
   try {
-    for (const t of app.territoryIds) await assignTerritory(a.email, t, "partner", app.orgId, `Partner activated (application ${ref.id})`).catch((e) => {
-      if (e?.code !== "already-exists") throw e; });
+    for (const t of app.territoryIds) {
+      // Phase 7: a territory another operator runs, or one under succession, is handed over only by its succession case.
+      const td = (await db.doc(`territories/${t}`).get()).data();
+      const cur = td?.currentAssignmentId ? (await db.doc(`territoryAssignments/${td.currentAssignmentId}`).get()).data() : null;
+      if (td?.openSuccessionCaseId || (cur && cur.operatorType !== "platform" && cur.orgId !== app.orgId)) { viaSuccession.push(t); continue; }
+      await assignTerritory(a.email, t, "partner", app.orgId, `Partner activated (application ${ref.id})`).catch((e) => { if (e?.code !== "already-exists") throw e; });
+    }
   } catch (e) { await db.doc(`orgs/${app.orgId}`).update({ status: "onboarding", activatedBy: null, activatedAtMs: null }); throw e; }
   await AGR().doc(app.agreementId).update({ status: "ACTIVE", approvedBy: a.email, startMs: sub.startMs ?? Date.now(), expiryMs: sub.expiresMs ?? null });
   await ref.update({ status: "ACTIVATED", updatedAtMs: Date.now(), history: FieldValue.arrayUnion({ status: "ACTIVATED", atMs: Date.now(), by: a.email, note: "Partner activated" }) });
   await release(ref.id, app.territoryIds);
   await notify(app.applicantUid, "Welcome, Territory Partner", "Your partner account is active. Sign in to the partner portal.", "FRANCHISE").catch(() => undefined);
   await audit(a, "franchise.partner_activate", `orgs/${app.orgId}`, { status: "onboarding" }, { status: "active", paid, arrangement: paid ? null : arrangement }, ip(req));
-  return { ok: true, operatingAccessStartsOnPayment: !paid };
+  return { ok: true, operatingAccessStartsOnPayment: !paid, handedOverBySuccession: viaSuccession };
 });
 
 /** Interim (recommendation 8): a Super Admin creates a partner organisation directly. It still needs an accepted agreement and a paid subscription to operate. */
@@ -534,19 +541,21 @@ export const admin_partnerProfile_approve = onCall(async (req) => {
 export type Member = { uid: string; orgId: string; role: string; territoryIds: string[]; org: Record<string, any> };
 
 /** The caller's membership of this partner organisation, checked on every call (test 57: own organisation, own territories, own functions). */
-export async function requirePartnerMember(req: CallableRequest, orgId: unknown, perm: PartnerPerm, opts: { allowOnboarding?: boolean } = {}): Promise<Member> {
+export async function requirePartnerMember(req: CallableRequest, orgId: unknown, perm: PartnerPerm, opts: { allowOnboarding?: boolean; allowExited?: boolean } = {}): Promise<Member> {
   const uid = signedIn(req);
   const id = str(orgId, 80);
   const [m, o] = await Promise.all([db.doc(`orgMembers/${id}_${uid}`).get(), db.doc(`orgs/${id}`).get()]);
   if (!m.exists || m.get("status") !== "active" || !o.exists || o.get("kind") !== PARTNER_KIND) throw new HttpsError("permission-denied", "You're not a member of this partner organisation.");
-  if (o.get("status") !== "active" && !(opts.allowOnboarding && o.get("status") === "onboarding")) throw new HttpsError("permission-denied", "This partner organisation isn't active.");
+  if (o.get("status") !== "active" && !(opts.allowOnboarding && o.get("status") === "onboarding") && !(opts.allowExited && o.get("status") === "exited")) throw new HttpsError("permission-denied", "This partner organisation isn't active.");
   if (!can(m.get("role"), perm)) throw new HttpsError("permission-denied", "Your role can't do this.");
   // The owner holds every territory the organisation operates or has applied for; staff hold what they were given.
   let territoryIds = (m.get("territoryIds") ?? []) as string[];
   if (m.get("role") === "owner") {
-    const [asg, subs] = await Promise.all([db.collection("territoryAssignments").where("orgId", "==", id).where("toMs", "==", null).get(),
+    const now = Date.now();
+    const [asg, subs] = await Promise.all([db.collection("territoryAssignments").where("orgId", "==", id).get(),
       db.collection("franchiseSubscriptions").where("partnerOrgId", "==", id).get()]);
-    territoryIds = [...new Set([...territoryIds, ...asg.docs.map((d) => d.get("territoryId")), ...subs.docs.flatMap((s) => s.get("territoryIds") ?? [])])];
+    const inForce = asg.docs.filter((d) => d.get("status") !== "cancelled" && d.get("fromMs") <= now && (d.get("toMs") == null || d.get("toMs") > now)).map((d) => d.get("territoryId"));
+    territoryIds = [...new Set([...territoryIds, ...inForce, ...subs.docs.flatMap((s) => s.get("territoryIds") ?? [])])];
   }
   return { uid, orgId: id, role: m.get("role"), territoryIds, org: o.data()! };
 }
@@ -576,7 +585,8 @@ export const partner_overview = onCall(async (req) => {
   if (can(m.role, "view_performance") && m.territoryIds.length) {
     const since = Date.now() - 30 * DAY;
     const ev = await db.collection("franchiseRevenueEvents").where("territoryId", "in", m.territoryIds.slice(0, 30)).where("atMs", ">=", since).get();
-    const pos = ev.docs.filter((d) => Number(d.get("amountNgwee")) > 0);
+    // Spec §6.5–6.6: only records stamped with this organisation as the operator — never a predecessor's or successor's.
+    const pos = ev.docs.filter((d) => Number(d.get("amountNgwee")) > 0 && visibleTo(m.orgId, d.data()));
     out.performance = { days: 30, transactions: new Set(pos.map((d) => d.get("sourceId"))).size, qualifyingRevenueNgwee: pos.reduce((a, d) => a + Number(d.get("qualifyingNgwee") ?? 0), 0),
       byStream: pos.reduce((acc: Record<string, number>, d) => { for (const [k, v] of Object.entries(d.get("streams") ?? {})) acc[k] = (acc[k] ?? 0) + Number(v); return acc; }, {}) };
   }
@@ -590,7 +600,7 @@ export const partner_overview = onCall(async (req) => {
 });
 
 export const partner_subscription = onCall(async (req) => {
-  const m = await requirePartnerMember(req, req.data?.orgId, "view_subscription", { allowOnboarding: true });
+  const m = await requirePartnerMember(req, req.data?.orgId, "view_subscription", { allowOnboarding: true, allowExited: true });
   const subs = await db.collection("franchiseSubscriptions").where("partnerOrgId", "==", m.orgId).get();
   const out = [];
   for (const s of subs.docs) {
@@ -617,7 +627,7 @@ export const partner_payInvoice = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_
 });
 
 export const partner_agreements = onCall(async (req) => {
-  const m = await requirePartnerMember(req, req.data?.orgId, "view_territories", { allowOnboarding: true });
+  const m = await requirePartnerMember(req, req.data?.orgId, "view_territories", { allowOnboarding: true, allowExited: true });
   const s = await AGR().where("partnerOrgId", "==", m.orgId).get();
   return { canAccept: can(m.role, "accept_agreement"), agreements: s.docs.map((d) => ({ id: d.id, ...d.data(), createdAt: null })).sort((a: any, b: any) => b.issuedAtMs - a.issuedAtMs) };
 });

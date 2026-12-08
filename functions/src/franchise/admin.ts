@@ -29,6 +29,7 @@ import {
   applyTax, computeStatus, DEFAULT_FEE_PARTIES, DEFAULT_SUB_POLICY, dueReminder, hasOperatingAccess, MARKET_CATEGORIES, nextTerm, priceTerritories, recommendedFee,
   ruleAt, ruleProblems, TERRITORY_TYPES, type FeeRule, type SubPolicy, type SubStatus, type TaxConfig, type Territory,
 } from "./model";
+import { assignmentAt, type AssignmentLike } from "./successionModel";
 
 const ip = (r: CallableRequest) => r.rawRequest?.ip;
 const DAY = 86_400_000;
@@ -183,6 +184,10 @@ export async function assignTerritory(by: string, territoryId: string, operatorT
     const curId = t.get("currentAssignmentId") as string | undefined;
     const cur = curId ? await tx.get(db.doc(`territoryAssignments/${curId}`)) : null;
     if (cur?.exists && cur.get("operatorType") === operatorType && cur.get("orgId") === orgId) throw new HttpsError("already-exists", "That operator already runs this territory.");
+    // Phase 7 (spec §6.2): a territory run by a partner or temporary operator, or under an open succession case, only
+    // changes hands through controlled succession — never by a direct reassignment.
+    if (t.get("openSuccessionCaseId")) throw new HttpsError("failed-precondition", "This territory has an open succession case. Complete or cancel it first.");
+    if (cur?.exists && cur.get("operatorType") !== "platform") throw new HttpsError("failed-precondition", "This territory is run by a partner. Use Controlled Succession to hand it over.");
     if (cur?.exists) tx.update(cur.ref, { toMs: now, endedBy: by, endReason: reason });
     const asg = db.collection("territoryAssignments").doc();
     tx.set(asg, { territoryId, operatorType, orgId, operatorName, fromMs: now, toMs: null, reason, by, previousAssignmentId: curId ?? null, createdAt: FieldValue.serverTimestamp() });
@@ -227,12 +232,23 @@ export const admin_territory_history = onCall(async (req) => {
   return { assignments: h.docs.map((d) => ({ id: d.id, ...d.data(), createdAt: ms(d.get("createdAt")) })) };
 });
 
+/** Every assignment of a territory (append-only history, including scheduled future ones). */
+export async function territoryAssignments(territoryId: string): Promise<AssignmentLike[]> {
+  const s = await db.collection("territoryAssignments").where("territoryId", "==", territoryId).get();
+  return s.docs.map((d) => ({ id: d.id, ...d.data() }) as AssignmentLike);
+}
+/** The assignment in force at a moment (Phase 7: future-dated handovers). */
+export const assignmentInForce = async (territoryId: string, atMs: number) => assignmentAt(await territoryAssignments(territoryId), atMs);
+
 /** Can this partner organisation operate this territory right now? (Used by the partner portal in Phase 5.) */
 export async function partnerOperatingAccess(orgId: string, territoryId: string, nowMs = Date.now()): Promise<{ allowed: boolean; reason: string }> {
   const t = (await db.doc(`territories/${territoryId}`).get()).data();
   if (!t) return { allowed: false, reason: "no_territory" };
-  const asg = t.currentAssignmentId ? (await db.doc(`territoryAssignments/${t.currentAssignmentId}`).get()).data() : null;
-  if (!asg || asg.orgId !== orgId || asg.operatorType === "platform" || asg.fromMs > nowMs || (asg.toMs != null && asg.toMs <= nowMs)) return { allowed: false, reason: "not_assigned" };
+  // Phase 7: the assignment in force at that moment, not the territory's pointer, so a future-dated handover cuts off exactly.
+  const asg = await assignmentInForce(territoryId, nowMs);
+  if (!asg || asg.orgId !== orgId || asg.operatorType === "platform") return { allowed: false, reason: "not_assigned" };
+  const org = (await db.doc(`orgs/${orgId}`).get()).data();
+  if (org?.status !== "active") return { allowed: false, reason: "org_" + String(org?.status ?? "missing") };
   // Spec §8.1 / test 53: no operating rights without an accepted (or active) agreement covering this territory.
   const agr = await db.collection("franchiseAgreements").where("partnerOrgId", "==", orgId).where("territoryIds", "array-contains", territoryId).get();
   if (!agr.docs.some((d) => ["ACCEPTED", "ACTIVE"].includes(d.get("status")))) return { allowed: false, reason: "no_agreement" };
@@ -585,6 +601,8 @@ export async function runFranchiseDaily(nowMs = Date.now()) {
       await d.ref.update({ status, statusHistory: FieldValue.arrayUnion({ status, atMs: nowMs, by: "system", reason: "Scheduled status check" }) });
       changed++;
       if (status === "EXPIRED") await notifyPartner(d.id, "Franchise subscription expired", "Your SeloNaChipa franchise subscription has expired and operating access is paused. Contact SeloNaChipa to renew.");
+      // Phase 7 (spec journey D): expiry opens a succession case; a Super Admin decides the outcome.
+      if (status === "EXPIRED" || status === "TERMINATED") await (await import("./succession")).autoOpenForExpired(d.id, nowMs).catch((e) => logger.warn("succession auto-open failed", d.id, String(e)));
     }
     if ((status === "RENEWAL_DUE" || status === "OVERDUE" || status === "GRACE_PERIOD") && !s.renewalInvoiceId) {
       await issueRenewal(d.id, "system").then((r) => { if (r.created) renewals++; }).catch((e) => logger.warn("renewal invoice failed", d.id, String(e)));
@@ -626,6 +644,6 @@ export const admin_franchise_overview = onCall(async (req) => {
     expiringIn30Days: mySubs.filter((s) => s.get("expiresMs") && s.get("expiresMs") > now && s.get("expiresMs") <= now + 30 * DAY).length,
     activePartners: new Set(mySubs.filter((s) => hasOperatingAccess(s.get("status"))).map((s) => s.get("partnerOrgId"))).size,
     subscriptionRevenueNgwee: ledger ? ledger.docs.reduce((a, d) => a + Number(d.get("amountNgwee") ?? 0), 0) : null,
-    notYetBuilt: ["future-dated handovers and succession (Phase 7)", "other countries (Phase 8)"],
+    notYetBuilt: ["other countries (Phase 8)"],
   };
 });

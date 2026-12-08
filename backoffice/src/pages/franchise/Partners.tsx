@@ -94,7 +94,7 @@ function ApplicationDrawer({ id, sa, role, onClose, reload }: { id: string; sa: 
 /* ------------------------------------------------------------------ partner organisations */
 
 export function Partners({ sa, role }: { sa: boolean; role: string }) {
-  const [rows, setRows] = useState<any[] | null>(null), [form, setForm] = useState<any>(null), [wallet, setWallet] = useState<any>(null);
+  const [rows, setRows] = useState<any[] | null>(null), [form, setForm] = useState<any>(null), [wallet, setWallet] = useState<any>(null), [statusForm, setStatusForm] = useState<any>(null);
   const { busy, run, Msg } = useAction();
   const load = () => callAdmin("admin_partnerOrgs", {}).then((r: any) => setRows(r.orgs));
   useEffect(() => { load(); }, []);
@@ -107,7 +107,8 @@ export function Partners({ sa, role }: { sa: boolean; role: string }) {
         { h: "Support contacts", r: (o) => o.pendingSupport ? <>Change waiting: {o.pendingSupport.phone} {o.pendingSupport.email}
           {(sa || role === "operations") && <> <button className="link" disabled={busy} onClick={async () => { if (await run("admin_partnerProfile_approve", { orgId: o.id, approve: true }, "Approved.")) load(); }}>Approve</button>
             {" · "}<button className="link" disabled={busy} onClick={async () => { if (await run("admin_partnerProfile_approve", { orgId: o.id, approve: false }, "Rejected.")) load(); }}>Reject</button></>}</> : o.support ? `${o.support.phone} ${o.support.email ?? ""}` : "—" },
-        { h: "", r: (o) => sa && <button className="link" onClick={() => setWallet({ orgId: o.id, name: o.name, msisdn: "", reason: "" })}>Payout wallet</button> }]} />
+        { h: "", r: (o) => sa && <><button className="link" onClick={() => setWallet({ orgId: o.id, name: o.name, msisdn: "", reason: "" })}>Payout wallet</button>
+          {o.status !== "onboarding" && <>{" · "}<button className="link" onClick={() => setStatusForm({ orgId: o.id, name: o.name, current: o.status, status: o.status === "active" ? "suspended" : "active", reason: "" })}>Status</button></>}</> }]} />
       <Msg />
     </Panel>
     {form && <Drawer title="Create partner organisation" onClose={() => setForm(null)}><div className="form">
@@ -116,6 +117,15 @@ export function Partners({ sa, role }: { sa: boolean; role: string }) {
       <div className="field"><label htmlFor="po">Owner's SeloNaChipa number</label><input id="po" value={form.ownerMsisdn} onChange={(e) => setForm({ ...form, ownerMsisdn: e.target.value })} /></div>
       <p style={mute}>The owner signs in to the Business portal with that number and PIN. Their number becomes the payout wallet; change it under Payout wallet.</p>
       <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_partnerOrg_create", form, "Created. Issue an agreement under Agreements, then assign territories.")) { setForm(null); load(); } }}>Create</button><Msg />
+    </div></Drawer>}
+    {statusForm && <Drawer title={`Partner status — ${statusForm.name}`} onClose={() => setStatusForm(null)}><div className="form">
+      <p style={mute}>Changing status never moves territories — use Succession & takeover for that. An exited partner keeps read-only access to its own statements and can still be paid commission it earned.
+        Reactivating restores only its own history, never a territory another operator now runs.</p>
+      <div className="field"><label htmlFor="ss">New status (now {statusForm.current})</label><select id="ss" value={statusForm.status} onChange={(e) => setStatusForm({ ...statusForm, status: e.target.value })}>
+        <option value="active">Active</option><option value="suspended">Suspended</option><option value="exited">Exited</option></select></div>
+      <div className="field"><label htmlFor="sr2">Reason</label><input id="sr2" value={statusForm.reason} onChange={(e) => setStatusForm({ ...statusForm, reason: e.target.value })} /></div>
+      <button className="btn" disabled={busy} onClick={async () => { const r: any = await run("admin_partnerOrg_setStatus", statusForm, "Status changed.");
+        if (r) { setStatusForm(null); load(); } }}>Save</button><Msg />
     </div></Drawer>}
     {wallet && <Drawer title={`Payout wallet — ${wallet.name}`} onClose={() => setWallet(null)}><div className="form">
       <p style={mute}>Commission payouts go only to this number. Verify the change with the owner first; the partner is notified.</p>

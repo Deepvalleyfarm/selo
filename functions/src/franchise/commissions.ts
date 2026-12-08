@@ -29,7 +29,7 @@ import { lipila } from "../lipila";
 import { audit, notify } from "../util";
 import { geoData, resolveZoneAt } from "../geozones/store";
 import { areaChain, requireScopedAdmin } from "./scope";
-import { partnerOperatingAccess, PARTNER_KIND } from "./admin";
+import { assignmentInForce, partnerOperatingAccess, PARTNER_KIND } from "./admin";
 import { can } from "./partnerModel";
 import {
   commissionLines, DEFAULT_SCHEDULE, reversalAmount, revenueStreams, scheduleAt, scheduleProblems, STREAMS, territoryFor,
@@ -148,8 +148,7 @@ async function locate(r: Record<string, any>): Promise<{ sourceKind: string; sou
 
 async function operatorOf(territoryId: string | null | undefined, atMs: number) {
   if (!territoryId) return null;
-  const t = (await db.doc(`territories/${territoryId}`).get()).data();
-  const asg = t?.currentAssignmentId ? (await db.doc(`territoryAssignments/${t.currentAssignmentId}`).get()).data() : null;
+  const asg = await assignmentInForce(territoryId, atMs);
   const orgId = asg && asg.operatorType !== "platform" ? (asg.orgId as string) : null;
   const hasAccess = orgId ? (await partnerOperatingAccess(orgId, territoryId, atMs)).allowed : false;
   return { orgId, territoryId, hasAccess };
@@ -311,7 +310,8 @@ export const scheduled_franchiseCommissions = onSchedule({ schedule: "55 6 * * *
 
 async function member(req: CallableRequest, perm: Parameters<typeof can>[1]) {
   const { requirePartnerMember } = await import("./partners");
-  return requirePartnerMember(req, req.data?.orgId, perm);
+  // Spec §6.5/§6.8: an exited partner keeps its own statements and can still be paid commission it legitimately earned.
+  return requirePartnerMember(req, req.data?.orgId, perm, { allowExited: true });
 }
 
 const earningsView = (e: Record<string, any> | undefined) => ({
@@ -453,7 +453,7 @@ export async function onPartnerPayout(reference: string, ok: boolean, nowMs = Da
   return res;
 }
 
-async function notifyOrg(orgId: string, title: string, body: string) {
+export async function notifyOrg(orgId: string, title: string, body: string) {
   const ms = await db.collection("orgMembers").where("orgId", "==", orgId).where("role", "in", ["owner", "finance"]).get();
   await Promise.all(ms.docs.filter((d) => d.get("status") === "active").map((d) => notify(d.get("uid"), title, body, "FRANCHISE").catch(() => null)));
 }

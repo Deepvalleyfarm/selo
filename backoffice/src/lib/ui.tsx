@@ -28,8 +28,8 @@ export interface Col<T> { h: string; r: (row: T) => ReactNode; w?: number }
 export function Table<T extends { id: string }>({ rows, cols, onRow, empty = "Nothing here yet." }: { rows: T[]; cols: Col<T>[]; onRow?: (r: T) => void; empty?: string }) {
   if (!rows.length) return <div className="empty">{empty}</div>;
   return <div className="tablewrap"><table>
-    <thead><tr>{cols.map((c) => <th key={c.h} style={c.w ? { width: c.w } : undefined}>{c.h}</th>)}</tr></thead>
-    <tbody>{rows.map((r) => <tr key={r.id} className={onRow ? "click" : ""} onClick={() => onRow?.(r)}>{cols.map((c) => <td key={c.h}>{c.r(r)}</td>)}</tr>)}</tbody>
+    <thead><tr>{cols.map((c, i) => <th key={`${i}-${c.h}`} style={c.w ? { width: c.w } : undefined}>{c.h}</th>)}</tr></thead>
+    <tbody>{rows.map((r) => <tr key={r.id} className={onRow ? "click" : ""} onClick={() => onRow?.(r)}>{cols.map((c, i) => <td key={`${i}-${c.h}`}>{c.r(r)}</td>)}</tr>)}</tbody>
   </table></div>;
 }
 

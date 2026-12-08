@@ -5,6 +5,7 @@ import { useSession } from "../lib/session";
 import { Drawer, Kpi, Page, Panel, StatePill, Table, useAction } from "../lib/ui";
 import { AreaPicker, areaLabel, useHierarchy } from "./franchise/AreaPicker";
 import { Agreements, Applications, Commissions, Partners } from "./franchise/Partners";
+import { Succession } from "./franchise/Succession";
 
 /**
  * Global Franchise Control Centre (franchise Phases 3–4). Server: functions/src/franchise/admin.ts and buyerFees.ts.
@@ -15,7 +16,7 @@ const K = (n?: number | null) => n == null ? "—" : `K${(n / 100).toLocaleStrin
 const day = (ms?: number | null) => ms ? new Date(ms).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—";
 const toNgwee = (k: string) => k.trim() === "" ? null : Math.round(Number(k) * 100);
 const TABS = [["", "Overview"], ["territories", "Territories"], ["subscriptions", "Subscriptions"], ["fees", "Fee rules & quote"], ["countries", "Countries & tax"], ["applications", "Partner applications"], ["partners", "Partners"], ["agreements", "Agreements"],
-  ["commissions", "Commissions & payouts"], ["notification-fees", "Buyer notification fees"]] as const;
+  ["commissions", "Commissions & payouts"], ["succession", "Succession & takeover"], ["notification-fees", "Buyer notification fees"]] as const;
 const TYPES = ["country", "province", "city", "zone", "custom"];
 const CATS = ["S", "M", "L", "XL"];
 const SUB_STATES = ["PENDING", "ACTIVE", "RENEWAL_DUE", "OVERDUE", "GRACE_PERIOD", "SUSPENDED", "EXPIRED", "TERMINATED"];
@@ -63,6 +64,7 @@ export default function Franchise() {
     {tab === "applications" && <Applications sa={sa} role={admin?.role ?? ""} />}
     {tab === "partners" && <Partners sa={sa} role={admin?.role ?? ""} />}
     {tab === "agreements" && <Agreements sa={sa} />}
+    {tab === "succession" && <Succession sa={sa} role={admin?.role ?? ""} territories={ts?.territories ?? []} />}
     {tab === "commissions" && <Commissions sa={sa} role={admin?.role ?? ""} scoped={!!admin?.scoped} />}
   </Page>;
 }
