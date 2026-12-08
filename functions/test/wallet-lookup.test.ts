@@ -1,5 +1,5 @@
 /** Payout wallet name lookup: retried, reported with a status, never a dead end for sign-up. */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 const ENV = { LIPILA_BASE_URL: "https://blz.lipila.io", LIPILA_API_KEY: "test-key", LIPILA_CALLBACK_URL: "https://example.test/lipila_webhook",
   LIPILA_LOOKUP_PATH: "/api/v1/accounts/lookup" };
@@ -12,6 +12,8 @@ const seq = (...replies: ([number, unknown] | "network")[]) => (async () => {
 const noSleep = async () => undefined;
 
 describe("wallet name lookup", () => {
+  // Load the Lipila module once up front: on a cold CI runner its import alone can take longer than one test's limit.
+  beforeAll(async () => { await import("../src/lipila"); }, 60_000);
   beforeEach(() => { calls = 0; Object.assign(process.env, ENV); });
   afterEach(() => { for (const k of Object.keys(ENV)) delete process.env[k]; });
 
