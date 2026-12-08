@@ -46,7 +46,13 @@ export async function setReceiptParty(refId: string, party: ReceiptParty) {
     issuerNote: `Issued by SeloNaChipa on behalf of ${party.name}${party.via ? ` (via ${party.via})` : ""}` })));
 }
 
-const k = (n: number) => `K ${(n / 100).toLocaleString("en-ZM", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** Kwacha keeps its "K 1,234.00" form; other currencies use their ISO code and minor-unit digits (UGX has none). */
+export const money = (n: number, currency = "ZMW") => {
+  if (currency === "ZMW") return `K ${(n / 100).toLocaleString("en-ZM", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  let digits = 2;
+  try { digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2; } catch { /* unknown code */ }
+  return `${currency} ${(n / 10 ** digits).toLocaleString("en", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+};
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** Public, read-only receipt page used for sharing and verification. */
@@ -64,8 +70,8 @@ h1{font-size:18px;margin:0}.m{color:#6b7280;font-size:13px}.r{display:flex;justi
 <div class="r"><span>Date</span><span>${esc(paid)}</span></div>
 <div class="r"><span>Paid with</span><span>${esc(r.method)} ${esc(r.wallet)}</span></div>
 <div class="r"><span>Reference</span><span>${esc(r.refId)}</span></div>
-${(r.lines ?? []).map((l: any) => `<div class="r"><span>${esc(l.label)}${l.onBehalfOf ? `<br><small class="m">on behalf of ${esc(l.onBehalfOf)}</small>` : ""}</span><span>${k(l.amountNgwee)}</span></div>`).join("")}
-<div class="r t"><span>Total paid</span><span>${k(r.totalNgwee)}</span></div>
+${(r.lines ?? []).map((l: any) => `<div class="r"><span>${esc(l.label)}${l.onBehalfOf ? `<br><small class="m">on behalf of ${esc(l.onBehalfOf)}</small>` : ""}</span><span>${money(l.amountNgwee, r.currency)}</span></div>`).join("")}
+<div class="r t"><span>Total paid</span><span>${money(r.totalNgwee, r.currency)}</span></div>
 <p class="m">Payment ref ${esc(r.paymentReference)} · Funds are held in Selo Escrow and released only on delivery.</p>
 <p class="m">Questions? WhatsApp +260 978 070 734.</p></div></body></html>`;
 }

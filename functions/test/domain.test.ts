@@ -170,3 +170,12 @@ describe("numbers outside Zambia (sign-up in launch countries)", () => {
     expect(cleanMsisdn("+447700900123")).toBeNull();
   });
 });
+
+import { money } from "../src/payments/receipts";
+describe("receipt money", () => {
+  it("keeps kwacha and formats other currencies by their minor units", () => {
+    expect(money(123456)).toBe("K 1,234.56");
+    expect(money(123456, "MWK")).toBe("MWK 1,234.56");
+    expect(money(5000, "UGX")).toBe("UGX 5,000");
+  });
+});

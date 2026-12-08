@@ -646,6 +646,6 @@ export const admin_franchise_overview = onCall(async (req) => {
     expiringIn30Days: mySubs.filter((s) => s.get("expiresMs") && s.get("expiresMs") > now && s.get("expiresMs") <= now + 30 * DAY).length,
     activePartners: new Set(mySubs.filter((s) => hasOperatingAccess(s.get("status"))).map((s) => s.get("partnerOrgId"))).size,
     subscriptionRevenueNgwee: ledger ? ledger.docs.reduce((a, d) => a + Number(d.get("amountNgwee") ?? 0), 0) : null,
-    notYetBuilt: ["sign-up and accounts outside Zambia (needs an app release)"],
+    notYetBuilt: ["listings, delivery fees and orders in each country's own currency (local-currency commerce)"],
   };
 });
