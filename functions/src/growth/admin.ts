@@ -23,14 +23,19 @@ export const admin_growthOverview = onCall(async (req) => {
   requireAdmin(req, ...READ);
   const cfg = await growthConfig(true);
   const W = db.collection("growthWallets"), CM = db.collection("growthCommissions");
+  // Kwacha figures only (wallets of other currencies carry `currency`; their totals live in growthTotals/main_{CUR}).
+  const kwachaW = (f: string) => Promise.all([sum(W, f), sum(W.where("currency", ">", ""), f)]).then(([all, other]) => all - other);
   const [totals, available, reserved, pending, debt, redeemed, expired, members, enrolled, attributions, held, appeals, risky, recon] = await Promise.all([
-    C.totals().get(), sum(W, "availableNgwee"), sum(W, "reservedNgwee"), sum(W, "pendingNgwee"), sum(W, "debtNgwee"), sum(W, "redeemedNgwee"), sum(W, "expiredNgwee"),
+    C.totals().get(), kwachaW("availableNgwee"), kwachaW("reservedNgwee"), kwachaW("pendingNgwee"), kwachaW("debtNgwee"), kwachaW("redeemedNgwee"), kwachaW("expiredNgwee"),
     db.collection("growthProfiles").count().get(), db.collection("growthProfiles").where("enrolled", "==", true).count().get(),
     db.collection("growthAttributions").count().get(), CM.where("status", "==", "HELD_REVIEW").count().get(),
     db.collection("growthAppeals").where("status", "==", "open").count().get(), db.collection("growthRisk").where("level", "in", ["high", "suspicious", "under_investigation"]).count().get(),
     db.collection("growthReconciliations").orderBy("day", "desc").limit(1).get(),
   ]);
-  const months = await db.collection("growthTotals").where("month", ">=", "0").orderBy("month", "desc").limit(12).get();
+  const months0 = await db.collection("growthTotals").where("month", ">=", "0").orderBy("month", "desc").limit(60).get();
+  const months = { docs: months0.docs.filter((m) => (m.get("currency") ?? "ZMW") === "ZMW").slice(0, 12) };
+  const otherCurrencies = (await db.collection("growthTotals").where("currency", ">", "").get().catch(() => null))?.docs.filter((d) => d.id.startsWith("main_"))
+    .map((d) => ({ currency: d.get("currency"), accruedNgwee: d.get("accruedNgwee") ?? 0, reversedNgwee: d.get("reversedNgwee") ?? 0, redeemedNgwee: d.get("redeemedNgwee") ?? 0, contributionNgwee: d.get("contributionNgwee") ?? 0 })) ?? [];
   const t = totals.data() ?? {};
   const byCategory: Record<string, { contributionNgwee: number; paidNgwee: number; count: number }> = {};
   const calcs = await db.collection("growthCalcs").where("at", ">=", Timestamp.fromMillis(Date.now() - 90 * 86_400_000)).select("category", "contribution.eligibleNgwee", "paidNgwee", "reversed").limit(10000).get();
@@ -51,7 +56,7 @@ export const admin_growthOverview = onCall(async (req) => {
     months: months.docs.map((m) => ({ month: m.get("month"), accruedNgwee: m.get("accruedNgwee") ?? 0, reversedNgwee: m.get("reversedNgwee") ?? 0, approvedNgwee: m.get("approvedNgwee") ?? 0,
       redeemedNgwee: m.get("redeemedNgwee") ?? 0, expiredNgwee: m.get("expiredNgwee") ?? 0, contributionNgwee: m.get("contributionNgwee") ?? 0, campaignNgwee: m.get("campaignNgwee") ?? 0,
       transactions: m.get("transactions") ?? 0 })),
-    byCategory, byActor: byRole,
+    byCategory, byActor: byRole, otherCurrencies,
     campaigns: camps.docs.map((c) => ({ id: c.id, name: c.get("name"), status: c.get("status"), spentNgwee: c.get("spentNgwee") ?? 0, budgetNgwee: c.get("budgetNgwee"), grants: c.get("grants") ?? 0 })),
     counts: { members: members.data().count, enrolled: enrolled.data().count, attributions: attributions.data().count, heldForReview: held.data().count,
       openAppeals: appeals.data().count, highRisk: risky.data().count },

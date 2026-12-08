@@ -24,8 +24,9 @@ export const C = {
   calc: (id: string) => db.doc(`growthCalcs/${id}`),
   commission: (id: string) => db.doc(`growthCommissions/${id}`),
   redemption: (id: string) => db.doc(`growthRedemptions/${id}`),
-  totals: () => db.doc("growthTotals/main"),
-  month: (key: string) => db.doc(`growthTotals/m_${key}`),
+  /** Kwacha totals keep their ids; every other currency has its own (budgets never mix currencies). */
+  totals: (cur = "ZMW") => db.doc(cur === "ZMW" ? "growthTotals/main" : `growthTotals/main_${cur}`),
+  month: (key: string, cur = "ZMW") => db.doc(cur === "ZMW" ? `growthTotals/m_${key}` : `growthTotals/m_${key}_${cur}`),
   risk: (uid: string) => db.doc(`growthRisk/${uid}`),
   riskEvents: () => db.collection("growthRiskEvents"),
   audit: () => db.collection("growthAudit"),
@@ -110,10 +111,10 @@ export function walletMove(tx: Transaction, uid: string, type: string, delta: Wa
   tx.set(C.walletTx(), { uid, type, delta: clean, amountNgwee: Math.abs(Object.values(clean)[0] ?? 0), ...refs, at: FieldValue.serverTimestamp() });
 }
 
-export const totalsMove = (tx: Transaction, month: string, d: Record<string, number>) => {
+export const totalsMove = (tx: Transaction, month: string, d: Record<string, number>, cur = "ZMW") => {
   const inc = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v).map(([k, v]) => [k, FieldValue.increment(v)]));
-  tx.set(C.totals(), { ...inc(d), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-  tx.set(C.month(month), { month, ...inc(d), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  tx.set(C.totals(cur), { ...inc(d), currency: cur, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  tx.set(C.month(month, cur), { month, ...inc(d), currency: cur, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
 };
 
 /** Open lots of a user (read inside a transaction). */
@@ -137,13 +138,14 @@ export function addLot(tx: Transaction, uid: string, amountNgwee: number, expiry
  * Reserve credits for a checkout before the order is written (its own transaction, keyed by the order id so a retry
  * can't reserve twice). The amount is recomputed here from the wallet — nothing from the client is trusted.
  */
-export async function reserveCredits(uid: string, kind: "order" | "parcel" | "promotion", id: string, category: Category, orderTotalNgwee: number, wantNgwee?: number): Promise<number> {
+export async function reserveCredits(uid: string, kind: "order" | "parcel" | "promotion", id: string, category: Category, orderTotalNgwee: number, wantNgwee?: number, currency = "ZMW"): Promise<number> {
   const cfg = await growthConfig();
   const { redeemable } = await import("./core");
   return db.runTransaction(async (tx) => {
     const rid = `${kind}_${id}`;
     const [r, w] = await Promise.all([tx.get(C.redemption(rid)), tx.get(C.wallet(uid))]);
     if (r.exists) return Number(r.get("amountNgwee") ?? 0);
+    if (String(w.get("currency") ?? "ZMW") !== currency) return 0; // credits are spent only in the currency they were earned in
     const risk = (await tx.get(C.risk(uid))).get("level");
     if (["suspicious", "under_investigation"].includes(risk)) return 0;
     const lots = await readLots(tx, uid);
@@ -153,7 +155,7 @@ export async function reserveCredits(uid: string, kind: "order" | "parcel" | "pr
     if (amount <= 0) return 0;
     const { takes } = consumeLots(lots, amount, category);
     for (const t of takes) tx.update(C.lots().doc(t.id), { remainingNgwee: FieldValue.increment(-t.amountNgwee) });
-    tx.create(C.redemption(rid), { uid, kind, sourceId: id, category, amountNgwee: amount, takes, status: "RESERVED", orderTotalNgwee, createdAt: FieldValue.serverTimestamp() });
+    tx.create(C.redemption(rid), { uid, kind, sourceId: id, category, amountNgwee: amount, currency, takes, status: "RESERVED", orderTotalNgwee, createdAt: FieldValue.serverTimestamp() });
     walletMove(tx, uid, "RESERVE", { available: -amount, reserved: amount }, { redemptionId: rid, sourceKind: kind, sourceId: id });
     return amount;
   });
@@ -168,7 +170,7 @@ export async function finaliseRedemption(kind: string, id: string) {
     const amt = Number(r.get("amountNgwee"));
     tx.update(r.ref, { status: "REDEEMED", redeemedAt: FieldValue.serverTimestamp() });
     walletMove(tx, r.get("uid"), "REDEEM", { reserved: -amt, redeemed: amt }, { redemptionId: rid, sourceKind: kind, sourceId: id });
-    totalsMove(tx, (await import("./core")).monthKey(Date.now()), { redeemedNgwee: amt });
+    totalsMove(tx, (await import("./core")).monthKey(Date.now()), { redeemedNgwee: amt }, String(r.get("currency") ?? "ZMW"));
   });
 }
 
@@ -187,13 +189,13 @@ export async function releaseRedemption(kind: string, id: string, reason: string
     for (const [i, t] of takes.entries()) {
       const exp = (lotSnaps[i].get("expiresAt") as Timestamp | undefined)?.toMillis() ?? 0;
       if (st === "RESERVED" || exp > minExpiry) tx.update(lotSnaps[i].ref, { remainingNgwee: FieldValue.increment(t.amountNgwee) });
-      else addLot(tx, uid, t.amountNgwee, cfg.rewardExpiryDays, { source: "restored", redemptionId: rid }, lotSnaps[i].get("restrict") ?? null, minExpiry);
+      else addLot(tx, uid, t.amountNgwee, cfg.rewardExpiryDays, { source: "restored", redemptionId: rid, currency: String(r.get("currency") ?? "ZMW") }, lotSnaps[i].get("restrict") ?? null, minExpiry);
     }
     tx.update(r.ref, { status: st === "RESERVED" ? "RELEASED" : "RESTORED", releaseReason: reason, releasedAt: FieldValue.serverTimestamp() });
     if (st === "RESERVED") walletMove(tx, uid, "RELEASE", { reserved: -amt, available: amt }, { redemptionId: rid, sourceKind: kind, sourceId: id, reason });
     else {
       walletMove(tx, uid, "RESTORE", { redeemed: -amt, available: amt }, { redemptionId: rid, sourceKind: kind, sourceId: id, reason });
-      totalsMove(tx, (await import("./core")).monthKey(Date.now()), { redeemedNgwee: -amt });
+      totalsMove(tx, (await import("./core")).monthKey(Date.now()), { redeemedNgwee: -amt }, String(r.get("currency") ?? "ZMW"));
     }
   });
 }

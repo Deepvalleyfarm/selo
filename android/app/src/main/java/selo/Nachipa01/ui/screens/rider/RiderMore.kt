@@ -599,11 +599,12 @@ private fun ParcelAreasCard() {
     var saving by remember { mutableStateOf(false) }
     var showAll by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        runCatching { app.backend.riderAreas() }.getOrNull()?.let { a -> cityId = a.cityId.ifBlank { "lusaka" }; whole = a.wholeCity; picked = a.neighbourhoods.toSet() }
+        runCatching { app.backend.riderAreas() }.getOrNull()?.let { a -> cityId = a.cityId.ifBlank { selo.Nachipa01.domain.Cities.ALL.firstOrNull()?.id ?: "" }; whole = a.wholeCity; picked = a.neighbourhoods.toSet() }
         loaded = true
     }
-    val city = selo.Nachipa01.domain.Cities.byId(cityId) ?: selo.Nachipa01.domain.Cities.ALL.first()
     RedHeading("Neighbourhoods you cover")
+    val city = selo.Nachipa01.domain.Cities.byId(cityId) ?: selo.Nachipa01.domain.Cities.ALL.firstOrNull()
+    if (city == null) { Text("No service cities are set up in your country yet. You'll get jobs from anywhere nearby until they are.", color = Selo.Mute); return }
     Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(12.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("City", fontWeight = FontWeight.Bold, fontSize = 13.sp)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -80,7 +80,7 @@ export const RIDER_VEHICLES = ["Motorbike", "Bicycle", "On foot", "Car", "SUV", 
 
 const fin = (v: unknown) => typeof v === "number" && Number.isFinite(v);
 /** Problems with a draft (empty = publishable). */
-export function validateSet(s: Partial<TariffSet>): string[] {
+export function validateSet(s: Partial<TariffSet>, currency = "ZMW"): string[] {
   const p: string[] = [];
   const cats = s.categories ?? [];
   if (!cats.length) p.push("Add at least one vehicle category.");
@@ -93,7 +93,7 @@ export function validateSet(s: Partial<TariffSet>): string[] {
     for (const k of ["baseFee", "perKm", "minFee", "platformPct", "maxKg", "litresPer100Km", "maintenancePerKm", "tyresPerKm", "depreciationPerKm", "otherPerKm", "labourPerHour", "avgSpeedKmh"] as const)
       if (!fin(c[k]) || (c[k] as number) < 0) p.push(`${name}: ${k} must be a number ≥ 0.`);
     if (fin(c.platformPct) && c.platformPct > 50) p.push(`${name}: platform share above 50% isn't allowed.`);
-    if (fin(c.perKm) && c.perKm > 200) p.push(`${name}: K${c.perKm}/km looks wrong.`);
+    if (currency === "ZMW" && fin(c.perKm) && c.perKm > 200) p.push(`${name}: K${c.perKm}/km looks wrong.`); // other currencies: amounts vary too widely for one cap
     if (fin(c.baseFee) && fin(c.minFee) && c.minFee > 0 && c.minFee < c.baseFee) p.push(`${name}: the minimum fee is below the base fee, so it never applies.`);
     if (!["petrol", "diesel"].includes(c.fuelType)) p.push(`${name}: fuel must be petrol or diesel.`);
     if (fin(c.avgSpeedKmh) && c.avgSpeedKmh <= 0) p.push(`${name}: average speed must be above 0.`);

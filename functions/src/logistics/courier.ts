@@ -18,7 +18,7 @@ import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
 import { DB_ID, LIPILA_API_KEY, MAPS_API_KEY, db, loadConfig, SMS_SECRETS } from "../config";
-import { normaliseMsisdn } from "../domain";
+import { msisdnIn } from "../country/local";
 import { writeLedger } from "../ledger";
 import { notify, requireUser, str } from "../util";
 import { courierPrice, lgCan, type CourierTariff, type CustomerPricing } from "./model";
@@ -36,10 +36,10 @@ async function requireCourier(req: any, perm?: Parameters<typeof lgCan>[1]) {
   return r;
 }
 
-function cleanCustomer(d: any) {
+async function cleanCustomer(d: any, cc: string) {
   const name = String(d?.name ?? "").trim().slice(0, 80);
   if (name.length < 2) throw new HttpsError("invalid-argument", "Enter the customer's name.");
-  const phone = normaliseMsisdn(d?.phone);
+  const phone = await msisdnIn(d?.phone, cc);
   if (!phone) throw new HttpsError("invalid-argument", "Enter the customer's mobile number.");
   const mode = ["standard", "discount_pct", "fixed"].includes(d?.pricing?.mode) ? d.pricing.mode : "standard";
   const value = Math.max(0, Number(d?.pricing?.value) || 0);
@@ -60,8 +60,8 @@ export const courier_customers = onCall(async (req) => {
 });
 
 export const courier_customerUpsert = onCall(async (req) => {
-  const { uid, orgId } = await requireCourier(req, "customers.manage");
-  const c = cleanCustomer(req.data?.customer);
+  const { uid, orgId, org } = await requireCourier(req, "customers.manage");
+  const c = await cleanCustomer(req.data?.customer, String(org.countryCode ?? "ZM"));
   const id = typeof req.data?.customer?.id === "string" && /^cus_[a-z0-9]{12}$/.test(req.data.customer.id) ? req.data.customer.id : `cus_${randomBytes(6).toString("hex")}`;
   const before = (await custRef(orgId, id).get()).data() ?? null;
   const clash = await db.collection(`orgs/${orgId}/customers`).where("phone", "==", c.phone).limit(2).get();
@@ -84,9 +84,11 @@ export const courier_tariff = onCall(async (req) => {
 });
 
 async function priceFor(org: any, customer: any | null, pickup: any, d: any) {
-  const { parcelQuote, parcelStop } = await import("../parcels");
+  const { parcelQuote, parcelStopIn } = await import("../parcels");
+  const { parcelContext } = await import("../country/local");
+  const ctx = await parcelContext(org.countryCode ?? "ZM");
   const cfg = await loadConfig();
-  const q = await parcelQuote(parcelStop(pickup, "pickup"), parcelStop(d.dropoff, "delivery address"), 0, cfg, d.weightBand);
+  const q = await parcelQuote(await parcelStopIn(pickup, "pickup", ctx), await parcelStopIn(d.dropoff, "delivery address", ctx), 0, cfg, d.weightBand, ctx);
   return { q, ...courierPrice(q.totalNgwee, tariffOf(org), customer?.pricing ?? null) };
 }
 
@@ -98,7 +100,7 @@ export const courier_quote = onCall({ secrets: SECRETS }, async (req) => {
   const pickup = d.pickup ?? cust?.addresses?.[0];
   if (!pickup) throw new HttpsError("invalid-argument", "Choose the collection address.");
   const p = await priceFor(org, cust, pickup, d);
-  return { platformNgwee: p.q.totalNgwee, customerPriceNgwee: p.priceNgwee, marginNgwee: p.marginNgwee, distanceKm: p.q.distanceKm, etaMin: p.q.etaMin };
+  return { currency: p.q.currency, platformNgwee: p.q.totalNgwee, customerPriceNgwee: p.priceNgwee, marginNgwee: p.marginNgwee, distanceKm: p.q.distanceKm, etaMin: p.q.etaMin };
 });
 
 /**
@@ -118,7 +120,7 @@ export const courier_book = onCall({ secrets: SECRETS }, async (req) => {
   const { createParcelFor } = await import("../parcels");
   const key = String(req.data?.idempotencyKey ?? "");
   const r = await createParcelFor({
-    id: key ? pclFrom(`${orgId}|${uid}|${key}`) : undefined,
+    id: key ? pclFrom(`${orgId}|${uid}|${key}`) : undefined, countryCode: org.countryCode ?? "ZM",
     sender: { uid, name: `${org.tradingName ?? org.name} for ${cust.name}`, msisdn: cust.phone, role: "COURIER" },
     pickup, dropoff: d.dropoff, weightBand: d.weightBand, description: d.description, instructions: d.instructions, handlingNotes: d.handlingNotes, receiver: d.receiver,
     scheduledFor: d.scheduledFor ?? null,
@@ -171,7 +173,7 @@ export const courier_recordCustomerPayment = onCall(async (req) => {
 /** Invite a registered SeloNaChipa rider into the courier's own fleet (they accept in the app). */
 export const courier_fleetInvite = onCall({ secrets: [...SMS_SECRETS] }, async (req) => {
   const { uid, orgId, org } = await requireCourier(req, "fleet.manage");
-  const msisdn = normaliseMsisdn(req.data?.msisdn);
+  const msisdn = await msisdnIn(req.data?.msisdn, String(org.countryCode ?? "ZM"));
   if (!msisdn) throw new HttpsError("invalid-argument", "Enter the rider's mobile number.");
   const idx = (await db.doc(`msisdnIndex/${msisdn}`).get()).data();
   if (!idx || idx.role !== "RIDER") throw new HttpsError("failed-precondition", "That number isn't a SeloNaChipa rider. They register through the normal rider sign-up first.");
@@ -272,7 +274,7 @@ export const portal_customerBook = onCall({ secrets: SECRETS }, async (req) => {
   const { createParcelFor } = await import("../parcels");
   const key = String(req.data?.idempotencyKey ?? "");
   const r = await createParcelFor({
-    id: key ? pclFrom(`cust|${orgId}|${uid}|${key}`) : undefined,
+    id: key ? pclFrom(`cust|${orgId}|${uid}|${key}`) : undefined, countryCode: org.countryCode ?? "ZM",
     sender: { uid, name: me.fullName ?? cust.name, msisdn: me.msisdn ?? cust.phone, role: me.role ?? "BUYER" },
     pickup, dropoff: d.dropoff, weightBand: d.weightBand, description: d.description, instructions: d.instructions, receiver: d.receiver, scheduledFor: d.scheduledFor ?? null,
     payment: { mode: "mobile_money", wallet: d.walletMsisdn ?? me.msisdn },

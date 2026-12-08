@@ -187,3 +187,14 @@ The full unit suite passes: 486 tests.
 - The proposed values and cost assumptions need business approval.
 - Fuel prices must be kept up to date by hand.
 - Delivery economics reads up to 4,000 records per query and warns when it truncates.
+
+## 11. Tariffs per country (outside Zambia)
+
+The Delivery tariffs page has a **Country** selector. Each country has its own draft, published version, history,
+next-version schedule and fuel prices, all stored on `countryCommerce/{cc}` (versions in `tariffVersions/{cc}_v{n}`,
+drafts in `tariffVersions/draft_{cc}`). Amounts are entered in the country's own currency (major units, e.g. USD 1.50 for
+Zimbabwe). The "per km looks wrong" check (over 200 per km) applies to kwacha only. With no published tariff in a
+country, its deliveries use the country's local delivery prices. Zambia's tariffs are unchanged.
+
+Known limit: the economics assessment table on the tariff page shows amounts for currencies with no decimals (UGX)
+scaled by 100; the price preview is correct.

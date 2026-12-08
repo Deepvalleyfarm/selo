@@ -86,7 +86,7 @@ export async function restaurantCheckout(sellerUid: string, listings: FirebaseFi
   const branch = picked.branch as ReturnType<typeof branchOf>;
   const extras: number[] = [], modLabels: string[][] = [], picks: Picks[] = [], stations: string[] = [];
   for (const [k, it] of items.entries()) {
-    const r = priceModifiers(fields[k]?.modifierGroups ?? [], it.mods ?? {});
+    const r = priceModifiers(fields[k]?.modifierGroups ?? [], it.mods ?? {}, String(listings[k].get("currency") ?? "ZMW"));
     if (!r.ok) throw new HttpsError("invalid-argument", `${listings[k].get("title")}: ${r.error}`);
     // A branch price set by head office replaces the listing price at that branch (the difference rides with the options).
     const branchPrice = fields[k]?.branchPriceNgwee?.[branch.id];
@@ -232,7 +232,7 @@ export const merchant_order = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY]
         const release = await releaseCollectionInTx(tx, orderId, o, uid);
         tx.update(orderRef(orderId), { "kitchen.status": "collected", "kitchen.collectedAt": FieldValue.serverTimestamp(), "kitchen.collectedBy": uid });
         after.notify = async () => {
-          if (release) await notify(o.sellerUid, "Payment released", `Order ${orderId} was collected. K${(release / 100).toFixed(2)} is now in your Selo Ledger.`, "PAYOUT");
+          if (release) await notify(o.sellerUid, "Payment released", `Order ${orderId} was collected. ${(await import("../money")).moneyText(release, o.currency ?? "ZMW")} is now in your Selo Ledger.`, "PAYOUT");
           await notify(o.buyerUid, "Order collected", `Enjoy your meal from ${o.sellerName}! Tap to rate it.`, "COLLECTED", `selo://orders/${orderId}`);
         };
         return { status: "collected" };

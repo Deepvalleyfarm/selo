@@ -101,8 +101,28 @@ describe("buying and selling outside Zambia", () => {
     expect(keSees).toContain(ke.listing); expect(keSees).not.toContain(zm.listing);
     expect(zmSees).toContain(zm.listing); expect(zmSees).not.toContain(ke.listing);
   });
-  it("parcels stay Zambia-only for now", async () => {
-    expect((await errOf(call(P.parcel_quote, { pickup: {}, dropoff: {} }, ke.buyer)))?.message).toBe("Parcel delivery is available in Zambia only for now.");
+  it("parcels are closed in a country until a Super Admin opens them", async () => {
+    expect((await errOf(call(P.parcel_quote, { pickup: {}, dropoff: {} }, ke.buyer)))?.message).toBe("Parcel delivery in Kenya isn't open yet.");
+  });
+  it("once opened, parcels quote in KES inside Kenya's service cities only", async () => {
+    const LA = await import("../src/country/localAdmin"), L = await import("../src/country/local"), G = await import("../src/geozones/store");
+    await db.doc(`geoProvinces/ke-nairobi-${T}`).set({ name: "Nairobi", countryCode: "KE", isActive: true, centroid: DROP });
+    await db.doc(`geoCities/ke-nairobi-${T}`).set({ provinceId: `ke-nairobi-${T}`, name: "Nairobi", centroid: DROP, radiusM: 30_000, isActive: true });
+    await G.geoData(true);
+    const prices = { code: "KE", enabled: true, baseMinor: 10_000, perKmMinor: 2_000, minMinor: 15_000, reason: "Kenya parcels pilot" };
+    expect((await errOf(sa(LA.admin_countryParcels_save, prices)))?.message).toMatch(/Confirm the production change/);
+    await sa(LA.admin_countryParcels_save, { ...prices, confirmProductionChange: true });
+    L._clearLocalCache();
+    const near = { lat: DROP.lat + 0.01, lng: DROP.lng + 0.01, label: "Kilimani" };
+    const q = await call(P.parcel_quote, { pickup: { ...DROP, label: "Westlands" }, dropoff: near, weightBand: "0-2" }, ke.buyer);
+    expect(q).toMatchObject({ currency: "KES", countryCode: "KE", cityName: "Nairobi" });
+    expect(q.deliveryFeeNgwee).toBeGreaterThanOrEqual(15_000);
+    expect(q.pickupSmsAvailableFeeNgwee).toBeNull(); // pickup SMS is a separate extra, still off
+    const far = { lat: -4.04, lng: 39.67, label: "Mombasa" };
+    expect((await errOf(call(P.parcel_quote, { pickup: { ...DROP, label: "Westlands" }, dropoff: far }, ke.buyer)))?.message).toMatch(/outside the cities we serve in Kenya/);
+    await sa(LA.admin_countryParcels_save, { ...prices, enabled: false, confirmProductionChange: true });
+    await db.doc(`geoCities/ke-nairobi-${T}`).delete(); await db.doc(`geoProvinces/ke-nairobi-${T}`).delete();
+    L._clearLocalCache(); await G.geoData(true);
   });
   it("Zambia is unchanged: kwacha, platform config, pickup SMS still offered", async () => {
     const q = await call(E.order_quote, order(zm.listing, "+260971400001"), zm.buyer);

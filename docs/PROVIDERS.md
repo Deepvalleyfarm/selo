@@ -1,6 +1,6 @@
-# Payment & SMS providers (switch without code)
+# Payment, SMS & email providers (switch without code)
 
-Back office → System → **Payment & SMS providers** (Super Admin changes; operations and finance view and test).
+Back office → System → **Payment, SMS & email providers** (Super Admin changes; operations and finance view and test).
 
 ## Model
 - Each service — **Payments** (mobile money collections, payouts, status checks, wallet-name lookups) and **SMS**
@@ -38,3 +38,21 @@ Every change is in the audit log with who, when, before/after (never secrets) an
 
 Code: `functions/src/rails/` (`rails-core.ts` rules, `store.ts`, `payments.ts`, `sms.ts`, `admin.ts`);
 `lipila.ts` exports the rail as `lipila` / `payments`, so existing features needed no change.
+
+## Email (off until you add a provider)
+Email is a third service on the same page (**Payment, SMS & email providers**). No email provider is built in: until
+a Super Admin adds one and makes it active, nothing is emailed and the restaurant portal says email isn't switched on.
+
+1. **+ Email API** — a template for any transactional email API (JSON over HTTPS). Fill `baseUrl`, the sender
+   `from` (on a domain you have verified with that provider), `fromName`, optional `replyTo`, `auth`, and `ops.send`
+   (method, path, body). Placeholders: `{{to}}` (comma-separated), `{{toList}}` (a JSON list), `{{toFirst}}`,
+   `{{subject}}`, `{{text}}`, `{{html}}`, `{{from}}`, `{{fromName}}`, `{{replyTo}}`, `{{reference}}`, `{{var.NAME}}`,
+   `{{secret.NAME}}`. `okPath` / `okValues` read success from the answer (otherwise any 2xx counts).
+2. Put the API key in the write-only `apiKey` credential.
+3. **Test**: *Preview request* (secrets masked), then *Send test email* to your own address.
+4. Make it the active email provider (with a reason). A backup takes over when the active one fails.
+
+What is emailed once a provider is active: restaurant notifications whose **Email** box is ticked (to the ticked roles'
+saved addresses and the restaurant's contact email), postpaid notices to a business's billing contact, and claim
+decisions to its contact email. Each attempt is logged in `email_logs` with masked addresses (no bodies for sensitive
+events), kept 180 days.

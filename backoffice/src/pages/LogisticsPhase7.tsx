@@ -56,6 +56,14 @@ export function ContractsPanel({ fin, accounts }: { fin: boolean; accounts: any[
   </Panel>;
 }
 
+function AdminClaimPhotos({ c }: { c: any }) {
+  const [urls, setUrls] = useState<string[] | null>(null);
+  const n = (c.photos ?? []).length;
+  if (!n) return <span className="mute">—</span>;
+  return <>{!urls ? <button className="btn out sm" onClick={() => callAdmin("admin_logisticsClaimPhotos", { claimId: c.id }).then((r: any) => setUrls(r.photos.map((p: any) => p.url))).catch((e: any) => alert(e.message))}>View {n}</button>
+    : <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>{urls.map((u) => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="Claim photo" style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 4 }} /></a>)}</div>}</>;
+}
+
 export function ClaimsPanel({ ops, fin }: { ops: boolean; fin: boolean }) {
   const [rows, setRows] = useState<any[] | null>(null), [status, setStatus] = useState("submitted");
   const { busy, run, Msg } = useAction();
@@ -76,7 +84,7 @@ export function ClaimsPanel({ ops, fin }: { ops: boolean; fin: boolean }) {
     <Table<any> rows={rows ?? []} empty={rows ? "No claims here." : "Loading…"} cols={[
       { h: "Organisation", r: (c) => <><b>{c.orgName}</b><div className="mute">{c.parcelId}</div></> }, { h: "Type", r: (c) => c.type },
       { h: "Claimed", r: (c) => <>{K(c.amountNgwee)}<div className="mute">cap {K(c.capNgwee)}</div></> }, { h: "Approved", r: (c) => c.approvedNgwee != null ? K(c.approvedNgwee) : "—" },
-      { h: "What happened", r: (c) => <span className="mute">{c.description}</span> }, { h: "Status", r: (c) => <>{c.status.replace("_", " ")}{c.settlementMethod ? <div className="mute">{c.settlementMethod.replace("_", " ")}</div> : null}</> },
+      { h: "What happened", r: (c) => <span className="mute">{c.description}</span> }, { h: "Photos", r: (c) => <AdminClaimPhotos c={c} /> }, { h: "Status", r: (c) => <>{c.status.replace("_", " ")}{c.settlementMethod ? <div className="mute">{c.settlementMethod.replace("_", " ")}</div> : null}</> },
       { h: "Made", r: (c) => day(c.createdAt) },
       { h: "", r: (c) => can && <div className="row">
         {c.status === "submitted" && <button className="btn out sm" disabled={busy} onClick={() => act(c, "review")}>Review</button>}

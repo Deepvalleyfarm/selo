@@ -252,7 +252,7 @@ export async function verifyDeliveryCodeCore(inp: VerifyInput, deps: Deps = live
 
 interface ReleasePost {
   riderUid: string; riderEarningsNgwee: number; payerUid: string; senderUid: string; receiverUid: string | null; receiverMsisdn: string;
-  senderMsisdn: string | null; seller?: { uid: string; amountNgwee: number; wallet: string } | null; buyerUid?: string; override: boolean;
+  senderMsisdn: string | null; seller?: { uid: string; amountNgwee: number; wallet: string } | null; buyerUid?: string; override: boolean; currency?: string;
 }
 
 /**
@@ -335,7 +335,7 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
   tx.set(db.collection("socialFundTransactions").doc(), { riderUid, kind, orderId: id, amountNgwee: fund, type: "CONTRIBUTION", at: FieldValue.serverTimestamp() });
   const revTotal = Object.values(revenue).reduce((a, b) => a + b, 0);
   if (revTotal !== 0) tx.set(db.doc(`platformRevenue/rev_release_${kind}_${id}`), { source: kind === "parcel" ? "parcel_fees" : "order_rider_fees", kind, orderId: id,
-    amountNgwee: revTotal, breakdown: revenue, override: o.override, at: FieldValue.serverTimestamp() });
+    countryCode: d.countryCode ?? "ZM", currency: d.currency ?? "ZMW", amountNgwee: revTotal, breakdown: revenue, override: o.override, at: FieldValue.serverTimestamp() });
   tx.create(releaseGuard(kind, id), { kind, orderId: id, riderUid, riderEarningsNgwee: riderEarnings, socialFundNgwee: fund, override: o.override, by: o.by,
     reason: o.reason ?? null, at: FieldValue.serverTimestamp() });
   tx.update(docRef(kind, id), { [statusField(kind)]: "DELIVERED", [`timeline.DELIVERED`]: FieldValue.serverTimestamp(), deliveredAt: FieldValue.serverTimestamp(),
@@ -347,12 +347,13 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
   const closesAt = Timestamp.fromMillis(now() + cfg.chatCloseAfterMin * 60_000);
   for (const suffix of ["rb", "rs"]) tx.set(db.doc(`chats/${id}_${suffix}`), { closesAt }, { merge: true });
   return { riderUid, riderEarningsNgwee: riderEarnings, payerUid: v.payerUid, senderUid: v.senderUid, receiverUid: v.receiverUid, receiverMsisdn: v.receiverMsisdn,
-    senderMsisdn: kind === "parcel" ? d.senderMsisdn ?? null : null, seller, buyerUid: kind === "order" ? d.buyerUid : undefined, override: o.override };
+    senderMsisdn: kind === "parcel" ? d.senderMsisdn ?? null : null, seller, buyerUid: kind === "order" ? d.buyerUid : undefined, override: o.override, currency: d.currency ?? "ZMW" };
 }
 
 /** After commit: seller payout, notifications (§9.7), referral credit, live-location clean-up. Failures here never undo the release. */
 async function afterRelease(kind: OrderKind, id: string, p: ReleasePost) {
-  const earn = `K${(p.riderEarningsNgwee / 100).toFixed(2)}`;
+  const { formatMoney } = await import("./country/commerce");
+  const earn = formatMoney(p.riderEarningsNgwee, p.currency ?? "ZMW");
   const jobs: Promise<unknown>[] = [
     notify(p.riderUid, "Delivery confirmed", `Your Earnings: ${earn}`, "DELIVERY_CONFIRMED"),
   ];
@@ -360,10 +361,10 @@ async function afterRelease(kind: OrderKind, id: string, p: ReleasePost) {
     jobs.push(notify(p.senderUid, "Parcel delivered", `Your parcel ${id} was delivered and confirmed with the receiver's code.`, "DELIVERED", deepLink(kind, id)));
     jobs.push(sendTemplate("PARCEL_DELIVERED", p.senderMsisdn, [id], id));
     if (p.receiverUid) jobs.push(notify(p.receiverUid, "Delivered", `Parcel ${id} is marked delivered. Rate your rider in the app.`, "DELIVERED", deepLink(kind, id)));
-    jobs.push(referralCredit(p.senderUid, id));
+    if ((p.currency ?? "ZMW") === "ZMW") jobs.push(referralCredit(p.senderUid, id)); // referral parcel credit is kwacha (Zambia)
   } else {
     jobs.push(notify(p.payerUid, "Order delivered", "Delivery confirmed with your code. Tap to rate your rider.", "DELIVERED", deepLink(kind, id)));
-    if (p.seller) jobs.push(notify(p.seller.uid, "Payment released", `Order ${id} was delivered. K${(p.seller.amountNgwee / 100).toFixed(2)} is now in your Selo Ledger.`, "PAYOUT"));
+    if (p.seller) jobs.push(notify(p.seller.uid, "Payment released", `Order ${id} was delivered. ${formatMoney(p.seller.amountNgwee, p.currency ?? "ZMW")} is now in your Selo Ledger.`, "PAYOUT"));
   }
   const results = await Promise.allSettled(jobs);
   results.filter((r) => r.status === "rejected").forEach((r) => logger.warn("post-release step failed", kind, id, String((r as PromiseRejectedResult).reason)));

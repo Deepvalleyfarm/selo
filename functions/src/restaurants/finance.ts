@@ -13,6 +13,7 @@ import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { DB_ID, db, SMS_SECRETS } from "../config";
 import { kwachaToNgwee } from "../domain";
 import { str } from "../util";
+import { moneyText } from "../money";
 import { EXCEPTION_LABEL, findExceptions, statement, summarise, toCsv, type ExceptionType, type LedgerRow, type OrderRow, type PayoutRow, type Statement } from "./finance-rules";
 import { lusaka } from "./kitchen";
 import { isOrgRole, type Membership } from "./model";
@@ -32,7 +33,7 @@ function range(from: unknown, to: unknown, maxDays = 92) {
 const chunks = <T>(xs: T[], n = 30) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
 function orderRow(id: string, o: FirebaseFirestore.DocumentData): OrderRow {
-  return { id, state: o.state, kitchenStatus: o.kitchen?.status ?? null, branchId: o.branchId ?? null, branchName: o.branchName ?? null, createdMs: ms(o.createdAt),
+  return { id, currency: o.currency ?? "ZMW", state: o.state, kitchenStatus: o.kitchen?.status ?? null, branchId: o.branchId ?? null, branchName: o.branchName ?? null, createdMs: ms(o.createdAt),
     items: (o.items ?? []).map((i: any) => ({ title: i.title, qty: i.qty, unitNgwee: i.unitNgwee ?? 0, lineNgwee: i.lineNgwee ?? (i.unitNgwee ?? 0) * i.qty, modsNgwee: i.modsNgwee ?? 0, mods: i.mods ?? [] })),
     goodsNgwee: o.goodsNgwee ?? 0, savingsNgwee: o.pricing?.savingsNgwee ?? 0, deliveryNgwee: o.deliveryNgwee ?? 0, serviceFeeNgwee: o.serviceFeeNgwee ?? 0,
     processingFeeNgwee: o.processingFeeNgwee ?? 0, totalNgwee: o.totalNgwee ?? 0, paymentStatus: o.paymentStatus, paidRef: o.paidRef ?? null, fulfilment: o.fulfilment ?? "delivery",
@@ -177,7 +178,7 @@ export const onRestaurantPayout = onDocumentWritten({ document: "payouts/{ref}",
   const o = (await db.doc(`orders/${a.orderId}`).get()).data();
   if (!o?.orgId) return;
   const { orgNotify } = await import("./notifications");
-  const K = (n: number) => `K${(n / 100).toFixed(2)}`;
+  const K = (n: number) => moneyText(n, a.currency ?? o.currency ?? "ZMW");
   if (a.status === "DISBURSED") await orgNotify(o.orgId, o.branchId ?? null, "settlement_confirmed", `Settlement paid: ${K(a.amountNgwee)}`, `Order #${String(a.orderId).slice(-6).toUpperCase()} · reference ${e.params.ref}.`, "#finance", `pay_${e.params.ref}_ok`);
   if (["FAILED_RETRY", "ESCALATED"].includes(a.status)) await orgNotify(o.orgId, o.branchId ?? null, "settlement_failed", `Settlement failed: ${K(a.amountNgwee)}`, `Order #${String(a.orderId).slice(-6).toUpperCase()} · ${a.lastError ?? "the mobile money transfer failed"}. It's being retried; check your payout wallet.`, "#finance", `pay_${e.params.ref}_${a.status}`);
 });

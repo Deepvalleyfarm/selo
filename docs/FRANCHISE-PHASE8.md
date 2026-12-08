@@ -154,7 +154,7 @@ People in the launch countries can open an account once SeloNaChipa operates the
 |---|---|---|---|---|
 | Malawi | MW | MWK | +265 | en |
 | Botswana | BW | BWP | +267 | en |
-| Zimbabwe | ZW | ZWG (USD also supported) | +263 | en |
+| Zimbabwe | ZW | USD (ZWG also supported) | +263 | en |
 | Namibia | NA | NAD | +264 | en |
 | Mozambique | MZ | MZN | +258 | pt |
 | Tanzania | TZ | TZS | +255 | sw |
@@ -226,12 +226,35 @@ and `order-lifecycle.ts`. Back office: Countries & tax → Country configuration
 - **App:** prices, balances, rider earnings, statements and seller exports show the account's currency (`Fees.currency`
   from the user's profile); price inputs convert with the currency's own decimals (UGX none).
 
+## Parcels, logistics and the extras outside Zambia (app 7.19.0)
+
+Everything below stays **off** in every country until a Super Admin switches it on, with a reason, in the back office.
+Turning on anything that takes money (parcels, pickup SMS fee, Growth budgets) also needs the production-change
+confirmation. Zambia is unchanged.
+
+**Zimbabwe uses US dollars.** New Zimbabwe records default to USD (ZWG stays accepted). If Zimbabwe was already added
+with ZWG in production, change its currency to USD under Countries & tax before setting any prices there; local prices
+saved in another currency are refused until they are saved again in USD.
+
+| Feature | Where it's switched on | What happens in that country |
+|---|---|---|
+| Parcels | Country configuration → **Parcels** | Local parcel prices (base, per km, minimum, service fee %, insurance) in the country's currency; service cities from Zones & cities; numbers must be local; payments use the country's payment routing. |
+| Business logistics | Follows Parcels | Corporate and courier organisations take the applicant's country and currency. Shipments, postpaid accounts, invoices (local billing periods and due dates), claims and recurring collections (local time) all use it. A charge in another currency is refused. Inter-town routes stay Zambia-only. |
+| Delivery tariffs | Delivery tariffs → **Country** selector | Its own draft, publish, history and fuel prices, entered in the country's currency. With no published tariff, deliveries use the country's local delivery prices. |
+| Restaurants | Country configuration → **Extras** | Restaurant applications open there; menus and orders in the local currency. |
+| Pickup SMS | Extras (with its fee) | The opt-in pickup SMS and its fee in local minor units; times in the country's time zone. |
+| Coupons | Extras | SMS coupons for failed pickup SMS, valued in the order's currency. |
+| Growth credits | Extras (needs monthly and total budgets) | Growth Rewards earned and spent in the country's currency, with its own budgets and totals; never mixed with kwacha. Campaigns stay Zambian. |
+
+**SMS wording per country.** Every SMS template can be reworded per country under Country configuration → SMS →
+template overrides. Templates carry no currency of their own: amounts are passed already formatted in the record's
+currency, and times use the country's time zone.
+
 ## Still to decide or build
-- **Still Zambia-only:** parcels and business logistics, restaurants, vehicle tariffs, pickup SMS, coupons and Growth
-  credits. SMS texts are written in kwacha terms and need local wording per country.
+- **Still Zambia-only:** inter-town (hub) logistics and Growth campaigns. Everything else above can be switched on per country.
 - **Local prices per country** (`countryCommerce`) are yours to set: none are configured in production.
 - **Per country, before pilot:**
-  1. confirm the currency (Zimbabwe: ZWG or USD) and set local prices;
+  1. confirm the currency (Zimbabwe: USD) and set local prices, parcel prices and tariffs;
   2. set tax;
   3. add SMS and mobile-money providers under Payment & SMS providers;
   4. fill in Country configuration;

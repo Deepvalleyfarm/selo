@@ -12,7 +12,7 @@ export type LaunchCountry = { code: string; name: string; currency: string; prec
 export const LAUNCH_COUNTRIES: LaunchCountry[] = [
   { code: "MW", name: "Malawi", currency: "MWK", precision: 2, callingCode: "+265", timezone: "Africa/Blantyre", language: "en" },
   { code: "BW", name: "Botswana", currency: "BWP", precision: 2, callingCode: "+267", timezone: "Africa/Gaborone", language: "en" },
-  { code: "ZW", name: "Zimbabwe", currency: "ZWG", precision: 2, callingCode: "+263", timezone: "Africa/Harare", language: "en", supportedCurrencies: ["ZWG", "USD"] },
+  { code: "ZW", name: "Zimbabwe", currency: "USD", precision: 2, callingCode: "+263", timezone: "Africa/Harare", language: "en", supportedCurrencies: ["USD", "ZWG"] },
   { code: "NA", name: "Namibia", currency: "NAD", precision: 2, callingCode: "+264", timezone: "Africa/Windhoek", language: "en" },
   { code: "MZ", name: "Mozambique", currency: "MZN", precision: 2, callingCode: "+258", timezone: "Africa/Maputo", language: "pt" },
   { code: "TZ", name: "Tanzania", currency: "TZS", precision: 2, callingCode: "+255", timezone: "Africa/Dar_es_Salaam", language: "sw" },

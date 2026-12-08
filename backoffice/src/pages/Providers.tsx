@@ -4,7 +4,7 @@ import { useSession } from "../lib/session";
 import { Page, Panel, Table, useAction } from "../lib/ui";
 
 const when = (ms?: number | null) => (ms ? new Date(ms).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
-const KIND_LABEL: Record<string, string> = { payments: "Payments (mobile money)", sms: "SMS" };
+const KIND_LABEL: Record<string, string> = { payments: "Payments (mobile money)", sms: "SMS", email: "Email" };
 
 /** Starting points for a new provider: everything stays editable. */
 const TEMPLATES: Record<string, { kind: string; type: string; name: string; config: any }> = {
@@ -26,6 +26,12 @@ const TEMPLATES: Record<string, { kind: string; type: string; name: string; conf
     baseUrl: "https://api.example.com", senderId: "Mabala", msisdnFormat: "260", auth: { type: "header", header: "x-api-key", value: "{{secret.apiKey}}" },
     ops: { send: { method: "POST", path: "/sms/send", body: { to: "{{to}}", message: "{{message}}", from: "{{senderId}}" }, okPath: "", okValues: ["true", "success", "sent"] } },
   } },
+  // Any transactional email API: replace the URL, path and body with the provider's own. The sender domain must be
+  // verified with that provider. Nothing is sent until this provider is made the active email provider.
+  generic_email: { kind: "email", type: "generic_rest", name: "Email API", config: {
+    baseUrl: "https://api.example.com", from: "no-reply@example.com", fromName: "SeloNaChipa", replyTo: "", auth: { type: "bearer" },
+    ops: { send: { method: "POST", path: "/emails", body: { from: "{{fromName}} <{{from}}>", to: "{{toList}}", subject: "{{subject}}", text: "{{text}}", html: "{{html}}" }, okPath: "", okValues: ["true", "success", "queued", "accepted"] } },
+  } },
 };
 
 const json = (v: unknown) => JSON.stringify(v ?? {}, null, 2);
@@ -41,18 +47,18 @@ export default function Providers() {
   const { busy, run, Msg } = useAction();
   const load = () => callAdmin("admin_railsOverview", {}).then(setD).catch(() => setD(null));
   useEffect(() => { load(); }, []);
-  if (!d) return <Page title="Payment & SMS providers" sub="Loading…"><div className="empty">Loading…</div></Page>;
+  if (!d) return <Page title="Payment, SMS & email providers" sub="Loading…"><div className="empty">Loading…</div></Page>;
   const nameOf = (kind: string, id: string | null) => !id ? "None" : id === "env" ? d.deployment[kind].name : d.providers.find((p: any) => p.id === id)?.name ?? id;
   const ask = (msg: string) => { const r = prompt(`${msg}\nReason (kept in the audit log):`); return r && r.trim().length >= 5 ? r.trim() : null; };
 
-  return <Page title="Payment & SMS providers" sub="Switch providers without code changes · one active per service · a backup takes over when the active one is down">
+  return <Page title="Payment, SMS & email providers" sub="Email is off until an email provider is active · switch providers without code changes · one active per service · a backup takes over when the active one is down">
     <Msg />
-    {(["payments", "sms"] as const).map((kind) => <RouteCard key={kind} kind={kind} d={d} superAdmin={superAdmin} busy={busy} nameOf={nameOf}
+    {(["payments", "sms", "email"] as const).map((kind) => <RouteCard key={kind} kind={kind} d={d} superAdmin={superAdmin} busy={busy} nameOf={nameOf}
       onSave={async (route: any) => { const reason = ask(`Make ${nameOf(kind, route.active)} the active ${KIND_LABEL[kind]} provider?`); if (!reason) return;
         if (await run("admin_railsSetRoute", { kind, ...route, reason }, "Saved — new requests use it now.")) load(); }} />)}
 
     <Panel title="Providers" right={superAdmin && <div className="row">{Object.entries(TEMPLATES).map(([k, t]) =>
-      <button key={k} className="btn sm out" onClick={() => setEdit({ ...t, config: json(t.config), secrets: {}, reason: "" })}>+ {t.type === "generic_rest" ? (t.kind === "payments" ? "Payment API (e.g. Jabu Wallet)" : "SMS API") : t.type === "lipila" ? "Lipila account" : "Beem account"}</button>)}</div>}>
+      <button key={k} className="btn sm out" onClick={() => setEdit({ ...t, config: json(t.config), secrets: {}, reason: "" })}>+ {t.type === "generic_rest" ? (t.kind === "payments" ? "Payment API (e.g. Jabu Wallet)" : t.kind === "email" ? "Email API" : "SMS API") : t.type === "lipila" ? "Lipila account" : "Beem account"}</button>)}</div>}>
       <Table<any> rows={[
         ...(["payments", "sms"] as const).map((k) => ({ id: `env_${k}`, deployment: true, kind: k, name: d.deployment[k].name, type: k === "payments" ? "lipila" : "beem", status: d.deployment[k].problem ? "not configured" : "enabled",
           health: d.deployment[k].health, problem: d.deployment[k].problem })),
@@ -80,11 +86,13 @@ export default function Providers() {
     {edit && <Editor edit={edit} setEdit={setEdit} busy={busy} onSave={async (body: any) => { if (await run("admin_railsProviderSave", body, "Provider saved.")) { setEdit(null); load(); } }} />}
 
     {test && <Panel title={`Test · ${test.name}`} right={<button className="link" onClick={() => setTest(null)}>Close</button>}>
-      <div className="row"><label>Phone number (yours)<input value={test.msisdn} onChange={(e) => setTest({ ...test, msisdn: e.target.value })} placeholder="0977 123 456" /></label>
+      <div className="row">{test.kind === "email" ? <label>Email address (yours)<input type="email" value={test.email ?? ""} onChange={(e) => setTest({ ...test, email: e.target.value })} placeholder="you@company.com" /></label>
+        : <label>Phone number (yours)<input value={test.msisdn} onChange={(e) => setTest({ ...test, msisdn: e.target.value })} placeholder="0977 123 456" /></label>}
         <button className="btn sm out" disabled={busy} onClick={async () => setResult(await run("admin_railsTest", { ...test, test: "preview" }, "Preview ready."))}>Preview request</button>
         {test.kind === "payments" && <button className="btn sm out" disabled={busy || !test.msisdn} onClick={async () => setResult(await run("admin_railsTest", { ...test, test: "lookup" }, "Lookup done."))}>Name lookup</button>}
         {test.kind === "payments" && <button className="btn sm" disabled={busy || !test.msisdn} onClick={async () => { if (!confirm(`Send a real K1 payment prompt to ${test.msisdn}?`)) return;
           setResult(await run("admin_railsTest", { ...test, test: "collect", confirm: true }, "Prompt sent — approve it on the phone.")); }}>K1 test collection</button>}
+        {test.kind === "email" && <button className="btn sm" disabled={busy || !test.email} onClick={async () => setResult(await run("admin_railsTest", { ...test, test: "email" }, "Test email sent."))}>Send test email</button>}
         {test.kind === "sms" && <button className="btn sm" disabled={busy || !test.msisdn} onClick={async () => setResult(await run("admin_railsTest", { ...test, test: "sms" }, "Test SMS sent."))}>Send test SMS</button>}
       </div>
       {result && <pre className="code">{JSON.stringify(result, null, 2)}</pre>}

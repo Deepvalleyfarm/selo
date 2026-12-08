@@ -1,7 +1,7 @@
 /**
  * Integration rails storage: providers saved from the back office, the active provider per job, and which provider
  * handled each transaction.
- *   railProviders/{id}   { kind: payments|sms, type: lipila|beem|generic_rest, name, status: enabled|disabled, config, secretsEnc, secretHints }
+ *   railProviders/{id}   { kind: payments|sms|email, type: lipila|beem|generic_rest, name, status: enabled|disabled, config, secretsEnc, secretHints }
  *   railsConfig/{kind}   { active, backup, autoFailover } — exactly one active provider per service; "env" = the provider
  *                        configured in deployment settings (Lipila / Beem); backup takes over when the active one is down
  *   railHealth/{id}      recent successes / failures per provider (shown in the back office)
@@ -13,7 +13,7 @@ import { db } from "../config";
 import { OPEN_API_ENC_KEY } from "../beem/beem.config";
 import { decrypt, encrypt } from "../open/crypto";
 
-export type RailKind = "payments" | "sms";
+export type RailKind = "payments" | "sms" | "email";
 export interface RailProvider {
   id: string; kind: RailKind; type: "lipila" | "beem" | "generic_rest"; name: string; status: "active" | "disabled";
   config: Record<string, any>; secrets: Record<string, string>; // decrypted, server memory only

@@ -84,11 +84,13 @@ export function Settings({ orgId, detail, perms, reload }: Ws) {
     run(async () => { await call("logistics_uploadDocument", { orgId, name, contentType: file.type, base64: b64 }); reload(); }, "Uploaded.");
   };
   if (!perms.has("settings.manage")) return <><h2>Organisation</h2><p>{o.name} · {o.kind} · {o.status}</p></>;
+  const address = <PortalAddress orgId={orgId} active={o.status === "active"} />;
   return <><h2>Organisation settings</h2><Msg m={m} />
     <div className="card"><h3>{o.name}</h3><p className="small mute">{o.kind === "courier" ? "Courier company" : `Corporate account · ${o.orgType}`} · {o.status}{o.reviewNote ? ` · ${o.reviewNote}` : ""}</p>
       <h4>Verification documents (PDF, JPEG or PNG, up to 4 MB)</h4>
       <div className="grid3">{["certificate_of_incorporation", "tax_clearance", "director_id", ...(o.kind === "courier" ? ["operating_licence"] : [])].map((d) =>
         <label key={d}>{d.replace(/_/g, " ")} {o.documents.includes(d) ? "✓" : ""}<input type="file" accept="application/pdf,image/jpeg,image/png" onChange={(e) => e.target.files?.[0] && upload(d, e.target.files[0])} /></label>)}</div></div>
+    {address}
     <div className="card stack"><h3>Settings</h3>
       <label className="inline"><input type="checkbox" checked={s.requireReference} onChange={(e) => setS({ ...s, requireReference: e.target.checked })} /> Every booking needs a reference (cost centre, PO…)</label>
       {o.kind === "courier" && <><label>Payout wallet (your margin on customer-paid shipments)<input value={s.payoutWallet} onChange={(e) => setS({ ...s, payoutWallet: e.target.value })} /></label>
@@ -99,4 +101,21 @@ export function Settings({ orgId, detail, perms, reload }: Ws) {
         <p className="small mute">Your customers sign in at {location.origin}/business with the mobile number on their customer record.</p></>}
       <button className="btn" onClick={() => run(async () => { await call("logistics_settings", { orgId, settings: { requireReference: s.requireReference,
         ...(o.kind === "courier" ? { payoutWallet: s.payoutWallet || undefined, branding: { displayName: s.displayName, colour: s.colour, supportPhone: s.supportPhone, welcome: s.welcome } } : {}) } }); reload(); }, "Saved.")}>Save</button></div></>;
+}
+
+/** The organisation's own portal address (https://<name>.selonachipa.com), once SeloNaChipa switches addresses on. */
+function PortalAddress({ orgId, active }: { orgId: string; active: boolean }) {
+  const [d, setD] = useState<any>(null), [slug, setSlug] = useState("");
+  const { m, run } = useMsg();
+  const load = () => call<any>("logistics_domain", { orgId }).then((r) => { setD(r); setSlug(r.slug ?? ""); }).catch(() => setD(null));
+  useEffect(() => { load(); }, [orgId]);
+  if (!d) return null;
+  return <div className="card stack"><h3>Portal address</h3><Msg m={m} />
+    {!d.enabled ? <p className="small mute">Your own address (like <b>yourcompany.{d.base}</b>) will be available here soon.{d.slug ? ` Reserved: ${d.slug}.${d.base}.` : ""}</p>
+      : <>{d.url && <p>Your team signs in at <a href={d.url} target="_blank" rel="noreferrer">{d.url}</a></p>}
+        {active ? <div className="row"><label>Name<input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40))} placeholder="yourcompany" /></label>
+          <span className="mute">.{d.base}</span>
+          <button className="btn sm" disabled={!slug || slug === d.slug} onClick={() => run(async () => { const r = await call("logistics_domainSet", { orgId, slug }); load(); return r; }, d.slug ? "Changed. The old address redirects for 90 days." : "Saved.")}>{d.slug ? "Change" : "Claim"}</button></div>
+          : <p className="small mute">Available once your organisation is approved.</p>}</>}
+  </div>;
 }

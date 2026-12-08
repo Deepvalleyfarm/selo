@@ -5,7 +5,8 @@
  * push is blocked), goes as a push to the phones of the members whose role is configured for it (branch roles only for
  * their branches), and as SMS for the types the restaurant switched SMS on. New orders additionally keep the portal's
  * repeating sound alarm and the existing acceptance escalation (reminder, SMS, auto-cancel).
- * Email is a stored preference only: no email provider is connected to SeloNaChipa yet, and the UI says so.
+ * Email goes to the recipients' saved addresses (and the restaurant's contact email) for the types with email on, through
+ * the email provider chosen in the back office; with no provider active, email is off and the UI says so.
  */
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
@@ -64,6 +65,14 @@ export async function orgNotify(orgId: string, branchId: string | null, type: No
     if (!phones.size && org.get("contact.phone")) phones.add(org.get("contact.phone"));
     for (const to of phones) await sendTemplate("RESTAURANT_ALERT", to, [title, body], `${orgId}:${type}`).catch(() => undefined);
   }
+  if (rule.email) {
+    const E = await import("../rails/email");
+    if (await E.emailAvailable()) {
+      const users = people.length ? await db.getAll(...people.map((p) => db.doc(`users/${p.uid}`))) : [];
+      const to = [...users.map((u) => String(u.get("email") ?? "")), String(org.get("contact.email") ?? "")];
+      await E.sendEmail({ to, subject: `SeloNaChipa: ${title}`, text: `${body}\n\nOpen your restaurant headquarters for details.`, eventType: `RESTAURANT_${type.toUpperCase()}`, referenceId: `${orgId}:${type}` }).catch(() => undefined);
+    }
+  }
 }
 
 /** Notification centre: recent notifications this person may see (branch roles: their branches and org-wide ones). */
@@ -101,7 +110,7 @@ export const merchant_notificationSettings = onCall(async (req) => {
     const next = rulesFor(req.data.rules);
     await org.ref.update({ notificationRules: next });
     await db.collection("orgAudit").add({ orgId, actorUid: uid, action: "notifications.rules_updated", before: org.get("notificationRules") ?? null, after: next, at: FieldValue.serverTimestamp() });
-    return { rules: next, types: NOTIFICATION_TYPES, emailAvailable: false };
+    return { rules: next, types: NOTIFICATION_TYPES, emailAvailable: await (await import("../rails/email")).emailAvailable() };
   }
-  return { rules: rulesFor(org.get("notificationRules")), types: NOTIFICATION_TYPES, emailAvailable: false };
+  return { rules: rulesFor(org.get("notificationRules")), types: NOTIFICATION_TYPES, emailAvailable: await (await import("../rails/email")).emailAvailable() };
 });

@@ -19,8 +19,9 @@ import selo.Nachipa01.ui.theme.Selo
 @Composable
 fun PickupSmsOption(title: String, sub: String, priceNgwee: Long, checked: Boolean, onChecked: (Boolean) -> Unit,
                     appliedCoupon: String?, onApplyCoupon: (String?) -> Unit, couponProblem: String?, couponWaivesNgwee: Long) {
-    // Local-currency commerce: pickup SMS and SMS coupons are Zambian (kwacha) products.
-    if (selo.Nachipa01.domain.Fees.currency != "ZMW") return
+    // Outside Zambia only when the country has pickup SMS switched on (coupons separately).
+    val opts = selo.Nachipa01.domain.Cities.options
+    if (!opts.pickupSms) return
     var field by remember(appliedCoupon) { mutableStateOf(appliedCoupon ?: "") }
     var showCoupon by remember { mutableStateOf(appliedCoupon != null) }
     SeloCard {
@@ -33,7 +34,8 @@ fun PickupSmsOption(title: String, sub: String, priceNgwee: Long, checked: Boole
             Switch(checked = checked || (appliedCoupon != null && couponProblem == null), onCheckedChange = { on -> onChecked(on); if (!on) onApplyCoupon(null) },
                 modifier = Modifier.testTag("pickupSmsSwitch"), colors = SwitchDefaults.colors(checkedTrackColor = Selo.Red))
         }
-        if (!showCoupon) TextButton({ showCoupon = true }, contentPadding = PaddingValues(0.dp)) { Text("Have an SMS coupon?", color = Selo.Red, fontSize = 13.sp) }
+        if (!opts.coupons) Unit
+        else if (!showCoupon) TextButton({ showCoupon = true }, contentPadding = PaddingValues(0.dp)) { Text("Have an SMS coupon?", color = Selo.Red, fontSize = 13.sp) }
         else Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(field, { field = it.uppercase().take(16) }, Modifier.weight(1f).testTag("smsCouponField"), singleLine = true,
                 label = { Text("SMS coupon code") }, placeholder = { Text("SMS-XXXXXX") }, isError = appliedCoupon != null && couponProblem != null)

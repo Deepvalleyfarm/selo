@@ -23,11 +23,12 @@ export function Notifications({ orgId, detail, onRead }: Ctx & { onRead?: () => 
     {list && !list.length && <p className="mute">Nothing yet.</p>}
     {settings && <div className="card"><h3>Who is told</h3>
       <p className="small mute">Push notifications go to the staff phones of the ticked roles (branch roles only for their branches). SMS goes to them when ticked. New orders always ring in the headquarters
-        and are escalated by SMS if not accepted in time. {settings.emailAvailable ? "" : "Email isn't connected on SeloNaChipa yet."}</p>
-      <div className="scroll"><table className="tbl"><thead><tr><th>Event</th>{ROLES.map((r) => <th key={r} className="small">{r.replace(/_/g, " ")}</th>)}<th>SMS</th></tr></thead>
+        and are escalated by SMS if not accepted in time. {settings.emailAvailable ? "Email goes to the ticked roles' saved email addresses and the restaurant's contact email." : "Email isn't switched on for SeloNaChipa yet; ticks are kept and start working once it is."}</p>
+      <div className="scroll"><table className="tbl"><thead><tr><th>Event</th>{ROLES.map((r) => <th key={r} className="small">{r.replace(/_/g, " ")}</th>)}<th>SMS</th><th>Email</th></tr></thead>
         <tbody>{Object.entries(settings.types).map(([t, def]: [string, any]) => <tr key={t}><td>{def.label}</td>
           {ROLES.map((r) => <td key={r}><input type="checkbox" disabled={!canEdit} checked={settings.rules[t].roles.includes(r)} onChange={() => toggle(t, r)} /></td>)}
-          <td><input type="checkbox" disabled={!canEdit} checked={settings.rules[t].sms} onChange={(e) => setSettings({ ...settings, rules: { ...settings.rules, [t]: { ...settings.rules[t], sms: e.target.checked } } })} /></td></tr>)}</tbody></table></div>
+          <td><input type="checkbox" disabled={!canEdit} checked={settings.rules[t].sms} onChange={(e) => setSettings({ ...settings, rules: { ...settings.rules, [t]: { ...settings.rules[t], sms: e.target.checked } } })} /></td>
+          <td><input type="checkbox" disabled={!canEdit} checked={!!settings.rules[t].email} onChange={(e) => setSettings({ ...settings, rules: { ...settings.rules, [t]: { ...settings.rules[t], email: e.target.checked } } })} /></td></tr>)}</tbody></table></div>
       {canEdit ? <button className="btn" onClick={save}>Save</button> : <p className="small mute">Only the owner or a corporate administrator can change this.</p>}</div>}
   </>;
 }

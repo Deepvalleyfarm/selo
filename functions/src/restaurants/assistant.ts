@@ -72,7 +72,10 @@ export const merchant_assistant = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_
     money ? db.collection("reconExceptions").where("orgId", "==", orgId).where("status", "==", "open").count().get().then((c) => c.data().count) : Promise.resolve(0),
   ]);
   const scope = branchId ? `branch ${rows[0]?.branchName ?? branchId}` : isOrgRole(m.role) ? "all branches" : `your branches (${(m.branchIds ?? []).length})`;
-  const facts = buildFacts(rows, { from, to, scope, money, shortages: short, openExceptions: exc, previous });
+  const orgDoc = (await db.doc(`orgs/${orgId}`).get()).data() ?? {};
+  const currency = String(orgDoc.currency ?? "ZMW"), cc = String(orgDoc.countryCode ?? "ZM");
+  const countryName = cc === "ZM" ? "Zambia" : (await import("../phone")).LAUNCH_COUNTRIES.find((c) => c.code === cc)?.name ?? cc;
+  const facts = buildFacts(rows, { from, to, scope, money, currency, shortages: short, openExceptions: exc, previous });
   const ins = insights(facts);
   const question = String(req.data?.question ?? "").trim().slice(0, 400);
   if (!question) return { facts, insights: ins, answer: null };
@@ -80,8 +83,8 @@ export const merchant_assistant = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_
   const quota = db.doc(`assistantUsage/${uid}_${lusaka(Date.now()).date}`);
   const used = await db.runTransaction(async (tx) => { const n = Number((await tx.get(quota)).get("n") ?? 0); if (n < 40) tx.set(quota, { n: n + 1, orgId, at: FieldValue.serverTimestamp() }, { merge: true }); return n; });
   if (used >= 40) throw new HttpsError("resource-exhausted", "That's 40 questions today. The insights above stay up to date.");
-  const prompt = `You are the SeloNaChipa Restaurant Assistant for a restaurant in Zambia. Answer the manager's question using ONLY the facts JSON below.
-Rules: money values ending in Ngwee are in ngwee (divide by 100, show as K with 2 decimals). Never invent figures. If the facts don't contain the answer,
+  const prompt = `You are the SeloNaChipa Restaurant Assistant for a restaurant in ${countryName}. Answer the manager's question using ONLY the facts JSON below.
+Rules: money values ending in Ngwee are minor units of ${currency} (${currency === "ZMW" ? "divide by 100, show as K with 2 decimals" : `show as ${currency} amounts`}). Never invent figures. If the facts don't contain the answer,
 say what is not available. ${money ? "" : "This person cannot see financial figures: if asked about money, say they need finance access."}
 Keep actual figures separate from recommendations and forecasts. Scope of the data: ${facts.scope}, ${facts.period.from} to ${facts.period.to}.
 Return JSON only: {"answer": string (2-5 sentences, plain English), "figures": [{"label": string, "value": string}] (actual figures used, max 6), "recommendations": string[] (max 3, clearly advice), "forecast": string|null (only if asked, labelled as an estimate)}.

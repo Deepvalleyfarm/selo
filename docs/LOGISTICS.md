@@ -149,7 +149,22 @@ and Return / Claim in a shipment's details. Back office: Logistics Control Centr
   decide; only finance settles, as an ADJUSTMENT credit on the postpaid account or a mobile money payout
   (`SELO-CLM-<id>`) to the organisation's payout number. Every step is audited and the claimant is notified.
 
-## Not yet (later phases)
+## Claim photos, email and portal addresses (round 2)
 
-Email notifications need an email provider. Organisation subdomains for the portal follow when `selonachipa.com` is
-live. Claims don't yet take photo uploads (evidence is text/links). Parcels and logistics are Zambia-only for now.
+- **Claim photos** — up to 6 JPEG/PNG/WebP photos (4 MB each) per claim while it is submitted or under review. The
+  portal sends each photo to `logistics_claimPhotoUpload`; the server stores it privately in Cloud Storage
+  (`claimPhotos/{claimId}/…`), so no Storage rule change is needed. Members who can see the claim
+  (`logistics_claimPhotos`) and operations/finance/compliance (`admin_logisticsClaimPhotos`, audited) get 10-minute links.
+- **Email** — postpaid notices go to the organisation's billing contact, and claim decisions to its contact email,
+  through the email provider chosen under Payment, SMS & email providers. With no email provider active (the
+  default), nothing is emailed.
+- **Portal addresses** — an active organisation can claim `<name>.selonachipa.com` under Settings → Portal address, from
+  the same registry as restaurant headquarters (a name is never held twice; a changed name redirects for 90 days). The
+  Worker serves the business portal for these. **Off** until a Super Admin switches it on in the Logistics Control Centre,
+  which needs `selonachipa.com`, the wildcard DNS record and the Worker to be live (`cloudflare/merchant-worker/README.md`).
+- **Outside Zambia** — see FRANCHISE-PHASE8.md: parcels and logistics follow the country's switch, currency, time zone
+  and service cities. Inter-town routes stay Zambia-only.
+
+## Not yet
+
+Inter-town routes and hubs outside Zambia.

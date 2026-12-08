@@ -8,8 +8,30 @@ import kotlin.math.*
  */
 data class City(val id: String, val name: String, val province: String, val lat: Double, val lng: Double, val radiusKm: Double, val neighbourhoods: List<String>)
 
+/**
+ * What the signed-in account's country offers. Zambia: everything. Elsewhere it comes from geo_serviceCities at sign-in
+ * (cities from the back office's Zones & cities; parcels and extras as switched on for that country).
+ */
+data class LocalOptions(val countryCode: String = "ZM", val parcelsOpen: Boolean = true, val restaurants: Boolean = true, val pickupSms: Boolean = true,
+                        val pickupSmsFeeMinor: Long? = null, val coupons: Boolean = true, val growth: Boolean = true) {
+    val home get() = countryCode == "ZM"
+}
+
 object Cities {
-    val ALL = listOf(
+    @Volatile var options: LocalOptions = LocalOptions()
+        private set
+
+    /** Switch to a country's cities and options (sign-in), or back to Zambia's (sign-out: pass null). */
+    fun useCountry(cities: List<City>?, opts: LocalOptions?) {
+        ALL = if (cities == null || opts == null || opts.home) ZAMBIA else cities
+        options = opts ?: LocalOptions()
+    }
+
+    /** The cities the app offers right now (Zambia's until a country is loaded). */
+    @Volatile var ALL: List<City> = emptyList()
+        private set
+
+    val ZAMBIA = listOf(
         City("lusaka", "Lusaka", "Lusaka", -15.4167, 28.2833, 18.0, listOf("Avondale", "Barlastone", "Bauleni", "Cathedral Hill", "Chainda", "Chaisa", "Chalala", "Chawama", "Chazanga", "Chelston", "Chilenje", "Chipata Compound", "Chudleigh", "Emmasdale", "Fairview", "Foxdale", "Garden", "George", "Handsworth", "Ibex Hill", "Jack", "John Laing", "Kabanana", "Kabulonga", "Kabwata", "Kalikiliki", "Kalingalinga", "Kalundu", "Kamanga", "Kamwala", "Kanyama", "Kaunda Square", "Leopards Hill", "Libala", "Lilanda", "Linda", "Longacres", "Lusaka CBD", "Lusaka West", "Madras", "Makeni", "Mandevu", "Marapodi", "Matero", "Meanwood", "Misisi", "Mtendere", "Munali", "Mutendere", "New Kasama", "Ng'ombe", "Northmead", "Nyumba Yanga", "Olympia", "PHI", "Prospect Hill", "Rhodes Park", "Roma", "Roma Park", "Salama Park", "State Lodge", "Thorn Park", "Twin Palm", "Villa Elizabetta", "Woodlands", "Woodlands Extension")),
         City("kitwe", "Kitwe", "Copperbelt", -12.8024, 28.2132, 14.0, listOf("Buchi", "Bulangililo", "Chachacha", "Chamboli", "Chimwemwe", "Garneton", "Ipusukilo", "Kamitondo", "Kandabwe", "Kawama", "Kitwe CBD", "Kwacha", "Luangwa", "Mindolo", "Mufuchani", "Mulenga", "Ndeke", "Ndeke Village", "Nkana East", "Nkana West", "Parklands", "Race Course", "Riverside", "Twatasha", "Wusakile")),
         City("livingstone", "Livingstone", "Southern", -17.8419, 25.8543, 10.0, listOf("Airport Area", "Dambwa Central", "Dambwa North", "Dambwa South", "Elephant's Walk", "Highlands", "Libuyu", "Linda", "Livingstone CBD", "Malota", "Maramba", "Mwandi Road", "Ngwenya", "Nottie Broadie", "Zambezi Sawmills")),
@@ -31,6 +53,7 @@ object Cities {
         City("serenje", "Serenje", "Central", -13.2325, 30.2352, 6.0, listOf("Boma", "Chitambo Road", "Kabundi", "Mapepala", "Muchinda", "Serenje CBD")),
         City("mkushi", "Mkushi", "Central", -13.62, 29.39, 6.0, listOf("Chalata Road", "Fiwila Road", "Kalwa", "Masansa Road", "Mkushi Boma", "Mkushi CBD")),
     )
+    init { ALL = ZAMBIA }
     fun byId(id: String?) = ALL.firstOrNull { it.id == id }
 
     fun km(aLat: Double, aLng: Double, bLat: Double, bLng: Double): Double {

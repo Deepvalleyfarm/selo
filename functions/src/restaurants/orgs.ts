@@ -18,7 +18,7 @@ import { defineString } from "firebase-functions/params";
 import { HttpsError, onRequest, type CallableRequest } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
 import { db } from "../config";
-import { normaliseMsisdn } from "../domain";
+import { msisdnIn, extraOn } from "../country/local";
 import { audit, notify, requireAdmin, requireUser, str } from "../util";
 import {
   BRANCH_ROLES, canAssign, canMove, can, cleanApplication, cleanContract, contractOn, hostSlug, isOrgRole, isStaffRole,
@@ -82,12 +82,14 @@ export const restaurant_apply = onCall(async (req) => {
   const proposed = String(req.data?.slug ?? "").toLowerCase().trim() || slugify(v.brandName);
   const mine = await db.collection("orgs").where("ownerUid", "==", uid).where("status", "in", ["draft", "pending_review", "rejected"]).limit(1).get();
   const user = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  const cc = String(user.countryCode ?? "ZM");
+  if (!(await extraOn(cc, "restaurants"))) throw new HttpsError("failed-precondition", "Restaurants aren't open in your country yet.");
   return db.runTransaction(async (tx) => {
     const now = FieldValue.serverTimestamp();
     const fields = { name: v.brandName, registeredName: v.registeredName, ownership: v.ownership, pacraNumber: v.pacraNumber, tpin: v.tpin,
       category: v.category, contact: { phone: v.contactPhone, email: v.email }, address: v.address, city: v.city, lat: v.lat, lng: v.lng,
       colours: v.colours, serviceModes: v.serviceModes, proposedSlug: slugProblem(proposed) ? slugify(v.brandName) : proposed,
-      status: "pending_review", submittedAt: now, updatedAt: now };
+      countryCode: cc, currency: String(user.currency ?? "ZMW"), status: "pending_review", submittedAt: now, updatedAt: now };
     if (!mine.empty) {
       const ref = mine.docs[0].ref, before = mine.docs[0].data();
       if (!canMove(before.status, "pending_review") && before.status !== "pending_review") throw new HttpsError("failed-precondition", "This application can't be changed now.");
@@ -184,8 +186,9 @@ export const branch_upsert = onCall(async (req) => {
 
 export const staff_invite = onCall(async (req) => {
   const { uid, orgId, m } = await requireMember(req, req.data?.orgId, "staff.manage");
-  const msisdn = normaliseMsisdn(req.data?.msisdn);
-  if (!msisdn) throw new HttpsError("invalid-argument", "Enter the staff member's Airtel, MTN or Zamtel number.");
+  const occ = String((await org(orgId).get()).get("countryCode") ?? "ZM");
+  const msisdn = await msisdnIn(req.data?.msisdn, occ);
+  if (!msisdn) throw new HttpsError("invalid-argument", occ === "ZM" ? "Enter the staff member's Airtel, MTN or Zamtel number." : "Enter the staff member's mobile number.");
   const role = String(req.data?.role ?? "");
   if (!isStaffRole(role)) throw new HttpsError("invalid-argument", "Choose a role.");
   const allBranches = (await db.collection(`orgs/${orgId}/branches`).get()).docs.map((b) => b.id);
@@ -208,6 +211,8 @@ export const staff_accept = onCall(async (req) => {
   const { uid } = requireUser(req);
   const id = str(req.data?.inviteId, "invitation", 40);
   const user = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  const cc = String(user.countryCode ?? "ZM");
+  if (!(await extraOn(cc, "restaurants"))) throw new HttpsError("failed-precondition", "Restaurants aren't open in your country yet.");
   return db.runTransaction(async (tx) => {
     const ref = db.doc(`orgInvites/${id}`), inv = (await tx.get(ref)).data();
     if (!inv || inv.status !== "pending" || inv.msisdn !== user.msisdn || inv.kind) throw new HttpsError("not-found", "This invitation isn't for this account.");
@@ -397,5 +402,10 @@ export const merchant_edge = onRequest({ cors: false, maxInstances: 10 }, async 
   }
   const o = (await org(d.orgId).get()).data();
   if (d.status !== "active" || o?.status !== "active") { res.status(404).json({ error: "unavailable" }); return; }
+  // Corporate and courier organisations: the business portal, only while business addresses are switched on.
+  if (["corporate", "courier"].includes(String(o.kind ?? ""))) {
+    if ((await db.doc("config/logisticsSubdomains").get()).get("enabled") !== true) { res.status(404).json({ error: "unavailable" }); return; }
+    res.json({ kind: "business", orgId: d.orgId, slug, name: o.tradingName ?? o.name }); return;
+  }
   res.json({ kind: "hq", orgId: d.orgId, slug, name: o.name, colours: o.colours ?? null });
 });

@@ -12,10 +12,10 @@ import { maskSecret, urlProblem } from "./rails-core";
 import { clearRailsCache, getProviderAnyStatus, sealSecret, type RailKind } from "./store";
 
 const SECRETS = [...SMS_SECRETS, LIPILA_API_KEY, LIPILA_WEBHOOK_SECRET];
-const KINDS: RailKind[] = ["payments", "sms"];
-const TYPES: Record<RailKind, string[]> = { payments: ["lipila", "generic_rest"], sms: ["beem", "generic_rest"] };
+const KINDS: RailKind[] = ["payments", "sms", "email"];
+const TYPES: Record<RailKind, string[]> = { payments: ["lipila", "generic_rest"], sms: ["beem", "generic_rest"], email: ["generic_rest"] };
 const ms = (t: any) => t?.toMillis?.() ?? null;
-const kindOf = (v: unknown): RailKind => { if (!KINDS.includes(v as RailKind)) throw new HttpsError("invalid-argument", "Choose payments or SMS."); return v as RailKind; };
+const kindOf = (v: unknown): RailKind => { if (!KINDS.includes(v as RailKind)) throw new HttpsError("invalid-argument", "Choose payments, SMS or email."); return v as RailKind; };
 const reasonOf = (v: unknown) => { const r = String(v ?? "").trim(); if (r.length < 5) throw new HttpsError("invalid-argument", "Give a reason (kept in the audit log)."); return r.slice(0, 300); };
 
 /** Every provider per service, the active one and the backup, health, and the webhook URL to give each provider. */
@@ -29,9 +29,12 @@ export const admin_railsOverview = onCall({ secrets: SECRETS }, async (req) => {
   const routes = Object.fromEntries(cfgs.docs.map((d) => [d.id, { active: d.get("active") ?? "env", backup: d.get("backup") ?? null, autoFailover: d.get("autoFailover") !== false,
     updatedAt: ms(d.get("updatedAt")), updatedBy: d.get("updatedBy") ?? null }]));
   return {
-    routes: { payments: routes.payments ?? { active: "env", backup: null, autoFailover: true }, sms: routes.sms ?? { active: "env", backup: null, autoFailover: true } },
+    routes: { payments: routes.payments ?? { active: "env", backup: null, autoFailover: true }, sms: routes.sms ?? { active: "env", backup: null, autoFailover: true },
+      email: routes.email ?? { active: "env", backup: null, autoFailover: true } },
     deployment: { payments: { name: "Lipila (deployment settings)", problem: lipilaConfigProblem(), health: h.env_payments ?? null },
-      sms: { name: `Beem (deployment settings, sender ${beemConfig().senderId || "—"})`, problem: configProblem(beemConfig()), health: h.env_sms ?? null } },
+      sms: { name: `Beem (deployment settings, sender ${beemConfig().senderId || "—"})`, problem: configProblem(beemConfig()), health: h.env_sms ?? null },
+      // No email provider is built in: "env" for email means email is off.
+      email: { name: "None (email off)", problem: null, health: null } },
     providers: provs.docs.map((d) => ({ id: d.id, kind: d.get("kind"), type: d.get("type"), name: d.get("name"), status: d.get("status") ?? "enabled", config: d.get("config") ?? {},
       secretHints: d.get("secretHints") ?? {}, health: h[d.id] ?? null, webhookUrl: d.get("kind") === "payments" ? webhookUrl(d.id) : null,
       updatedAt: ms(d.get("updatedAt")), updatedBy: d.get("updatedBy") ?? null })),
@@ -52,6 +55,8 @@ export const admin_railsProviderSave = onCall({ secrets: SECRETS }, async (req) 
   if (type !== "beem" || base) { const p = urlProblem(base); if (p) throw new HttpsError("invalid-argument", p); }
   if (type === "generic_rest" && kind === "payments" && !config.ops?.collect?.path) throw new HttpsError("invalid-argument", "Set the collection endpoint path.");
   if (type === "generic_rest" && kind === "sms" && !config.ops?.send?.path) throw new HttpsError("invalid-argument", "Set the send-SMS endpoint path.");
+  if (kind === "email" && !config.ops?.send?.path) throw new HttpsError("invalid-argument", "Set the send-email endpoint path.");
+  if (kind === "email" && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(String(config.from ?? ""))) throw new HttpsError("invalid-argument", "Set the sender address (from), on a domain verified with the email provider.");
   const reason = reasonOf(d.reason);
   const id = typeof d.id === "string" && /^rp_[a-z0-9_]{3,60}$/.test(d.id) ? d.id : `rp_${kind}_${name.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 30)}_${Date.now().toString(36)}`;
   const ref = db.doc(`railProviders/${id}`), before = (await ref.get()).data();
@@ -125,6 +130,16 @@ export const admin_railsTest = onCall({ secrets: SECRETS }, async (req) => {
   const kind = p === "env" ? kindOf(req.data?.kind) : p.kind;
   const ref = `SELO-TEST-${Date.now().toString(36).toUpperCase()}`;
   if (test !== "preview") await audit(a, `rails.test.${test}`, id === "env" ? `railsConfig/${kind}` : `railProviders/${id}`, null, { msisdn: msisdn.slice(0, 7) + "•••" });
+  if (kind === "email") {
+    if (p === "env") return { preview: { note: "Email is off: no email provider is active." } };
+    const E = await import("./email");
+    const to = String(req.data?.email ?? "").trim();
+    if (test === "preview") return E.testEmailProvider(p.id, to || "test@example.com", true);
+    if (test !== "email") throw new HttpsError("invalid-argument", "Use preview or email.");
+    if (!E.cleanRecipients(to).length) throw new HttpsError("invalid-argument", "Enter your email address.");
+    const r = await E.testEmailProvider(p.id, to, false);
+    return { ok: r.ok, error: r.error ?? null };
+  }
   if (kind === "sms") {
     if (test === "preview") return p === "env" ? { preview: { note: "Deployment Beem: POST /send with sender ID and message" } } : p.type === "generic_rest" ? await S.viaGeneric(p, { to: msisdn, text: "SeloNaChipa test message" }, true) : { preview: { note: `Beem send as ${p.config.senderId ?? "deployment sender"}` } };
     if (test !== "sms") throw new HttpsError("invalid-argument", "Use preview or sms.");

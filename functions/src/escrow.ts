@@ -49,6 +49,31 @@ async function commerceFor(seller: Record<string, any>, buyer: Record<string, an
   if (listings.some((l) => String(l.get("currency") ?? "ZMW") !== ctx.currency)) throw new HttpsError("failed-precondition", "This item's price is in another currency. Ask the seller to update it.");
   return ctx;
 }
+/** The tariff set in force for a country's deliveries: Zambia's platform config, or the country's own published set. */
+async function tariffSetFor(cfg: PlatformConfig, cc: string | null | undefined) {
+  const T = await import("./tariffs");
+  if (!cc || cc === "ZM") return T.activeSet(cfg as any);
+  const ctx = await (await import("./country/local")).localContext(cc);
+  return ctx ? T.activeSet({ ...ctx.tariffs } as any) : null;
+}
+
+/** Outside Zambia: the country's fees, with its own vehicle tariffs when it has published some (else its base/per-km fees). */
+async function countryPricing(cfg: PlatformConfig, com: { home: boolean; feeCfg: unknown; country?: string; countryCode?: string }, cc: string, km: number, drop: { lat: number; lng: number } | null, vehicleCategory: unknown, collection: boolean) {
+  const base = localPricing(cfg, com);
+  if (collection) return base;
+  const ctx = await (await import("./country/local")).localContext(cc);
+  if (!ctx?.tariffs.vehicleTariffs) return base;
+  return deliveryPricing({ ...base.feeCfg, ...ctx.tariffs } as PlatformConfig, km, drop, vehicleCategory);
+}
+
+/** Pickup SMS (and its fee), SMS coupons and Growth credits for orders in a country: all on in Zambia. */
+async function extrasFor(cc: string, cfg: PlatformConfig) {
+  if (cc === "ZM") return { pickupSms: true, coupons: true, growth: true, pickupSmsFee: await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any) };
+  const ctx = await (await import("./country/local")).localContext(cc);
+  const e = ctx?.extras;
+  return { pickupSms: !!e?.pickupSms, coupons: !!e?.coupons, growth: !!e?.growth, pickupSmsFee: e?.pickupSms ? Math.max(0, e.pickupSmsFeeMinor) : 0 };
+}
+
 const localPricing = (cfg: PlatformConfig, ctx: { home: boolean; feeCfg: unknown }) =>
   ({ feeCfg: { ...cfg, ...(ctx.feeCfg as object), agentPlatformCutPct: cfg.agentPlatformCutPct } as PlatformConfig, tariff: null, options: [] as { categoryId: string; label: string; deliveryNgwee: number }[], invalidChoice: false });
 
@@ -132,7 +157,8 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   // Restaurants (Phases 3–4): availability, server-priced options, delivery or collection, and the branch that makes it.
   const { restaurantCheckout, newPickupCode, initialKitchen } = await import("./restaurants/orders");
   const rest = await restaurantCheckout(sellerUid, listings, items, { mode: req.data?.fulfilment, branchId: req.data?.branchId, point: dropGeo });
-  if (rest && !com.home) throw new HttpsError("failed-precondition", "Restaurant ordering is available in Zambia only for now.");
+  if (rest && !(await (await import("./country/local")).extraOn(String(seller.countryCode ?? "ZM"), "restaurants")))
+    throw new HttpsError("failed-precondition", "Restaurant ordering isn't open in this country yet.");
   const lines = priced.lines.map((l, k) => {
     const modsNgwee = rest?.extras[k] ?? 0;
     return { listingId: l.listingId, title: l.title, qty: l.qty, unitNgwee: l.unitNgwee, listNgwee: l.listNgwee, freeQty: l.freeQty,
@@ -145,7 +171,7 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   const route = !collection && pickGeo && dropGeo ? await routeDistance(pickGeo, dropGeo) : null; // Routes API matrix, cached
   const distanceKm = collection ? 0 : route?.distanceKm ?? 6;
   // Restaurant contract (Phase 5): who pays the processing fee; commission is taken at release via the fee snapshot.
-  const pricing = !com.home ? localPricing(cfg, com) : collection ? { feeCfg: cfg, tariff: null, options: [], invalidChoice: false } : await deliveryPricing(cfg, distanceKm, dropGeo, req.data?.vehicleCategory);
+  const pricing = !com.home ? await countryPricing(cfg, com, String(seller.countryCode ?? "ZM"), distanceKm, dropGeo, req.data?.vehicleCategory, collection) : collection ? { feeCfg: cfg, tariff: null, options: [], invalidChoice: false } : await deliveryPricing(cfg, distanceKm, dropGeo, req.data?.vehicleCategory);
   if (goods < com.minOrderMinor) throw new HttpsError("failed-precondition", `The minimum order is ${(await import("./country/commerce")).formatMoney(com.minOrderMinor, com.currency)}.`);
   if (pricing.invalidChoice) throw new HttpsError("invalid-argument", "That delivery vehicle isn't available for this order. Choose another.");
   const contracted = rest?.contract ? (await import("./restaurants/finance-rules")).applyContract(quote(goods, distanceKm, pricing.feeCfg, 0, !collection), rest.contract) : null;
@@ -160,16 +186,17 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   const share = sid ? (await db.doc(`shareLinks/${sid}`).get()).data() : null;
   const shareRef = share && items.some((i) => i.listingId === share.listingId) ? sid : null;
   // Opt-in pickup SMS (K1.50 line); an SMS coupon implies opting in and adds a matching discount line.
-  // Pickup SMS, SMS coupons and Growth credits are kwacha products: Zambia only.
-  if (!com.home && req.data?.smsCouponCode) throw new HttpsError("failed-precondition", "SMS coupons can be used in Zambia only.");
-  const couponCode = com.home && req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
-  const sms = pickupSmsLines(com.home && (req.data?.pickupSms === true || !!couponCode), await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any), !!couponCode);
+  // Outside Zambia pickup SMS, SMS coupons and Growth credits follow the country's switches (all off until turned on).
+  const ex = await extrasFor(String(seller.countryCode ?? "ZM"), cfg);
+  if (!ex.coupons && req.data?.smsCouponCode) throw new HttpsError("failed-precondition", "SMS coupons aren't available in this country yet.");
+  const couponCode = ex.pickupSms && ex.coupons && req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
+  const sms = pickupSmsLines(ex.pickupSms && (req.data?.pickupSms === true || !!couponCode), ex.pickupSmsFee, !!couponCode);
   const grossNgwee = q.totalNgwee + sms.netNgwee;
   // Growth Rewards: credits reserved server-side (capped share of the order); the buyer pays the rest by mobile money.
   let growthCredit = 0;
-  if (req.data?.useGrowthCredits === true && com.home) {
+  if (req.data?.useGrowthCredits === true && ex.growth) {
     const { reserveCredits } = await import("./growth/store");
-    growthCredit = await reserveCredits(uid, "order", id, rest ? "restaurant" : "product", grossNgwee).catch((e) => { logger.warn("growth reserve failed", id, String(e)); return 0; });
+    growthCredit = await reserveCredits(uid, "order", id, rest ? "restaurant" : "product", grossNgwee, undefined, com.currency).catch((e) => { logger.warn("growth reserve failed", id, String(e)); return 0; });
   }
   const totalNgwee = grossNgwee - growthCredit;
   const orderDoc = {
@@ -246,20 +273,22 @@ export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, a
   const seller = (await db.doc(`users/${listings[0].get("sellerUid")}`).get()).data() ?? {};
   const me0 = (await db.doc(`users/${req.auth!.uid}`).get()).data() ?? {};
   const com = await commerceFor(seller, me0, null, listings);
-  if (rest && !com.home) throw new HttpsError("failed-precondition", "Restaurant ordering is available in Zambia only for now.");
+  if (rest && !(await (await import("./country/local")).extraOn(String(seller.countryCode ?? "ZM"), "restaurants")))
+    throw new HttpsError("failed-precondition", "Restaurant ordering isn't open in this country yet.");
   const from = rest?.branchGeo ?? sellerPoint(seller);
   const route = collection ? { distanceKm: 0, durationMin: 0, approximate: false } : from && drop ? await routeDistance(from, drop) : { distanceKm: 6, durationMin: 20, approximate: true };
-  const pricing = !com.home ? localPricing(cfg, com) : collection ? { feeCfg: cfg, tariff: null, options: [], invalidChoice: false } : await deliveryPricing(cfg, route.distanceKm, drop, req.data?.vehicleCategory);
+  const pricing = !com.home ? await countryPricing(cfg, com, String(seller.countryCode ?? "ZM"), route.distanceKm, drop, req.data?.vehicleCategory, collection) : collection ? { feeCfg: cfg, tariff: null, options: [], invalidChoice: false } : await deliveryPricing(cfg, route.distanceKm, drop, req.data?.vehicleCategory);
   const q0 = rest?.contract ? (await import("./restaurants/finance-rules")).applyContract(quote(goods, route.distanceKm, pricing.feeCfg, 0, !collection), rest.contract).quote
     : quote(goods, route.distanceKm, pricing.feeCfg, 0, !collection);
   // Pickup SMS lines as order_create will charge them; a coupon is checked here so checkout can show why it can't be used.
   const me = (await db.doc(`users/${req.auth!.uid}`).get()).data() ?? {};
   const code = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
-  const couponIssue = code ? (!com.home ? "SMS coupons can be used in Zambia only." : (await previewCoupon(code, { uid: req.auth!.uid, msisdn: me.msisdn })).problem) : null;
-  const sms = pickupSmsLines(com.home && (req.data?.pickupSms === true || (!!code && !couponIssue)), await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any), !!code && !couponIssue);
+  const ex = await extrasFor(String(seller.countryCode ?? "ZM"), cfg);
+  const couponIssue = code ? (!(ex.coupons && ex.pickupSms) ? "SMS coupons aren't available in this country yet." : (await previewCoupon(code, { uid: req.auth!.uid, msisdn: me.msisdn })).problem) : null;
+  const sms = pickupSmsLines(ex.pickupSms && (req.data?.pickupSms === true || (!!code && !couponIssue)), ex.pickupSmsFee, !!code && !couponIssue);
   const q = { ...q0, pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, totalNgwee: q0.totalNgwee + sms.netNgwee };
-  return { ...q, currency: com.currency, countryCode: com.countryCode, minOrderNgwee: com.minOrderMinor, localExtras: com.home,
-    pickupSmsAvailableFeeNgwee: com.home ? await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any) : 0, smsCouponProblem: couponIssue, fullGoodsNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, deals: priced.applied.map((a) => ({ title: a.title, type: a.type, savingNgwee: a.savingNgwee })),
+  return { ...q, currency: com.currency, countryCode: com.countryCode, minOrderNgwee: com.minOrderMinor, localExtras: com.home, extras: { pickupSms: ex.pickupSms, coupons: ex.coupons, growth: ex.growth },
+    pickupSmsAvailableFeeNgwee: ex.pickupSms ? ex.pickupSmsFee : 0, smsCouponProblem: couponIssue, fullGoodsNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, deals: priced.applied.map((a) => ({ title: a.title, type: a.type, savingNgwee: a.savingNgwee })),
     restaurant: rest ? { branchId: rest.branchId, branchName: rest.branchName, mode: rest.mode, modsNgwee, modLabels: rest.modLabels } : null,
     freeItems: priced.lines.filter((l) => l.freeQty > 0).map((l) => ({ title: l.title, qty: l.freeQty })), distanceKm: route.distanceKm, approximate: route.approximate || !from, etaMin: route.durationMin + 10, unavailable,
     feeBreakdown: { baseFee: pricing.feeCfg.deliveryBaseFee, perKm: pricing.feeCfg.deliveryFeePerKm, km: route.distanceKm, minFee: (pricing.feeCfg as any).deliveryMinFee ?? 0,
@@ -320,7 +349,7 @@ async function eligibleRiders(o: Record<string, any>, round = 0) {
   }
   const candidates = [...new Set([...inZone, ...nearby, ...anyOnline])];
   const tariffs = await import("./tariffs");
-  const tset = tariffs.activeSet(cfg as any); // a buyer who booked a car is only offered car-or-larger riders
+  const tset = await tariffSetFor(cfg, o.countryCode); // a buyer who booked a car is only offered car-or-larger riders
   const [hours, users] = candidates.length ? await Promise.all([db.getAll(...candidates.map((id) => db.doc(`riderZones/${id}`))), db.getAll(...candidates.map((id) => db.doc(`users/${id}`)))]) : [[], []];
   // Riders in a courier company's own fleet only take that company's shipments (Logistics Phase 4).
   const riders = candidates.filter((_, i) => withinWorkingHours(hours[i]?.get("workingHours")) && !(users[i]?.get("fleetOrgId") && users[i]?.get("fleetExclusive") !== false)
@@ -382,7 +411,7 @@ export async function offerOpenOrdersTo(uid: string, opts: { notifyRider?: boole
   if (!rider.online || !rider.accountActive || rider.fleetExclusive) return { orderIds: [] as string[], added: [] as string[] };
   const open = await db.collection("orders").where("state", "==", "BROADCASTING").limit(200).get();
   const T = await import("./tariffs");
-  const tset = T.activeSet(cfg as any);
+  const tset = await tariffSetFor(cfg, rider.countryCode); // riders take jobs in their own country only
   const { zonesContaining } = await import("./geozones/store");
   const orderIds: string[] = [], added: string[] = [];
   for (const d of open.docs) {
@@ -536,7 +565,7 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
     const smsNet = Math.max(0, (o.pickupSmsFeeNgwee ?? 0) - (o.smsCouponDiscountNgwee ?? 0));
     H("goods", o.goodsNgwee); H("delivery_fee", o.deliveryNgwee); H("service_fee", o.serviceFeeNgwee ?? 0); H("processing_fee", o.processingFeeNgwee ?? 0); H("sms_fee", smsNet);
     if ((o.serviceFeeNgwee ?? 0) + (o.processingFeeNgwee ?? 0) + smsNet > 0) tx.set(db.doc(`platformRevenue/rev_${reference}`), { source: "order_fees", orderId,
-      amountNgwee: (o.serviceFeeNgwee ?? 0) + (o.processingFeeNgwee ?? 0) + smsNet, serviceFeeNgwee: o.serviceFeeNgwee ?? 0, processingFeeNgwee: o.processingFeeNgwee ?? 0, smsFeeNgwee: smsNet,
+      countryCode: o.countryCode ?? "ZM", currency: o.currency ?? "ZMW", amountNgwee: (o.serviceFeeNgwee ?? 0) + (o.processingFeeNgwee ?? 0) + smsNet, serviceFeeNgwee: o.serviceFeeNgwee ?? 0, processingFeeNgwee: o.processingFeeNgwee ?? 0, smsFeeNgwee: smsNet,
       operator: operatorLabel(o.walletMsisdn), lipilaRef: reference, at: FieldValue.serverTimestamp() });
     return true;
   });
@@ -657,7 +686,7 @@ export async function refund(orderId: string, reason: string, opts: { onlyIfUnco
   if (o.totalNgwee > 0) await disburse(`SELO-REF-${orderId}`, "refund", o.buyerUid, o.totalNgwee, o.walletMsisdn, orderId, { currency: o.currency ?? "ZMW" });
   await (await import("./listings")).adjustStock((o.items ?? []).map((i: { listingId: string; qty: number }) => ({ listingId: i.listingId, qty: i.qty })), 1);
   // Reward credits used on the order go back to the rewards wallet (never paid out as cash) — see growth/engine onGrowthOrder.
-  await notify(o.buyerUid, "Order refunded", `${reason}. ${o.totalNgwee > 0 ? `${fm(o.totalNgwee, o.currency)} is on its way back to your wallet.` : ""}${o.growthCreditNgwee ? ` K${(o.growthCreditNgwee / 100).toFixed(2)} in Growth Rewards is back in your rewards wallet.` : ""}`.trim(), "REFUND");
+  await notify(o.buyerUid, "Order refunded", `${reason}. ${o.totalNgwee > 0 ? `${fm(o.totalNgwee, o.currency)} is on its way back to your wallet.` : ""}${o.growthCreditNgwee ? ` ${fm(o.growthCreditNgwee, o.currency)} in Growth Rewards is back in your rewards wallet.` : ""}`.trim(), "REFUND");
   return true;
 }
 
@@ -746,12 +775,13 @@ export const rider_acceptOrder = onCall(async (req) => {
   if (rider.accountStatus !== "ACTIVE") throw new HttpsError("permission-denied", "Your account isn't verified yet.");
   if (rider.fleetOrgId && rider.fleetExclusive !== false) throw new HttpsError("failed-precondition", "Riders in a courier company's fleet take that company's shipments only.");
   const tariffs = await import("./tariffs");
+  const riderTariffs = await tariffSetFor(cfg, String(rider.countryCode ?? "ZM"));
   const o = await db.runTransaction(async (tx) => {
     const snap = await tx.get(orderRef(id));
     const wallet = await tx.get(db.doc(`riderWallets/${uid}`));
     const o = snap.data();
     if (!o || o.state !== "BROADCASTING" || o.riderUid) throw new HttpsError("already-exists", "Order already taken.");
-    if (!tariffs.riderEligible(tariffs.activeSet(cfg as any), rider.vehicle, o.deliveryVehicleCategory))
+    if (!tariffs.riderEligible(riderTariffs, rider.vehicle, o.deliveryVehicleCategory))
       throw new HttpsError("failed-precondition", `The buyer booked a ${o.deliveryTariff?.label ?? "larger vehicle"} for this order; your vehicle (${rider.vehicle ?? "not set"}) isn't in that category.`);
     if ((wallet.get("activeCount") ?? 0) >= cfg.maxConcurrentDeliveries) throw new HttpsError("resource-exhausted", `You already have ${cfg.maxConcurrentDeliveries} active deliveries.`);
     if (o.isInsured && (wallet.get("collateralNgwee") ?? 0) < o.declaredValueNgwee * 0.1)

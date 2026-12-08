@@ -28,5 +28,5 @@ export const countryDemoFns: Record<string, (d: any) => unknown> = {
   admin_consolidatedReport: () => ({ id: "demo", reportingCurrency: "ZMW", totalConvertedMinor: 412_000, eventsWithoutRate: 0, truncated: false,
     countries: [{ code: "ZM", currency: "ZMW", originalMinor: 412_000, convertedMinor: 412_000, events: 96, unconverted: 0, unconvertedMinor: 0, ratesUsed: ["identity"] }] }),
   admin_countryProfile_save: demoOnly, admin_country_seedLaunchSet: demoOnly, admin_country_setOperatingStatus: demoOnly, admin_countrySms_save: demoOnly, admin_countrySms_test: demoOnly,
-  admin_countryPayments_save: demoOnly, admin_fxRate_add: demoOnly, admin_countryCommerce_save: demoOnly,
+  admin_countryPayments_save: demoOnly, admin_fxRate_add: demoOnly, admin_countryCommerce_save: demoOnly, admin_countryParcels_save: demoOnly, admin_countryExtras_save: demoOnly,
 };

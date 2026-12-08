@@ -45,7 +45,11 @@ export function restaurantDeduction(goodsNgwee: number, f: { commissionPct: numb
 
 export interface LedgerRow { type: "HELD" | "RELEASED" | "REFUNDED"; leg: string; party?: string; amountNgwee: number }
 export interface PayoutRow { ref: string; leg: string; amountNgwee: number; status: string }
+import { moneyText } from "../money";
+
 export interface OrderRow {
+  /** The order's currency (ZMW unless the restaurant is in another country). */
+  currency?: string;
   id: string; state: string; kitchenStatus?: string | null; branchId?: string | null; branchName?: string | null; createdMs: number;
   items: { title: string; qty: number; unitNgwee: number; lineNgwee: number; modsNgwee?: number; mods?: string[] }[];
   goodsNgwee: number; savingsNgwee: number; deliveryNgwee: number; serviceFeeNgwee: number; processingFeeNgwee: number; totalNgwee: number;
@@ -103,17 +107,18 @@ export function findExceptions(rows: { order: OrderRow; ledger: LedgerRow[]; pay
   for (const r of rows) if (r.order.paidRef) refs.set(r.order.paidRef, [...(refs.get(r.order.paidRef) ?? []), r.order.id]);
   for (const { order, ledger, payouts } of rows) {
     const s = statement(order, ledger, payouts);
+    const K = (n: number) => moneyText(n, order.currency ?? "ZMW");
     const held = sum(ledger, (x) => x.type === "HELD");
     const age = now - order.createdMs;
     if (s.completed && held === 0) out.push({ orderId: order.id, type: "completed_not_paid", detail: `State ${order.state} but no payment held in escrow.`, amountNgwee: order.totalNgwee });
-    if (held > 0 && s.cancelled && s.refundNgwee === 0) out.push({ orderId: order.id, type: "refund_missing", detail: `Paid K${(held / 100).toFixed(2)}, order ${order.kitchenStatus ?? order.state.toLowerCase()}, no refund.`, amountNgwee: held });
+    if (held > 0 && s.cancelled && s.refundNgwee === 0) out.push({ orderId: order.id, type: "refund_missing", detail: `Paid ${K(held)}, order ${order.kitchenStatus ?? order.state.toLowerCase()}, no refund.`, amountNgwee: held });
     if (held > 0 && !s.completed && !s.cancelled && age > o.stuckHours * 3_600_000) out.push({ orderId: order.id, type: "paid_not_completed", detail: `Paid ${Math.round(age / 3_600_000)} h ago, still ${order.kitchenStatus ?? order.state.toLowerCase()}.`, amountNgwee: held });
     if (s.refundNgwee > 0 && held === 0) out.push({ orderId: order.id, type: "orphan_refund", detail: "A refund is recorded but no payment was held.", amountNgwee: s.refundNgwee });
-    if (s.releasedNgwee > 0 && s.releasedNgwee !== s.payableNgwee) out.push({ orderId: order.id, type: "settlement_mismatch", detail: `Released K${(s.releasedNgwee / 100).toFixed(2)}, expected K${(s.payableNgwee / 100).toFixed(2)}.`, amountNgwee: s.releasedNgwee - s.payableNgwee });
-    if (s.settledNgwee > 0 && s.settledNgwee !== s.releasedNgwee) out.push({ orderId: order.id, type: "settlement_mismatch", detail: `Paid out K${(s.settledNgwee / 100).toFixed(2)}, released K${(s.releasedNgwee / 100).toFixed(2)}.`, amountNgwee: s.settledNgwee - s.releasedNgwee });
+    if (s.releasedNgwee > 0 && s.releasedNgwee !== s.payableNgwee) out.push({ orderId: order.id, type: "settlement_mismatch", detail: `Released ${K(s.releasedNgwee)}, expected ${K(s.payableNgwee)}.`, amountNgwee: s.releasedNgwee - s.payableNgwee });
+    if (s.settledNgwee > 0 && s.settledNgwee !== s.releasedNgwee) out.push({ orderId: order.id, type: "settlement_mismatch", detail: `Paid out ${K(s.settledNgwee)}, released ${K(s.releasedNgwee)}.`, amountNgwee: s.settledNgwee - s.releasedNgwee });
     const failed = payouts.find((p) => p.leg === "seller" && ["ESCALATED", "FAILED_RETRY"].includes(p.status));
     if (failed) out.push({ orderId: order.id, type: "payout_failed", detail: `Payout ${failed.ref} is ${failed.status.toLowerCase().replace("_", " ")}.`, amountNgwee: failed.amountNgwee });
-    else if (s.releasedNgwee > 0 && s.settledNgwee === 0 && age > o.unsettledHours * 3_600_000) out.push({ orderId: order.id, type: "unsettled", detail: `K${(s.releasedNgwee / 100).toFixed(2)} released, not paid out after ${Math.round(age / 3_600_000)} h.`, amountNgwee: s.releasedNgwee });
+    else if (s.releasedNgwee > 0 && s.settledNgwee === 0 && age > o.unsettledHours * 3_600_000) out.push({ orderId: order.id, type: "unsettled", detail: `${K(s.releasedNgwee)} released, not paid out after ${Math.round(age / 3_600_000)} h.`, amountNgwee: s.releasedNgwee });
     const same = order.paidRef ? refs.get(order.paidRef) ?? [] : [];
     if (same.length > 1) out.push({ orderId: order.id, type: "duplicate_reference", detail: `Reference ${order.paidRef} is also on ${same.filter((x) => x !== order.id).join(", ")}.`, amountNgwee: order.totalNgwee });
   }

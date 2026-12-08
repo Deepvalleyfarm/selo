@@ -33,6 +33,11 @@ const SUR: [keyof Surcharges, string, string][] = [["extendedFromKm", "Long dist
   ["additionalStopFee", "Extra stop (K)", "configured, not charged yet"], ["waitingFreeMin", "Free waiting (min)", "configured, not charged yet"], ["waitingPerMin", "Waiting, per minute (K)", "configured, not charged yet"],
   ["loadingFee", "Loading assistance (K)", "configured, not charged yet"]];
 const num = (v: string) => (v.trim() === "" ? NaN : Number(v));
+/** Which country's tariffs this page shows (Zambia's platform tariffs, or a launch country's own, in its currency). */
+let CC = "ZM";
+const COUNTRIES: [string, string][] = [["ZM", "Zambia"], ["MW", "Malawi"], ["BW", "Botswana"], ["ZW", "Zimbabwe"], ["NA", "Namibia"], ["MZ", "Mozambique"], ["TZ", "Tanzania"],
+  ["ZA", "South Africa"], ["KE", "Kenya"], ["UG", "Uganda"], ["AO", "Angola"], ["NG", "Nigeria"]];
+const call = <T = any,>(name: string, data: Record<string, unknown>) => callAdmin<T>(name, { ...data, countryCode: CC });
 
 export default function Tariffs() {
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("draft");
@@ -42,11 +47,12 @@ export default function Tariffs() {
   const [err, setErr] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = () => callAdmin<State>("admin_tariffs", {}).then((r) => { setS(r); setDraft(structuredClone(r.draft)); setDirty(false); }).catch((e) => setErr(String(e?.message ?? e)));
-  useEffect(() => { load(); }, []);
+  const [cc, setCc] = useState("ZM");
+  const load = () => call<State>("admin_tariffs", {}).then((r) => { setS(r); setDraft(structuredClone(r.draft)); setDirty(false); }).catch((e) => setErr(String(e?.message ?? e)));
+  useEffect(() => { CC = cc; setS(null); load(); }, [cc]);
   const act = async (name: string, data: Record<string, unknown>, done: string) => {
     setBusy(true); setErr(null); setOk(null);
-    try { const r: any = await callAdmin(name, data); setOk(typeof done === "string" ? done : ""); await load(); return r; }
+    try { const r: any = await call(name, data); setOk(typeof done === "string" ? done : ""); await load(); return r; }
     catch (e) { setErr(String((e as Error).message ?? e)); return null; } finally { setBusy(false); }
   };
   const edit = (i: number, k: keyof Cat, v: unknown) => { setDraft((d) => d && { ...d, categories: d.categories.map((c, j) => (j === i ? { ...c, [k]: v } : c)) }); setDirty(true); };
@@ -56,7 +62,10 @@ export default function Tariffs() {
   const live = s?.published;
 
   return <Page title="Delivery tariffs" sub="Base fee, rate per km and minimum per vehicle category, fed into the existing delivery price calculation. Changes reach checkout only when a Super Admin publishes them."
-    right={<button className="btn ghost" onClick={load}>Reload</button>}>
+    right={<><select aria-label="Country" value={cc} onChange={(e) => setCc(e.target.value)}>{COUNTRIES.map(([c, n]) => <option key={c} value={c}>{n}</option>)}</select>
+      <button className="btn ghost" style={{ marginLeft: 8 }} onClick={load}>Reload</button></>}>
+    {cc !== "ZM" && s && <div className="banner warn" role="status"><span>{COUNTRIES.find((x) => x[0] === cc)?.[1]}: amounts on this page are in <b>{(s as any).currency}</b> (where it says K, read {(s as any).currency}).
+      These tariffs apply to deliveries and parcels in this country only. Without a published set the country's base and per-km fees apply.</span></div>}
     {s && <div className={`banner ${live ? "ok" : "warn"}`} role="status"><span>
       {live ? <>Vehicle tariffs <b>v{live.version}</b> are live for {[live.scope.marketplace && "marketplace orders", live.scope.parcels && "parcels"].filter(Boolean).join(" and ")} since {when(live.effectiveFromMs)} · published by {live.publishedBy ?? "—"}{live.reason ? ` · “${live.reason}”` : ""}</>
         : <>Vehicle tariffs are <b>not live</b>. Checkout uses the current platform fee for every vehicle: marketplace K{s.legacy.deliveryBaseFee} + K{s.legacy.deliveryFeePerKm}/km, parcels K{s.legacy.parcelBaseFee} + K{s.legacy.parcelPerKmRate}/km (min K{s.legacy.parcelMinFee}).</>}
@@ -155,7 +164,7 @@ function Preview({ s, draft, dirty }: { s: State; draft: Draft; dirty: boolean }
   const [hard, setHard] = useState(false);
   const [r, setR] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
-  const run = () => callAdmin("admin_tariffs_preview", { km: num(km), weightBand: band || undefined, difficultAccess: hard, draft }).then((x) => { setR(x); setErr(null); }).catch((e) => setErr(String(e?.message ?? e)));
+  const run = () => call("admin_tariffs_preview", { km: num(km), weightBand: band || undefined, difficultAccess: hard, draft }).then((x) => { setR(x); setErr(null); }).catch((e) => setErr(String(e?.message ?? e)));
   useEffect(() => { run(); }, []);
   return <Panel title={`Fee preview · ${dirty ? "unsaved draft" : "draft"} through the live calculators`}>
     <div className="toolbar">

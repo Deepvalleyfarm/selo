@@ -6,6 +6,8 @@
 process.env.DELIVERY_CODE_SECRET = "test-secret-with-enough-length";
 process.env.SELO_SMS_SINK = "1";
 process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || "demo-selo";
+process.env.FIREBASE_STORAGE_EMULATOR_HOST = process.env.FIREBASE_STORAGE_EMULATOR_HOST || "127.0.0.1:9199";
+process.env.FIREBASE_CONFIG = process.env.FIREBASE_CONFIG || JSON.stringify({ projectId: "demo-selo", storageBucket: "demo-selo.appspot.com" });
 process.env.LIPILA_BASE_URL = "https://lipila.test"; process.env.LIPILA_API_KEY = "test-key";
 process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook"; process.env.LIPILA_WEBHOOK_SECRET = "whsec-test";
 import { Timestamp } from "firebase-admin/firestore";
@@ -131,10 +133,17 @@ describe("returns and claims", () => {
     expect((await errOf(call(L7.logistics_claimSubmit, u.owner, { orgId, parcelId, type: "damaged", amountNgwee: cap + 1, description: "Screen cracked on arrival." })))?.message).toMatch(/most this claim can pay/);
     const c = await call(L7.logistics_claimSubmit, u.owner, { orgId, parcelId, type: "damaged", amountNgwee: 60_000, description: "Screen cracked on arrival." });
     expect(c.capNgwee).toBe(cap);
+    // Evidence photos: stored by the server, listed as short-lived links, refused once the claim is decided.
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64").toString("base64");
+    expect((await errOf(call(L7.logistics_claimPhotoUpload, u.owner, { orgId, claimId: c.id, contentType: "application/pdf", base64: png })))?.message).toMatch(/JPEG, PNG or WebP/);
+    expect(await call(L7.logistics_claimPhotoUpload, u.owner, { orgId, claimId: c.id, contentType: "image/png", base64: png })).toMatchObject({ ok: true, photos: 1 });
+    const photos = (await db.doc(`logisticsClaims/${c.id}`).get()).get("photos");
+    expect(photos).toHaveLength(1);
+    expect(photos[0].path).toMatch(new RegExp(`^claimPhotos/${c.id}/`));
     expect((await errOf(call(L7.logistics_claimSubmit, u.owner, { orgId, parcelId, type: "damaged", amountNgwee: 60_000, description: "Screen cracked on arrival." })))?.code).toBe("already-exists");
     expect((await errOf(admin(L7.admin_logisticsClaimDecide, "operations", { id: c.id, action: "approve", note: "Photos checked" })))?.message).toMatch(/can't be approved/);
     await admin(L7.admin_logisticsClaimDecide, "operations", { id: c.id, action: "review" });
-    expect((await errOf(admin(L7.admin_logisticsClaimDecide, "operations", { id: c.id, action: "approve", approvedNgwee: cap + 1, note: "Photos checked" })))?.message).toMatch(/Approve between/);
+    expect((await errOf(admin(L7.admin_logisticsClaimDecide, "operations", { id: c.id, action: "approve", approvedNgwee: cap + 1, note: "Photos checked" })))?.message).toMatch(/Approve up to K/);
     await admin(L7.admin_logisticsClaimDecide, "operations", { id: c.id, action: "approve", approvedNgwee: 50_000, note: "Photos checked" });
     expect((await errOf(admin(L7.admin_logisticsClaimDecide, "operations", { id: c.id, action: "settle" })))?.code).toBe("permission-denied");
     const before = (await db.doc(`postpaidAccounts/${orgId}`).get()).get("outstandingNgwee");

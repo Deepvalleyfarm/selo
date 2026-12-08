@@ -9,7 +9,7 @@ import { FieldValue, Timestamp, type Transaction } from "firebase-admin/firestor
 import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
 import { db, SMS_SECRETS } from "../config";
-import { normaliseMsisdn } from "../domain";
+import { msisdnIn, serviceCityAt } from "../country/local";
 import { audit, notify, requireAdmin, requireUser, str } from "../util";
 import { cityOf } from "../parcel-rules";
 import {
@@ -54,7 +54,7 @@ export const logistics_apply = onCall({ secrets: [...SMS_SECRETS] }, async (req)
   const user = (await db.doc(`users/${uid}`).get()).data() ?? {};
   const orgId = newOrgId();
   await db.runTransaction(async (tx) => {
-    tx.create(orgRef(orgId), { ...app, status: "pending_review", ownerUid: uid, documents: {}, payoutWallet: user.payoutWallet ?? user.msisdn ?? null,
+    tx.create(orgRef(orgId), { ...app, countryCode: String(user.countryCode ?? "ZM"), currency: String(user.currency ?? "ZMW"), status: "pending_review", ownerUid: uid, documents: {}, payoutWallet: user.payoutWallet ?? user.msisdn ?? null,
       submittedAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp() });
     tx.create(memberRef(orgId, uid), { orgId, uid, kind: app.kind, role: "account_owner", status: "active", siteIds: [], departmentIds: [], grants: [], revokes: [],
       name: user.fullName ?? "", msisdn: user.msisdn ?? null, createdAt: FieldValue.serverTimestamp() });
@@ -90,7 +90,7 @@ export const logistics_mine = onCall(async (req) => {
     const o = (await orgRef(m.orgId).get()).data();
     if (!o) continue;
     orgs.push({ orgId: m.orgId, kind: m.kind, name: o.tradingName ?? o.name, status: o.status, reviewNote: o.status === "rejected" ? o.reviewNote ?? null : null,
-      role: m.role, permissions: [...lgPermissions(m)], branding: o.branding ?? null });
+      role: m.role, permissions: [...lgPermissions(m)], branding: o.branding ?? null, slug: o.slug ?? null });
   }
   const inv = user.msisdn ? await db.collection("orgInvites").where("msisdn", "==", user.msisdn).where("status", "==", "pending").limit(20).get() : null;
   const invites = (inv?.docs ?? []).filter((i) => ["corporate", "courier"].includes(i.get("kind")) && i.get("expiresAt").toMillis() > Date.now())
@@ -123,16 +123,17 @@ export const logistics_get = onCall(async (req) => {
 
 /** Sites: branches, offices and collection points with a map position (used as collection addresses). */
 export const logistics_siteUpsert = onCall(async (req) => {
-  const { uid, orgId } = await requireLogistics(req, req.data?.orgId, "sites.manage");
+  const { uid, orgId, org } = await requireLogistics(req, req.data?.orgId, "sites.manage");
   const d = req.data?.site ?? {};
   const name = str(d.name, "site name", 80);
   const lat = Number(d.lat), lng = Number(d.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw new HttpsError("invalid-argument", "Pin the site on the map.");
-  const city = cityOf({ lat, lng });
+  const cc = String(org.countryCode ?? "ZM");
+  const city = cc === "ZM" ? cityOf({ lat, lng }) : (await serviceCityAt({ lat, lng }, cc))?.city ?? null;
   const id = typeof d.id === "string" && /^site_[a-z0-9]{10}$/.test(d.id) ? d.id : `site_${randomBytes(5).toString("hex")}`;
   const ref = db.doc(`orgs/${orgId}/branches/${id}`), before = (await ref.get()).data() ?? null;
   const site = { name, address: String(d.address ?? "").slice(0, 200), lat, lng, town: city?.name ?? String(d.town ?? "").slice(0, 40), cityId: city?.id ?? null,
-    collectionPoint: d.collectionPoint !== false, contactName: String(d.contactName ?? "").slice(0, 60), contactPhone: normaliseMsisdn(d.contactPhone) ?? null,
+    collectionPoint: d.collectionPoint !== false, contactName: String(d.contactName ?? "").slice(0, 60), contactPhone: (await msisdnIn(d.contactPhone, cc)) ?? null,
     hours: String(d.hours ?? "").slice(0, 80), status: d.status === "closed" ? "closed" : "active", updatedAt: FieldValue.serverTimestamp() };
   await ref.set(site, { merge: true });
   await lgAudit(orgId, uid, before ? "site.updated" : "site.created", before, { id, ...site, updatedAt: null });
@@ -155,8 +156,8 @@ export const logistics_departmentUpsert = onCall(async (req) => {
 /** Invite someone by phone number to a role, with site/department scope and an approval limit. */
 export const logistics_invite = onCall({ secrets: [...SMS_SECRETS] }, async (req) => {
   const { uid, orgId, m, org } = await requireLogistics(req, req.data?.orgId, "members.manage");
-  const msisdn = normaliseMsisdn(req.data?.msisdn);
-  if (!msisdn) throw new HttpsError("invalid-argument", "Enter a valid Zambian mobile number.");
+  const msisdn = await msisdnIn(req.data?.msisdn, String(org.countryCode ?? "ZM"));
+  if (!msisdn) throw new HttpsError("invalid-argument", (org.countryCode ?? "ZM") === "ZM" ? "Enter a valid Zambian mobile number." : "Enter a valid mobile number from the organisation's country.");
   const role = req.data?.role as LgRole;
   if (!isLgRole(role)) throw new HttpsError("invalid-argument", "Choose a role.");
   const siteIds = (Array.isArray(req.data?.siteIds) ? req.data.siteIds : []).map(String).slice(0, 50);
@@ -230,10 +231,11 @@ export const logistics_settings = onCall(async (req) => {
   const { uid, orgId, org } = await requireLogistics(req, req.data?.orgId, "settings.manage", false);
   const d = req.data?.settings ?? {};
   const upd: Record<string, unknown> = {};
-  if (d.payoutWallet !== undefined) { const w = normaliseMsisdn(d.payoutWallet); if (!w) throw new HttpsError("invalid-argument", "Enter a valid mobile money number."); upd.payoutWallet = w; }
+  const cc = String(org.countryCode ?? "ZM");
+  if (d.payoutWallet !== undefined) { const w = await msisdnIn(d.payoutWallet, cc); if (!w) throw new HttpsError("invalid-argument", "Enter a valid mobile money number."); upd.payoutWallet = w; }
   if (d.branding) upd.branding = { displayName: String(d.branding.displayName ?? org.tradingName ?? "").slice(0, 60), colour: /^#[0-9a-f]{6}$/i.test(d.branding.colour ?? "") ? d.branding.colour : "#CC0023",
-    supportPhone: normaliseMsisdn(d.branding.supportPhone) ?? null, welcome: String(d.branding.welcome ?? "").slice(0, 300) };
-  if (d.billingContact) upd.billingContact = { name: String(d.billingContact.name ?? "").slice(0, 80), email: String(d.billingContact.email ?? "").slice(0, 120) || null, phone: normaliseMsisdn(d.billingContact.phone) ?? null };
+    supportPhone: (await msisdnIn(d.branding.supportPhone, cc)) ?? null, welcome: String(d.branding.welcome ?? "").slice(0, 300) };
+  if (d.billingContact) upd.billingContact = { name: String(d.billingContact.name ?? "").slice(0, 80), email: String(d.billingContact.email ?? "").slice(0, 120) || null, phone: (await msisdnIn(d.billingContact.phone, cc)) ?? null };
   if (d.requireReference !== undefined) upd["settings.requireReference"] = d.requireReference === true;
   if (!Object.keys(upd).length) throw new HttpsError("invalid-argument", "Nothing to change.");
   await orgRef(orgId).update(upd);
@@ -284,3 +286,6 @@ export const admin_logisticsDocument = onCall(async (req) => {
   await audit(a, "logistics.document_viewed", `orgs/${orgId}`, null, { name });
   return { url };
 });
+
+/** The organisation's currency (its country's; Zambia → ZMW). */
+export const orgCurrency = (org: any): string => String(org?.currency || "ZMW");

@@ -43,6 +43,16 @@ export function pickupSmsLines(optIn: boolean, feeNgwee: number, couponValid: bo
 export const lusakaTime = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lusaka", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
 export const lusakaDate = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lusaka", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(ms));
 export const kwacha = (ngwee: number) => `K${(ngwee / 100).toFixed(2)}`;
+/** Clock time / date in a country's own time zone (Zambia when none is known). */
+export const localTime = (ms: number, tz?: string | null) => { try { return new Intl.DateTimeFormat("en-GB", { timeZone: tz || "Africa/Lusaka", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms)); } catch { return lusakaTime(ms); } };
+export const localDate = (ms: number, tz?: string | null) => { try { return new Intl.DateTimeFormat("en-GB", { timeZone: tz || "Africa/Lusaka", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(ms)); } catch { return lusakaDate(ms); } };
+/** The country of an order/parcel (Zambia when not recorded) and its time zone. */
+async function tzOf(cc: unknown) {
+  const code = String(cc ?? "ZM");
+  if (code === "ZM") return "Africa/Lusaka";
+  const { localContext } = await import("./country/local");
+  return (await localContext(code).catch(() => null))?.timezone ?? "Africa/Lusaka";
+}
 
 /** Why this coupon can't be used now by this buyer (null = usable). */
 export function couponProblem(c: Pick<SmsCoupon, "status" | "expiresAt" | "buyerUid" | "buyerMsisdn"> | null | undefined, who: { uid: string; msisdn?: string | null }, nowMs = Date.now()): string | null {
@@ -122,7 +132,8 @@ export async function sendPickupSms(kind: Kind, id: string, deps: PickupDeps = l
   if (!d) return "skipped";
   try {
     const mins = await etaMinutes(d, kind).catch(() => null);
-    const etaText = mins != null ? lusakaTime(deps.now() + mins * 60_000) : "shortly";
+    const tz = await tzOf(d.countryCode).catch(() => "Africa/Lusaka");
+    const etaText = mins != null ? localTime(deps.now() + mins * 60_000, tz) : "shortly";
     const to = kind === "order" ? d.buyerMsisdn : d.receiver?.msisdn;
     const r = kind === "order"
       ? await deps.send("ORDER_PICKED_UP", to, [d.sellerName || "the seller", d.riderName || "your rider", etaText], id)
@@ -146,7 +157,7 @@ async function recordFailure(kind: Kind, id: string, d: Record<string, any>, to:
   const payer = kind === "order" ? { uid: d.buyerUid, msisdn: d.buyerMsisdn, name: d.buyerName } : { uid: d.senderUid, msisdn: d.senderMsisdn, name: d.senderName };
   await db.doc(`smsFailures/${kind}_${id}`).set({ kind, refId: id, recipientMsisdn: to ?? null, payerUid: payer.uid ?? null, payerMsisdn: payer.msisdn ?? null,
     payerName: payer.name ?? "", chargedNgwee: charged, reason: String(reason).slice(0, 300), eventType: kind === "order" ? "ORDER_PICKED_UP" : "PARCEL_PICKED_UP",
-    at: nowMs, couponCode: null }, { merge: true });
+    currency: String(d.currency ?? "ZMW"), countryCode: String(d.countryCode ?? "ZM"), at: nowMs, couponCode: null }, { merge: true });
 }
 
 /* ------------------------------------------------------------------ admin: coupons */
@@ -165,7 +176,8 @@ export async function issueCoupon(failureId: string, adminEmail: string, deps: P
     const now = deps.now();
     const c: SmsCoupon = { code, buyerUid: f.payerUid ?? null, buyerMsisdn: f.payerMsisdn, buyerName: f.payerName ?? "", amountNgwee: f.chargedNgwee, failureId,
       sourceKind: f.kind, sourceId: f.refId, status: "ISSUED", issuedAt: now, expiresAt: now + COUPON_DAYS * DAY, issuedBy: adminEmail,
-      sentStatus: "NOT_SENT", sentAt: null, sendError: null, redeemedAt: null, redeemedKind: null, redeemedRef: null, reminderAt: null, reminderStatus: null };
+      sentStatus: "NOT_SENT", sentAt: null, sendError: null, redeemedAt: null, redeemedKind: null, redeemedRef: null, reminderAt: null, reminderStatus: null,
+      ...(f.currency && f.currency !== "ZMW" ? { currency: String(f.currency), countryCode: String(f.countryCode ?? "") } : {}) };
     tx.create(couponRef(code), c);
     tx.update(fRef, { couponCode: code, couponIssuedAt: now, couponIssuedBy: adminEmail });
     return c;
@@ -176,7 +188,9 @@ export async function sendCoupon(code: string, deps: PickupDeps = liveDeps) {
   const c = (await couponRef(code).get()).data() as SmsCoupon | undefined;
   if (!c) throw new HttpsError("not-found", "Coupon not found.");
   if (couponDisplayStatus(c, deps.now()) !== "ISSUED" && c.status !== "SENT") throw new HttpsError("failed-precondition", `This coupon is ${couponDisplayStatus(c, deps.now()).toLowerCase()}.`);
-  const r = await deps.send("SMS_COUPON", c.buyerMsisdn, [c.code, kwacha(c.amountNgwee), lusakaDate(c.expiresAt)], c.code);
+  const cur = (c as SmsCoupon & { currency?: string }).currency, cc = (c as SmsCoupon & { countryCode?: string }).countryCode;
+  const amount = cur && cur !== "ZMW" ? (await import("./money")).moneyText(c.amountNgwee, cur) : kwacha(c.amountNgwee);
+  const r = await deps.send("SMS_COUPON", c.buyerMsisdn, [c.code, amount, localDate(c.expiresAt, await tzOf(cc).catch(() => null))], c.code);
   await couponRef(code).update(r.ok ? { status: "SENT", sentStatus: "SENT", sentAt: deps.now(), sendError: null } : { sentStatus: "FAILED", sendError: r.error ?? "rejected" });
   return { code, sent: r.ok, error: r.ok ? null : r.error ?? "rejected", expiresAt: c.expiresAt };
 }
@@ -221,7 +235,7 @@ export async function runCouponJob(deps: PickupDeps = liveDeps) {
       tx.update(d.ref, { reminderAt: now }); return true;
     });
     if (!claimed) continue;
-    const r = await deps.send("SMS_COUPON_REMINDER", c.buyerMsisdn, [c.code, lusakaDate(c.expiresAt)], c.code);
+    const r = await deps.send("SMS_COUPON_REMINDER", c.buyerMsisdn, [c.code, localDate(c.expiresAt, await tzOf((c as SmsCoupon & { countryCode?: string }).countryCode).catch(() => null))], c.code);
     await d.ref.update({ reminderStatus: r.ok ? "SENT" : "FAILED" });
     reminded++;
   }

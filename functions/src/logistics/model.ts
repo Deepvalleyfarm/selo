@@ -144,9 +144,9 @@ export function invoiceStatus(i: { totalNgwee: number; paidNgwee: number; dueAt:
   return i.paidNgwee > 0 ? "partially_paid" : "open";
 }
 
-/** The billing period that contains `at` (Lusaka dates, ISO yyyy-mm-dd), monthly or weekly (Mon–Sun). */
-export function billingPeriod(at: number, cycle: "monthly" | "weekly") {
-  const d = new Date(at + 2 * 3_600_000);
+/** The billing period containing `at`, in local time (`offsetMs` from UTC; Lusaka, UTC+2, by default). */
+export function billingPeriod(at: number, cycle: "monthly" | "weekly", offsetMs = 2 * 3_600_000) {
+  const d = new Date(at + offsetMs);
   if (cycle === "weekly") {
     const day = (d.getUTCDay() + 6) % 7;
     const start = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day));

@@ -18,7 +18,7 @@ const STATUS_HELP: Record<string, string> = { planning: "Set up only: no message
 export function CountryConfig({ sa, countries }: { sa: boolean; countries: any[] }) {
   const [cc, setCc] = useState<string>(countries[0]?.code ?? "ZM");
   const [d, setD] = useState<any>(null), [err, setErr] = useState<string | null>(null);
-  const [edit, setEdit] = useState<"" | "profile" | "sms" | "payments" | "status" | "test" | "commerce">("");
+  const [edit, setEdit] = useState<"" | "profile" | "sms" | "payments" | "status" | "test" | "commerce" | "parcels" | "extras">("");
   const load = () => { setErr(null); return callAdmin("admin_countryConfig", { code: cc }).then(setD).catch((e) => setErr(String(e?.message ?? e))); };
   useEffect(() => { setD(null); load(); }, [cc]);
   const c = d?.country, cur = c?.currency ?? "", p = c?.precision ?? 2;
@@ -74,7 +74,31 @@ export function CountryConfig({ sa, countries }: { sa: boolean; countries: any[]
             <tr><th>Buyer fees</th><td>service {d.commerce.buyerServiceFeePct}% · payment processing {d.commerce.paymentProcessingPct}%</td></tr>
             <tr><th>Minimum order</th><td>{d.commerce.minOrderMinor ? money(d.commerce.minOrderMinor, cur, p) : "none"}</td></tr>
           </tbody></table></div>}
-        {cc !== "ZM" && <p style={mute}>Orders are priced, paid, held and paid out in {cur || "the country's currency"}. Buyer, seller and the paying wallet must be in {c.name}. Pickup SMS, SMS coupons, Growth Rewards, restaurants and parcels stay Zambia-only for now.</p>}
+        {cc !== "ZM" && <p style={mute}>Orders are priced, paid, held and paid out in {cur || "the country's currency"}. Buyer, seller and the paying wallet must be in {c.name}. Parcels and the optional extras below are switched on separately.</p>}
+      </Panel>
+
+      <Panel title="Parcels and business logistics" right={sa && cc !== "ZM" && <button className="btn" onClick={() => setEdit("parcels")}>Edit parcel prices</button>}>
+        {cc === "ZM" ? <p style={mute}>Zambia's parcel prices are set under <b>Fees & config</b> and <b>Vehicle tariffs</b>.</p>
+          : !d.commerce?.parcels ? <p style={mute}>Not set. Parcels, business shipments and courier bookings in {c.name} stay closed until parcel prices are saved and switched on. Cities come from <b>Zones & cities</b>.</p>
+          : <div className="tablewrap"><table><tbody>
+            <tr><th>Parcels</th><td><StatePill s={d.commerce.parcels.enabled ? "open" : "closed"} /> {d.commerce.parcels.enabled && !["pilot", "active"].includes(c.operatingStatus) && <span style={mute}>(opens when the country is in pilot or active)</span>}</td></tr>
+            <tr><th>Delivery fee</th><td>{money(d.commerce.parcels.baseMinor, cur, p)} + {money(d.commerce.parcels.perKmMinor, cur, p)} per km · minimum {money(d.commerce.parcels.minMinor, cur, p)}</td></tr>
+            <tr><th>Sending fee</th><td>{d.commerce.parcels.sendingFeePct}% of delivery (cap {d.commerce.parcels.sendingFeeCapPct}%) · minimum {money(d.commerce.parcels.minSendingMinor, cur, p)}</td></tr>
+            <tr><th>Rider shares</th><td>platform {d.commerce.parcels.riderPlatformFeePct}% · Social Fund {d.commerce.parcels.socialFundPct}%</td></tr>
+            <tr><th>Heavy parcels</th><td>{money(d.commerce.parcels.heavyPerKgMinor, cur, p)} per kg over the free weight</td></tr>
+            <tr><th>Insurance</th><td>{d.commerce.parcels.insurancePct}% of declared value · minimum {money(d.commerce.parcels.insuranceMinMinor, cur, p)} · up to {money(d.commerce.parcels.insuranceMaxDeclaredMinor, cur, p)}</td></tr>
+          </tbody></table></div>}
+        {cc !== "ZM" && <p style={mute}>Senders, receivers, riders and paying wallets must be in {c.name}; everything is charged and paid out in {cur || "the country's currency"}. Inter-town routes stay Zambia-only for now.</p>}
+      </Panel>
+
+      <Panel title="Optional extras" right={sa && cc !== "ZM" && <button className="btn" onClick={() => setEdit("extras")}>Edit extras</button>}>
+        {cc === "ZM" ? <p style={mute}>All extras are on in Zambia.</p>
+          : <div className="tablewrap"><table><tbody>
+            <tr><th>Restaurants</th><td><StatePill s={d.commerce?.extras?.restaurants ? "on" : "off"} /></td></tr>
+            <tr><th>Pickup SMS</th><td><StatePill s={d.commerce?.extras?.pickupSms ? "on" : "off"} /> {d.commerce?.extras?.pickupSms && <>fee {money(d.commerce.extras.pickupSmsFeeMinor ?? 0, cur, p)}</>}</td></tr>
+            <tr><th>SMS coupons</th><td><StatePill s={d.commerce?.extras?.coupons ? "on" : "off"} /></td></tr>
+            <tr><th>Growth Rewards credits</th><td><StatePill s={d.commerce?.extras?.growth ? "on" : "off"} /> {d.commerce?.extras?.growth && <>budget {money(d.commerce.extras.growthMonthlyBudgetMinor ?? 0, cur, p)} a month · {money(d.commerce.extras.growthTotalBudgetMinor ?? 0, cur, p)} in all</>}</td></tr>
+          </tbody></table></div>}
       </Panel>
 
       <Panel title="SMS and communications" right={<>{sa && <button className="btn" onClick={() => setEdit("sms")}>Edit SMS setup</button>}
@@ -114,6 +138,8 @@ export function CountryConfig({ sa, countries }: { sa: boolean; countries: any[]
     {d && edit === "payments" && <PaymentsDrawer cc={cc} c={c} pay={d.payments} providers={d.providers.payments} onClose={close} />}
     {d && edit === "test" && <TestDrawer cc={cc} c={c} onClose={close} />}
     {d && edit === "commerce" && <CommerceDrawer cc={cc} c={c} com={d.commerce} onClose={close} />}
+    {d && edit === "parcels" && <ParcelsDrawer cc={cc} c={c} pc={d.commerce?.parcels} onClose={close} />}
+    {d && edit === "extras" && <ExtrasDrawer cc={cc} c={c} ex={d.commerce?.extras} onClose={close} />}
   </>;
 }
 
@@ -233,6 +259,65 @@ function CommerceDrawer({ cc, c, com, onClose }: { cc: string; c: any; com: any;
     <button className="btn" disabled={busy || (changesLive && !confirm)} onClick={async () => { if (await run("admin_countryCommerce_save", { code: cc, enabled, reason, confirmProductionChange: confirm,
       deliveryBaseMinor: minor(f.base), deliveryPerKmMinor: minor(f.perKm), deliveryMinMinor: minor(f.min), sellerPlatformFeeMinor: minor(f.fee), minOrderMinor: minor(f.minOrder),
       buyerServiceFeePct: Number(f.service), riderPlatformFeePct: Number(f.riderPct), socialFundPct: Number(f.fund), paymentProcessingPct: Number(f.processing) }, "Local prices saved.")) onClose(); }}>Save local prices</button><Msg />
+  </div></Drawer>;
+}
+
+function ParcelsDrawer({ cc, c, pc, onClose }: { cc: string; c: any; pc: any; onClose: () => void }) {
+  const P = c.precision ?? 2, cur = c.currency;
+  const major = (m: number | undefined, dflt = "") => m == null ? dflt : String(m / 10 ** P);
+  const [f, setF] = useState({ base: major(pc?.baseMinor), perKm: major(pc?.perKmMinor), min: major(pc?.minMinor, "0"), sending: String(pc?.sendingFeePct ?? 15), cap: String(pc?.sendingFeeCapPct ?? 50),
+    minSending: major(pc?.minSendingMinor, "0"), riderPct: String(pc?.riderPlatformFeePct ?? 10), fund: String(pc?.socialFundPct ?? 1), heavy: major(pc?.heavyPerKgMinor, "0"),
+    ins: String(pc?.insurancePct ?? 2), insMax: major(pc?.insuranceMaxDeclaredMinor, "0"), insMin: major(pc?.insuranceMinMinor, "0") });
+  const [enabled, setEnabled] = useState<boolean>(pc?.enabled ?? false), [reason, setReason] = useState(""), [confirm, setConfirm] = useState(false);
+  const { busy, run, Msg } = useAction();
+  const changesLive = !!pc?.enabled !== enabled;
+  const minor = (v: string) => v.trim() === "" ? "" : Math.round(Number(v) * 10 ** P);
+  const fld = (k: keyof typeof f, label: string) => <div className="field"><label htmlFor={`pc-${k}`}>{label}</label><input id={`pc-${k}`} inputMode="decimal" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></div>;
+  return <Drawer title={`Parcel prices — ${c.name} (${cur})`} onClose={onClose}><div className="form">
+    <p style={mute}>All amounts in {cur}. Delivery = the larger of (base + distance × per km) and the minimum; the sending fee is SeloNaChipa's share on top.</p>
+    {fld("base", `Delivery base fee (${cur})`)}{fld("perKm", `Delivery per km (${cur})`)}{fld("min", `Minimum delivery fee (${cur})`)}
+    {fld("sending", "Sending fee % of delivery")}{fld("cap", "Sending fee cap % of delivery")}{fld("minSending", `Minimum sending fee (${cur})`)}
+    {fld("riderPct", "Rider platform fee %")}{fld("fund", "Rider Social Fund %")}{fld("heavy", `Heavy parcel fee per kg (${cur})`)}
+    {fld("ins", "Insurance % of declared value")}{fld("insMin", `Minimum insurance (${cur})`)}{fld("insMax", `Highest declared value insured (${cur})`)}
+    <label className="check"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Parcels open in {c.name}</label>
+    {changesLive && <div className="banner err" style={{ display: "block" }}>This {enabled ? "starts" : "stops"} real parcel bookings and payments in {c.name}. Make sure the change is approved before you save.
+      <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} /> I confirm this approved production change</label></div>}
+    <div className="field"><label htmlFor="pc-r">Reason (audit log)</label><input id="pc-r" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
+    <button className="btn" disabled={busy || (changesLive && !confirm)} onClick={async () => { if (await run("admin_countryParcels_save", { code: cc, enabled, reason, confirmProductionChange: confirm,
+      baseMinor: minor(f.base), perKmMinor: minor(f.perKm), minMinor: minor(f.min), sendingFeePct: Number(f.sending), sendingFeeCapPct: Number(f.cap), minSendingMinor: minor(f.minSending),
+      riderPlatformFeePct: Number(f.riderPct), socialFundPct: Number(f.fund), heavyPerKgMinor: minor(f.heavy), insurancePct: Number(f.ins), insuranceMinMinor: minor(f.insMin),
+      insuranceMaxDeclaredMinor: minor(f.insMax) }, "Parcel prices saved.")) onClose(); }}>Save parcel prices</button><Msg />
+  </div></Drawer>;
+}
+
+function ExtrasDrawer({ cc, c, ex, onClose }: { cc: string; c: any; ex: any; onClose: () => void }) {
+  const P = c.precision ?? 2, cur = c.currency;
+  const [f, setF] = useState({ restaurants: !!ex?.restaurants, pickupSms: !!ex?.pickupSms, coupons: !!ex?.coupons, growth: !!ex?.growth });
+  const [fee, setFee] = useState(String((ex?.pickupSmsFeeMinor ?? 0) / 10 ** P)), [reason, setReason] = useState(""), [confirm, setConfirm] = useState(false);
+  const [gb, setGb] = useState({ monthly: String((ex?.growthMonthlyBudgetMinor ?? 0) / 10 ** P), total: String((ex?.growthTotalBudgetMinor ?? 0) / 10 ** P),
+    perUser: String((ex?.growthMaxPerUserMonthMinor ?? 0) / 10 ** P), min: String((ex?.growthMinRewardMinor ?? 0) / 10 ** P) });
+  const mi = (v: string) => Math.round(Number(v || 0) * 10 ** P);
+  const budgetChanged = f.growth && (mi(gb.monthly) !== (ex?.growthMonthlyBudgetMinor ?? 0) || mi(gb.total) !== (ex?.growthTotalBudgetMinor ?? 0) || mi(gb.perUser) !== (ex?.growthMaxPerUserMonthMinor ?? 0));
+  const { busy, run, Msg } = useAction();
+  const feeMinor = Math.round(Number(fee || 0) * 10 ** P);
+  const turningOn = (Object.keys(f) as (keyof typeof f)[]).some((k) => f[k] && !ex?.[k]) || (f.pickupSms && feeMinor !== (ex?.pickupSmsFeeMinor ?? 0)) || budgetChanged;
+  const box = (k: keyof typeof f, label: string, help: string) => <label className="check"><input type="checkbox" checked={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.checked })} /> {label} <span style={mute}>— {help}</span></label>;
+  return <Drawer title={`Optional extras — ${c.name}`} onClose={onClose}><div className="form">
+    {box("restaurants", "Restaurants", "restaurant sign-up, menus and orders in " + cur)}
+    {box("pickupSms", "Pickup SMS", "senders can pay to have the receiver told when the parcel is collected")}
+    {f.pickupSms && <div className="field"><label htmlFor="ex-fee">Pickup SMS fee ({cur})</label><input id="ex-fee" inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} /></div>}
+    {box("coupons", "SMS coupons", "coupon codes at checkout")}
+    {box("growth", "Growth Rewards credits", `members earn and spend credits in ${cur}, from this country's own budget`)}
+    {f.growth && <>{(["monthly", "total", "perUser", "min"] as const).map((k) => <div className="field" key={k}><label htmlFor={`gb-${k}`}>{
+      { monthly: "Monthly Growth budget", total: "Total Growth budget", perUser: "Most one member can earn a month (0 = the monthly budget)", min: "Smallest reward" }[k]} ({cur})</label>
+      <input id={`gb-${k}`} inputMode="decimal" value={gb[k]} onChange={(e) => setGb({ ...gb, [k]: e.target.value })} /></div>)}
+      <p style={mute}>Sponsors earn only on transactions in their own currency. Rates, depth and risk rules are the programme's.</p></>}
+    {turningOn && <div className="banner err" style={{ display: "block" }}>This changes what customers in {c.name} can pay for. Make sure the change is approved before you save.
+      <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} /> I confirm this approved production change</label></div>}
+    <div className="field"><label htmlFor="ex-r">Reason (audit log)</label><input id="ex-r" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
+    <button className="btn" disabled={busy || (turningOn && !confirm)} onClick={async () => { if (await run("admin_countryExtras_save", { code: cc, ...f, pickupSmsFeeMinor: feeMinor, reason,
+      growthMonthlyBudgetMinor: mi(gb.monthly), growthTotalBudgetMinor: mi(gb.total), growthMaxPerUserMonthMinor: mi(gb.perUser), growthMinRewardMinor: mi(gb.min),
+      confirmProductionChange: confirm }, "Extras saved.")) onClose(); }}>Save extras</button><Msg />
   </div></Drawer>;
 }
 

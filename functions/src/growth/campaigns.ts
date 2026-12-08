@@ -90,6 +90,7 @@ export async function grant(cid: string, uid: string): Promise<boolean> {
   const cfg = await growthConfig();
   const user = (await db.doc(`users/${uid}`).get()).data();
   if (!user || String(user.accountStatus).toUpperCase() !== "ACTIVE") return false;
+  if (String(user.currency ?? "ZMW") !== "ZMW") return false; // campaigns are budgeted in kwacha: Zambian members only
   const risk = String((await db.doc(`growthRisk/${uid}`).get()).get("level") ?? "low");
   const role = growthRoleOf(user);
   const ok = await db.runTransaction(async (tx) => {

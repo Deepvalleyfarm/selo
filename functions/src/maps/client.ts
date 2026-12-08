@@ -52,20 +52,21 @@ async function gate(sku: MapsSku, cfg: Cfg): Promise<boolean> {
 
 export interface Prediction { placeId: string; primary: string; secondary: string; distanceM?: number | null }
 
-/** Autocomplete predictions limited to Zambia, biased to the user's city. Only text + place id; no details. */
-export async function placesAutocomplete(input: string, cfg: Cfg, opt: { bias?: LL | null; radiusM?: number; sessionToken?: string; origin?: LL | null } = {}): Promise<Prediction[] | null> {
+/** Autocomplete predictions limited to the user's country (Zambia by default), biased to their city. Only text + place id. */
+export async function placesAutocomplete(input: string, cfg: Cfg, opt: { bias?: LL | null; radiusM?: number; sessionToken?: string; origin?: LL | null; region?: string } = {}): Promise<Prediction[] | null> {
+  const region = /^[a-z]{2}$/i.test(opt.region ?? "") ? opt.region!.toLowerCase() : "zm";
   const q = input.trim().replace(/\s+/g, " ").slice(0, 120);
   if (q.length < Number(cfg.mapsAutocompleteMinChars ?? 3)) return [];
   // With the user's position as origin, Google returns each place's distance from them; cache per ~110 m so the
   // distances stay accurate while neighbours still share results. Without it, ~1 km bias buckets.
-  const key = `${q.toLowerCase()}|${opt.origin ? `o${cell(opt.origin, 3)}` : opt.bias ? cell(opt.bias, 2) : "zm"}`;
+  const key = `${q.toLowerCase()}|${opt.origin ? `o${cell(opt.origin, 3)}` : opt.bias ? cell(opt.bias, 2) : region}${region === "zm" ? "" : `|${region}`}`;
   const hit = await cacheGet<Prediction[]>("ac", key);
   if (hit) { record("places_autocomplete", { cacheHit: true }); return hit; }
   return once(`ac:${key}`, async () => {
     if (!(await gate("places_autocomplete", cfg))) return null;
     const r = await googleFetch("POST", "https://places.googleapis.com/v1/places:autocomplete", {
       fieldMask: "suggestions.placePrediction.placeId,suggestions.placePrediction.structuredFormat,suggestions.placePrediction.distanceMeters",
-      body: { input: q, includedRegionCodes: ["zm"], regionCode: "zm", languageCode: "en", includeQueryPredictions: false,
+      body: { input: q, includedRegionCodes: [region], regionCode: region, languageCode: "en", includeQueryPredictions: false,
         ...(opt.sessionToken ? { sessionToken: opt.sessionToken } : {}),
         ...(opt.origin ? { origin: { latitude: opt.origin.lat, longitude: opt.origin.lng } } : {}),
         ...(opt.bias ? { locationBias: { circle: { center: { latitude: opt.bias.lat, longitude: opt.bias.lng }, radius: Math.min(50_000, opt.radiusM ?? 25_000) } } } : {}) },
@@ -119,14 +120,15 @@ export async function geocodePlaceId(placeId: string, cfg: Cfg): Promise<Geocode
 }
 
 /** Free-text address (legacy orders without coordinates). */
-export async function geocodeAddress(text: string, cfg: Cfg): Promise<Geocoded | null> {
-  const norm = text.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 200);
+export async function geocodeAddress(text: string, cfg: Cfg, regionCode = "ZM"): Promise<Geocoded | null> {
+  const rc = /^[A-Z]{2}$/i.test(regionCode) ? regionCode.toUpperCase() : "ZM";
+  const norm = `${rc === "ZM" ? "" : `${rc}|`}${text.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 200)}`;
   if (!norm) return null;
   const hit = await cacheGet<Geocoded | false>("ga", norm);
   if (hit !== undefined) { record("geocoding", { cacheHit: true }); return hit || null; }
   return once(`ga:${norm}`, async () => {
     if (!(await gate("geocoding", cfg))) return null;
-    const r = await googleFetch("GET", `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(text)}&components=country:ZM&region=zm`);
+    const r = await googleFetch("GET", `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(text)}&components=country:${rc}&region=${rc.toLowerCase()}`);
     if (!r.ok) return null;
     const g = firstResult(r.json);
     await cacheSet("ga", norm, g ?? false, cfg.mapsCacheDays ?? 30); // negative results cached too

@@ -85,6 +85,24 @@ export default function LogisticsControl() {
     </Panel>}
     {["super_admin", "operations", "finance", "analyst"].includes(role) && <ContractsPanel fin={fin} accounts={acc ?? []} />}
     {["super_admin", "operations", "finance", "compliance", "analyst"].includes(role) && <ClaimsPanel ops={["super_admin", "operations"].includes(role)} fin={fin} />}
+    {role === "super_admin" && <SubdomainsPanel />}
     {["super_admin", "operations", "finance", "analyst"].includes(role) && <IntertownPanel ops={["super_admin", "operations"].includes(role)} fin={fin} />}
   </Page>;
+}
+
+/** Business portal addresses (<name>.selonachipa.com) for corporate and courier organisations: off until the domain is live. */
+function SubdomainsPanel() {
+  const [d, setD] = useState<any>(null);
+  const { busy, run, Msg } = useAction();
+  useEffect(() => { callAdmin("admin_logisticsSubdomains", {}).then(setD).catch(() => setD(null)); }, []);
+  if (!d) return null;
+  const flip = async () => {
+    const reason = prompt(`${d.enabled ? "Switch off" : "Switch on"} business portal addresses? Reason (audit log):`); if (!reason) return;
+    if (!d.enabled && !confirm(`Only continue if ${d.base} is registered, its wildcard DNS record (*) is on Cloudflare and the merchant Worker is deployed with MERCHANT_EDGE_SECRET. Continue?`)) return;
+    const r: any = await run("admin_logisticsSubdomains", { enabled: !d.enabled, reason, confirmDomainLive: true }, "Saved."); if (r) setD(r);
+  };
+  return <Panel title="Business portal addresses" right={<button className="btn sm out" disabled={busy} onClick={flip}>{d.enabled ? "Switch off" : "Switch on"}</button>}>
+    <Msg />
+    <p>{d.enabled ? <>On: active organisations can claim <b>name.{d.base}</b> under Settings in the business portal.</> : <>Off. Turn on once <b>{d.base}</b>, its wildcard DNS and the Cloudflare Worker are live (cloudflare/merchant-worker/README.md).</>}</p>
+  </Panel>;
 }

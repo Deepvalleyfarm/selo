@@ -22,7 +22,7 @@ import selo.Nachipa01.ui.theme.Selo
  */
 @Composable
 fun GrowthRewardsOption(category: String, totalNgwee: Long, checked: Boolean, onChange: (Boolean) -> Unit, onAmount: (Long) -> Unit = {}) {
-    if (selo.Nachipa01.domain.Fees.currency != "ZMW") return // Growth Rewards credits are kwacha: Zambia only
+    if (!selo.Nachipa01.domain.Cities.options.growth) return // outside Zambia only when switched on for the country
     val app = LocalAppState.current
     var applicable by remember { mutableLongStateOf(0L) }
     var maxPct by remember { mutableLongStateOf(50L) }

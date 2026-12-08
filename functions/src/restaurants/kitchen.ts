@@ -4,6 +4,7 @@
  *   the kitchen workflow (acceptance → preparing → stations → packing → ready → collected/handed over),
  *   the money-free kitchen ticket, and dashboard figures computed from order records.
  */
+import { moneyText } from "../money";
 
 /* ---------------------------------------------------------------- menu */
 
@@ -54,7 +55,7 @@ export function cleanMenuFields(raw: Record<string, any>, orgId: string, station
 }
 
 /** Validates the buyer's picks and prices them; the server never trusts a price from the app. */
-export function priceModifiers(groups: ModGroup[] = [], picks: Picks = {}): { ok: true; extraNgwee: number; labels: string[]; picks: Picks } | { ok: false; error: string } {
+export function priceModifiers(groups: ModGroup[] = [], picks: Picks = {}, currency = "ZMW"): { ok: true; extraNgwee: number; labels: string[]; picks: Picks } | { ok: false; error: string } {
   let extra = 0; const labels: string[] = []; const clean: Picks = {};
   for (const id of Object.keys(picks ?? {})) if (!groups.some((g) => g.id === id)) return { ok: false, error: "That option is no longer on the menu." };
   for (const g of groups) {
@@ -65,7 +66,7 @@ export function priceModifiers(groups: ModGroup[] = [], picks: Picks = {}): { ok
       const o = g.options.find((x) => x.id === oid);
       if (!o) return { ok: false, error: `That ${g.name} option is no longer on the menu.` };
       if (o.available === false) return { ok: false, error: `${o.name} is not available right now.` };
-      extra += o.priceNgwee; labels.push(o.priceNgwee ? `${o.name} (+K${(o.priceNgwee / 100).toFixed(2)})` : o.name);
+      extra += o.priceNgwee; labels.push(o.priceNgwee ? `${o.name} (+${moneyText(o.priceNgwee, currency)})` : o.name);
     }
     if (chosen.length) clean[g.id] = chosen;
   }

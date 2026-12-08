@@ -43,13 +43,18 @@ function Login() {
     <p className="small mute">No SeloNaChipa account yet? Register in the SeloNaChipa app (any account type), then come back.</p></Centered>;
 }
 
+/** On https://<name>.selonachipa.com the address names the organisation to open (the base domain has 2 labels). */
+const hostSlug = () => { const h = location.hostname.toLowerCase(), parts = h.split("."); return parts.length === 3 && !["www", "merchant"].includes(parts[0]) && !h.endsWith(".web.app") && !h.endsWith(".firebaseapp.com") ? parts[0] : null; };
+
 function Home() {
   const [d, setD] = useState<any>(null), [open, setOpen] = useState<{ kind: "org"; org: Org } | { kind: "customer"; orgId: string } | { kind: "hub" } | { kind: "partner"; orgId: string } | null>(null), [applying, setApplying] = useState(false);
   const [hubs, setHubs] = useState<any>(null);
   useEffect(() => { call("hub_mine").then(setHubs).catch(() => setHubs(null)); }, []);
   const { m, run } = useMsg();
   const load = () => call("logistics_mine").then((r: any) => { setD(r); const last = localStorage.getItem("biz.org");
-    const o = r.orgs.find((x: Org) => x.orgId === last && x.status === "active"); if (o && !open) setOpen({ kind: "org", org: o }); }).catch((e) => alert(e.message));
+    const here = hostSlug();
+    const o = (here ? r.orgs.find((x: any) => x.slug === here && x.status === "active") : null) ?? r.orgs.find((x: Org) => x.orgId === last && x.status === "active");
+    if (o && !open) setOpen({ kind: "org", org: o }); }).catch((e) => alert(e.message));
   useEffect(() => { load(); }, []);
   if (open?.kind === "org") return <Workspace org={open.org} onSwitch={() => { localStorage.removeItem("biz.org"); setOpen(null); load(); }} />;
   if (open?.kind === "customer") return <CustomerPortal orgId={open.orgId} onBack={() => setOpen(null)} />;

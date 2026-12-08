@@ -119,7 +119,7 @@ export const admin_countryCommerce_save = onCall(async (req: CallableRequest) =>
   // Opening or closing commerce changes where real money is taken: same explicit confirmation as payment routing.
   if (!!before?.enabled !== cfg.enabled && d.confirmProductionChange !== true)
     throw new HttpsError("failed-precondition", "Turning buying and selling on or off changes real payments in this country. Confirm the production change to continue.");
-  await ref.set({ ...cfg, country: cc, updatedBy: a.email, updatedAtMs: Date.now() });
+  await ref.set({ ...cfg, country: cc, updatedBy: a.email, updatedAtMs: Date.now() }, { merge: true }); // keeps parcels, tariffs and extras
   await audit(a, "country.commerce_save", ref.path, before, { ...cfg, reason }, req.rawRequest?.ip);
   return { ok: true };
 });

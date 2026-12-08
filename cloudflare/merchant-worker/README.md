@@ -1,6 +1,6 @@
 # Restaurant headquarters subdomains (Cloudflare)
 
-Every approved restaurant gets `https://<name>.selonachipa.com`. One wildcard DNS record and this Worker serve all of
+Every approved restaurant gets `https://<name>.selonachipa.com`, and so can an active business (corporate or courier) organisation once business addresses are switched on in the Logistics Control Centre. One wildcard DNS record and this Worker serve all of
 them; approving a restaurant in the back office claims the name in the `domains` registry, with no DNS change.
 
 ## One-time setup (after registering selonachipa.com)

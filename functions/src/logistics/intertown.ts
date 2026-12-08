@@ -80,6 +80,8 @@ export function holdIntertownLegs(tx: Transaction, id: string, fees: any, ref: s
 export const intertown_routes = onCall(async (req) => {
   if (!req.auth) throw new HttpsError("unauthenticated", "Sign in first.");
   if (!(await intertownEnabled())) return { enabled: false, routes: [] };
+  // Inter-town hubs and routes are in Zambia: users of other countries see none (booking is refused for them too).
+  if (String((await db.doc(`users/${req.auth.uid}`).get()).get("countryCode") ?? "ZM") !== "ZM") return { enabled: false, routes: [] };
   const rs = await db.collection("linehaulRoutes").where("status", "==", "active").limit(200).get();
   const hubs = new Map((await db.collection("hubs").where("status", "==", "active").get()).docs.map((d) => [d.id, d.data() as Hub & { address?: string }]));
   return { enabled: true, routes: rs.docs.filter((d) => hubs.has(d.get("originHubId")) && hubs.has(d.get("destHubId"))).map((d) => {

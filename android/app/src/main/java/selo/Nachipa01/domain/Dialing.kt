@@ -46,4 +46,19 @@ object Dialing {
         val national = d.drop(c.callingCode.length).removePrefix("0")
         return if (national.length in c.nationalLengths) "+${c.callingCode}$national" else null
     }
+
+    /**
+     * A number typed by someone in country [cc]: their local form ("0712 345 678") or international. Zambia keeps the
+     * Airtel/MTN/Zamtel check. Null unless the number belongs to [cc] (parcels and payments stay in one country).
+     */
+    fun localNumber(raw: String, cc: String): String? {
+        if (cc == "ZM") return Validation.normaliseMsisdn(raw)?.takeIf { it.startsWith("+260") }
+        val c = KNOWN.firstOrNull { it.code == cc } ?: return null
+        val t = raw.trim()
+        val intl = international(t) ?: run {
+            val d = t.filter(Char::isDigit).removePrefix("0")
+            if (d.length in c.nationalLengths) "+${c.callingCode}$d" else null
+        }
+        return intl?.takeIf { of(it).code == cc }
+    }
 }

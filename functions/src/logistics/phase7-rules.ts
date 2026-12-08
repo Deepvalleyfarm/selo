@@ -48,13 +48,16 @@ export function cadenceProblems(c: Partial<Cadence>): string[] {
   return p;
 }
 
-/** The first collection strictly after `afterMs` (Lusaka time). Weekly days: 0 = Sunday … 6 = Saturday. */
-export function nextOccurrence(c: Cadence, afterMs: number): number {
+/**
+ * The first collection strictly after `afterMs`, in local time `offsetMs` from UTC (Lusaka, UTC+2, by default; pass
+ * the organisation's country's offset). Weekly days: 0 = Sunday … 6 = Saturday.
+ */
+export function nextOccurrence(c: Cadence, afterMs: number, offsetMs = LUSAKA_OFFSET): number {
   const [h, m] = c.time.split(":").map(Number);
-  const local = new Date(afterMs + LUSAKA_OFFSET);
+  const local = new Date(afterMs + offsetMs);
   for (let i = 0; i < 8; i++) {
     const d = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + i, h, m));
-    const at = d.getTime() - LUSAKA_OFFSET;
+    const at = d.getTime() - offsetMs;
     if (at <= afterMs) continue;
     if (c.type === "daily" || (c.days ?? []).includes(d.getUTCDay())) return at;
   }
@@ -97,7 +100,15 @@ export function claimCap(p: ParcelLike, type: ClaimType): number {
   return fees + (p.insured || (p.declaredValueNgwee ?? 0) > 0 ? Math.max(0, p.declaredValueNgwee ?? 0) : 0);
 }
 
-export function claimProblem(p: ParcelLike, orgId: string, type: unknown, amountNgwee: number, now: number): string | null {
+/** Money as text, as formatMoney in country/commerce (kept here so these rules stay free of I/O imports). */
+const money = (minor: number, currency: string) => {
+  if (currency === "ZMW") return `K${(minor / 100).toFixed(2)}`;
+  let digits = 2;
+  try { digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2; } catch { /* unknown */ }
+  return `${currency} ${(minor / 10 ** digits).toFixed(digits)}`;
+};
+
+export function claimProblem(p: ParcelLike, orgId: string, type: unknown, amountNgwee: number, now: number, currency = "ZMW"): string | null {
   if (p.orgId !== orgId) return "Shipment not found.";
   if (!CLAIM_TYPES.includes(type as ClaimType)) return "Choose lost, damaged or late.";
   if (["PENDING_PAYMENT", "CANCELLED"].includes(p.status)) return "Claims are for shipments that were paid for and sent.";
@@ -108,7 +119,7 @@ export function claimProblem(p: ParcelLike, orgId: string, type: unknown, amount
   if (now - since > CLAIM_WINDOW_DAYS * 86_400_000) return `Claims must be made within ${CLAIM_WINDOW_DAYS} days.`;
   if (!Number.isInteger(amountNgwee) || amountNgwee <= 0) return "Enter the amount you're claiming.";
   const cap = claimCap(p, type as ClaimType);
-  if (amountNgwee > cap) return `The most this claim can pay is K${(cap / 100).toFixed(2)}.`;
+  if (amountNgwee > cap) return `The most this claim can pay is ${money(cap, currency)}.`;
   return null;
 }
 
@@ -116,3 +127,16 @@ export const CLAIM_STATUSES = ["submitted", "under_review", "approved", "rejecte
 export type ClaimStatus = typeof CLAIM_STATUSES[number];
 const CLAIM_FLOW: Record<ClaimStatus, ClaimStatus[]> = { submitted: ["under_review", "rejected"], under_review: ["approved", "rejected"], approved: ["paid"], rejected: [], paid: [] };
 export const canMoveClaim = (from: ClaimStatus, to: ClaimStatus) => CLAIM_FLOW[from]?.includes(to) ?? false;
+
+/* ------------------------------------------------------------------ claim photos */
+export const CLAIM_PHOTO_MAX = 6, CLAIM_PHOTO_BYTES = 4 * 1024 * 1024;
+export const CLAIM_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+/** Why this photo can't be added to the claim (null = fine). Photos are added while the claim is still open for review. */
+export function claimPhotoProblem(status: ClaimStatus, existing: number, contentType: string, bytes: number): string | null {
+  if (!["submitted", "under_review"].includes(status)) return "Photos can only be added while the claim is being reviewed.";
+  if (existing >= CLAIM_PHOTO_MAX) return `A claim can have up to ${CLAIM_PHOTO_MAX} photos.`;
+  if (!(CLAIM_PHOTO_TYPES as readonly string[]).includes(contentType)) return "Upload a JPEG, PNG or WebP photo.";
+  if (!bytes) return "The photo is empty.";
+  if (bytes > CLAIM_PHOTO_BYTES) return "Each photo must be smaller than 4 MB.";
+  return null;
+}

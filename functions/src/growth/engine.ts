@@ -21,13 +21,27 @@ import {
 } from "./core";
 import { addLot, C, ensureProfile, finaliseRedemption, growthConfig, growthRoleOf, readLots, releaseRedemption, riskEvent, totalsMove, walletMove } from "./store";
 
-const K = (n: number) => `K${(n / 100).toFixed(2)}`;
+import { moneyText } from "../money";
+const K = (n: number, cur = "ZMW") => moneyText(n, cur);
 
 export interface Party { actor: Actor; uid: string; role: GrowthRole }
 export interface Source {
   calcId: string; sourceKind: "order" | "parcel" | "promotion"; sourceId: string; category: Category; parties: Party[];
   revenueNgwee: number; collectedNgwee: number; creditFundedNgwee: number; passThroughNgwee?: number; extraCostNgwee?: number;
   hold?: string | null; grossNgwee?: number;
+  /** Currency of every amount (ZMW unless the order or parcel was in another country) and that country. */
+  currency?: string; countryCode?: string;
+}
+
+/** Budgets and limits for a currency: the programme's own for kwacha; a country's Growth limits otherwise (null = not set). */
+async function limitsFor(cfg: GrowthConfig, cur: string, cc: string | undefined): Promise<GrowthConfig | null> {
+  if (cur === "ZMW") return cfg;
+  if (!cc) return null;
+  const ex = (await db.doc(`countryCommerce/${cc}`).get()).get("extras") ?? {};
+  const n = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
+  if (ex.growth !== true || !(n(ex.growthMonthlyBudgetMinor) > 0) || !(n(ex.growthTotalBudgetMinor) > 0)) return null;
+  return { ...cfg, monthlyBudgetNgwee: n(ex.growthMonthlyBudgetMinor), totalBudgetNgwee: n(ex.growthTotalBudgetMinor),
+    maxRewardPerUserMonthNgwee: n(ex.growthMaxPerUserMonthMinor) || n(ex.growthMonthlyBudgetMinor), minRewardNgwee: Math.max(1, n(ex.growthMinRewardMinor)) };
 }
 
 
@@ -36,6 +50,10 @@ export async function accrue(s: Source, cfg?: GrowthConfig): Promise<{ status: s
   cfg = cfg ?? await growthConfig();
   if (!cfg.enabled) return { status: "programme_off", commissions: 0 };
   if ((await C.calc(s.calcId).get()).exists) return { status: "duplicate", commissions: 0 };
+  const cur = s.currency ?? "ZMW";
+  const lim = await limitsFor(cfg, cur, s.countryCode);
+  if (!lim) return { status: "currency_not_open", commissions: 0 };
+  cfg = lim;
   const parties = s.parties.filter((p) => p.uid);
   const uids = [...new Set(parties.map((p) => p.uid))];
   // Same person on both sides of a transaction (buyer = seller, sender = rider…) never earns anyone anything.
@@ -87,7 +105,7 @@ export async function accrue(s: Source, cfg?: GrowthConfig): Promise<{ status: s
   return db.runTransaction(async (tx) => {
     const guard = await tx.get(C.calc(s.calcId));
     if (guard.exists) return { status: "duplicate", commissions: 0 };
-    const [tot, mon, fdSnap, ...wallets] = await Promise.all([tx.get(C.totals()), tx.get(C.month(month)), fd ? tx.get(fd.ref) : Promise.resolve(null), ...bens.map((u) => tx.get(C.wallet(u)))]);
+    const [tot, mon, fdSnap, ...wallets] = await Promise.all([tx.get(C.totals(cur)), tx.get(C.month(month, cur)), fd ? tx.get(fd.ref) : Promise.resolve(null), ...bens.map((u) => tx.get(C.wallet(u)))]);
     const walletOf = Object.fromEntries(bens.map((u, i) => [u, wallets[i]]));
     let monthLeft = cfg.monthlyBudgetNgwee - Number(mon.get("accruedNgwee") ?? 0) + Number(mon.get("reversedNgwee") ?? 0);
     let totalLeft = cfg.totalBudgetNgwee - Number(tot.get("accruedNgwee") ?? 0) + Number(tot.get("reversedNgwee") ?? 0);
@@ -103,6 +121,7 @@ export async function accrue(s: Source, cfg?: GrowthConfig): Promise<{ status: s
         if (st !== "ACTIVE" || b.prof.disqualified) skipped = "sponsor_ineligible";
         else if (!b.prof.enrolled) skipped = "not_enrolled";
         else if (!cfg.roles[growthRoleOf(b.user)]) skipped = "role_disabled";
+        else if (String(b.user.currency ?? "ZMW") !== cur) skipped = "other_currency"; // a sponsor elsewhere can't hold these credits
       }
       if (!skipped) {
         const w = walletOf[a.uid];
@@ -118,10 +137,10 @@ export async function accrue(s: Source, cfg?: GrowthConfig): Promise<{ status: s
       const id = `${s.calcId}_${a.uid}`;
       tx.set(C.commission(id), { beneficiaryUid: a.uid, level: a.level, actor: a.actor, actorUid: a.actorUid, sourceKind: s.sourceKind, sourceId: s.sourceId, calcId: s.calcId,
         category: s.category, rateBps: a.rateBps, eligibleNgwee: c.eligibleNgwee, amountNgwee: amount, status: heldFor ? "HELD_REVIEW" : "PENDING", holdReason: heldFor,
-        availableAt, campaignId: null, createdAt: FieldValue.serverTimestamp() });
+        availableAt, campaignId: null, currency: cur, createdAt: FieldValue.serverTimestamp() });
       const w = walletOf[a.uid];
       walletMove(tx, a.uid, "ACCRUE", { pending: amount }, { commissionId: id, calcId: s.calcId, sourceKind: s.sourceKind, sourceId: s.sourceId, level: a.level });
-      tx.set(C.wallet(a.uid), { month, monthAccruedNgwee: w?.get("month") === month ? FieldValue.increment(amount) : userMonth[a.uid] }, { merge: true });
+      tx.set(C.wallet(a.uid), { month, monthAccruedNgwee: w?.get("month") === month ? FieldValue.increment(amount) : userMonth[a.uid], ...(cur !== "ZMW" ? { currency: cur } : {}) }, { merge: true });
       lines.push({ uid: a.uid, level: a.level, actor: a.actor, amountNgwee: amount, commissionId: id });
     }
     if (paid > poolNgwee) throw new Error(`growth: paid ${paid} > pool ${poolNgwee}`); // hard guardrail
@@ -133,19 +152,19 @@ export async function accrue(s: Source, cfg?: GrowthConfig): Promise<{ status: s
         const id = `${s.calcId}_fd_${merchant.uid}`;
         tx.set(C.commission(id), { beneficiaryUid: merchant.uid, level: 0, actor: "merchant", actorUid: merchant.uid, sourceKind: s.sourceKind, sourceId: s.sourceId, calcId: s.calcId,
           category: s.category, rateBps: Math.round(Number(fdSnap.get("pct")) * 100), eligibleNgwee: c.eligibleNgwee, amountNgwee: rebate, status: "PENDING", holdReason: null,
-          availableAt, campaignId: fdSnap.get("campaignId"), grantId: fdSnap.id, kind: "fee_discount", createdAt: FieldValue.serverTimestamp() });
+          availableAt, campaignId: fdSnap.get("campaignId"), grantId: fdSnap.id, kind: "fee_discount", currency: cur, createdAt: FieldValue.serverTimestamp() });
         walletMove(tx, merchant.uid, "ACCRUE", { pending: rebate }, { commissionId: id, calcId: s.calcId, grantId: fdSnap.id, kind: "fee_discount" });
         tx.update(fdSnap.ref, { usedNgwee: FieldValue.increment(rebate) });
         lines.push({ uid: merchant.uid, level: 0, actor: "merchant", amountNgwee: rebate, commissionId: id, kind: "fee_discount" });
         paid += rebate; count++;
       } else rebate = 0;
     }
-    tx.create(C.calc(s.calcId), { sourceKind: s.sourceKind, sourceId: s.sourceId, category: s.category, parties: parties.map((p) => ({ ...p })),
+    tx.create(C.calc(s.calcId), { currency: cur, countryCode: s.countryCode ?? "ZM", sourceKind: s.sourceKind, sourceId: s.sourceId, category: s.category, parties: parties.map((p) => ({ ...p })),
       contribution: c, poolNgwee, paidNgwee: paid, feeDiscountNgwee: rebate, retainedNgwee: c.eligibleNgwee - paid, grossNgwee: s.grossNgwee ?? s.collectedNgwee, lines, hold,
       pairKeys, sponsorsL1: [...new Set(members.filter((m) => m.level === 1).map((m) => m.uid))], accrualEnabled: cfg.accrualEnabled, reversed: false,
       at: FieldValue.serverTimestamp() });
-    if (paid) totalsMove(tx, month, { accruedNgwee: paid, pendingNgwee: paid, contributionNgwee: c.eligibleNgwee, transactions: 1 });
-    else totalsMove(tx, month, { contributionNgwee: c.eligibleNgwee, transactions: 1 });
+    if (paid) totalsMove(tx, month, { accruedNgwee: paid, pendingNgwee: paid, contributionNgwee: c.eligibleNgwee, transactions: 1 }, cur);
+    else totalsMove(tx, month, { contributionNgwee: c.eligibleNgwee, transactions: 1 }, cur);
     // Participant activity (qualification) and network statistics for their sponsors.
     for (const p of parties) {
       const prof = profiles[p.uid];
@@ -207,13 +226,14 @@ export async function approve(id: string, by = "system", cfg?: GrowthConfig) {
     if (calc.get("reversed")) return null;
     const { offset, credited } = offsetDebt(Number(w.get("debtNgwee") ?? 0), amt);
     walletMove(tx, uid, "APPROVE", { pending: -amt, available: credited, debt: -offset, lifetime: amt }, { commissionId: id, by, debtOffsetNgwee: offset });
-    const lotId = credited > 0 ? addLot(tx, uid, credited, cfg!.rewardExpiryDays, { source: "commission", commissionId: id, calcId: cm.get("calcId") }) : null;
+    const cur = String(cm.get("currency") ?? "ZMW");
+    const lotId = credited > 0 ? addLot(tx, uid, credited, cfg!.rewardExpiryDays, { source: "commission", commissionId: id, calcId: cm.get("calcId"), currency: cur }) : null;
     tx.update(cm.ref, { status: "APPROVED", approvedAt: FieldValue.serverTimestamp(), approvedBy: by, lotId, debtOffsetNgwee: offset,
       expiresAt: Timestamp.fromMillis(Date.now() + cfg!.rewardExpiryDays * 86_400_000) });
-    totalsMove(tx, monthKey(Date.now()), { pendingNgwee: -amt, approvedNgwee: amt });
-    return { uid, amt };
+    totalsMove(tx, monthKey(Date.now()), { pendingNgwee: -amt, approvedNgwee: amt }, cur);
+    return { uid, amt, cur };
   });
-  if (r) await notify(r.uid, "Reward credits added", `${K(r.amt)} in Growth Rewards is ready to use on SeloNaChipa.`, "GROWTH", "selo://growth").catch(() => undefined);
+  if (r) await notify(r.uid, "Reward credits added", `${K(r.amt, r.cur)} in Growth Rewards is ready to use on SeloNaChipa.`, "GROWTH", "selo://growth").catch(() => undefined);
   return !!r;
 }
 
@@ -224,7 +244,7 @@ export async function reject(id: string, by: string, reason: string) {
     const amt = Number(cm.get("amountNgwee")), uid = cm.get("beneficiaryUid");
     walletMove(tx, uid, "REJECT", { pending: -amt, reversed: amt }, { commissionId: id, by, reason });
     tx.update(cm.ref, { status: "REJECTED", rejectedAt: FieldValue.serverTimestamp(), rejectedBy: by, reason });
-    totalsMove(tx, monthKey(Date.now()), { pendingNgwee: -amt, reversedNgwee: amt });
+    totalsMove(tx, monthKey(Date.now()), { pendingNgwee: -amt, reversedNgwee: amt }, String(cm.get("currency") ?? "ZMW"));
     return true;
   });
 }
@@ -242,7 +262,7 @@ export async function reverseSource(calcId: string, reason: string, by = "system
       if (!["PENDING", "HELD_REVIEW", "APPROVED"].includes(st)) return false;
       if (st !== "APPROVED") {
         walletMove(tx, uid, "REVERSE", { pending: -amt, reversed: amt }, { commissionId: d.id, calcId, reason, by });
-        totalsMove(tx, monthKey(Date.now()), { pendingNgwee: -amt, reversedNgwee: amt });
+        totalsMove(tx, monthKey(Date.now()), { pendingNgwee: -amt, reversedNgwee: amt }, String(cm.get("currency") ?? "ZMW"));
       } else {
         const w = await tx.get(C.wallet(uid));
         const lots = await readLots(tx, uid);
@@ -255,7 +275,7 @@ export async function reverseSource(calcId: string, reason: string, by = "system
         for (const l of ordered) { if (left <= 0) break; const t = Math.min(l.remainingNgwee, left); if (t > 0) { tx.update(l.ref, { remainingNgwee: FieldValue.increment(-t) }); left -= t; } }
         const taken = fromAvailable - left, debt = toDebt + left;
         walletMove(tx, uid, "REVERSE_APPROVED", { available: -taken, debt, reversed: amt, lifetime: -amt }, { commissionId: d.id, calcId, reason, by, clawedBackNgwee: taken, debtNgwee: debt });
-        totalsMove(tx, monthKey(Date.now()), { reversedNgwee: amt, clawedBackNgwee: taken, debtNgwee: debt });
+        totalsMove(tx, monthKey(Date.now()), { reversedNgwee: amt, clawedBackNgwee: taken, debtNgwee: debt }, String(cm.get("currency") ?? "ZMW"));
       }
       tx.update(cm.ref, { status: "REVERSED", reversedAt: FieldValue.serverTimestamp(), reversalReason: reason, reversedBy: by });
       return true;
@@ -301,12 +321,13 @@ export async function orderSources(id: string, o: Record<string, any>): Promise<
   const credit = Number(o.growthCreditNgwee ?? 0);
   const collected = Number(o.totalNgwee ?? 0), dFee = Number(o.deliveryNgwee ?? 0);
   const hold = o.deliveryOverride ? "delivery_admin_override" : null;
-  const out: Source[] = [{
+  const money = { currency: String(o.currency ?? "ZMW"), countryCode: String(o.countryCode ?? "ZM") };
+  const out: Source[] = [{ ...money,
     calcId: `order_${id}`, sourceKind: "order", sourceId: id, category: o.orgId ? "restaurant" : "product",
     parties: [{ actor: "customer", uid: o.buyerUid, role: "BUYER" }, { actor: "merchant", uid: m.uid, role: m.role }],
     revenueNgwee: product, collectedNgwee: Math.max(0, collected - dFee), creditFundedNgwee: credit, hold, grossNgwee: collected + credit - dFee,
   }];
-  if (o.riderUid && delivery > 0) out.push({ calcId: `order_${id}_dlv`, sourceKind: "order", sourceId: id, category: "delivery",
+  if (o.riderUid && delivery > 0) out.push({ ...money, calcId: `order_${id}_dlv`, sourceKind: "order", sourceId: id, category: "delivery",
     parties: [{ actor: "rider", uid: o.riderUid, role: "RIDER" }, { actor: "customer", uid: o.buyerUid, role: "BUYER" }],
     revenueNgwee: delivery, collectedNgwee: Math.min(dFee, collected), creditFundedNgwee: 0, hold, grossNgwee: dFee });
   return out;
@@ -317,7 +338,7 @@ export async function parcelSources(id: string, p: Record<string, any>): Promise
   let revenue = 0, insurance = 0;
   for (const r of rev) { revenue += Number(r.amountNgwee ?? 0); insurance += Number(r.breakdown?.insurance ?? 0); }
   const collected = Number(p.fees?.totalNgwee ?? 0);
-  return [{ calcId: `parcel_${id}`, sourceKind: "parcel", sourceId: id, category: "parcel",
+  return [{ currency: String(p.currency ?? "ZMW"), countryCode: String(p.countryCode ?? "ZM"), calcId: `parcel_${id}`, sourceKind: "parcel", sourceId: id, category: "parcel",
     parties: [{ actor: "customer", uid: p.senderUid, role: "BUYER" }, ...(p.riderUid ? [{ actor: "rider" as Actor, uid: p.riderUid, role: "RIDER" as GrowthRole }] : [])],
     revenueNgwee: revenue, passThroughNgwee: insurance, collectedNgwee: collected, creditFundedNgwee: Number(p.growthCreditNgwee ?? 0),
     hold: p.deliveryOverride ? "delivery_admin_override" : null, grossNgwee: collected + Number(p.growthCreditNgwee ?? 0) }];
@@ -415,7 +436,7 @@ export async function runExpiry(limit = 300) {
       if (left <= 0) return;
       tx.update(d.ref, { remainingNgwee: 0, expiredNgwee: left, expiredAt: FieldValue.serverTimestamp() });
       walletMove(tx, l.get("uid"), "EXPIRE", { available: -left, expired: left }, { lotId: d.id });
-      totalsMove(tx, monthKey(Date.now()), { expiredNgwee: left });
+      totalsMove(tx, monthKey(Date.now()), { expiredNgwee: left }, String(l.get("currency") ?? "ZMW"));
       n++;
     });
   }

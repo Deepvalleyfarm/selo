@@ -11,6 +11,7 @@ export interface OrderFact {
 }
 
 export interface Facts {
+  /** Currency of every *Ngwee figure (minor units). */ currency?: string;
   period: { from: string; to: string; days: number }; scope: string; moneyVisible: boolean;
   totals: { orders: number; completed: number; cancelled: number; open: number; foodSalesNgwee: number; avgPrepMin: number | null; avgAcceptSec: number | null; cancellationRatePct: number };
   money?: { commissionNgwee: number; payableNgwee: number; settledNgwee: number; outstandingNgwee: number; refundsNgwee: number; awaitingSettlement: { orderId: string; payableNgwee: number }[] };
@@ -23,7 +24,7 @@ export interface Facts {
 const avg = (xs: number[]) => (xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10 : null);
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 0);
 
-export function buildFacts(rows: OrderFact[], o: { from: number; to: number; scope: string; money: boolean; shortages?: { title: string; times: number }[]; openExceptions?: number; previous?: OrderFact[] }): Facts {
+export function buildFacts(rows: OrderFact[], o: { from: number; to: number; scope: string; money: boolean; currency?: string; shortages?: { title: string; times: number }[]; openExceptions?: number; previous?: OrderFact[] }): Facts {
   const done = rows.filter((r) => r.status === "completed"), cancelled = rows.filter((r) => r.status === "cancelled");
   const branches = [...new Set(rows.map((r) => r.branchName ?? "—"))];
   const items = new Map<string, number>();
@@ -41,7 +42,7 @@ export function buildFacts(rows: OrderFact[], o: { from: number; to: number; sco
         avgPrepMin: avg(d.map((r) => r.prepMin).filter((x): x is number => x != null)), cancellationRatePct: pct(c.length, rs.length) }; }).sort((a, b) => b.foodSalesNgwee - a.foodSalesNgwee),
     topItems: [...items.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([title, qty]) => ({ title, qty })),
     byHour, cancelReasons: [...reasons.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([reason, count]) => ({ reason, count })),
-    stockShortages: (o.shortages ?? []).slice(0, 10),
+    stockShortages: (o.shortages ?? []).slice(0, 10), currency: o.currency ?? "ZMW",
   };
   if (o.money) {
     const m = done.filter((r) => r.money);
@@ -61,10 +62,13 @@ export function buildFacts(rows: OrderFact[], o: { from: number; to: number; sco
 }
 
 export interface Insight { kind: "fact" | "warning" | "recommendation"; title: string; detail: string }
-const K = (n: number) => `K${(n / 100).toLocaleString("en-ZM", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+import { moneyText } from "../money";
+let cur = "ZMW";
+const K = (n: number) => moneyText(n, cur);
 
 /** Proactive insights from the facts. Every figure is an actual figure; recommendations are labelled as such. */
 export function insights(f: Facts): Insight[] {
+  cur = f.currency ?? "ZMW";
   const out: Insight[] = [];
   if (!f.totals.orders) return [{ kind: "fact", title: "No orders in this period", detail: "Insights appear once orders come in." }];
   out.push({ kind: "fact", title: `${f.totals.completed} of ${f.totals.orders} orders completed`, detail: f.money ? `Food sales ${K(f.totals.foodSalesNgwee)}; payable to you ${K(f.money.payableNgwee)}.` : `Cancellation rate ${f.totals.cancellationRatePct}%.` });

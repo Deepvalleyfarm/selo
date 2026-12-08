@@ -60,7 +60,13 @@ export async function caller(req: CallableRequest): Promise<string> {
   throw new HttpsError("unauthenticated", "Please log in again.");
 }
 
-export async function autocomplete(input: string, who: string, cityId?: string | null, near?: LL | null, sessionToken?: string):
+/** The caller's country (signed-in user's, or the number being registered); Zambia when unknown. */
+async function countryOfCaller(who: string): Promise<string> {
+  if (who.startsWith("pre_")) { const { parseInternationalMobile } = await import("./phone"); return parseInternationalMobile(who.slice(4))?.country ?? "ZM"; }
+  return String((await db.doc(`users/${who}`).get().catch(() => null))?.get("countryCode") ?? "ZM");
+}
+
+export async function autocomplete(input: string, who: string, cityId?: string | null, near?: LL | null, sessionToken?: string, cc = "ZM"):
   Promise<{ suggestions: Suggestion[]; degraded: boolean }> {
   const cfg = await loadConfig();
   const q = input.trim().slice(0, 120);
@@ -77,10 +83,10 @@ export async function autocomplete(input: string, who: string, cityId?: string |
   // Enough strong matches nearby? Skip Google (free). Far-away matches don't count when we know where the user is.
   const nearbyStore = near ? fromStore.filter((s) => s.lat != null && haversineKm(near, { lat: s.lat!, lng: s.lng! }) <= 15) : fromStore;
   if (nearbyStore.length < 3) {
-    const city = cityId ? cityById(cityId) : null;
+    const city = cityId && cc === "ZM" ? cityById(cityId) : null;
     const bias = near ?? (city ? { lat: city.lat, lng: city.lng } : null);
     const limitOk = await userWithinLimit(who, "places_autocomplete", Number(cfg.mapsUserAutocompletePerHour ?? 0));
-    const preds = limitOk ? await placesAutocomplete(q, cfg, { bias, radiusM: near ? 12_000 : (city?.radiusKm ?? 25) * 1000, sessionToken, origin: near ?? null }) : null;
+    const preds = limitOk ? await placesAutocomplete(q, cfg, { bias, radiusM: near ? 12_000 : (city?.radiusKm ?? 25) * 1000, sessionToken, origin: near ?? null, region: cc }) : null;
     degraded = preds === null;
     google = (preds ?? []).map((p) => ({ id: `g:${p.placeId}`, label: p.primary, secondary: p.secondary, source: "google" as const, distanceM: p.distanceM ?? null }));
   }
@@ -94,7 +100,8 @@ export async function autocomplete(input: string, who: string, cityId?: string |
   };
   // Our own stored places nearest-first (Google already ranks its own by relevance around the user).
   const storeRanked = fromStore.map(withDist).sort((a, b) => (a.distanceM ?? Infinity) - (b.distanceM ?? Infinity));
-  const merged = [...storeRanked, ...google.map(withDist), ...gazetteer(q, cityId).map(withDist)];
+  // The built-in neighbourhood list is Zambian; elsewhere the store and Google cover it.
+  const merged = [...storeRanked, ...google.map(withDist), ...(cc === "ZM" ? gazetteer(q, cityId).map(withDist) : [])];
   const seen = new Set<string>();
   return { suggestions: merged.filter((s) => { const k = normLabel(s.label + s.secondary); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 10), degraded };
 }
@@ -214,7 +221,7 @@ const opt = { secrets: [...SMS_SECRETS, MAPS_API_KEY] };
 export const geo_autocomplete = onCall(opt, async (req) => {
   const who = await caller(req);
   return autocomplete(String(req.data?.input ?? ""), who, typeof req.data?.cityId === "string" ? req.data.cityId : null,
-    isLL(req.data?.near) ? toLL(req.data.near) : null, typeof req.data?.sessionToken === "string" ? req.data.sessionToken.slice(0, 64) : undefined);
+    isLL(req.data?.near) ? toLL(req.data.near) : null, typeof req.data?.sessionToken === "string" ? req.data.sessionToken.slice(0, 64) : undefined, await countryOfCaller(who));
 });
 export const geo_details = onCall(opt, async (req) => { const who = await caller(req); return details(String(req.data?.id ?? ""), who); });
 export const geo_reverse = onCall(opt, async (req) => {

@@ -213,7 +213,7 @@ export function cleanApplication(raw: Record<string, any>): { ok: true; value: R
   const category = (RESTAURANT_CATEGORIES as readonly string[]).includes(raw.category) ? raw.category : null;
   if (!category) return { ok: false, error: "Choose a restaurant category." };
   const pacra = s("pacraNumber", 30).toUpperCase().replace(/[^A-Z0-9/-]/g, "");
-  if (ownership === "corporate" && pacra.length < 4) return { ok: false, error: "Corporate groups must give their PACRA registration number." };
+  if (ownership === "corporate" && pacra.length < 4) return { ok: false, error: "Corporate groups must give their company registration number (PACRA in Zambia)." };
   const tpin = s("tpin", 10).replace(/\D/g, "");
   if (tpin && tpin.length !== 10) return { ok: false, error: "TPIN must be exactly 10 digits." };
   const email = s("email", 120).toLowerCase();

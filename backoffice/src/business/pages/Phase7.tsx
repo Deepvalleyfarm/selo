@@ -63,10 +63,31 @@ function NewSchedule({ orgId, detail, onDone }: { orgId: string; detail: any; on
   </div>;
 }
 
+/** Reads a photo as base64 (no data: prefix) for the upload callable. */
+const toBase64 = (f: File) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] ?? ""); r.onerror = () => bad(r.error); r.readAsDataURL(f); });
+async function uploadClaimPhotos(orgId: string, claimId: string, files: FileList | File[]) {
+  for (const f of Array.from(files).slice(0, 6)) {
+    if (f.size > 4 * 1024 * 1024) throw new Error(`${f.name} is larger than 4 MB.`);
+    await call("logistics_claimPhotoUpload", { orgId, claimId, contentType: f.type, base64: await toBase64(f) });
+  }
+}
+/** Photos of a claim: view them, and add more while it's being reviewed. */
+function ClaimPhotos({ orgId, c, onDone }: { orgId: string; c: any; onDone: () => void }) {
+  const [urls, setUrls] = useState<string[] | null>(null), [busy, setBusy] = useState(false);
+  const n = (c.photos ?? []).length, open = ["submitted", "under_review"].includes(c.status);
+  return <div className="small">
+    {n ? <button className="btn out sm" onClick={() => call<any>("logistics_claimPhotos", { orgId, claimId: c.id }).then((r) => setUrls(r.photos.map((p: any) => p.url))).catch((e) => alert(e.message))}>{n} photo{n > 1 ? "s" : ""}</button> : <span className="mute">No photos</span>}
+    {open && n < 6 && <label className="btn out sm" style={{ marginLeft: 6 }}>{busy ? "Uploading…" : "Add photos"}<input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden disabled={busy}
+      onChange={async (e) => { const fs = e.target.files; if (!fs?.length) return; setBusy(true); try { await uploadClaimPhotos(orgId, c.id, Array.from(fs).slice(0, 6 - n)); onDone(); } catch (x: any) { alert(x.message); } finally { setBusy(false); } }} /></label>}
+    {urls && <div className="row" style={{ flexWrap: "wrap", gap: 6, marginTop: 6 }}>{urls.map((u) => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="Claim photo" style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 6 }} /></a>)}</div>}
+  </div>;
+}
+
 export function Claims({ orgId, perms }: Ws) {
   const [rows, setRows] = useState<any[] | null>(null), [contract, setContract] = useState<any>(undefined);
+  const reload = () => call<any>("logistics_claims", { orgId }).then((r) => setRows(r.claims)).catch((e) => alert(e.message));
   useEffect(() => {
-    call<any>("logistics_claims", { orgId }).then((r) => setRows(r.claims)).catch((e) => alert(e.message));
+    reload();
     if (perms.has("billing.view") || perms.has("reports.view")) call<any>("logistics_contract", { orgId }).then((r) => setContract(r.contract)).catch(() => setContract(null));
   }, [orgId]);
   return <>
@@ -77,8 +98,8 @@ export function Claims({ orgId, perms }: Ws) {
         <br /><span className="small mute">Delivery fees (the rider's pay) and insurance are the standard ones.</span></p>}</div>}
     <p className="small mute">Make a claim from a shipment's details (Shipments → open a shipment). Lost or damaged insured items can be claimed up to the declared value plus the fees paid; uninsured up to the fees paid; late deliveries up to the service fee. Claims must be made within 30 days.</p>
     {!rows ? <p className="mute">Loading…</p> : !rows.length ? <p className="mute">No claims.</p> : <div className="scroll"><table className="tbl"><thead><tr>
-      <th>Shipment</th><th>Type</th><th>Claimed</th><th>Approved</th><th>Status</th><th>Note</th><th>Made</th></tr></thead><tbody>
-      {rows.map((c) => <tr key={c.id}><td><b>{c.parcelId}</b></td><td>{c.type}</td><td>{K(c.amountNgwee)}</td><td>{c.approvedNgwee != null ? K(c.approvedNgwee) : "—"}</td><td><Pill s={c.status} /></td>
+      <th>Shipment</th><th>Type</th><th>Claimed</th><th>Approved</th><th>Status</th><th>Photos</th><th>Note</th><th>Made</th></tr></thead><tbody>
+      {rows.map((c) => <tr key={c.id}><td><b>{c.parcelId}</b></td><td>{c.type}</td><td>{K(c.amountNgwee)}</td><td>{c.approvedNgwee != null ? K(c.approvedNgwee) : "—"}</td><td><Pill s={c.status} /></td><td><ClaimPhotos orgId={orgId} c={c} onDone={reload} /></td>
         <td>{c.decisionNote ?? ""}{c.settlementMethod ? <div className="small mute">{c.settlementMethod === "account_credit" ? "credited to your account" : "paid to your payout number"}</div> : null}</td><td>{when(c.createdAt)}</td></tr>)}
     </tbody></table></div>}
   </>;
@@ -88,6 +109,7 @@ export function Claims({ orgId, perms }: Ws) {
 export function ShipmentAfterCare({ orgId, s, onDone }: { orgId: string; s: any; onDone: () => void }) {
   const [mode, setMode] = useState<"" | "return" | "claim">("");
   const [f, setF] = useState({ reason: "", type: s.status === "DELIVERED" || s.status === "COMPLETED" ? "damaged" : "lost", amount: "", description: "" });
+  const [photos, setPhotos] = useState<File[]>([]);
   const { m, run } = useMsg();
   const delivered = ["DELIVERED", "COMPLETED"].includes(s.status);
   if (!delivered && s.status !== "DELIVERY_FAILED" && !["AWAITING_RIDER", "RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"].includes(s.status)) return null;
@@ -102,7 +124,9 @@ export function ShipmentAfterCare({ orgId, s, onDone }: { orgId: string; s: any;
       <label>What happened<select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>{delivered ? <><option value="damaged">Damaged</option><option value="late">Late</option></> : <option value="lost">Lost</option>}</select></label>
       <label>Amount claimed (K)<input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></label></div>
       <label>Describe it<textarea rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></label>
-      <button className="btn sm" onClick={() => run(async () => { const r: any = await call("logistics_claimSubmit", { orgId, parcelId: s.parcelId, type: f.type, amountNgwee: Math.round(Number(f.amount) * 100), description: f.description }); onDone(); return r; }, "Claim sent. SeloNaChipa will review it.")}>Send claim</button></>}
+      <label>Photos (optional, up to 6, each under 4 MB)<input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(e) => setPhotos(Array.from(e.target.files ?? []).slice(0, 6))} /></label>
+      <button className="btn sm" onClick={() => run(async () => { const r: any = await call("logistics_claimSubmit", { orgId, parcelId: s.parcelId, type: f.type, amountNgwee: Math.round(Number(f.amount) * 100), description: f.description });
+        if (photos.length) await uploadClaimPhotos(orgId, r.id, photos); onDone(); return r; }, "Claim sent. SeloNaChipa will review it.")}>Send claim</button></>}
     <Msg m={m} />
   </div>;
 }

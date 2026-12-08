@@ -23,6 +23,8 @@ import {
 import { logger } from "firebase-functions/v2";
 import { offerInWaves } from "./dispatch";
 import { audit, notify, requireAdmin, requireUser, str } from "./util";
+import { formatMoney } from "./country/commerce";
+import { localContext, msisdnIn, parcelContext, serviceCityAt, type LocalContext } from "./country/local";
 
 const ref = (id: string) => db.doc(`parcels/${id}`);
 const isLL = (v: any): boolean => !!v && Number.isFinite(Number(v.lat)) && Number.isFinite(Number(v.lng));
@@ -36,30 +38,51 @@ function move(tx: Transaction, id: string, from: ParcelStatus, to: ParcelStatus,
 }
 
 interface Stop { label: string; address: string; lat: number; lng: number; neighbourhood: string; addressId?: string | null; landmark?: string | null;
-  unit?: string | null; road?: string | null; directions?: string }
-function stop(v: any, field: string): Stop {
+  unit?: string | null; road?: string | null; directions?: string; cityId?: string; cityName?: string }
+function stop(v: any, field: string, local?: { cityId: string; cityName: string; neighbourhoods: string[]; nearest: string }): Stop {
   if (!v || !isLL(v)) throw new HttpsError("invalid-argument", `Choose the ${field} on the map or from the suggestions.`);
   const at = { lat: Number(v.lat), lng: Number(v.lng) };
-  const city = cityOf(at);
+  // Zambia: the platform's city gazetteer. Elsewhere: the country's cities and zones from Zones & cities (stopIn).
+  const city = local ? { id: local.cityId, name: local.cityName, neighbourhoods: local.neighbourhoods } : cityOf(at);
   if (!city) throw new HttpsError("failed-precondition", `That ${field} is outside the cities we serve.`);
   const nb = typeof v.neighbourhood === "string" && city.neighbourhoods.includes(v.neighbourhood) ? v.neighbourhood : null;
   const label = String(v.label ?? "").slice(0, 80), address = String(v.address ?? v.label ?? "").slice(0, 200);
   const landmark = typeof v.landmark === "string" && v.landmark.trim() ? v.landmark.trim().slice(0, 80) : null;
   const unit = typeof v.unit === "string" && v.unit.trim() ? v.unit.trim().slice(0, 30) : null;   // house / plot / shop / stand number
   const road = (typeof v.road === "string" && v.road.trim() ? v.road.trim().slice(0, 80) : null) ?? (roadFromAddress(address) || null);
-  const neighbourhood = nb ?? nearestNb(at);
+  const neighbourhood = nb ?? (local ? local.nearest : nearestNb(at));
   // The words a rider follows to the exact door: "Kabwata Market, Stand 14 · on Burma Road · near Shoprite".
   const place = label && label !== road && !/^pinned location/i.test(label) && !/^-?\d/.test(label) ? label : neighbourhood;
   const directions = pickupDescription({ area: place, standNo: unit, road, landmark }) || address;
-  return { label, address, ...at, neighbourhood, addressId: typeof v.addressId === "string" ? v.addressId : null, landmark, unit, road, directions };
+  return { label, address, ...at, neighbourhood, addressId: typeof v.addressId === "string" ? v.addressId : null, landmark, unit, road, directions, cityId: city.id, cityName: city.name };
+}
+
+/** A stop in the sender's country: Zambia uses the gazetteer; other countries their own service cities. */
+async function stopIn(v: any, field: string, ctx: LocalContext): Promise<Stop> {
+  if (ctx.home) return stop(v, field);
+  if (!v || !isLL(v)) throw new HttpsError("invalid-argument", `Choose the ${field} on the map or from the suggestions.`);
+  const hit = await serviceCityAt({ lat: Number(v.lat), lng: Number(v.lng) }, ctx.countryCode);
+  if (!hit) throw new HttpsError("failed-precondition", `That ${field} is outside the cities we serve in ${ctx.name}.`);
+  return stop(v, field, { cityId: hit.city.id, cityName: hit.city.name, neighbourhoods: hit.city.neighbourhoods, nearest: hit.neighbourhood });
+}
+
+/** The sender's country context for parcels (Zambia, or a country whose parcel prices are set and on). */
+async function senderContext(uid: string | null | undefined): Promise<LocalContext> {
+  const cc = uid ? String((await db.doc(`users/${uid}`).get()).get("countryCode") ?? "ZM") : "ZM";
+  return parcelContext(cc);
 }
 function nearestNb(at: LL) { return nearestNeighbourhood(at)?.name ?? cityOf(at)!.name; }
 
 /* ------------------------------------------------------------------ quote (§4 step 3) */
 
-async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg: PlatformConfig, weightBand?: string) {
-  const problem = sameCityProblem(pickup, dropoff);
+async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg0: PlatformConfig, weightBand?: string, ctx?: LocalContext) {
+  const local = !!ctx && !ctx.home;
+  const problem = local
+    ? (pickup.cityId !== dropoff.cityId ? `SeloNaChipa only supports same-city deliveries. Please enter a ${pickup.cityName} address.` : null)
+    : sameCityProblem(pickup, dropoff);
   if (problem) throw new HttpsError("failed-precondition", problem);
+  // Outside Zambia: the country's parcel prices and its own vehicle tariffs (never Zambia's).
+  const cfg = local ? { ...cfg0, ...ctx!.parcels, vehicleTariffs: ctx!.tariffs.vehicleTariffs, vehicleTariffsNext: ctx!.tariffs.vehicleTariffsNext } as PlatformConfig : cfg0;
   const r = await routeDistance(pickup, dropoff);
   // Vehicle tariff (tariffs.ts): the smallest suitable category for the weight feeds the same quoteParcel; legacy if none published.
   const T = await import("./tariffs");
@@ -68,35 +91,37 @@ async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg: Pl
     ? (await (await import("./geozones/store")).zonesContaining(dropoff).catch(() => [])).map((z) => z.id) : [];
   const t = T.resolveDelivery(cfg as any, "parcels", r.distanceKm, { loadKg: weightBand ? bandMaxKg(weightBand) : 0, dropZoneIds });
   const pcfg = t ? T.parcelConfigFor(cfg, t.set, t.category, t.surcharges) : cfg;
-  return { ...quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, pcfg, weightBand), approximate: r.approximate, cityId: cityOf(pickup)!.id, cityName: cityOf(pickup)!.name,
-    pcfg, tariff: t ? T.snapshotOf(t.set, t.category, t.surcharges) : null };
+  return { ...quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, pcfg, weightBand), approximate: r.approximate,
+    cityId: local ? pickup.cityId! : cityOf(pickup)!.id, cityName: local ? pickup.cityName! : cityOf(pickup)!.name,
+    pcfg, tariff: t ? T.snapshotOf(t.set, t.category, t.surcharges) : null, countryCode: ctx?.countryCode ?? "ZM", currency: ctx?.currency ?? "ZMW" };
 }
 
 /** What the sender sees: delivery fee, service fee, insurance, total, ETA. Never a per-km rate or percentages (§3.4). */
-/**
- * Local-currency commerce: parcel pricing, cities and hubs are Zambian (city gazetteer, kwacha tariffs). Accounts in
- * other countries can't book parcels until those exist for their country.
- */
-async function assertParcelCountry(uid: string) {
-  const cc = String((await db.doc(`users/${uid}`).get()).get("countryCode") ?? "ZM");
-  if (cc !== "ZM") throw new HttpsError("failed-precondition", "Parcel delivery is available in Zambia only for now.", { reason: "parcels_zambia_only" });
+/** Pickup-SMS fee: Zambia's notification fee table; elsewhere the country's own (when pickup SMS is on there). */
+async function pickupSmsFee(ctx: LocalContext, cfg: PlatformConfig) {
+  if (ctx.home) return (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any);
+  return ctx.extras.pickupSms ? ctx.extras.pickupSmsFeeMinor : 0;
 }
 
 export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, async (req) => {
   requireUser(req); // every registered user may send parcels (buyers, sellers, agents, riders, restaurant and corporate staff)
-  if (req.auth?.uid) await assertParcelCountry(req.auth.uid);
+  const ctx = await senderContext(req.auth?.uid);
   (await import("./franchise/buyerFees")).assertNoBuyerAccessFee(req.data); // buyers never pay subscription/membership/access fees
   const cfg = await loadConfig();
   const declared = Math.max(0, Math.round(Number(req.data?.declaredValueNgwee) || 0));
   const band = weightOk(req.data?.weightBand, cfg.parcelMaxWeightKg) ? String(req.data.weightBand) : undefined;
-  const q = await quote(stop(req.data?.pickup, "pickup"), stop(req.data?.dropoff, "delivery address"), req.data?.insured ? declared : 0, cfg, band);
+  const q = await quote(await stopIn(req.data?.pickup, "pickup", ctx), await stopIn(req.data?.dropoff, "delivery address", ctx), req.data?.insured ? declared : 0, cfg, band, ctx);
   const me = (await db.doc(`users/${req.auth!.uid}`).get()).data() ?? {};
-  const code = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
+  const couponsOn = ctx.home || ctx.extras.coupons;
+  const code = couponsOn && req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
   const couponIssue = code ? (await previewCoupon(code, { uid: req.auth!.uid, msisdn: me.msisdn })).problem : null;
-  const sms = pickupSmsLines(req.data?.pickupSms === true || (!!code && !couponIssue), await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any), !!code && !couponIssue);
+  const smsFee = await pickupSmsFee(ctx, cfg);
+  const smsOn = ctx.home || ctx.extras.pickupSms;
+  const sms = pickupSmsLines(smsOn && (req.data?.pickupSms === true || (!!code && !couponIssue)), smsFee, !!code && !couponIssue);
   return { distanceKm: q.distanceKm, approximate: q.approximate, deliveryFeeNgwee: q.deliveryNgwee, serviceFeeNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee,
-    pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, pickupSmsAvailableFeeNgwee: await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any), smsCouponProblem: couponIssue,
-    totalNgwee: q.totalNgwee + sms.netNgwee, etaMin: q.etaMin, cityName: q.cityName };
+    pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, pickupSmsAvailableFeeNgwee: smsOn ? smsFee : null, smsCouponProblem: couponIssue,
+    totalNgwee: q.totalNgwee + sms.netNgwee, etaMin: q.etaMin, cityName: q.cityName, countryCode: ctx.countryCode, currency: ctx.currency,
+    extras: { pickupSms: smsOn, coupons: couponsOn, growth: ctx.home || ctx.extras.growth } };
 });
 
 /* ------------------------------------------------------------------ create + pay */
@@ -105,7 +130,8 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
   const { uid, role } = requireUser(req); // any registered user
   (await import("./franchise/buyerFees")).assertNoBuyerAccessFee(req.data); // buyers never pay subscription/membership/access fees
   const d = req.data ?? {};
-  await assertParcelCountry(uid);
+  const ctx = await senderContext(uid);
+  if (d.intertown?.routeId && !ctx.home) throw new HttpsError("failed-precondition", "Inter-town delivery is available in Zambia only for now.");
   if (d.intertown?.routeId) {
     // Inter-town (Logistics Phase 6): one booking for first mile + line-haul + last mile, through the shared booking core.
     const me = (await db.doc(`users/${uid}`).get()).data() ?? {};
@@ -127,38 +153,41 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
   if (!weightOk(d.weightBand, cfg.parcelMaxWeightKg)) throw new HttpsError("invalid-argument", `Parcels must be ${Math.max(5, cfg.parcelMaxWeightKg)} kg or less.`);
   const description = str(d.description, "description", 200);
   const category = (PARCEL_CATEGORIES as readonly string[]).includes(d.category) ? d.category : suggestCategory(description);
-  const receiverMsisdn = normaliseMsisdn(d.receiver?.msisdn);
-  if (!receiverMsisdn) throw new HttpsError("invalid-argument", "Enter the receiver's Airtel, MTN or Zamtel number — the delivery code is sent to it.");
+  const receiverMsisdn = await msisdnIn(d.receiver?.msisdn, ctx.countryCode);
+  if (!receiverMsisdn) throw new HttpsError("invalid-argument", ctx.home ? "Enter the receiver's Airtel, MTN or Zamtel number — the delivery code is sent to it."
+    : `Enter the receiver's ${ctx.name} mobile number — the delivery code is sent to it.`);
   const receiverName = str(d.receiver?.name, "receiver name", 60);
-  const wallet = normaliseMsisdn(d.walletMsisdn);
-  if (!wallet) throw new HttpsError("invalid-argument", "Choose a mobile money number to pay with.");
-  const pickup = stop(d.pickup, "pickup"), dropoff = stop(d.dropoff, "delivery address");
+  const wallet = await msisdnIn(d.walletMsisdn, ctx.countryCode);
+  if (!wallet) throw new HttpsError("invalid-argument", ctx.home ? "Choose a mobile money number to pay with." : `Pay with a mobile money number from ${ctx.name}.`);
+  const pickup = await stopIn(d.pickup, "pickup", ctx), dropoff = await stopIn(d.dropoff, "delivery address", ctx);
   const active = await db.collection("parcels").where("senderUid", "==", uid).where("status", "in", ACTIVE).count().get();
   if (active.data().count >= cfg.maxActiveOrdersPerUser) throw new HttpsError("resource-exhausted", `You can have up to ${cfg.maxActiveOrdersPerUser} active parcels at a time.`);
   const declared = d.insured ? Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0)) : 0;
-  const q = await quote(pickup, dropoff, declared, cfg, d.weightBand);
+  const q = await quote(pickup, dropoff, declared, cfg, d.weightBand, ctx);
   const scheduledFor = d.scheduledFor ? Number(d.scheduledFor) : null;
   if (scheduledFor && (scheduledFor < Date.now() + 30 * 60_000 || scheduledFor > Date.now() + 7 * 86_400_000))
     throw new HttpsError("invalid-argument", "Schedule between 30 minutes and 7 days from now.");
   const [sender, receiverIdx] = await Promise.all([db.doc(`users/${uid}`).get(), db.doc(`msisdnIndex/${receiverMsisdn}`).get()]);
   const s = sender.data() ?? {};
-  const credit = Math.min(s.parcelCreditNgwee ?? 0, q.sendingNgwee);
-  // Opt-in "text the receiver when it's picked up" (K1.50 line); an SMS coupon implies opting in and waives it.
-  const couponCode = d.smsCouponCode ? normaliseCode(d.smsCouponCode) : null;
-  const sms = pickupSmsLines(d.notifyReceiverOnPickup === true || !!couponCode, await (await import("./franchise/buyerFees")).notificationFeeNgwee("pickup_sms", cfg as any), !!couponCode);
+  // Referral parcel credit is kwacha: Zambia only.
+  const credit = ctx.home ? Math.min(s.parcelCreditNgwee ?? 0, q.sendingNgwee) : 0;
+  // Opt-in "text the receiver when it's picked up"; an SMS coupon implies opting in and waives it. Per country (extras).
+  const smsOn = ctx.home || ctx.extras.pickupSms, couponsOn = ctx.home || ctx.extras.coupons;
+  const couponCode = couponsOn && d.smsCouponCode ? normaliseCode(d.smsCouponCode) : null;
+  const sms = pickupSmsLines(smsOn && (d.notifyReceiverOnPickup === true || !!couponCode), await pickupSmsFee(ctx, cfg), !!couponCode);
   const total = q.totalNgwee - credit + sms.netNgwee;
   const id = shortId();
   const pin = generatePickupPin();
   const trackingToken = randomBytes(12).toString("base64url");
   // Growth Rewards (server-side reservation, capped share of the parcel charge).
   let growthCredit = 0;
-  if (d.useGrowthCredits === true) growthCredit = await (await import("./growth/store")).reserveCredits(uid, "parcel", id, "parcel", total).catch(() => 0);
+  if (d.useGrowthCredits === true && (ctx.home || ctx.extras.growth)) growthCredit = await (await import("./growth/store")).reserveCredits(uid, "parcel", id, "parcel", total, undefined, ctx.currency).catch(() => 0);
   const pay = total - growthCredit;
   try { await db.runTransaction(async (tx) => {
     if (couponCode) await redeemCouponTx(tx, couponCode, { uid, msisdn: s.msisdn }, "parcel", id);
     if (sms.optIn && sms.feeNgwee > 0) (await import("./franchise/buyerFees")).recordNotificationChargeInTx(tx, "pickup_sms", id, { payerUid: uid, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, kind: "parcel" });
     tx.create(ref(id), {
-      senderUid: uid, senderRole: role, senderName: s.fullName ?? "", senderMsisdn: s.msisdn ?? null, cityId: q.cityId, cityName: q.cityName,
+      senderUid: uid, senderRole: role, senderName: s.fullName ?? "", senderMsisdn: s.msisdn ?? null, cityId: q.cityId, cityName: q.cityName, countryCode: ctx.countryCode, currency: ctx.currency,
       pickup, dropoff, weightBand: d.weightBand, description, category, handlingNotes: String(d.handlingNotes ?? "").slice(0, 200),
       receiver: { name: receiverName, msisdn: receiverMsisdn, uid: receiverIdx.get("uid") ?? null }, deliveryInstructions: String(d.deliveryInstructions ?? "").slice(0, 300),
       distanceKm: q.distanceKm, distanceApproximate: q.approximate, etaMin: q.etaMin, declaredValueNgwee: declared, creditAppliedNgwee: credit, growthCreditNgwee: growthCredit,
@@ -178,7 +207,7 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
     throw e;
   }
   if (pay <= 0) await markParcelPaid(id, `SELO-GRC-${id}`, true); // fully paid with reward credits
-  else await collect(id, pay, wallet, 0);
+  else await collect(id, pay, wallet, 0, ctx.currency);
   return { parcelId: id, totalNgwee: pay, growthCreditNgwee: growthCredit, paid: pay <= 0 };
 });
 
@@ -200,27 +229,32 @@ export interface ParcelFor {
   payment: { mode: "mobile_money"; wallet: unknown } | { mode: "account"; accountId: string } | { mode: "batch"; batchId: string };
   org?: { orgId: string; kind: string; siteId?: string | null; departmentId?: string | null; bookedBy: string; reference?: string | null; batchId?: string | null; requestId?: string | null };
   courier?: { orgId: string; name: string; customerId?: string | null; fleetMode: "shared" | "own"; marginNgwee: number; customerPriceNgwee?: number | null };
+  /** Country of the shipment (default: the sender's account country). Sets cities, prices, currency and riders. */
+  countryCode?: string | null;
   /** Inter-town (Logistics Phase 6): sender → origin hub → line-haul → destination hub → receiver (or hub collection). */
   intertown?: { routeId: string; mode: "door" | "hub_collect" } | null;
 }
-export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string; payableNgwee: number; status: string; duplicate: boolean }> {
+export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string; payableNgwee: number; status: string; duplicate: boolean; currency?: string }> {
   const cfg = await loadConfig();
-  if (d.id) { const ex = (await ref(d.id).get()).data(); if (ex) return { parcelId: d.id, payableNgwee: payable(ex), status: ex.status, duplicate: true }; }
+  if (d.id) { const ex = (await ref(d.id).get()).data(); if (ex) return { parcelId: d.id, payableNgwee: payable(ex), status: ex.status, duplicate: true, currency: ex.currency ?? "ZMW" }; }
+  const ctx = d.countryCode ? await parcelContext(d.countryCode) : await senderContext(d.sender.uid);
+  if (d.intertown?.routeId && !ctx.home) throw new HttpsError("failed-precondition", "Inter-town delivery is available in Zambia only for now.");
   if (!weightOk(d.weightBand, cfg.parcelMaxWeightKg)) throw new HttpsError("invalid-argument", `Parcels must be ${Math.max(5, cfg.parcelMaxWeightKg)} kg or less.`);
   const description = String(d.description ?? "").trim().slice(0, 200);
   if (description.length < 2) throw new HttpsError("invalid-argument", "Describe what's being sent.");
-  const receiverMsisdn = normaliseMsisdn(d.receiver?.msisdn);
-  if (!receiverMsisdn) throw new HttpsError("invalid-argument", "Enter the receiver's Airtel, MTN or Zamtel number — the delivery code is sent to it.");
+  const receiverMsisdn = await msisdnIn(d.receiver?.msisdn, ctx.countryCode);
+  if (!receiverMsisdn) throw new HttpsError("invalid-argument", ctx.home ? "Enter the receiver's Airtel, MTN or Zamtel number — the delivery code is sent to it."
+    : `Enter the receiver's ${ctx.name} mobile number — the delivery code is sent to it.`);
   const receiverName = String(d.receiver?.name ?? "").trim().slice(0, 60);
   if (receiverName.length < 2) throw new HttpsError("invalid-argument", "Enter the receiver's name.");
-  const wallet = d.payment.mode === "mobile_money" ? normaliseMsisdn(d.payment.wallet) : null;
-  if (d.payment.mode === "mobile_money" && !wallet) throw new HttpsError("invalid-argument", "Choose a mobile money number to pay with.");
+  const wallet = d.payment.mode === "mobile_money" ? await msisdnIn(d.payment.wallet, ctx.countryCode) : null;
+  if (d.payment.mode === "mobile_money" && !wallet) throw new HttpsError("invalid-argument", ctx.home ? "Choose a mobile money number to pay with." : `Pay with a mobile money number from ${ctx.name}.`);
   // Hub collection needs no delivery address (the receiver collects at the destination hub).
-  const pickup = stop(d.pickup, "pickup"), dropoff = stop(d.intertown?.mode === "hub_collect" && !d.dropoff ? d.pickup : d.dropoff, "delivery address");
+  const pickup = await stopIn(d.pickup, "pickup", ctx), dropoff = await stopIn(d.intertown?.mode === "hub_collect" && !d.dropoff ? d.pickup : d.dropoff, "delivery address", ctx);
   const declared = Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0));
   const itq = d.intertown?.routeId
     ? await (await import("./logistics/intertown")).intertownQuote(pickup, d.dropoff, d.weightBand, d.intertown.routeId, d.intertown.mode === "hub_collect" ? "hub_collect" : "door", declared, cfg) : null;
-  const q0 = itq ? { ...itq.first, totalNgwee: itq.totalNgwee } : await quote(pickup, dropoff, declared, cfg, d.weightBand);
+  const q0 = itq ? { ...itq.first, totalNgwee: itq.totalNgwee } : await quote(pickup, dropoff, declared, cfg, d.weightBand, ctx);
   // Logistics Phase 7: an organisation's contract lowers SeloNaChipa's service fee only (rider pay and insurance unchanged).
   const q = d.org?.orgId ? await (await import("./logistics/phase7")).withContract(d.org.orgId, q0) : { ...q0, contractSavingNgwee: 0 };
   const scheduledFor = d.scheduledFor ? Number(d.scheduledFor) : null;
@@ -233,9 +267,10 @@ export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string;
   const total = q.totalNgwee;
   await db.runTransaction(async (tx) => {
     if (onAccount) await (await import("./logistics/accounts")).chargeAccountTx(tx, (d.payment as any).accountId, id, total,
-      { siteId: d.org?.siteId ?? null, departmentId: d.org?.departmentId ?? null, reference: d.org?.reference ?? null, bookedBy: d.org?.bookedBy ?? d.sender.uid });
+      { currency: ctx.currency, siteId: d.org?.siteId ?? null, departmentId: d.org?.departmentId ?? null, reference: d.org?.reference ?? null, bookedBy: d.org?.bookedBy ?? d.sender.uid });
     tx.create(ref(id), {
       senderUid: d.sender.uid, senderRole: d.sender.role, senderName: d.sender.name, senderMsisdn: d.sender.msisdn, cityId: q.cityId, cityName: q.cityName,
+      countryCode: ctx.countryCode, currency: ctx.currency,
       pickup, dropoff: itq ? itq.originStop : dropoff, weightBand: d.weightBand, description, category: d.category && (PARCEL_CATEGORIES as readonly string[]).includes(d.category) ? d.category : suggestCategory(description),
       handlingNotes: String(d.handlingNotes ?? "").slice(0, 200), receiver: { name: receiverName, msisdn: receiverMsisdn, uid: receiverIdx.get("uid") ?? null },
       deliveryInstructions: String(d.instructions ?? "").slice(0, 300), distanceKm: q.distanceKm, distanceApproximate: q.approximate, etaMin: q.etaMin, declaredValueNgwee: declared,
@@ -268,18 +303,18 @@ export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string;
       if (itq) (await import("./logistics/intertown")).holdIntertownLegs(tx, id, { intertown: { linehaulNgwee: itq.linehaulNgwee, lastMile: itq.last } }, accRef);
     }
   });
-  if (d.payment.mode === "mobile_money") await collect(id, total + margin, wallet!, 0);
+  if (d.payment.mode === "mobile_money") await collect(id, total + margin, wallet!, 0, ctx.currency);
   if (onAccount && !scheduledFor) await broadcastParcel(id);
-  return { parcelId: id, payableNgwee: total + margin, status: onAccount ? "AWAITING_RIDER" : "PENDING_PAYMENT", duplicate: false };
+  return { parcelId: id, payableNgwee: total + margin, status: onAccount ? "AWAITING_RIDER" : "PENDING_PAYMENT", duplicate: false, currency: ctx.currency };
 }
 
 /** Pickup PIN for an organisation's shipment (shown to whoever hands the parcel over at the site). */
 export async function pickupPin(id: string) { return (await db.doc(`parcels/${id}/private/pickup`).get()).get("pin") as string | undefined; }
-export { quote as parcelQuote, stop as parcelStop };
+export { quote as parcelQuote, stop as parcelStop, stopIn as parcelStopIn };
 
-async function collect(id: string, amountNgwee: number, msisdn: string, attempt: number) {
+async function collect(id: string, amountNgwee: number, msisdn: string, attempt: number, currency = "ZMW") {
   const reference = `SELO-COL-${id}${attempt ? `-R${attempt}` : ""}`;
-  const r = await lipila.collect(reference, amountNgwee, msisdn, `SeloNaChipa parcel ${id}`).catch(() => ({ ok: false, status: 0 }));
+  const r = await lipila.collect(reference, amountNgwee, msisdn, `SeloNaChipa parcel ${id}`, currency).catch(() => ({ ok: false, status: 0 }));
   await ref(id).update({ lipilaRef: reference, walletMsisdn: msisdn, collectionAttempt: attempt, [`attemptWallets.${reference}`]: msisdn,
     paymentStatus: r.ok ? "PENDING" : "FAILED", paymentFailure: r.ok ? null : `${operatorLabel(msisdn)} couldn't start the payment. Try again or use another number.` });
 }
@@ -287,14 +322,14 @@ async function collect(id: string, amountNgwee: number, msisdn: string, attempt:
 export const parcel_retryPayment = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async (req) => {
   const { uid } = requireUser(req);
   const id = str(req.data?.parcelId, "parcel");
-  const wallet = normaliseMsisdn(req.data?.walletMsisdn);
-  if (!wallet) throw new HttpsError("invalid-argument", "Enter an Airtel, MTN or Zamtel number.");
   const p = (await ref(id).get()).data();
   if (!p || p.senderUid !== uid) throw new HttpsError("not-found", "Parcel not found.");
+  const wallet = await msisdnIn(req.data?.walletMsisdn, p.countryCode ?? "ZM");
+  if (!wallet) throw new HttpsError("invalid-argument", (p.countryCode ?? "ZM") === "ZM" ? "Enter an Airtel, MTN or Zamtel number." : "Enter a mobile money number from the parcel's country.");
   if (p.status !== "PENDING_PAYMENT" || p.paymentStatus !== "FAILED") throw new HttpsError("failed-precondition", "This parcel isn't waiting for a new payment.");
   const attempt = (p.collectionAttempt ?? 0) + 1;
   if (attempt > 5) throw new HttpsError("resource-exhausted", "Too many attempts. Create the parcel again.");
-  await collect(id, p.fees.totalNgwee, wallet, attempt);
+  await collect(id, p.fees.totalNgwee, wallet, attempt, p.currency ?? "ZMW");
   return { ok: true };
 });
 
@@ -312,7 +347,7 @@ export async function onParcelCollection(reference: string, ok: boolean, status:
     return;
   }
   if (p.status !== "PENDING_PAYMENT") { // duplicate or late approval → give it back
-    if (p.paidRef !== reference) await disburse(`SELO-REF-${reference}`, "duplicate_refund", p.senderUid, payable(p), p.attemptWallets?.[reference] ?? p.walletMsisdn);
+    if (p.paidRef !== reference) await disburse(`SELO-REF-${reference}`, "duplicate_refund", p.senderUid, payable(p), p.attemptWallets?.[reference] ?? p.walletMsisdn, undefined, { currency: p.currency ?? "ZMW" });
     return;
   }
   await markParcelPaid(id, reference, true);
@@ -354,7 +389,7 @@ export async function markParcelPaid(id: string, reference: string, single: bool
         ...(p.growthCreditNgwee ? [{ label: "Paid with Growth Rewards", amountNgwee: -p.growthCreditNgwee, onBehalfOf: "SeloNaChipa" }] : [])],
       totalNgwee: payable(p), walletMsisdn: p.attemptWallets?.[reference] ?? p.walletMsisdn ?? "" }).catch(() => undefined);
   }
-  await notify(p.senderUid, "Payment received", `K${(p.fees.totalNgwee / 100).toFixed(2)} is held safely in escrow. ${p.scheduledFor ? "We'll find a rider 30 minutes before your scheduled time." : "Finding a rider now."}`,
+  await notify(p.senderUid, "Payment received", `${formatMoney(p.fees.totalNgwee, p.currency ?? "ZMW")} is held safely in escrow. ${p.scheduledFor ? "We'll find a rider 30 minutes before your scheduled time." : "Finding a rider now."}`,
     "PAYMENT_CONFIRMED", `selo://parcels/${id}`);
   if (!p.scheduledFor) await broadcastParcel(id);
 }
@@ -381,12 +416,14 @@ export async function broadcastParcel(id: string) {
   // Heavier parcels only go to riders whose vehicle can carry them (≤ 5 kg: every rider, exactly as before).
   const heavy = bandMaxKg(p.weightBand ?? "") > 5;
   const { activeSet, riderEligible } = await import("./tariffs");
-  const tset = activeSet(cfg as any);
+  const pcc = String(p.countryCode ?? "ZM");
+  const tset = activeSet(pcc === "ZM" ? cfg as any : ((await localContext(pcc))?.tariffs ?? {}));
   const users = ids.length ? await db.getAll(...ids.map((u) => db.doc(`users/${u}`))) : [];
   const widen = (p.broadcastRound ?? 0) >= 2; // after the neighbourhood waves, any rider in the city may see it
   const riders = ids.filter((_, i) => {
     const a = areas[i]?.data();
     if (!a || a.cityId !== p.cityId) return false; // hard city lock (§11)
+    if (String(users[i]?.get("countryCode") ?? "ZM") !== pcc) return false; // riders work in their own country only
     if (!widen && !a.wholeCity && !(a.neighbourhoods ?? []).includes(p.pickup.neighbourhood)) return false;
     if (heavy && !vehicleCanCarry(users[i]?.get("vehicle"), p.weightBand)) return false;
     if (!riderEligible(tset, users[i]?.get("vehicle"), p.fees?.tariff?.categoryId)) return false; // vehicle tariff the sender paid for
@@ -399,7 +436,7 @@ export async function broadcastParcel(id: string) {
   const { fresh } = await offerInWaves(`parcels/${id}`, riders.filter((u) => !(p.declinedBy ?? []).includes(u)),
     { pickup: { lat: p.pickup.lat, lng: p.pickup.lng }, dropoff: { lat: p.dropoff.lat, lng: p.dropoff.lng } }, cfg.maxConcurrentDeliveries, round, p.notifiedRiders ?? []);
   await ref(id).update({ broadcastAt: FieldValue.serverTimestamp(), broadcastRound: FieldValue.increment(1) });
-  const earnings = `K${(p.fees.riderEarningsNgwee / 100).toFixed(2)}`;
+  const earnings = formatMoney(p.fees.riderEarningsNgwee, p.currency ?? "ZMW");
   await Promise.all(fresh.map((r) => notify(r, "New parcel job", `Your Earnings: ${earnings} · ${p.pickup.neighbourhood} → ${p.dropoff.neighbourhood} · ${p.weightBand}`,
     "NEW_ORDER_AVAILABLE", `selo://rider/jobs/parcel/${id}`)));
   if (!riders.length) await ref(id).update({ noRidersAt: FieldValue.serverTimestamp() });
@@ -438,7 +475,10 @@ export const scheduled_parcelDispatch = onSchedule({ schedule: "every 1 minutes"
 /** Operating area: city plus 1–10 neighbourhoods (§11). */
 export const rider_setAreas = onCall(async (req) => {
   const { uid } = requireUser(req, "RIDER");
-  const city = cityById(String(req.data?.cityId ?? ""));
+  const cc = String((await db.doc(`users/${uid}`).get()).get("countryCode") ?? "ZM");
+  // Zambia: the gazetteer. Elsewhere: the country's service cities (Zones & cities), zones as neighbourhoods.
+  const city = cc === "ZM" ? cityById(String(req.data?.cityId ?? ""))
+    : (await (await import("./country/local")).serviceCities(cc)).find((c) => c.id === String(req.data?.cityId ?? "")) ?? null;
   if (!city) throw new HttpsError("invalid-argument", "Choose your city.");
   // "Whole city": the rider takes jobs from every neighbourhood in the chosen city.
   const wholeCity = req.data?.wholeCity === true;
@@ -457,15 +497,18 @@ export const rider_acceptParcel = onCall(async (req) => {
   const area = (await db.doc(`riderAreas/${uid}`).get()).data();
   const mine = await db.collection("parcels").where("riderUid", "==", uid).where("status", "in", ["RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"]).get();
   const tariffs = await import("./tariffs");
+  const riderCc = String(rider.countryCode ?? "ZM");
+  const riderSet = tariffs.activeSet(riderCc === "ZM" ? cfg as any : ((await localContext(riderCc))?.tariffs ?? {}));
   const p = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref(id));
     const p = snap.data();
     if (!p || p.status !== "AWAITING_RIDER" || p.riderUid) throw new HttpsError("already-exists", "This job was taken by another rider.");
     if (p.senderUid === uid) throw new HttpsError("failed-precondition", "You can't deliver your own parcel.");
+    if (String(p.countryCode ?? "ZM") !== riderCc) throw new HttpsError("failed-precondition", "This job is in another country.");
     if (!fleetAllows(rider, p)) throw new HttpsError("failed-precondition", "This job isn't available to your fleet.");
     if (!vehicleCanCarry(rider.vehicle, p.weightBand ?? "Under 1 kg") && bandMaxKg(p.weightBand ?? "") > 5)
       throw new HttpsError("failed-precondition", `This parcel is ${p.weightBand}; your vehicle (${rider.vehicle ?? "not set"}) can't carry it.`);
-    if (!tariffs.riderEligible(tariffs.activeSet(cfg as any), rider.vehicle, p.fees?.tariff?.categoryId))
+    if (!tariffs.riderEligible(riderSet, rider.vehicle, p.fees?.tariff?.categoryId))
       throw new HttpsError("failed-precondition", `This delivery was booked for a ${p.fees?.tariff?.label ?? "larger vehicle"}; your vehicle (${rider.vehicle ?? "not set"}) isn't in that category.`);
     if (area?.cityId && area.cityId !== p.cityId) throw new HttpsError("failed-precondition", INTERCITY_MESSAGE);
     const problem = batchProblem(mine.docs.map((m) => m.get("pickup")), p.pickup, cfg);
@@ -606,13 +649,13 @@ export async function refundParcel(id: string, reason: string, by: string, amoun
     // Booked on a postpaid account: the charge is reversed on the account; no money moves.
     const { reverseCharge } = await import("./logistics/accounts");
     await reverseCharge(p.payment.accountId, id, amount, reason);
-    await notify(p.senderUid, "Shipment cancelled", `${reason}. K${(amount / 100).toFixed(2)} was taken off the account.`, "REFUND", `selo://parcels/${id}`).catch(() => undefined);
+    await notify(p.senderUid, "Shipment cancelled", `${reason}. ${formatMoney(amount, p.currency ?? "ZMW")} was taken off the account.`, "REFUND", `selo://parcels/${id}`).catch(() => undefined);
   } else if (amount > 0 && p.partnerId) {
     const { post } = await import("./open/settlement");
     await post(p.partnerId, { type: "DELIVERY_REVERSAL", amountNgwee: amount, refType: "delivery", refId: id, env: p.env ?? "production", note: reason });
   } else if (amount > 0) {
-    await disburse(`SELO-REF-${id}${amountNgwee ? "-P" : ""}`, "refund", p.senderUid, amount, p.walletMsisdn);
-    await notify(p.senderUid, "Parcel refunded", `${reason}. K${(amount / 100).toFixed(2)} is on its way back to your wallet.`, "REFUND", `selo://parcels/${id}`);
+    await disburse(`SELO-REF-${id}${amountNgwee ? "-P" : ""}`, "refund", p.senderUid, amount, p.walletMsisdn, undefined, { currency: p.currency ?? "ZMW" });
+    await notify(p.senderUid, "Parcel refunded", `${reason}. ${formatMoney(amount, p.currency ?? "ZMW")} is on its way back to your wallet.`, "REFUND", `selo://parcels/${id}`);
   }
   return amount;
 }
@@ -621,10 +664,10 @@ export async function refundParcel(id: string, reason: string, by: string, amoun
 export const parcel_editReceiver = onCall(async (req) => {
   const { uid } = requireUser(req);
   const id = str(req.data?.parcelId, "parcel");
-  const m = normaliseMsisdn(req.data?.msisdn);
-  if (!m) throw new HttpsError("invalid-argument", "Enter a valid Airtel, MTN or Zamtel number.");
   const p = (await ref(id).get()).data();
   if (!p || p.senderUid !== uid) throw new HttpsError("not-found", "Parcel not found.");
+  const m = await msisdnIn(req.data?.msisdn, p.countryCode ?? "ZM");
+  if (!m) throw new HttpsError("invalid-argument", (p.countryCode ?? "ZM") === "ZM" ? "Enter a valid Airtel, MTN or Zamtel number." : "Enter a valid mobile number from the parcel's country.");
   if (receiverLocked(p.status)) throw new HttpsError("failed-precondition", "The parcel is already on its way. Contact support to change the receiver.");
   const idx = await db.doc(`msisdnIndex/${m}`).get();
   await ref(id).update({ receiver: { name: str(req.data?.name ?? p.receiver.name, "name", 60), msisdn: m, uid: idx.get("uid") ?? null } });
@@ -635,11 +678,11 @@ export const parcel_editReceiver = onCall(async (req) => {
 export const admin_editReceiver = onCall(async (req) => {
   const a = requireAdmin(req, "operations", "support");
   const id = str(req.data?.parcelId, "parcel");
-  const m = normaliseMsisdn(req.data?.msisdn);
-  if (!m) throw new HttpsError("invalid-argument", "Enter a valid number.");
   const reason = str(req.data?.reason, "reason", 300);
   const p = (await ref(id).get()).data();
   if (!p) throw new HttpsError("not-found", "Parcel not found.");
+  const m = await msisdnIn(req.data?.msisdn, p.countryCode ?? "ZM");
+  if (!m) throw new HttpsError("invalid-argument", "Enter a valid number.");
   const idx = await db.doc(`msisdnIndex/${m}`).get();
   const next = { name: String(req.data?.name ?? p.receiver.name).slice(0, 60), msisdn: m, uid: idx.get("uid") ?? null };
   await ref(id).update({ receiver: next, codeRecipient: null });

@@ -176,7 +176,7 @@ export interface StandardOrder {
   orderId: string; status: string; paymentStatus: string; paymentRef: string | null; fulfilment: string; branchId: string | null; externalBranchId: string | null;
   createdAt: string; customer: { firstName: string }; notes: string | null;
   items: { listingId: string; externalProductId: string | null; title: string; qty: number; unitNgwee: number; lineNgwee: number; modifiers: string[] }[];
-  totals: { foodNgwee: number; deliveryNgwee: number; serviceFeeNgwee: number; processingFeeNgwee: number; totalNgwee: number; currency: "ZMW" };
+  totals: { foodNgwee: number; deliveryNgwee: number; serviceFeeNgwee: number; processingFeeNgwee: number; totalNgwee: number; currency: string };
 }
 
 export function invert(m: Record<string, string>) { return Object.fromEntries(Object.entries(m).map(([k, v]) => [v, k])); }
@@ -192,7 +192,7 @@ export function standardOrder(o: any, id: string, c: Pick<IntegrationConfig, "pr
     items: (o.items ?? []).map((i: any) => ({ listingId: i.listingId, externalProductId: prod[i.listingId] ?? null, title: i.title, qty: i.qty, unitNgwee: i.unitNgwee ?? 0,
       lineNgwee: i.lineNgwee ?? 0, modifiers: i.mods ?? [] })),
     totals: { foodNgwee: o.goodsNgwee ?? 0, deliveryNgwee: o.deliveryNgwee ?? 0, serviceFeeNgwee: o.serviceFeeNgwee ?? 0, processingFeeNgwee: o.processingFeeNgwee ?? 0,
-      totalNgwee: o.totalNgwee ?? 0, currency: "ZMW" },
+      totalNgwee: o.totalNgwee ?? 0, currency: String(o.currency ?? "ZMW") },
   };
 }
 

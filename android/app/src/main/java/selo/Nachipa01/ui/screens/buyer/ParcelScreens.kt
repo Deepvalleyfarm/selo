@@ -184,9 +184,9 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                 }
                 2 -> {
                     SeloField("Receiver's full name", rName, { rName = it.take(60) })
-                    val m = Validation.normaliseMsisdn(rPhone)
+                    val m = selo.Nachipa01.domain.Dialing.localNumber(rPhone, selo.Nachipa01.domain.Cities.options.countryCode)
                     SeloField("Receiver's phone", rPhone, { rPhone = it.take(16) }, keyboard = KeyboardType.Phone, placeholder = "097 123 4567",
-                        error = if (rPhone.length >= 10 && m == null) "Enter an Airtel, MTN or Zamtel number (+260)." else null)
+                        error = if (rPhone.length >= 10 && m == null) (if (selo.Nachipa01.domain.Cities.options.home) "Enter an Airtel, MTN or Zamtel number (+260)." else "Enter a mobile number from your country.") else null)
                     RouteAddressCard(pickup, dropoff, onFrom = { pickupAuto = false; pickup = it }, onTo = { dropoff = it }, toCityId = toCity, problem = sameCity)
                     val d = dropoff; val me = myPos
                     if (d != null && me != null) Text("≈ %.1f km from where you are now · the fee uses the road distance From → To".format(
@@ -211,7 +211,7 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                 }
                 else -> {
                     SeloCard {
-                        KvRow("Pickup", pickup?.short ?: ""); KvRow("Delivery", dropoff?.short ?: ""); KvRow("To", "$rName · ${Validation.maskMsisdn(Validation.normaliseMsisdn(rPhone) ?: rPhone)}")
+                        KvRow("Pickup", pickup?.short ?: ""); KvRow("Delivery", dropoff?.short ?: ""); KvRow("To", "$rName · ${Validation.maskMsisdn(selo.Nachipa01.domain.Dialing.localNumber(rPhone, selo.Nachipa01.domain.Cities.options.countryCode) ?: rPhone)}")
                         KvRow("Parcel", "$weight · ${category.ifEmpty { suggested }}")
                     }
                     SwitchRow("Insure this parcel", insured, { insured = it }, sub = "2% of the declared value (up to K5,000), minimum K5")
@@ -253,14 +253,14 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                 1 -> when { pickup == null -> "Choose the pickup address."; pickup?.inServiceArea != true -> "The pickup address is outside the cities we serve."
                     dropoff == null -> "Choose where the parcel should go."; dropoff?.inServiceArea != true -> "The delivery address is outside the cities we serve."; sameCity != null -> sameCity
                     weight.isEmpty() -> "Choose the parcel weight."; desc.trim().length < 3 -> "Say what's inside (at least 3 characters)."; else -> null }
-                2 -> when { rName.trim().length < 2 -> "Enter the receiver's name."; Validation.normaliseMsisdn(rPhone) == null -> "Enter the receiver's Airtel, MTN or Zamtel number."
+                2 -> when { rName.trim().length < 2 -> "Enter the receiver's name."; selo.Nachipa01.domain.Dialing.localNumber(rPhone, selo.Nachipa01.domain.Cities.options.countryCode) == null -> (if (selo.Nachipa01.domain.Cities.options.home) "Enter the receiver's Airtel, MTN or Zamtel number." else "Enter the receiver's mobile number.")
                     dropoff == null -> "Choose the delivery address."; dropoff?.inServiceArea != true -> "The delivery address is outside the cities we serve."; sameCity != null -> sameCity; else -> null }
                 else -> when { quote == null -> "Working out the price…"; choice.msisdn == null -> "Choose or enter a number to pay with."
                     insured && (declared.toDoubleOrNull() ?: 0.0) <= 0 -> "Enter the parcel's value for insurance."; else -> null }
             }
             val canNext = when (step) {
                 1 -> pickup?.inServiceArea == true && dropoff?.inServiceArea == true && sameCity == null && weight.isNotEmpty() && desc.trim().length >= 3
-                2 -> rName.trim().length >= 2 && Validation.normaliseMsisdn(rPhone) != null && dropoff?.inServiceArea == true && sameCity == null
+                2 -> rName.trim().length >= 2 && selo.Nachipa01.domain.Dialing.localNumber(rPhone, selo.Nachipa01.domain.Cities.options.countryCode) != null && dropoff?.inServiceArea == true && sameCity == null
                 else -> quote != null && choice.msisdn != null && (!insured || (declared.toDoubleOrNull() ?: 0.0) > 0)
             }
             PrimaryButton(if (step < 3) "Next" else "Pay Now ${quote?.let { k(it.totalNgwee) } ?: ""}", whyDisabled = stepProblem ?: "Fill in the details above first.", enabled = canNext, loading = busy && step == 3 && quote != null,
@@ -471,7 +471,7 @@ private fun UnavailableActions(x: Parcel) {
         done?.let { Text(it, color = Selo.GreenDark, fontWeight = FontWeight.Bold) }
         if (alt) {
             SeloField("Other contact's name", name, { name = it.take(60) }); SeloField("Their phone", phone, { phone = it.take(16) }, keyboard = KeyboardType.Phone)
-            PrimaryButton("Send them a code", whyDisabled = "Enter a valid Airtel, MTN or Zamtel number.", enabled = Validation.normaliseMsisdn(phone) != null) { scope.launch { runCatching { app.backend.respondUnavailable("parcel", x.id, "alt_contact", name, phone) }.onSuccess { done = "The rider will send a new code to $name."; alt = false }.onFailure { done = it.message } } }
+            PrimaryButton("Send them a code", whyDisabled = "Enter a valid Airtel, MTN or Zamtel number.", enabled = selo.Nachipa01.domain.Dialing.localNumber(phone, selo.Nachipa01.domain.Cities.options.countryCode) != null) { scope.launch { runCatching { app.backend.respondUnavailable("parcel", x.id, "alt_contact", name, phone) }.onSuccess { done = "The rider will send a new code to $name."; alt = false }.onFailure { done = it.message } } }
         } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ alt = true }, Modifier.weight(1f)) { Text("Other contact", color = Selo.Red, fontSize = 12.sp) }
             OutlinedButton({ scope.launch { runCatching { app.backend.respondUnavailable("parcel", x.id, "wait") }.onSuccess { done = "The rider will wait a little longer." }.onFailure { done = it.message } } }, Modifier.weight(1f)) { Text("Ask to wait", color = Selo.Red, fontSize = 12.sp) }

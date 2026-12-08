@@ -8,12 +8,13 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
 import { LIPILA_API_KEY, MAPS_API_KEY, TRACKING_BASE_URL, db, loadConfig, SMS_SECRETS } from "../config";
-import { normaliseMsisdn } from "../domain";
 import { lipila } from "../lipila";
 import { CITIES, neighbourhoodFallback, weightOk } from "../parcel-rules";
 import { notify, str } from "../util";
 import { canApprove, canSeeShipment, duplicateLines, isScoped, lgCan, needsApproval, parseBulkCsv, type LgMember } from "./model";
-import { lgAudit, requireLogistics } from "./orgs";
+import { formatMoney } from "../country/commerce";
+import { msisdnIn } from "../country/local";
+import { lgAudit, orgCurrency, requireLogistics } from "./orgs";
 
 const SECRETS = [...SMS_SECRETS, LIPILA_API_KEY, MAPS_API_KEY];
 const DAY = 86_400_000;
@@ -42,22 +43,26 @@ export async function resolveInput(orgId: string, m: LgMember, org: any, d: any)
   return { input: { ...d, siteId, departmentId, reference, payment }, pickup, site };
 }
 
-export async function quoteFor(pickup: any, d: BookInput) {
-  const { parcelQuote, parcelStop } = await import("../parcels");
+/** Quote in the organisation's country (Zambia unless set). Inter-town routes are Zambian. */
+export async function quoteFor(pickup: any, d: BookInput, countryCode = "ZM") {
+  const { parcelQuote, parcelStopIn } = await import("../parcels");
+  const { parcelContext } = await import("../country/local");
+  const ctx = await parcelContext(countryCode || "ZM");
   const cfg = await loadConfig();
   if (!weightOk(d.weightBand, cfg.parcelMaxWeightKg)) throw new HttpsError("invalid-argument", `Choose a weight up to ${Math.max(5, cfg.parcelMaxWeightKg)} kg.`);
   if (d.intertown?.routeId) {
+    if (!ctx.home) throw new HttpsError("failed-precondition", "Inter-town delivery is available in Zambia only for now.");
     const q = await (await import("./intertown")).intertownQuote(pickup, d.dropoff, d.weightBand, d.intertown.routeId, d.intertown.mode === "hub_collect" ? "hub_collect" : "door", Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0)), cfg);
     return { ...q.first, totalNgwee: q.totalNgwee, deliveryNgwee: q.firstMileNgwee + q.linehaulNgwee + q.lastMileNgwee, etaMin: q.etaMin, approximate: q.approximate, cityName: `${q.originCity} → ${q.destCity}` };
   }
-  return parcelQuote(parcelStop(pickup, "pickup"), parcelStop(d.dropoff, "delivery address"), Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0)), cfg, d.weightBand);
+  return parcelQuote(await parcelStopIn(pickup, "pickup", ctx), await parcelStopIn(d.dropoff, "delivery address", ctx), Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0)), cfg, d.weightBand, ctx);
 }
 
 export async function createOrgShipment(orgId: string, org: any, bookedBy: string, d: BookInput, pickup: any, site: any, id: string, extra: { batchId?: string; requestId?: string; batchPay?: boolean } = {}) {
   const { createParcelFor } = await import("../parcels");
   const booker = (await db.doc(`users/${bookedBy}`).get()).data() ?? {};
   return createParcelFor({
-    id, sender: { uid: bookedBy, name: `${org.tradingName ?? org.name}${booker.fullName ? ` · ${booker.fullName}` : ""}`, msisdn: site?.contactPhone ?? booker.msisdn ?? null, role: org.kind === "courier" ? "COURIER" : "CORPORATE" },
+    id, countryCode: org.countryCode ?? "ZM", sender: { uid: bookedBy, name: `${org.tradingName ?? org.name}${booker.fullName ? ` · ${booker.fullName}` : ""}`, msisdn: site?.contactPhone ?? booker.msisdn ?? null, role: org.kind === "courier" ? "COURIER" : "CORPORATE" },
     pickup, dropoff: d.dropoff, weightBand: d.weightBand, description: d.description, instructions: d.instructions, handlingNotes: d.handlingNotes, receiver: d.receiver,
     scheduledFor: d.scheduledFor ?? null, declaredValueNgwee: d.declaredValueNgwee,
     payment: extra.batchPay ? { mode: "batch", batchId: extra.batchId! } : d.payment === "account" ? { mode: "account", accountId: orgId } : { mode: "mobile_money", wallet: d.walletMsisdn },
@@ -69,9 +74,9 @@ export async function createOrgShipment(orgId: string, org: any, bookedBy: strin
 export const logistics_quote = onCall({ secrets: SECRETS }, async (req) => {
   const { orgId, m, org } = await requireLogistics(req, req.data?.orgId, "shipments.book");
   const { input, pickup } = await resolveInput(orgId, m, org, req.data?.shipment);
-  const q = await (await import("./phase7")).withContract(orgId, await quoteFor(pickup, input));
+  const q = await (await import("./phase7")).withContract(orgId, await quoteFor(pickup, input, org.countryCode));
   return { contractSavingNgwee: q.contractSavingNgwee, deliveryFeeNgwee: q.deliveryNgwee, serviceFeeNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee, totalNgwee: q.totalNgwee, distanceKm: q.distanceKm,
-    approximate: q.approximate, etaMin: q.etaMin, cityName: q.cityName, needsApproval: needsApproval(m, q.totalNgwee), validMinutes: 30 };
+    approximate: q.approximate, etaMin: q.etaMin, cityName: q.cityName, currency: (q as any).currency ?? "ZMW", needsApproval: needsApproval(m, q.totalNgwee), validMinutes: 30 };
 });
 
 /** Book a shipment for the organisation. Over the booker's limit → an approval request instead. Idempotent with `idempotencyKey`. */
@@ -79,7 +84,7 @@ export const logistics_book = onCall({ secrets: SECRETS }, async (req) => {
   const { uid, orgId, m, org } = await requireLogistics(req, req.data?.orgId, "shipments.book");
   const { input, pickup, site } = await resolveInput(orgId, m, org, req.data?.shipment);
   const key = String(req.data?.idempotencyKey ?? "").slice(0, 80);
-  const q = await (await import("./phase7")).withContract(orgId, await quoteFor(pickup, input));
+  const q = await (await import("./phase7")).withContract(orgId, await quoteFor(pickup, input, org.countryCode));
   if (needsApproval(m, q.totalNgwee)) {
     const requestId = key ? `req_${createHash("sha256").update(`${orgId}|${uid}|${key}`).digest("hex").slice(0, 16)}` : `req_${randomBytes(8).toString("hex")}`;
     const ref = db.doc(`bookingRequests/${requestId}`);
@@ -89,7 +94,7 @@ export const logistics_book = onCall({ secrets: SECRETS }, async (req) => {
       await lgAudit(orgId, uid, "shipment.approval_requested", null, { requestId, totalNgwee: q.totalNgwee });
       const ms = await db.collection("orgMembers").where("orgId", "==", orgId).where("status", "==", "active").get();
       const approvers = ms.docs.map((d) => d.data() as LgMember).filter((x) => canApprove(x, { bookedBy: uid, siteId: input.siteId, departmentId: input.departmentId, totalNgwee: q.totalNgwee }));
-      await Promise.all(approvers.map((a) => notify(a.uid, "Shipment needs approval", `K${(q.totalNgwee / 100).toFixed(2)} to ${input.receiver?.name ?? "a receiver"}.`, "SHIPMENT_APPROVAL").catch(() => undefined)));
+      await Promise.all(approvers.map((a) => notify(a.uid, "Shipment needs approval", `${formatMoney(q.totalNgwee, orgCurrency(org))} to ${input.receiver?.name ?? "a receiver"}.`, "SHIPMENT_APPROVAL").catch(() => undefined)));
     }
     return { pendingApproval: true, requestId, totalNgwee: q.totalNgwee };
   }
@@ -202,7 +207,7 @@ export const logistics_bulkPreview = onCall({ secrets: SECRETS, timeoutSeconds: 
   for (const r of rows) {
     const issues: string[] = [];
     if (r.receiverName.length < 2) issues.push("receiver name missing");
-    if (!normaliseMsisdn(r.receiverPhone)) issues.push("receiver phone isn't an Airtel, MTN or Zamtel number");
+    if (!(await msisdnIn(r.receiverPhone, org.countryCode ?? "ZM"))) issues.push((org.countryCode ?? "ZM") === "ZM" ? "receiver phone isn't an Airtel, MTN or Zamtel number" : "receiver phone isn't a valid mobile number");
     if (!weightOk(r.weightBand, 30)) issues.push(`weight "${r.weightBand}" isn't a valid band`);
     if (r.description.length < 2) issues.push("description missing");
     if (org.settings?.requireReference && !r.reference) issues.push("reference missing");
@@ -210,7 +215,7 @@ export const logistics_bulkPreview = onCall({ secrets: SECRETS, timeoutSeconds: 
     if (!dest) issues.push("address can't be placed: add lat/lng or a known neighbourhood and city");
     let price: number | null = null;
     if (!issues.length) {
-      try { price = (await quoteFor(base.pickup, { ...base.input, dropoff: dest, weightBand: r.weightBand, description: r.description, receiver: { name: r.receiverName, msisdn: r.receiverPhone } } as BookInput)).totalNgwee; }
+      try { price = (await quoteFor(base.pickup, { ...base.input, dropoff: dest, weightBand: r.weightBand, description: r.description, receiver: { name: r.receiverName, msisdn: r.receiverPhone } } as BookInput, org.countryCode)).totalNgwee; }
       catch (e) { issues.push((e as Error).message); }
     }
     if (price) total += price;
@@ -234,9 +239,9 @@ export const logistics_bulkConfirm = onCall({ secrets: SECRETS, timeoutSeconds: 
   const rows = (b.rows as any[]).filter((r) => r.ok && (!r.duplicateOf || req.data?.includeDuplicates === true));
   const total = rows.reduce((s, r) => s + (r.totalNgwee ?? 0), 0);
   if (!rows.length) throw new HttpsError("failed-precondition", "No valid shipments to book.");
-  if (needsApproval(m, total)) throw new HttpsError("permission-denied", `This batch (K${(total / 100).toFixed(2)}) is over your approval limit. Ask a manager to upload it.`);
+  if (needsApproval(m, total)) throw new HttpsError("permission-denied", `This batch (${formatMoney(total, orgCurrency(org))}) is over your approval limit. Ask a manager to upload it.`);
   const payment = req.data?.payment === "account" ? "account" : "mobile_money";
-  const wallet = payment === "mobile_money" ? normaliseMsisdn(req.data?.walletMsisdn) : null;
+  const wallet = payment === "mobile_money" ? await msisdnIn(req.data?.walletMsisdn, org.countryCode ?? "ZM") : null;
   if (payment === "mobile_money" && !wallet) throw new HttpsError("invalid-argument", "Choose a mobile money number to pay with.");
   const site = b.siteId ? (await db.doc(`orgs/${orgId}/branches/${b.siteId}`).get()).data() : null;
   const results: { line: number; parcelId?: string; error?: string }[] = [];
@@ -252,7 +257,7 @@ export const logistics_bulkConfirm = onCall({ secrets: SECRETS, timeoutSeconds: 
   let reference: string | null = null;
   if (payment === "mobile_money" && parcelIds.length) {
     reference = `SELO-BULK-${batchId}`;
-    const r = await lipila.collect(reference, payableTotal, wallet!, `SeloNaChipa ${parcelIds.length} shipments`).catch(() => ({ ok: false }));
+    const r = await lipila.collect(reference, payableTotal, wallet!, `SeloNaChipa ${parcelIds.length} shipments`, orgCurrency(org)).catch(() => ({ ok: false }));
     if (!r.ok) throw new HttpsError("unavailable", "The shipments were created but the payment couldn't start. Open the batch and pay again.");
   }
   await ref.update({ status: payment === "account" ? "booked" : "awaiting_payment", payment, wallet, parcelIds, results, payableNgwee: payableTotal, reference, confirmedAt: FieldValue.serverTimestamp() });
@@ -277,15 +282,15 @@ export async function onBulkCollection(reference: string, ok: boolean, message?:
 }
 
 export const logistics_bulkRetryPayment = onCall({ secrets: SECRETS }, async (req) => {
-  const { uid, orgId } = await requireLogistics(req, req.data?.orgId, "shipments.book");
+  const { uid, orgId, org } = await requireLogistics(req, req.data?.orgId, "shipments.book");
   const batchId = str(req.data?.batchId, "batch", 40);
   const ref = db.doc(`shipmentBatches/${batchId}`), b = (await ref.get()).data();
   if (!b || b.orgId !== orgId || b.createdBy !== uid || b.status !== "awaiting_payment") throw new HttpsError("not-found", "Nothing to pay for this batch.");
-  const wallet = normaliseMsisdn(req.data?.walletMsisdn);
+  const wallet = await msisdnIn(req.data?.walletMsisdn, org.countryCode ?? "ZM");
   if (!wallet) throw new HttpsError("invalid-argument", "Choose a mobile money number to pay with.");
   const n = (b.retries ?? 0) + 1, reference = `SELO-BULK-${batchId}-R${n}`;
   await ref.update({ retries: n, reference, wallet, paymentStatus: "PENDING" });
-  const r = await lipila.collect(reference, b.payableNgwee, wallet, `SeloNaChipa ${(b.parcelIds ?? []).length} shipments`).catch(() => ({ ok: false }));
+  const r = await lipila.collect(reference, b.payableNgwee, wallet, `SeloNaChipa ${(b.parcelIds ?? []).length} shipments`, orgCurrency(org)).catch(() => ({ ok: false }));
   if (!r.ok) throw new HttpsError("unavailable", "The payment couldn't start. Try again.");
   return { reference };
 });

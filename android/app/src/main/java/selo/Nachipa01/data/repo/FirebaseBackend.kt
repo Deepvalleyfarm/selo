@@ -87,7 +87,22 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     /** Opens the session; push registration runs in the background so it never delays the first screen. */
     private suspend fun loadSession(uid: String): SessionUser =
-        db.collection("users").document(uid).get().await().toSession().also { session = it; bg.launch { registerPushToken() } }
+        db.collection("users").document(uid).get().await().toSession().also { session = it; bg.launch { registerPushToken() }
+            if (it.countryCode == "ZM") selo.Nachipa01.domain.Cities.useCountry(null, null) else bg.launch { loadCountryOptions() } }
+
+    /** Outside Zambia: the country's service cities (Zones & cities) and what's switched on there. */
+    private suspend fun loadCountryOptions() = runCatching {
+        val r = call("geo_serviceCities", emptyMap())
+        val cc = r["countryCode"] as? String ?: "ZM"
+        val ex = r["extras"] as? Map<*, *> ?: emptyMap<String, Any>()
+        val cities = (r["cities"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.map { c ->
+            selo.Nachipa01.domain.City(c["id"] as String, c["name"] as String, "", (c["lat"] as Number).toDouble(), (c["lng"] as Number).toDouble(),
+                (c["radiusKm"] as Number).toDouble(), (c["neighbourhoods"] as? List<*>).orEmpty().map { it.toString() })
+        }
+        selo.Nachipa01.domain.Cities.useCountry(cities, selo.Nachipa01.domain.LocalOptions(countryCode = cc, parcelsOpen = r["parcelsOpen"] == true,
+            restaurants = ex["restaurants"] == true, pickupSms = ex["pickupSms"] == true, pickupSmsFeeMinor = (ex["pickupSmsFeeMinor"] as? Number)?.toLong(),
+            coupons = ex["coupons"] == true, growth = ex["growth"] == true))
+    }
 
     /**
      * Sends this phone's FCM token to the server once a user is signed in. FCM usually issues the token on first launch,
@@ -284,7 +299,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             val token = com.google.firebase.messaging.FirebaseMessaging.getInstance().token.await()
             functions.getHttpsCallable("user_unregisterFcmToken").call(mapOf("token" to token)).await()
         }
-        auth.signOut(); session = null; selo.Nachipa01.domain.Fees.currency = "ZMW"
+        auth.signOut(); session = null; selo.Nachipa01.domain.Fees.currency = "ZMW"; selo.Nachipa01.domain.Cities.useCountry(null, null)
     }
 
     private fun DocumentSnapshot.toListing() = Listing(

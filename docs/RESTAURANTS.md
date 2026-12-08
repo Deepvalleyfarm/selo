@@ -48,7 +48,7 @@ releases the payment exactly like a confirmed delivery.
 - Payments are mobile money only (Lipila). Bank settlement for large chains needs a provider decision.
 - Dashboard figures come from order records; commissions, payables and reconciliation arrive in Phase 5.
 - New dishes with media are created in the app; the portal edits menu settings.
-- Restaurant subdomains go live after `selonachipa.com` is registered (see `cloudflare/merchant-worker/README.md`).
+- Restaurant subdomains go live after `selonachipa.com` is registered (see `cloudflare/merchant-worker/README.md`). Business (corporate and courier) portal addresses use the same registry and Worker; they have their own switch in the Logistics Control Centre.
 
 ## Phase 5 — Sales & Reconciliation Centre
 
