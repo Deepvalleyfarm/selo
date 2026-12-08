@@ -78,9 +78,9 @@ describe("activation checklist", () => {
     expect(missingFor(activationChecklist({ ...country, tax: { mode: "not_configured" } }, null, null, none), "pilot").map((i) => i.key)).toEqual(["tax", "sms", "payments"]);
     const ready = activationChecklist(country, sms(), pay, none);
     expect(missingFor(ready, "pilot")).toEqual([]);
-    expect(missingFor(ready, "active").map((i) => i.key)).toEqual(["kyc", "legal", "terms", "settlement"]);
+    expect(missingFor(ready, "active").map((i) => i.key)).toEqual(["kyc", "legal", "terms", "settlement", "commerce"]);
     const full = activationChecklist({ ...country, compliance: { kycDocuments: ["National ID"], legalReview: { status: "approved" } },
-      policies: { termsUrl: "https://t", privacyUrl: "https://p", refundPolicyUrl: "https://r" }, settlement: { currency: "MWK" } }, sms(), pay, none);
+      policies: { termsUrl: "https://t", privacyUrl: "https://p", refundPolicyUrl: "https://r" }, settlement: { currency: "MWK" } }, sms(), pay, { ...none, commerceOk: true });
     expect(missingFor(full, "active")).toEqual([]);
     expect(missingFor(activationChecklist(country, null, null, none), "planning")).toEqual([]);
   });
