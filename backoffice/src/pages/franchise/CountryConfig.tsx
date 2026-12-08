@@ -18,7 +18,7 @@ const STATUS_HELP: Record<string, string> = { planning: "Set up only: no message
 export function CountryConfig({ sa, countries }: { sa: boolean; countries: any[] }) {
   const [cc, setCc] = useState<string>(countries[0]?.code ?? "ZM");
   const [d, setD] = useState<any>(null), [err, setErr] = useState<string | null>(null);
-  const [edit, setEdit] = useState<"" | "profile" | "sms" | "payments" | "status" | "test">("");
+  const [edit, setEdit] = useState<"" | "profile" | "sms" | "payments" | "status" | "test" | "commerce">("");
   const load = () => { setErr(null); return callAdmin("admin_countryConfig", { code: cc }).then(setD).catch((e) => setErr(String(e?.message ?? e))); };
   useEffect(() => { setD(null); load(); }, [cc]);
   const c = d?.country, cur = c?.currency ?? "", p = c?.precision ?? 2;
@@ -63,6 +63,20 @@ export function CountryConfig({ sa, countries }: { sa: boolean; countries: any[]
         </tbody></table></div>
       </Panel>
 
+      <Panel title="Local prices (buying and selling)" right={sa && cc !== "ZM" && <button className="btn" onClick={() => setEdit("commerce")}>Edit local prices</button>}>
+        {cc === "ZM" ? <p style={mute}>Zambia's fees are set under <b>Fees & config</b> and <b>Vehicle tariffs</b>.</p>
+          : !d.commerce ? <p style={mute}>Not set. Buying and selling in {c.name} stays closed: listings can be created, but no order can be placed until local prices are saved and switched on.</p>
+          : <div className="tablewrap"><table><tbody>
+            <tr><th>Buying and selling</th><td><StatePill s={d.commerce.enabled ? "open" : "closed"} /> {d.commerce.enabled && !["pilot", "active"].includes(c.operatingStatus) && <span style={mute}>(opens when the country is in pilot or active)</span>}</td></tr>
+            <tr><th>Delivery fee</th><td>{money(d.commerce.deliveryBaseMinor, cur, p)} + {money(d.commerce.deliveryPerKmMinor, cur, p)} per km · minimum {money(d.commerce.deliveryMinMinor, cur, p)}</td></tr>
+            <tr><th>Seller platform fee</th><td>{money(d.commerce.sellerPlatformFeeMinor, cur, p)} per order (never more than the goods)</td></tr>
+            <tr><th>Rider shares</th><td>platform {d.commerce.riderPlatformFeePct}% · Social Fund {d.commerce.socialFundPct}% of the delivery fee</td></tr>
+            <tr><th>Buyer fees</th><td>service {d.commerce.buyerServiceFeePct}% · payment processing {d.commerce.paymentProcessingPct}%</td></tr>
+            <tr><th>Minimum order</th><td>{d.commerce.minOrderMinor ? money(d.commerce.minOrderMinor, cur, p) : "none"}</td></tr>
+          </tbody></table></div>}
+        {cc !== "ZM" && <p style={mute}>Orders are priced, paid, held and paid out in {cur || "the country's currency"}. Buyer, seller and the paying wallet must be in {c.name}. Pickup SMS, SMS coupons, Growth Rewards, restaurants and parcels stay Zambia-only for now.</p>}
+      </Panel>
+
       <Panel title="SMS and communications" right={<>{sa && <button className="btn" onClick={() => setEdit("sms")}>Edit SMS setup</button>}
         <button className="btn ghost" style={{ marginLeft: 8 }} onClick={() => setEdit("test")}>Send test SMS</button></>}>
         {!d.sms ? <p style={mute}>{cc === "ZM" ? "No Zambia-specific setup: messages use the current SMS route (Beem, or the provider chosen under Payment & SMS providers)." : "Not set up. Messages to this country are refused until an SMS setup is saved and enabled."}</p>
@@ -99,6 +113,7 @@ export function CountryConfig({ sa, countries }: { sa: boolean; countries: any[]
     {d && edit === "sms" && <SmsDrawer cc={cc} c={c} sms={d.sms} providers={d.providers.sms} onClose={close} />}
     {d && edit === "payments" && <PaymentsDrawer cc={cc} c={c} pay={d.payments} providers={d.providers.payments} onClose={close} />}
     {d && edit === "test" && <TestDrawer cc={cc} c={c} onClose={close} />}
+    {d && edit === "commerce" && <CommerceDrawer cc={cc} c={c} com={d.commerce} onClose={close} />}
   </>;
 }
 
@@ -192,6 +207,32 @@ function SmsDrawer({ cc, c, sms, providers, onClose }: { cc: string; c: any; sms
       retry: { maxAttempts: Number(f.attempts) }, limits: { dailyMessages: Number(f.daily), monthlySpendCapMinor: minor(f.cap) },
       templateOverrides: Object.fromEntries(f.overrides.split("\n").map((l: string) => l.split("=")).filter((x: string[]) => x.length > 1).map(([k, ...v]: string[]) => [k.trim(), v.join("=").trim()])),
       deliveryReports: f.deliveryReports, reason: f.reason }, "SMS setup saved.")) onClose(); }}>Save SMS setup</button><Msg />
+  </div></Drawer>;
+}
+
+function CommerceDrawer({ cc, c, com, onClose }: { cc: string; c: any; com: any; onClose: () => void }) {
+  const P = c.precision ?? 2, cur = c.currency;
+  const major = (m: number | undefined, dflt = "") => m == null ? dflt : String(m / 10 ** P);
+  const [f, setF] = useState({ base: major(com?.deliveryBaseMinor), perKm: major(com?.deliveryPerKmMinor), min: major(com?.deliveryMinMinor, "0"), fee: major(com?.sellerPlatformFeeMinor),
+    minOrder: major(com?.minOrderMinor, "0"), service: String(com?.buyerServiceFeePct ?? 0), riderPct: String(com?.riderPlatformFeePct ?? 8), fund: String(com?.socialFundPct ?? 5),
+    processing: String(com?.paymentProcessingPct ?? 0) });
+  const [enabled, setEnabled] = useState<boolean>(com?.enabled ?? false), [reason, setReason] = useState(""), [confirm, setConfirm] = useState(false);
+  const { busy, run, Msg } = useAction();
+  const changesLive = !!com?.enabled !== enabled;
+  const minor = (v: string) => v.trim() === "" ? "" : Math.round(Number(v) * 10 ** P);
+  const fld = (k: keyof typeof f, label: string) => <div className="field"><label htmlFor={`cm-${k}`}>{label}</label><input id={`cm-${k}`} inputMode="decimal" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></div>;
+  return <Drawer title={`Local prices — ${c.name} (${cur})`} onClose={onClose}><div className="form">
+    <p style={mute}>All amounts in {cur}. Delivery fee = the larger of (base + distance × per km) and the minimum.</p>
+    {fld("base", `Delivery base fee (${cur})`)}{fld("perKm", `Delivery per km (${cur})`)}{fld("min", `Minimum delivery fee (${cur})`)}
+    {fld("fee", `Seller platform fee per order (${cur})`)}{fld("minOrder", `Minimum order (${cur}, 0 = none)`)}
+    {fld("riderPct", "Rider platform fee % of delivery")}{fld("fund", "Rider Social Fund % of delivery")}{fld("service", "Buyer service fee %")}{fld("processing", "Payment processing fee %")}
+    <label className="check"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Buying and selling open in {c.name}</label>
+    {changesLive && <div className="banner err" style={{ display: "block" }}>This {enabled ? "starts" : "stops"} real orders and payments in {c.name}. Make sure the change is approved before you save.
+      <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} /> I confirm this approved production change</label></div>}
+    <div className="field"><label htmlFor="cm-r">Reason (audit log)</label><input id="cm-r" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
+    <button className="btn" disabled={busy || (changesLive && !confirm)} onClick={async () => { if (await run("admin_countryCommerce_save", { code: cc, enabled, reason, confirmProductionChange: confirm,
+      deliveryBaseMinor: minor(f.base), deliveryPerKmMinor: minor(f.perKm), deliveryMinMinor: minor(f.min), sellerPlatformFeeMinor: minor(f.fee), minOrderMinor: minor(f.minOrder),
+      buyerServiceFeePct: Number(f.service), riderPlatformFeePct: Number(f.riderPct), socialFundPct: Number(f.fund), paymentProcessingPct: Number(f.processing) }, "Local prices saved.")) onClose(); }}>Save local prices</button><Msg />
   </div></Drawer>;
 }
 

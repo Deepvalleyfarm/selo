@@ -317,7 +317,7 @@ fun ReviewListingScreen(onBack: () -> Unit, onDone: () -> Unit, onPreview: () ->
             ReviewField("description", "Description", f) { SeloField("Description (3–5 sentences)", f.description, { v -> edit("description") { copy(description = v.take(1200)) } }, singleLine = false) }
             ReviewField("price", "Price", f) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SeloField("Price (ZMW)", f.price, { v -> edit("price") { copy(price = v.filter { it.isDigit() || it == '.' }) } }, Modifier.weight(1.3f), keyboard = KeyboardType.Decimal)
+                    SeloField("Price (${Fees.currency})", f.price, { v -> edit("price") { copy(price = v.filter { it.isDigit() || it == '.' }) } }, Modifier.weight(1.3f), keyboard = KeyboardType.Decimal)
                     SeloField("Offer % (optional)", f.discountPct, { v -> edit("price") { copy(discountPct = v.filter(Char::isDigit).take(2)) } }, Modifier.weight(1f), keyboard = KeyboardType.Number)
                 }
                 f.priceHint?.let { Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.AutoAwesome, null, tint = Selo.Purple, modifier = Modifier.size(13.dp))
@@ -351,7 +351,7 @@ fun ReviewListingScreen(onBack: () -> Unit, onDone: () -> Unit, onPreview: () ->
                 }
             }
             if (pending > 0) Text("$pending field${if (pending == 1) "" else "s"} still to check", color = Selo.AmberDark, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            PrimaryButton("Preview listing", whyDisabled = when { f.title.isBlank() -> "Add a title."; (f.price.toDoubleOrNull() ?: 0.0) <= 0 -> "Enter a price above K0."; f.category.isBlank() -> "Choose a category."
+            PrimaryButton("Preview listing", whyDisabled = when { f.title.isBlank() -> "Add a title."; (f.price.toDoubleOrNull() ?: 0.0) <= 0 -> "Enter a price above 0."; f.category.isBlank() -> "Choose a category."
                 f.area.trim().length < 2 -> "Add your area or market (e.g. Kabwata Market)."; f.district.isBlank() -> "Add your town or district."; else -> "Review each AI-filled field (tick them) before previewing." },
                 enabled = f.allReviewed && f.title.isNotBlank() && (f.price.toDoubleOrNull() ?: 0.0) > 0 && f.category.isNotBlank() && f.area.trim().length >= 2 && f.district.isNotBlank()) { onPreview() }
         }
@@ -392,7 +392,7 @@ fun PreviewListingScreen(onBack: () -> Unit, onPosted: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val video = app.listingMediaType.value == "video"
-    val price = Fees.kwachaToNgwee(f.price.toDoubleOrNull() ?: 0.0)
+    val price = Fees.toMinor(f.price.toDoubleOrNull() ?: 0.0)
     val preview = Listing("preview", u?.uid ?: "", u?.storeName?.ifBlank { u.fullName } ?: "", f.title, f.description, price, f.category, f.district,
         videoUrl = if (video) app.capturedMedia.firstOrNull()?.toString() else null, mediaType = if (video) "video" else "photo",
         photoUrls = if (video) emptyList() else app.capturedMedia.map { it.toString() }, sellerVerified = u?.status == selo.Nachipa01.data.model.AccountStatus.ACTIVE,

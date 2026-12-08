@@ -153,7 +153,7 @@ export const scheduled_riderDaily = onSchedule({ schedule: "0 0 * * *", timeZone
       const wid = `AUTO-${w.id.slice(0, 8)}-${date}`;
       await db.doc(`withdrawals/${wid}`).set({ uid: w.id, role: "RIDER", grossNgwee: available, feeNgwee: 0, netNgwee: available, msisdn: u.payoutWallet,
         walletDoc: `riderWallets/${w.id}`, field: "availableNgwee", status: "PROCESSING", auto: true, createdAt: FieldValue.serverTimestamp() });
-      await disburse(`SELO-RIDW-${w.id.slice(0, 8)}-${date}`, "withdrawal", w.id, available, u.payoutWallet, undefined, { withdrawalOf: wid, grossNgwee: available });
+      await disburse(`SELO-RIDW-${w.id.slice(0, 8)}-${date}`, "withdrawal", w.id, available, u.payoutWallet, undefined, { withdrawalOf: wid, grossNgwee: available, currency: String(u.currency ?? "ZMW") });
     }
     const today = (x.weekFund ?? [])[6] ?? 0;
     if (today > 0) await notify(w.id, "Social Fund today", `+K${(today / 100).toFixed(2)} from today's deliveries. Balance K${((x.socialFundNgwee ?? 0) / 100).toFixed(2)}.`, "SOCIAL_FUND_DAILY");

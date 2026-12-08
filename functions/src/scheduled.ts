@@ -130,7 +130,7 @@ export const scheduled_agentSettlement = onSchedule({ schedule: "0 0 * * *", tim
   const date = new Date().toISOString().slice(0, 10);
   for (const [agent, net] of byAgent) {
     const u = (await db.doc(`users/${agent}`).get()).data();
-    if (u?.payoutWallet && net > 0) await disburse(`SELO-AGC-${agent.slice(0, 8)}-${date}`, "agent_commission", agent, net, u.payoutWallet);
+    if (u?.payoutWallet && net > 0) await disburse(`SELO-AGC-${agent.slice(0, 8)}-${date}`, "agent_commission", agent, net, u.payoutWallet, undefined, { currency: String(u.currency ?? "ZMW") });
   }
 });
 

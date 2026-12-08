@@ -303,13 +303,13 @@ private fun EditListingDialog(c: SellerListingCard, onDismiss: () -> Unit, onSav
     AlertDialog(onDismiss, title = { Text("Edit listing") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SeloField("Title", title, { title = it })
-            SeloField("Price (ZMW)", price, { price = it }, keyboard = androidx.compose.ui.text.input.KeyboardType.Decimal)
+            SeloField("Price (${selo.Nachipa01.domain.Fees.currency})", price, { price = it }, keyboard = androidx.compose.ui.text.input.KeyboardType.Decimal)
             SeloField("Offer % (0 to remove)", offer, { offer = it.filter(Char::isDigit).take(2) }, keyboard = androidx.compose.ui.text.input.KeyboardType.Number)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { Taxonomy.AVAILABILITY.forEach { a -> SeloChip(a, availability == a) { availability = a } } }
             SeloField("Quantity available", qty, { qty = it.filter(Char::isDigit).take(6); qtyChanged = true }, keyboard = androidx.compose.ui.text.input.KeyboardType.Number,
                 placeholder = "Blank = always available · 0 = sold out")
         }
-    }, confirmButton = { TextButton({ onSave(buildMap { put("title", title); put("priceNgwee", Fees.kwachaToNgwee(price.toDoubleOrNull() ?: 0.0)); put("availability", availability)
+    }, confirmButton = { TextButton({ onSave(buildMap { put("title", title); put("priceNgwee", Fees.toMinor(price.toDoubleOrNull() ?: 0.0)); put("availability", availability)
         if (offer.isNotBlank()) put("discountPct", offer.toDouble())
         if (qtyChanged) put("stock", qty.toIntOrNull()) }) }) { Text("Save", color = Selo.Red) } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } })

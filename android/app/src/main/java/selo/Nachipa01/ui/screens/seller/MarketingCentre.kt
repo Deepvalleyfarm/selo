@@ -154,7 +154,7 @@ private fun CampaignEditor(type: CampaignType, products: List<SellerListingCard>
     val start = if (startNow) System.currentTimeMillis() else tomorrow8am()
     val draft = CampaignDraft(type = type, title = title, listingIds = picked.toList(),
         discountPct = pct.toIntOrNull().takeIf { type == CampaignType.DISCOUNT || type == CampaignType.FLASH },
-        bundlePriceNgwee = bundleK.toDoubleOrNull()?.let { Fees.kwachaToNgwee(it) }.takeIf { type == CampaignType.BUNDLE },
+        bundlePriceNgwee = bundleK.toDoubleOrNull()?.let { Fees.toMinor(it) }.takeIf { type == CampaignType.BUNDLE },
         startsAt = start, endsAt = durMs(duration)?.let { start + it }, maxUnits = maxUnits.toIntOrNull()?.takeIf { it > 0 })
     val problem = campaignProblem(draft) ?: if (type == CampaignType.BUNDLE && draft.bundlePriceNgwee != null && draft.bundlePriceNgwee >= sum && sum > 0)
         "The bundle price must be below ${Fees.formatK(sum)} (the products bought separately)." else null
@@ -184,9 +184,9 @@ private fun CampaignEditor(type: CampaignType, products: List<SellerListingCard>
                 }
                 CampaignType.BOGO -> NoteBox("Buyers who add 2 get 1 free, 4 get 2 free, and so on. It doesn't stack with other discounts on the same product.", Tone.INFO)
                 CampaignType.BUNDLE -> {
-                    SeloField("Bundle price (K)", bundleK, { bundleK = it.filter { c -> c.isDigit() || c == '.' }.take(9) }, keyboard = KeyboardType.Decimal,
+                    SeloField("Bundle price (${Fees.currency})", bundleK, { bundleK = it.filter { c -> c.isDigit() || c == '.' }.take(9) }, keyboard = KeyboardType.Decimal,
                         placeholder = if (sum > 0) "Bought separately: ${Fees.formatK(sum)}" else null)
-                    if (sum > 0) bundleK.toDoubleOrNull()?.let { k -> val save = sum - Fees.kwachaToNgwee(k); if (save > 0) Sub("Buyers save ${Fees.formatK(save)} per bundle.") }
+                    if (sum > 0) bundleK.toDoubleOrNull()?.let { k -> val save = sum - Fees.toMinor(k); if (save > 0) Sub("Buyers save ${Fees.formatK(save)} per bundle.") }
                 }
             }
             H("When", 14)

@@ -109,7 +109,7 @@ export const withinLimits = (g: Gateway, amountMinor: number) => amountMinor >= 
 /* ------------------------------------------------------------------ activation checklist */
 
 export type ChecklistItem = { key: string; label: string; ok: boolean; requiredFor: "pilot" | "active" };
-export function activationChecklist(country: Record<string, any>, sms: SmsCountryConfig | null, pay: PaymentCountryConfig | null, opts: { smsFallsBackToDeployment: boolean; paymentsFallBackToDeployment: boolean }): ChecklistItem[] {
+export function activationChecklist(country: Record<string, any>, sms: SmsCountryConfig | null, pay: PaymentCountryConfig | null, opts: { smsFallsBackToDeployment: boolean; paymentsFallBackToDeployment: boolean; commerceOk?: boolean }): ChecklistItem[] {
   const tax = country.tax?.mode && country.tax.mode !== "not_configured";
   const smsOk = (sms?.enabled && smsConfigProblems(sms).length === 0) || opts.smsFallsBackToDeployment;
   const payOk = (pay && paymentConfigProblems(pay, country.currency).length === 0 && pay.routingEnabled) || opts.paymentsFallBackToDeployment;
@@ -123,6 +123,7 @@ export function activationChecklist(country: Record<string, any>, sms: SmsCountr
     { key: "legal", label: "Local legal and regulatory review recorded as approved", ok: legal, requiredFor: "active" },
     { key: "terms", label: "Country terms, privacy and refund policies linked", ok: !!(country.policies?.termsUrl && country.policies?.privacyUrl && country.policies?.refundPolicyUrl), requiredFor: "active" },
     { key: "settlement", label: "Settlement currency and payout timing set", ok: !!country.settlement?.currency, requiredFor: "active" },
+    { key: "commerce", label: "Local prices set: delivery and platform fees in the country's currency", ok: !!(opts.commerceOk), requiredFor: "active" },
   ];
 }
 export const missingFor = (items: ChecklistItem[], target: OperatingStatus) =>

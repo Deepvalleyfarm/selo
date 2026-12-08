@@ -80,7 +80,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         photoUrl = getString("photoUrl"), bannerUrl = getString("coverUrl"),
         vehicle = getString("vehicle") ?: "",
         memberSince = getString("memberSince") ?: "",
-    )
+        countryCode = getString("countryCode") ?: "ZM", currency = getString("currency") ?: "ZMW",
+    ).also { selo.Nachipa01.domain.Fees.currency = it.currency }
 
     private val bg = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
@@ -283,7 +284,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             val token = com.google.firebase.messaging.FirebaseMessaging.getInstance().token.await()
             functions.getHttpsCallable("user_unregisterFcmToken").call(mapOf("token" to token)).await()
         }
-        auth.signOut(); session = null
+        auth.signOut(); session = null; selo.Nachipa01.domain.Fees.currency = "ZMW"
     }
 
     private fun DocumentSnapshot.toListing() = Listing(

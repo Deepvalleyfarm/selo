@@ -110,7 +110,9 @@ export async function requestWithdrawal(uid: string, role: string, pin: string, 
   // SUBMIT to Lipila
   await reqRef(id).update({ status: "SUBMITTED", submitted_at: FieldValue.serverTimestamp(), updated_at: FieldValue.serverTimestamp() });
   await audit(null, id, uid, "LOCKED", "SUBMITTED", "system", { referenceId });
-  const r = await lipila.disburse(referenceId, amount, account, `Selonachipa ${role.toLowerCase()} withdrawal - ${uid}`);
+  // Balances are held in the account's own currency (local-currency commerce); kwacha for Zambian accounts.
+  const currency = String((await db.doc(`users/${uid}`).get()).get("currency") ?? "ZMW");
+  const r = await lipila.disburse(referenceId, amount, account, `Selonachipa ${role.toLowerCase()} withdrawal - ${uid}`, currency);
   const raw = r.raw ?? null;
 
   if (r.ok && /pending/i.test(String(r.lipilaStatus ?? "Pending"))) {

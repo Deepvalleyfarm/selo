@@ -10,6 +10,7 @@ const checklist = (c: any, smsOk: boolean, payOk: boolean) => [
   { key: "legal", label: "Local legal and regulatory review recorded as approved", ok: c.compliance?.legalReview?.status === "approved", requiredFor: "active" },
   { key: "terms", label: "Country terms, privacy and refund policies linked", ok: !!(c.policies?.termsUrl && c.policies?.privacyUrl && c.policies?.refundPolicyUrl), requiredFor: "active" },
   { key: "settlement", label: "Settlement currency and payout timing set", ok: !!c.settlement?.currency, requiredFor: "active" },
+  { key: "commerce", label: "Local prices set: delivery and platform fees in the country's currency", ok: c.code === "ZM", requiredFor: "active" },
 ];
 const zm = { code: "ZM", name: "Zambia", currency: "ZMW", precision: 2, timezone: "Africa/Lusaka", callingCode: "+260", language: "en", tax: { mode: "exclusive", ratePct: 16, label: "VAT" },
   operatingStatus: "active", supportedCurrencies: ["ZMW"], settlement: { currency: "ZMW", payoutDelayDays: 0 }, delivery: { enabled: true, distanceUnit: "km" },
@@ -18,7 +19,7 @@ const demoOnly = () => { throw new Error("Demo mode: changes are not saved. Conn
 export const countryDemoFns: Record<string, (d: any) => unknown> = {
   admin_countryConfig: (d) => {
     const c = { ...zm, code: d.code ?? "ZM" };
-    return { country: c, sms: null, payments: null, checklist: checklist(c, true, true),
+    return { country: c, sms: null, payments: null, commerce: null, checklist: checklist(c, true, true),
       smsUsage: { messages: 1284, segments: 1390, spendMinor: 0, failures: 11 }, recentSmsErrors: [{ atMs: now - DAY / 3, to: "•••••••••001", providerId: "env", attempt: 1, error: "HTTP 503" }],
       providers: { sms: [{ id: "env", name: "Beem (deployment settings)", type: "beem", status: "enabled" }], payments: [{ id: "env", name: "Lipila (deployment settings)", type: "lipila", status: "enabled" }] },
       health: { sms: { ok: 1273, fail: 11 }, payments: { ok: 402, fail: 2 }, byProvider: {} } };
@@ -27,5 +28,5 @@ export const countryDemoFns: Record<string, (d: any) => unknown> = {
   admin_consolidatedReport: () => ({ id: "demo", reportingCurrency: "ZMW", totalConvertedMinor: 412_000, eventsWithoutRate: 0, truncated: false,
     countries: [{ code: "ZM", currency: "ZMW", originalMinor: 412_000, convertedMinor: 412_000, events: 96, unconverted: 0, unconvertedMinor: 0, ratesUsed: ["identity"] }] }),
   admin_countryProfile_save: demoOnly, admin_country_seedLaunchSet: demoOnly, admin_country_setOperatingStatus: demoOnly, admin_countrySms_save: demoOnly, admin_countrySms_test: demoOnly,
-  admin_countryPayments_save: demoOnly, admin_fxRate_add: demoOnly,
+  admin_countryPayments_save: demoOnly, admin_fxRate_add: demoOnly, admin_countryCommerce_save: demoOnly,
 };

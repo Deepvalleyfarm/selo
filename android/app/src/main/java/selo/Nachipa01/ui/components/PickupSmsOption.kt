@@ -19,6 +19,8 @@ import selo.Nachipa01.ui.theme.Selo
 @Composable
 fun PickupSmsOption(title: String, sub: String, priceNgwee: Long, checked: Boolean, onChecked: (Boolean) -> Unit,
                     appliedCoupon: String?, onApplyCoupon: (String?) -> Unit, couponProblem: String?, couponWaivesNgwee: Long) {
+    // Local-currency commerce: pickup SMS and SMS coupons are Zambian (kwacha) products.
+    if (selo.Nachipa01.domain.Fees.currency != "ZMW") return
     var field by remember(appliedCoupon) { mutableStateOf(appliedCoupon ?: "") }
     var showCoupon by remember { mutableStateOf(appliedCoupon != null) }
     SeloCard {

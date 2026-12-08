@@ -58,11 +58,33 @@ object Fees {
         return gross to gross - cut
     }
 
-    fun formatK(ngwee: Long): String {
-        val k = ngwee / 100
-        val n = kotlin.math.abs(ngwee % 100)
-        val grouped = "%,d".format(k)
-        return "K $grouped.${n.toString().padStart(2, '0')}"
+    /**
+     * Local-currency commerce: the signed-in account's currency. Everything one account sees (its country's listings,
+     * its orders, its balances) is in that currency, so every amount on screen formats with it. Zambia: "K 1,234.00".
+     */
+    @Volatile var currency: String = "ZMW"
+
+    fun formatK(ngwee: Long): String = format(ngwee, currency)
+
+    /** Minor-unit digits of the account's currency (ZMW 2, UGX 0). */
+    fun digits(code: String = currency): Int = if (code == "ZMW") 2 else runCatching { java.util.Currency.getInstance(code).defaultFractionDigits }.getOrDefault(2).coerceAtLeast(0)
+
+    /** An amount a seller typed ("150.50") → minor units of the account's currency. */
+    fun toMinor(amount: Double, code: String = currency): Long { var pow = 1.0; repeat(digits(code)) { pow *= 10 }; return (amount * pow).roundToLong() }
+
+    /** Minor units of [code] → "K 1,234.00", "KES 1,234.00", "UGX 5,000" (digits from the ISO currency). */
+    fun format(minor: Long, code: String): String {
+        if (code == "ZMW") {
+            val k = minor / 100
+            val n = kotlin.math.abs(minor % 100)
+            return "K ${"%,d".format(k)}.${n.toString().padStart(2, '0')}"
+        }
+        val digits = runCatching { java.util.Currency.getInstance(code).defaultFractionDigits }.getOrDefault(2).coerceAtLeast(0)
+        if (digits == 0) return "$code ${"%,d".format(minor)}"
+        var pow = 1L; repeat(digits) { pow *= 10 }
+        val whole = minor / pow
+        val frac = kotlin.math.abs(minor % pow).toString().padStart(digits, '0')
+        return "$code ${"%,d".format(whole)}.$frac"
     }
 
     /** Boost: price per day by reach × days. Feed Story: flat price for 24 h. Mirrors functions/src/promotions.ts promoPrice. */

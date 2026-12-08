@@ -170,6 +170,8 @@ export const listing_publish = onCall({ timeoutSeconds: 120 }, async (req) => {
     sellerUid, sellerName: (await import("./shops")).businessName(seller), sellerVerified: seller.kycStatus === "VERIFIED",
     agentUid: role === "AGENT" ? uid : null, shard,
     title: str(d.title, "title", 80), description: String(d.description ?? "").slice(0, 1200), priceNgwee, discountPct, discountNgwee,
+    // Local-currency commerce: a listing is priced in its seller's country currency (minor units in priceNgwee).
+    countryCode: String(seller.countryCode ?? "ZM"), currency: String(seller.currency ?? "ZMW"),
     category: CATEGORIES.includes(d.category) ? d.category : "Other", condition: CONDITIONS.includes(d.condition) ? d.condition : "Good",
     availability: AVAILABILITY.includes(d.availability) ? d.availability : "In Stock",
     province: String(d.province ?? seller.province ?? ""), district: String(d.district ?? seller.district ?? ""), location: String(d.location ?? seller.area ?? "").slice(0, 120),

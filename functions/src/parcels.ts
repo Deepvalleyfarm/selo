@@ -73,8 +73,18 @@ async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg: Pl
 }
 
 /** What the sender sees: delivery fee, service fee, insurance, total, ETA. Never a per-km rate or percentages (§3.4). */
+/**
+ * Local-currency commerce: parcel pricing, cities and hubs are Zambian (city gazetteer, kwacha tariffs). Accounts in
+ * other countries can't book parcels until those exist for their country.
+ */
+async function assertParcelCountry(uid: string) {
+  const cc = String((await db.doc(`users/${uid}`).get()).get("countryCode") ?? "ZM");
+  if (cc !== "ZM") throw new HttpsError("failed-precondition", "Parcel delivery is available in Zambia only for now.", { reason: "parcels_zambia_only" });
+}
+
 export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, async (req) => {
   requireUser(req); // every registered user may send parcels (buyers, sellers, agents, riders, restaurant and corporate staff)
+  if (req.auth?.uid) await assertParcelCountry(req.auth.uid);
   (await import("./franchise/buyerFees")).assertNoBuyerAccessFee(req.data); // buyers never pay subscription/membership/access fees
   const cfg = await loadConfig();
   const declared = Math.max(0, Math.round(Number(req.data?.declaredValueNgwee) || 0));
@@ -95,6 +105,7 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
   const { uid, role } = requireUser(req); // any registered user
   (await import("./franchise/buyerFees")).assertNoBuyerAccessFee(req.data); // buyers never pay subscription/membership/access fees
   const d = req.data ?? {};
+  await assertParcelCountry(uid);
   if (d.intertown?.routeId) {
     // Inter-town (Logistics Phase 6): one booking for first mile + line-haul + last mile, through the shared booking core.
     const me = (await db.doc(`users/${uid}`).get()).data() ?? {};

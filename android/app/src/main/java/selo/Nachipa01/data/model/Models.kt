@@ -27,6 +27,8 @@ data class SessionUser(
     val memberSince: String = "",
     /** Profile picture (all roles); sellers also have a shop banner. */
     val photoUrl: String? = null, val bannerUrl: String? = null,
+    /** Local-currency commerce: the account's country and currency (Zambia / ZMW for every existing account). */
+    val countryCode: String = "ZM", val currency: String = "ZMW",
 )
 
 /** Mirrors platformConfig/default in Firestore. Defaults match PRD v6.0 section 8.4. */

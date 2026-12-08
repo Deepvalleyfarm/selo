@@ -12,6 +12,8 @@ export type OrderLike = {
   state?: string; packedAt?: unknown; sellerConfirmedAt?: unknown; orgId?: string | null; isParcel?: boolean;
   createdAt?: Ts; riderUid?: string | null; zoneId?: string | null; pickupGeo?: { lat: number; lng: number } | null;
   declinedBy?: string[]; notifiedRiders?: string[]; dispatchDiag?: { inZone?: number; nearby?: number } | null;
+  /** Local-currency commerce: riders only see orders in their own country (absent = Zambia). */
+  countryCode?: string | null;
 };
 
 /** States in which the seller has nothing left to confirm. */
@@ -70,7 +72,7 @@ export function shouldAutoCancel(o: OrderLike, nowMs: number, cancelMin = DEFAUL
 
 export type RiderLike = {
   uid: string; online: boolean; accountActive: boolean; fleetExclusive: boolean; withinHours: boolean; activeCount: number;
-  zoneIds: string[]; geo?: { lat: number; lng: number } | null;
+  zoneIds: string[]; geo?: { lat: number; lng: number } | null; countryCode?: string | null;
 };
 
 /**
@@ -82,6 +84,7 @@ export function riderMaySee(o: OrderLike, r: RiderLike, opts: { maxConcurrent: n
   if (o.state !== "BROADCASTING" || o.riderUid) return false;
   if (!r.online || !r.accountActive || r.fleetExclusive || !r.withinHours || r.activeCount >= opts.maxConcurrent) return false;
   if ((o.declinedBy ?? []).includes(r.uid)) return false;
+  if ((o.countryCode ?? "ZM") !== (r.countryCode ?? "ZM")) return false;
   const zones = new Set([...(opts.pickupZoneIds ?? []), ...(o.zoneId ? [o.zoneId] : [])]);
   if (r.zoneIds.some((z) => zones.has(z))) return true;
   if (o.pickupGeo && r.geo && Number.isFinite(r.geo.lat) && haversineKm(o.pickupGeo, r.geo) <= opts.nearbyKm) return true;

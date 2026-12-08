@@ -80,18 +80,18 @@ fun AdGeneratorScreen(onBack: () -> Unit) {
                 }
                 SeloField("Product name (optional)", name, { name = it.take(60) }, placeholder = "AI names it from the photo if empty")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SeloField("Price (K)", priceK, { priceK = it.filter { c -> c.isDigit() || c == '.' }.take(9) }, Modifier.weight(1f), keyboard = KeyboardType.Decimal)
+                    SeloField("Price (${Fees.currency})", priceK, { priceK = it.filter { c -> c.isDigit() || c == '.' }.take(9) }, Modifier.weight(1f), keyboard = KeyboardType.Decimal)
                     SeloField("Offer (optional)", offer, { offer = it.take(40) }, Modifier.weight(1.4f), placeholder = "e.g. Free delivery today")
                 }
                 NoteBox("Your photo stays exactly as it is — Selo adds the headline, price and branding around it. The AI writes only what it can see and what you typed.", Tone.INFO)
                 if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), color = Selo.Red, strokeWidth = 2.dp); Text("  $stage", color = Selo.Mute) }
-            } else AdResult(a, priceK.toDoubleOrNull()?.let { Fees.kwachaToNgwee(it) } ?: 0)
+            } else AdResult(a, priceK.toDoubleOrNull()?.let { Fees.toMinor(it) } ?: 0)
         }
         if (ad == null) Column(Modifier.background(Color.White).padding(14.dp)) {
             PrimaryButton("Generate my ad", enabled = photo != null && !busy, loading = busy, whyDisabled = "Add a product photo first.") {
                 busy = true
                 scope.launch {
-                    runCatching { app.backend.generateAd(photo!!, name.trim(), priceK.toDoubleOrNull()?.let { Fees.kwachaToNgwee(it) } ?: 0, offer.trim()) }
+                    runCatching { app.backend.generateAd(photo!!, name.trim(), priceK.toDoubleOrNull()?.let { Fees.toMinor(it) } ?: 0, offer.trim()) }
                         .onSuccess { ad = it; app.ok("Your ad is ready") }.onFailure { app.fail(it.message ?: "Couldn't make the ad. Try again.") }
                     busy = false
                 }

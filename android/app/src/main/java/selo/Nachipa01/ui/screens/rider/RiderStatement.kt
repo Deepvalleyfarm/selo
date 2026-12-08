@@ -29,7 +29,7 @@ fun statementRange(p: StatementPeriod, now: Long = System.currentTimeMillis()): 
     }
 }
 
-private fun k(n: Long) = "K " + "%,.2f".format(Locale.UK, n / 100.0)
+private fun k(n: Long) = selo.Nachipa01.domain.Fees.formatK(n)
 private val RED = Color.rgb(200, 16, 46); private val INK = Color.rgb(17, 24, 39); private val MUTE = Color.rgb(107, 114, 128)
 private val LINE = Color.rgb(229, 231, 235); private val ZEBRA = Color.rgb(249, 250, 251); private val GREEN = Color.rgb(22, 101, 52)
 

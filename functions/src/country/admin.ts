@@ -47,11 +47,13 @@ async function providersByKind(kind: "sms" | "payments") {
 }
 
 async function checklistFor(cc: string, c: Record<string, any>) {
-  const [sms, pay] = await Promise.all([db.doc(`countrySms/${cc}`).get(), db.doc(`countryPayments/${cc}`).get()]);
+  const [sms, pay, com] = await Promise.all([db.doc(`countrySms/${cc}`).get(), db.doc(`countryPayments/${cc}`).get(), db.doc(`countryCommerce/${cc}`).get()]);
   // Zambia keeps its existing deployment providers (Beem, Lipila) until its own setup is saved.
   const home = cc === HOME_COUNTRY;
   return activationChecklist(c, (sms.data() ?? null) as SmsCountryConfig | null, (pay.data() ?? null) as PaymentCountryConfig | null,
-    { smsFallsBackToDeployment: home && !sms.get("enabled"), paymentsFallBackToDeployment: home && !pay.get("routingEnabled") });
+    { smsFallsBackToDeployment: home && !sms.get("enabled"), paymentsFallBackToDeployment: home && !pay.get("routingEnabled"),
+      // Zambia's prices are the platform config and vehicle tariffs; elsewhere the country's own commerce settings.
+      commerceOk: home || (com.exists && com.get("currency") === c.currency && (com.get("deliveryBaseMinor") ?? 0) + (com.get("deliveryMinMinor") ?? 0) > 0) });
 }
 
 /* ------------------------------------------------------------------ read */
@@ -61,15 +63,16 @@ export const admin_countryConfig = onCall(async (req) => {
   const cc = ccOf(req.data?.code);
   const c = await countryDoc(cc);
   const month = new Date().toISOString().slice(0, 7);
-  const [sms, pay, usage, smsProviders, payProviders, health, attempts] = await Promise.all([
+  const [sms, pay, usage, smsProviders, payProviders, health, attempts, commerce] = await Promise.all([
     db.doc(`countrySms/${cc}`).get(), db.doc(`countryPayments/${cc}`).get(), db.doc(`smsUsage/${cc}_${month}`).get(),
     providersByKind("sms"), providersByKind("payments"), db.collection("railHealth").get(),
     db.collection("smsAttempts").where("country", "==", cc).orderBy("atMs", "desc").limit(50).get().catch(() => null),
+    db.doc(`countryCommerce/${cc}`).get(),
   ]);
   const h = Object.fromEntries(health.docs.map((d) => [d.id, { ok: d.get("ok") ?? 0, fail: d.get("fail") ?? 0, lastError: d.get("lastError") ?? null }]));
   return {
     country: { ...c, code: cc, operatingStatus: operatingStatusOf(c, cc), updatedAt: null, registrationFeeMinor: c.registrationFeeMinor ?? null, signupOpen: c.signupOpen !== false },
-    sms: sms.data() ?? null, payments: pay.data() ?? null, checklist: await checklistFor(cc, c),
+    sms: sms.data() ?? null, payments: pay.data() ?? null, commerce: commerce.data() ?? null, checklist: await checklistFor(cc, c),
     smsUsage: usage.data() ?? null, recentSmsErrors: (attempts?.docs ?? []).map((d) => d.data()).filter((x) => !x.ok).slice(0, 20),
     providers: { sms: [{ id: "env", name: "Beem (deployment settings)", type: "beem", status: "enabled" }, ...smsProviders],
       payments: [...(cc === HOME_COUNTRY ? [{ id: "env", name: "Lipila (deployment settings)", type: "lipila", status: "enabled" }] : []), ...payProviders] },

@@ -4,7 +4,7 @@ import { collection, onSnapshot, orderBy, query, limit } from "firebase/firestor
 import { useEffect } from "react";
 import { useCollection } from "../lib/data";
 import { db } from "../lib/firebase";
-import { k, when } from "../lib/format";
+import { k, km, when } from "../lib/format";
 import { Drawer, Page, Panel, Pill, StatePill, Table } from "../lib/ui";
 
 const FILTERS = ["All", "BROADCASTING", "RIDER_ASSIGNED", "IN_TRANSIT", "DELIVERED", "PAYOUT_PENDING_RETRY", "REFUNDED"];
@@ -23,7 +23,7 @@ export default function Orders() {
     <Panel><Table rows={rows} onRow={setOpen} cols={[
       { h: "ID", r: (o) => <span className="mono">{o.id}</span> },
       { h: "Buyer", r: (o) => o.buyerName }, { h: "Seller", r: (o) => o.sellerName }, { h: "Rider", r: (o) => o.riderName ?? "—" },
-      { h: "Zone", r: (o) => o.zoneName }, { h: "Total", r: (o) => k(o.totalNgwee) },
+      { h: "Zone", r: (o) => o.zoneName }, { h: "Total", r: (o) => km(o.totalNgwee, o.currency) }, { h: "Country", r: (o) => o.countryCode ?? "ZM" },
       { h: "Payment", r: (o) => <span className="opcell" title={o.paymentFailure ?? ""}><OpMark op={opOf(o.walletMsisdn)} />
         {o.paymentStatus === "FAILED" ? <Pill tone="red">failed</Pill> : o.state === "INITIATED" ? <Pill tone="warn">awaiting</Pill> : <Pill tone="ok">paid</Pill>}</span> },
       { h: "State", r: (o) => <><StatePill s={o.state} /> {o.isInsured && <Pill tone="ok">INSURED</Pill>}</> }, { h: "Created", r: (o) => when(o.createdAt) }]} /></Panel>
@@ -41,7 +41,7 @@ function OrderDrawer({ o, onClose }: { o: any; onClose: () => void }) {
     <dl className="kv">
       <dt>State</dt><dd><StatePill s={o.state} /></dd><dt>Buyer</dt><dd>{o.buyerName}</dd><dt>Seller</dt><dd>{o.sellerName}</dd>
       <dt>Rider</dt><dd>{o.riderName ?? "—"}</dd><dt>Pickup → drop-off</dt><dd>{o.pickup ?? "—"} → {o.dropoff ?? "—"}</dd>
-      <dt>Goods</dt><dd>{k(o.goodsNgwee)}</dd><dt>Delivery</dt><dd>{k(o.deliveryNgwee)}</dd><dt>Total collected</dt><dd>{k(o.totalNgwee)}</dd>
+      <dt>Goods</dt><dd>{km(o.goodsNgwee, o.currency)}</dd><dt>Delivery</dt><dd>{km(o.deliveryNgwee, o.currency)}</dd><dt>Total collected</dt><dd>{km(o.totalNgwee, o.currency)}</dd>
       <dt>Seller leg</dt><dd><StatePill s={o.sellerPayoutStatus} /></dd><dt>Rider leg</dt><dd><StatePill s={o.riderPayoutStatus} /></dd>
       {o.insuranceId && <><dt>Insurance</dt><dd className="mono">{o.insuranceId} · {k(o.declaredValueNgwee)}</dd></>}
       {o.refundReason && <><dt>Refund reason</dt><dd>{o.refundReason}</dd></>}

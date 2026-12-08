@@ -58,6 +58,7 @@ export function publicListing(d: DocumentSnapshot, extra: Record<string, unknown
     description: x.description ?? "", priceNgwee: x.priceNgwee ?? 0, discountPct: x.discountPct ?? 0, discountNgwee: x.discountNgwee ?? 0,
     category: x.category ?? "", condition: x.condition ?? "", availability: x.availability ?? "In Stock", province: x.province ?? "",
     // Buy / Add to Cart need these: missing stock (older listings) means available, not sold out.
+    currency: x.currency ?? "ZMW", countryCode: x.countryCode ?? "ZM",
     stock: typeof x.stock === "number" ? x.stock : 99, stockTracked: x.stockTracked === true, status: x.status ?? "live",
     district: x.district ?? "", location: x.location ?? "", tags: x.tags ?? [], mediaType: x.mediaType ?? "photo", videoUrl: x.videoUrl ?? null,
     photoUrls: x.photoUrls ?? [], thumbUrl: x.thumbUrl ?? null, stats: { likes: x.stats?.likes ?? 0, shares: x.stats?.shares ?? 0, views: x.stats?.views ?? 0 },
@@ -68,6 +69,10 @@ export function publicListing(d: DocumentSnapshot, extra: Record<string, unknown
     origin: x.origin?.checkoutUrl ? { platform: x.origin.partnerName ?? null, checkoutUrl: x.origin.checkoutUrl } : null, ...extra,
   };
 }
+
+/** Local-currency commerce: buyers see listings from their own country only (absent = Zambia). */
+const sameCountry = (d: DocumentSnapshot, cc: string) => String(d.get("countryCode") ?? "ZM") === cc;
+async function countryOfUid(uid: string) { return String((await db.doc(`users/${uid}`).get()).get("countryCode") ?? "ZM"); }
 
 /** Live listings, cached per instance for 60 s (feed, rails and search all read the same pool). */
 let poolCache: { at: number; docs: DocumentSnapshot[] } | null = null;
@@ -185,7 +190,8 @@ export const feed_next = onCall(async (req) => {
   const count = Math.min(20, Math.max(1, Number(req.data?.count) || 8));
   const sessionId = typeof req.data?.sessionId === "string" && /^[\w-]{8,64}$/.test(req.data.sessionId) ? req.data.sessionId : `ses_${Date.now()}_${uid.slice(0, 6)}`;
   const now = Date.now();
-  const [profSnap, algo, guard, pool] = await Promise.all([db.doc(`buyerProfiles/${uid}`).get(), loadAlgo(), loadGuardrails(), livePool()]);
+  const [profSnap, algo, guard, pool0, cc] = await Promise.all([db.doc(`buyerProfiles/${uid}`).get(), loadAlgo(), loadGuardrails(), livePool(), countryOfUid(uid)]);
+  const pool = pool0.filter((d) => sameCountry(d, cc));
   const prof = profSnap.data() ?? {};
   const cohort = Number(prof.cohort ?? 0);
   const st = cohortState(algo, cohort);
@@ -223,7 +229,7 @@ export const feed_next = onCall(async (req) => {
   const cfg = await loadConfig();
   const pageIds = new Set(picked.map((p) => p.listing.id));
   const boosts = (await promosFor(uid, prof, "boost", byId, cfg.boostFrequencyCap))
-    .filter((b) => !pageIds.has(b.doc.id) && !blockedListings.has(b.doc.id) && !blockedSellers.has(b.promo.sellerUid)).slice(0, cfg.boostSlotsPerPage);
+    .filter((b) => sameCountry(b.doc, cc) && !pageIds.has(b.doc.id) && !blockedListings.has(b.doc.id) && !blockedSellers.has(b.promo.sellerUid)).slice(0, cfg.boostSlotsPerPage);
   const items = injectBoosts(organic, boosts.map((b) => publicListing(b.doc, { rankSource: "boost", promoId: b.promo.id })), cfg.boostSlotsPerPage);
   await markSeen(uid, boosts.map((b) => b.promo.id));
 
@@ -244,7 +250,8 @@ export const feed_next = onCall(async (req) => {
 
 export const home_rails = onCall(async (req) => {
   const { uid } = requireUser(req);
-  const [profSnap, pool] = await Promise.all([db.doc(`buyerProfiles/${uid}`).get(), livePool()]);
+  const [profSnap, pool0, cc] = await Promise.all([db.doc(`buyerProfiles/${uid}`).get(), livePool(), countryOfUid(uid)]);
+  const pool = pool0.filter((d) => sameCountry(d, cc));
   const prof = profSnap.data() ?? {};
   const cands = pool.map(toCandidate).filter((c) => c.sellerUid !== uid);
   const byId = new Map(pool.map((d) => [d.id, d]));
@@ -288,6 +295,8 @@ export const search_listings = onCall(async (req) => {
     docs = (await db.collection("listings").where("status", "==", "live").where("searchTokens", "array-contains", toks[0]).limit(300).get()).docs
       .filter((d) => toks.every((t) => (d.get("searchTokens") ?? []).includes(t)));
   } else docs = await livePool();
+  const cc = await countryOfUid(uid);
+  docs = docs.filter((d) => sameCountry(d, cc));
   const ok = (d: DocumentSnapshot) => {
     const x = d.data() ?? {}, price = x.priceNgwee ?? 0;
     return (f.minNgwee == null || price >= f.minNgwee) && (f.maxNgwee == null || price <= f.maxNgwee) && (!f.province || x.province === f.province)

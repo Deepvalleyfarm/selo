@@ -55,4 +55,15 @@ class InternationalNumbersTest {
         // Malawi activated in the back office
         assertNull(Dialing.signupProblem("+265991234567", listOf(Dialing.ZAMBIA, mw)))
     }
+
+    @Test fun moneyInTheAccountsCurrency() {
+        assertEquals("K 1,234.50", Fees.format(123_450, "ZMW"))
+        assertEquals("KES 1,234.50", Fees.format(123_450, "KES"))
+        assertEquals("UGX 5,000", Fees.format(5_000, "UGX"))
+        assertEquals(5_000L, Fees.toMinor(5000.0, "UGX"))
+        assertEquals(15_050L, Fees.toMinor(150.5, "KES"))
+        val before = Fees.currency
+        try { Fees.currency = "MWK"; assertEquals("MWK 12.00", Fees.formatK(1_200)) } finally { Fees.currency = before }
+        assertEquals("K 12.00", Fees.formatK(1_200))
+    }
 }
