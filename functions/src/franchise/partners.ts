@@ -308,9 +308,18 @@ export const admin_agreementTemplate_create = onCall(async (req) => {
   const a = await superOnly(req);
   const countryCode = str(req.data?.countryCode, 2).toUpperCase() || "ZM";
   const copy = req.data?.copyOf ? (await TPL().doc(str(req.data.copyOf, 60)).get()).data() : null;
-  const n = (await TPL().where("countryCode", "==", countryCode).get()).size + 1;
+  if (req.data?.copyOf && !copy) throw new HttpsError("not-found", "The template to copy wasn't found.");
+  // Next free version: above every existing version number for the country (by id and by label), so a deleted or
+  // renumbered template never makes the new id collide with one that already exists.
+  const existing = await TPL().get();
+  const nums = existing.docs.flatMap((d) => {
+    const byId = d.id.match(new RegExp(`^${countryCode.toLowerCase()}_v(\\d+)$`)), byLabel = String(d.get("version") ?? "").match(new RegExp(`^${countryCode}-(\\d+)$`));
+    return [byId ? Number(byId[1]) : 0, byLabel ? Number(byLabel[1]) : 0];
+  });
+  let n = Math.max(0, ...nums) + 1;
+  while ((await TPL().doc(`${countryCode.toLowerCase()}_v${n}`).get()).exists) n++;
   const ref = TPL().doc(`${countryCode.toLowerCase()}_v${n}`);
-  const doc = { countryCode, version: `${countryCode}-${n}`, title: copy?.title ?? "Territorial Franchise and Platform Operating Agreement", sections: copy?.sections ?? templateOutline(),
+  const doc = { countryCode, version: `${countryCode}-${n}`, title: copy?.title ?? "Territorial Franchise and Platform Operating Agreement", sections: Array.isArray(copy?.sections) ? copy!.sections : templateOutline(),
     status: "draft", legalReview: null, basedOn: copy ? req.data.copyOf : null, createdBy: a.email, createdAtMs: Date.now(), createdAt: FieldValue.serverTimestamp() };
   await ref.create(doc);
   await audit(a, "franchise.template_create", `franchiseAgreementTemplates/${ref.id}`, null, { version: doc.version, basedOn: doc.basedOn }, ip(req));

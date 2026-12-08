@@ -69,9 +69,9 @@ export type TemplateSection = { heading: string; body: string; provisions: strin
 export function templateProblems(sections: TemplateSection[]): string[] {
   const out: string[] = [];
   if (!sections.length) out.push("The agreement has no sections.");
-  const covered = new Set(sections.flatMap((s) => s.provisions));
+  const covered = new Set(sections.flatMap((s) => s?.provisions ?? []));
   for (const p of REQUIRED_PROVISIONS) if (!covered.has(p.key)) out.push(`Missing provision: ${p.title}.`);
-  if (sections.some((s) => s.body.includes(PLACEHOLDER) || s.body.trim().length < 20)) out.push("Some sections still need counsel's text.");
+  if (sections.some((s) => String(s?.body ?? "").includes(PLACEHOLDER) || String(s?.body ?? "").trim().length < 20)) out.push("Some sections still need counsel's text.");
   return out;
 }
 

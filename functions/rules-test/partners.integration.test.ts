@@ -95,6 +95,13 @@ describe("53. application, KYC and approval in principle", () => {
 });
 
 describe("54. agreement templates", () => {
+  it("a new template never collides with an existing one (a draft kept at v2 after v1 was removed)", async () => {
+    const C2 = "XQ";
+    await db.doc(`franchiseAgreementTemplates/${C2.toLowerCase()}_v2`).set({ countryCode: C2, version: `${C2}-2`, title: "Old", sections: [], status: "draft", createdAtMs: 1 });
+    const r = await call(PT.admin_agreementTemplate_create, SA({ countryCode: C2 }));
+    expect(r.id).toBe(`${C2.toLowerCase()}_v3`);
+    expect((await call(PT.admin_agreementTemplate_create, SA({ countryCode: C2 }))).id).toBe(`${C2.toLowerCase()}_v4`);
+  });
   it("an outline with counsel placeholders can't be sent for review or issued", async () => {
     S.tpl = (await call(PT.admin_agreementTemplate_create, SA({ countryCode: CC }))).id;
     expect((await errOf(call(PT.admin_agreementTemplate_submit, SA({ id: S.tpl }))))?.code).toBe("failed-precondition");

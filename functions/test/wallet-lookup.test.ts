@@ -28,7 +28,7 @@ describe("wallet name lookup", () => {
   it("retries network errors and 5xx, then returns the name", async () => {
     const { lipila, _setLipilaTransport } = await import("../src/lipila");
     _setLipilaTransport(seq("network", [503, {}], [200, { data: { accountName: "Mwila Banda" } }]), noSleep);
-    expect(await lipila.lookupDetailed("+260971234567")).toEqual({ status: "found", name: "MWILA BANDA", attempts: 3 });
+    expect(await lipila.lookupDetailed("+260971234567", [0, 0])).toEqual({ status: "found", name: "MWILA BANDA", attempts: 3 });
   });
 
   it("reports 'unavailable' after 3 failed tries, so the app lets the person carry on", async () => {
