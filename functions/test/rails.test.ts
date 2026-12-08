@@ -17,6 +17,10 @@ describe("rails core", () => {
   it("formats numbers per provider", () => {
     expect(formatMsisdn("+260977001001", "0")).toBe("0977001001");
     expect(formatMsisdn("0977001001", "260")).toBe("260977001001");
+    // Another country's calling code (Phase 8); Zambia stays the default.
+    expect(formatMsisdn("+265991234567", "0", "265")).toBe("0991234567");
+    expect(formatMsisdn("+265991234567", "+260", "265")).toBe("+265991234567");
+    expect(formatMsisdn("+265991234567", undefined, "265")).toBe("265991234567");
     expect(formatMsisdn("260977001001", "+260")).toBe("+260977001001");
   });
   it("maps provider statuses; unknown is never treated as paid", () => {

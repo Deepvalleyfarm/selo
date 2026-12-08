@@ -6,16 +6,17 @@ import { Drawer, Kpi, Page, Panel, StatePill, Table, useAction } from "../lib/ui
 import { AreaPicker, areaLabel, useHierarchy } from "./franchise/AreaPicker";
 import { Agreements, Applications, Commissions, Partners } from "./franchise/Partners";
 import { Succession } from "./franchise/Succession";
+import { CountryConfig, FxReports } from "./franchise/CountryConfig";
 
 /**
- * Global Franchise Control Centre (franchise Phases 3–4). Server: functions/src/franchise/admin.ts and buyerFees.ts.
+ * Global Franchise Control Centre (franchise Phases 3–8; country configuration is Phase 8). Server: functions/src/franchise/admin.ts and buyerFees.ts.
  * Super Admin creates countries, territories, fee rules and subscriptions; finance requests payments; area-limited
  * admins see only territories inside their area (the server filters; this page never widens it).
  */
 const K = (n?: number | null) => n == null ? "—" : `K${(n / 100).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (ms?: number | null) => ms ? new Date(ms).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—";
 const toNgwee = (k: string) => k.trim() === "" ? null : Math.round(Number(k) * 100);
-const TABS = [["", "Overview"], ["territories", "Territories"], ["subscriptions", "Subscriptions"], ["fees", "Fee rules & quote"], ["countries", "Countries & tax"], ["applications", "Partner applications"], ["partners", "Partners"], ["agreements", "Agreements"],
+const TABS = [["", "Overview"], ["territories", "Territories"], ["subscriptions", "Subscriptions"], ["fees", "Fee rules & quote"], ["countries", "Countries & tax"], ["country-config", "Country configuration"], ["fx", "FX & consolidated reports"], ["applications", "Partner applications"], ["partners", "Partners"], ["agreements", "Agreements"],
   ["commissions", "Commissions & payouts"], ["succession", "Succession & takeover"], ["notification-fees", "Buyer notification fees"]] as const;
 const TYPES = ["country", "province", "city", "zone", "custom"];
 const CATS = ["S", "M", "L", "XL"];
@@ -61,6 +62,8 @@ export default function Franchise() {
     {tab === "fees" && <Fees territories={ts?.territories ?? []} sa={sa} />}
     {tab === "countries" && <Countries rows={ts?.countries ?? []} sa={sa} reload={load} />}
     {tab === "notification-fees" && <NotificationFees sa={sa} />}
+    {tab === "country-config" && (ts ? <CountryConfig sa={sa} countries={ts.countries ?? []} /> : null)}
+    {tab === "fx" && <FxReports countries={ts?.countries ?? []} role={admin?.role ?? ""} />}
     {tab === "applications" && <Applications sa={sa} role={admin?.role ?? ""} />}
     {tab === "partners" && <Partners sa={sa} role={admin?.role ?? ""} />}
     {tab === "agreements" && <Agreements sa={sa} />}

@@ -13,7 +13,7 @@ import { SENSITIVE_EVENTS, redactBody } from "../beem/sms-templates";
 import { formatMsisdn, getPath, renderBody, renderString, type Vars } from "./rails-core";
 import { getProvider, healthId, recordHealth, routeFor, type Pick, type RailProvider } from "./store";
 
-export interface RailSms { to: string; text: string; eventType?: string; referenceId?: string; sensitive?: boolean }
+export interface RailSms { to: string; text: string; eventType?: string; referenceId?: string; sensitive?: boolean; /** recipient country (default Zambia, 260) */ callingCode?: string }
 export interface RailSmsResult { ok: boolean; provider: string; error?: string; requestId?: string; /** "env" or the railProviders id */ providerId?: string }
 
 let fetchImpl: typeof fetch = (...a) => fetch(...a);
@@ -30,7 +30,7 @@ async function viaBeem(p: RailProvider, m: RailSms): Promise<RailSmsResult> {
 /** Generic gateway: ops.send = { method, path, body, okPath?, okValues? }; auth like the payment rail. */
 export async function viaGeneric(p: RailProvider, m: RailSms, dryRun = false): Promise<RailSmsResult & { request?: unknown }> {
   const c = p.config, o = c.ops?.send ?? {};
-  const vars: Vars = { to: formatMsisdn(m.to, c.msisdnFormat), message: m.text.slice(0, 459), senderId: c.senderId ?? "", reference: m.referenceId ?? "" };
+  const vars: Vars = { to: formatMsisdn(m.to, c.msisdnFormat, m.callingCode), message: m.text.slice(0, 459), senderId: c.senderId ?? "", reference: m.referenceId ?? "" };
   for (const [k, x] of Object.entries((c.variables ?? {}) as Record<string, string>)) vars[`var.${k}`] = x;
   for (const [k, x] of Object.entries(p.secrets)) vars[`secret.${k}`] = x;
   const url = `${String(c.baseUrl ?? "").replace(/\/+$/, "")}${String(renderString(o.path ?? "", vars))}`;
@@ -58,6 +58,27 @@ export async function viaGeneric(p: RailProvider, m: RailSms, dryRun = false): P
 }
 
 const sendWith = (p: RailProvider, m: RailSms) => p.type === "beem" ? viaBeem(p, m) : viaGeneric(p, m);
+
+/**
+ * Phase 8: send with a given provider using a country's sender ID ("env" = deployment Beem). The country's calling code
+ * is added to Beem's accepted codes so the number is not rejected as foreign.
+ */
+export async function viaProvider(p: Pick, m: RailSms, senderId: string, callingCode: string): Promise<RailSmsResult> {
+  const codes = (base: string[]) => [...new Set([...base, callingCode.replace(/\D/g, "")])];
+  if (p === "env") {
+    const { beemStore } = await import("../beem");
+    const svc = new BeemSmsService(beemStore, () => ({ ...beemConfig(), senderId: senderId || beemConfig().senderId, countryCodes: codes(beemConfig().countryCodes) }));
+    const r = await svc.send({ to: m.to, message: m.text, eventType: m.eventType ?? "NOTICE", referenceId: m.referenceId, sensitive: m.sensitive });
+    return { ok: r.success, provider: "beem", error: r.error, requestId: r.requestId };
+  }
+  const q: RailProvider = { ...p, config: { ...p.config, senderId: senderId || p.config.senderId } };
+  if (q.type !== "beem") return viaGeneric(q, { ...m, callingCode });
+  const { beemStore } = await import("../beem");
+  const svc = new BeemSmsService(beemStore, () => ({ ...beemConfig(), apiKey: q.secrets.apiKey ?? "", secretKey: q.secrets.apiSecret ?? "", senderId: q.config.senderId || beemConfig().senderId,
+    smsBaseUrl: q.config.baseUrl || beemConfig().smsBaseUrl, countryCodes: codes(beemConfig().countryCodes) }));
+  const r = await svc.send({ to: m.to, message: m.text, eventType: m.eventType ?? "NOTICE", referenceId: m.referenceId, sensitive: m.sensitive });
+  return { ok: r.success, provider: q.name, error: r.error, requestId: r.requestId };
+}
 
 /** True when an SMS provider other than deployment Beem is in use (sign-up codes can then go out without Beem). */
 export async function smsRailActive() { const r = await routeFor("sms").catch(() => null); return !!r && (r.active !== "env" || (r.backup !== null && r.backup !== "env")); }

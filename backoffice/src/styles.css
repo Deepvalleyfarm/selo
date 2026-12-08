@@ -215,3 +215,7 @@ td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: t
 .tabs a { text-decoration: none; padding: 10px 14px; color: var(--mute); border-bottom: 2px solid transparent; white-space: nowrap; flex: none; }
 .tabs a.on { color: var(--ink); border-bottom-color: var(--brand); font-weight: 600; }
 .filterbar { margin: 0 0 12px; }
+
+/* Phase 8 country configuration */
+ul.checklist { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+fieldset.box { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 10px 12px; margin: 0 0 10px; display: grid; gap: 8px; }

@@ -34,10 +34,14 @@ export function renderBody(tpl: unknown, vars: Vars): unknown {
 }
 
 /** Phone number in the format a provider expects. */
-export function formatMsisdn(msisdn: string, format: string | undefined): string {
-  const d = String(msisdn).replace(/\D/g, "");
-  const local = d.startsWith("260") ? d.slice(3) : d.replace(/^0/, "");
-  switch (format) { case "0": return `0${local}`; case "+260": return `+260${local}`; case "local": return local; default: return `260${local}`; }
+/**
+ * A number in the provider's format. callingCode is the recipient country's (Zambia's 260 by default); the format names
+ * keep their Zambian labels: "+260" means international with a plus, the default international without one.
+ */
+export function formatMsisdn(msisdn: string, format: string | undefined, callingCode = "260"): string {
+  const d = String(msisdn).replace(/\D/g, ""), cc = callingCode.replace(/\D/g, "") || "260";
+  const local = d.startsWith(cc) ? d.slice(cc.length) : d.replace(/^0/, "");
+  switch (format) { case "0": return `0${local}`; case "+260": return `+${cc}${local}`; case "local": return local; default: return `${cc}${local}`; }
 }
 
 export type Normalised = "Successful" | "Failed" | "Pending";

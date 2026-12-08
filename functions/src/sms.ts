@@ -17,8 +17,12 @@ export const smsTestSink: { to: string; text: string; eventType?: string }[] | n
 export interface SmsMeta { eventType?: string; referenceId?: string; sensitive?: boolean }
 
 export async function sendSms(to: string, text: string, meta: SmsMeta = {}): Promise<SmsResult> {
-  if (!/^\+?260(9[567]|7[567])\d{7}$/.test(to)) return { ok: false, provider: "none", error: "invalid_number" };
-  if (smsTestSink) { smsTestSink.push({ to, text, eventType: meta.eventType }); return { ok: true, provider: "test" }; }
+  const zambian = /^\+?260(9[567]|7[567])\d{7}$/.test(to);
+  if (smsTestSink && zambian) { smsTestSink.push({ to, text, eventType: meta.eventType }); return { ok: true, provider: "test" }; }
+  // Phase 8: the recipient's country setup (providers, sender ID, limits, cost). null = none applies → the route below, as before.
+  const country = await (await import("./country/routing")).countrySendSms(to, text, meta).catch((e) => { logger.warn("country sms failed", String(e)); return null; });
+  if (country) return { ok: country.ok, provider: country.provider, error: country.error };
+  if (!zambian) return { ok: false, provider: "none", error: "invalid_number" };
   let provider = "beem";
   try { provider = SMS_PROVIDER.value() || "beem"; } catch { /* params unavailable outside functions runtime */ }
   if (provider === "log") {
@@ -36,5 +40,7 @@ export async function sendSms(to: string, text: string, meta: SmsMeta = {}): Pro
 export function sendTemplate<T extends SmsTemplate>(template: T, to: string | null | undefined, args: Parameters<(typeof SMS_TEMPLATES)[T]>, referenceId?: string) {
   if (!to) return Promise.resolve({ ok: false, provider: "none", error: "no_number" } as SmsResult);
   const fn = SMS_TEMPLATES[template] as (...a: unknown[]) => string;
-  return sendSms(to, fn(...args), { eventType: template, referenceId });
+  // A country may word a template its own way (Phase 8); otherwise the default text.
+  return import("./country/routing").then((m) => m.countryTemplateText(to, template, args as unknown[])).catch(() => null)
+    .then((own) => sendSms(to, own ?? fn(...args), { eventType: template, referenceId }));
 }

@@ -77,7 +77,7 @@ export const franchiseDemoFns: Record<string, (d: any) => unknown> = {
       expiringIn30Days: st.subs.filter((s) => s.expiresMs && s.expiresMs - Date.now() < 30 * DAY && s.expiresMs > Date.now()).length,
       activePartners: new Set(st.subs.filter((s) => ["ACTIVE", "RENEWAL_DUE", "OVERDUE", "GRACE_PERIOD"].includes(s.status)).map((s) => s.partnerOrgId)).size,
       subscriptionRevenueNgwee: st.subs.reduce((a, s) => a + s.payments.reduce((b: number, p: any) => b + p.amountNgwee, 0), 0),
-      notYetBuilt: ["future-dated handovers and succession (Phase 7)", "other countries (Phase 8)"] };
+      notYetBuilt: ["sign-up and accounts outside Zambia (needs an app release)"] };
   },
   admin_territories: () => ({ countries: st.countries, territories: [...st.territories].sort((a, b) => a.name.localeCompare(b.name)).map((x) => {
     const a = st.assignments.find((y) => y.id === x.currentAssignmentId);

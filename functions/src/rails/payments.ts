@@ -16,7 +16,7 @@ import { REGION, SMS_SECRETS, db } from "../config";
 import { holderName, lipilaEnv, makeLipila, toAccountNumber, type LipilaResult, type WalletLookup } from "../lipila";
 import { parseSecrets, toPayload, verifyLipilaSignature } from "../payments/lipila-webhook";
 import { formatMsisdn, getPath, mapStatus, readWebhook, renderBody, renderString, verifySignature, type Vars } from "./rails-core";
-import { getProviderAnyStatus, healthId, providerForTx, providerId, recordHealth, rememberTx, routeFor, type Pick, type RailProvider } from "./store";
+import { getProvider, getProviderAnyStatus, healthId, providerForTx, providerId, recordHealth, rememberTx, routeFor, type Pick, type RailProvider, type Route } from "./store";
 
 let fetchImpl: typeof fetch = (...a) => fetch(...a);
 /** Test hook. */
@@ -38,13 +38,13 @@ function lipilaFor(p: RailProvider) {
 
 /* ---------------------------------------------------------------- generic REST */
 
-function varsFor(p: RailProvider, v: { reference?: string; amountNgwee?: number; msisdn?: string; narration?: string; identifier?: string | null }): Vars {
+function varsFor(p: RailProvider, v: { reference?: string; amountNgwee?: number; msisdn?: string; narration?: string; identifier?: string | null; callingCode?: string }): Vars {
   const c = p.config;
   const out: Vars = {
     reference: v.reference ?? "", identifier: v.identifier ?? "", narration: (v.narration ?? "").slice(0, 100), currency: c.currency || "ZMW",
     amountNgwee: v.amountNgwee ?? 0, amountKwacha: v.amountNgwee != null ? Math.round(v.amountNgwee) / 100 : 0,
     amount: v.amountNgwee == null ? 0 : c.amountUnit === "ngwee" ? Math.round(v.amountNgwee) : Math.round(v.amountNgwee) / 100,
-    msisdn: v.msisdn ? formatMsisdn(v.msisdn, c.msisdnFormat) : "", callbackUrl: c.callbackUrl || webhookUrl(p.id), timestamp: new Date().toISOString(),
+    msisdn: v.msisdn ? formatMsisdn(v.msisdn, c.msisdnFormat, v.callingCode) : "", callbackUrl: c.callbackUrl || webhookUrl(p.id), timestamp: new Date().toISOString(),
   };
   for (const [k, x] of Object.entries((c.variables ?? {}) as Record<string, string>)) out[`var.${k}`] = x;
   for (const [k, x] of Object.entries(p.secrets)) out[`secret.${k}`] = x;
@@ -82,9 +82,9 @@ export async function genericCall(p: RailProvider, op: "collect" | "disburse" | 
   finally { clearTimeout(t); }
 }
 
-async function genericMove(p: RailProvider, op: "collect" | "disburse", reference: string, amountNgwee: number, msisdn: string, narration: string): Promise<LipilaResult> {
+async function genericMove(p: RailProvider, op: "collect" | "disburse", reference: string, amountNgwee: number, msisdn: string, narration: string, callingCode?: string): Promise<LipilaResult> {
   const o = p.config.ops?.[op] ?? {};
-  const r = await genericCall(p, op, varsFor(p, { reference, amountNgwee, msisdn, narration }));
+  const r = await genericCall(p, op, varsFor(p, { reference, amountNgwee, msisdn, narration, callingCode }));
   const providerStatus = getPath(r.raw, o.statusPath);
   const mapped = providerStatus === undefined ? "Pending" : mapStatus(providerStatus, p.config.statusMap);
   return { ok: r.ok && mapped !== "Failed", status: r.status, reference, lipilaStatus: providerStatus == null ? undefined : String(providerStatus),
@@ -94,9 +94,25 @@ async function genericMove(p: RailProvider, op: "collect" | "disburse", referenc
 
 /* ---------------------------------------------------------------- the rail */
 
-const run = (p: Pick, op: "collect" | "disburse", reference: string, amountNgwee: number, msisdn: string, narration: string): Promise<LipilaResult> =>
+const run = (p: Pick, op: "collect" | "disburse", reference: string, amountNgwee: number, msisdn: string, narration: string, callingCode?: string): Promise<LipilaResult> =>
   p === "env" ? (op === "collect" ? lipilaEnv.collect(reference, amountNgwee, msisdn, narration) : lipilaEnv.disburse(reference, amountNgwee, msisdn, narration))
-    : p.type === "lipila" ? lipilaFor(p)[op](reference, amountNgwee, msisdn, narration) : genericMove(p, op, reference, amountNgwee, msisdn, narration);
+    : p.type === "lipila" ? lipilaFor(p)[op](reference, amountNgwee, msisdn, narration) : genericMove(p, op, reference, amountNgwee, msisdn, narration, callingCode);
+
+/**
+ * Phase 8: the route for this number's country. Zambia (and any number without a country setup) uses the existing
+ * global route unless Zambia's country routing is switched on; another country uses only its own gateways.
+ */
+async function countryRoute(msisdn: string, amountMinor?: number): Promise<(Route & { callingCode?: string }) | { refuse: string }> {
+  const global = () => routeFor("payments").catch(() => ({ active: "env" as Pick, backup: null, autoFailover: false }));
+  const d = await (await import("../country/routing")).paymentRouteFor(msisdn, amountMinor).catch(() => ({ use: "global" as const }));
+  if (d.use === "global") return global();
+  if (d.use === "refuse") return { refuse: d.reason };
+  const pick = async (id: string): Promise<Pick | null> => id === "env" ? (d.country === "ZM" ? "env" : null) : await getProvider(id).catch(() => null);
+  const active = await pick(d.order[0].providerId);
+  if (!active) return { refuse: "The country's payment gateway is unavailable." };
+  const backup = d.order[1] ? await pick(d.order[1].providerId) : null;
+  return { active, backup, autoFailover: d.autoFailover, callingCode: d.callingCode };
+}
 
 /** The provider didn't take the request at all (unreachable, server error, bad credentials, not configured) — safe to try the backup. */
 export const providerDown = (r: LipilaResult) => !r.ok && (r.network === true || r.status === 0 || r.status >= 500 || r.status === 401 || r.status === 403 || r.status === 429);
@@ -108,14 +124,15 @@ export const providerDown = (r: LipilaResult) => !r.ok && (r.network === true ||
  * out twice — they stay pending for reconciliation and operations switch the active provider.
  */
 export async function railCollect(op: "collect" | "disburse", reference: string, amountNgwee: number, msisdn: string, narration: string): Promise<LipilaResult> {
-  const route = await routeFor("payments").catch(() => ({ active: "env" as Pick, backup: null, autoFailover: false }));
+  const route = await countryRoute(msisdn, amountNgwee);
+  if ("refuse" in route) return { ok: false, status: 0, reference, message: route.refuse };
   let used = route.active;
-  let r = await run(used, op, reference, amountNgwee, msisdn, narration);
+  let r = await run(used, op, reference, amountNgwee, msisdn, narration, route.callingCode);
   await recordHealth(healthId("payments", used), !providerDown(r), r.message);
   if (op === "collect" && providerDown(r) && route.autoFailover && route.backup) {
     logger.warn("payments failover", { from: providerId(used), to: providerId(route.backup), reference, status: r.status });
     used = route.backup;
-    r = await run(used, op, reference, amountNgwee, msisdn, narration);
+    r = await run(used, op, reference, amountNgwee, msisdn, narration, route.callingCode);
     await recordHealth(healthId("payments", used), !providerDown(r), r.message);
   }
   if (r.ok && used !== "env") await rememberTx(reference, used.id, op === "collect" ? "collection" : "disbursement");
@@ -134,19 +151,20 @@ export async function railStatus(kind: "collection" | "disbursement", reference:
   return { status: mapStatus(raw, p.config.statusMap), message: getPath(r.raw, p.config.ops?.status?.messagePath ?? "message") as string | undefined, raw: r.raw };
 }
 
-async function lookupAt(p: Pick, msisdn: string, waits?: number[]): Promise<WalletLookup> {
+async function lookupAt(p: Pick, msisdn: string, waits?: number[], callingCode?: string): Promise<WalletLookup> {
   if (p === "env") return lipilaEnv.lookupDetailed(msisdn, waits);
   if (p.type === "lipila") return lipilaFor(p).lookupDetailed(msisdn, waits);
-  const r = await genericCall(p, "lookup", varsFor(p, { msisdn }));
+  const r = await genericCall(p, "lookup", varsFor(p, { msisdn, callingCode }));
   if (r.network || r.status >= 500 || r.status === 429 || r.status === 401 || r.status === 403 || (!r.ok && r.status === 0)) return { status: "unavailable", name: null, attempts: 1, reason: r.network ? "network" : `http_${r.status}` };
   const name = (getPath(r.raw, p.config.ops?.lookup?.namePath) as string | undefined) ?? holderName(r.raw);
   return r.ok && name ? { status: "found", name: String(name).slice(0, 80), attempts: 1 } : { status: "not_found", name: null, attempts: 1 };
 }
 /** Account-holder name for a mobile money number (active provider; the backup when the active one can't answer). */
 export async function railLookup(msisdn: string, waits?: number[]): Promise<WalletLookup> {
-  const route = await routeFor("payments").catch(() => ({ active: "env" as Pick, backup: null, autoFailover: false }));
-  const r = await lookupAt(route.active, msisdn, waits);
-  if (r.status === "unavailable" && route.backup && route.autoFailover) return lookupAt(route.backup, msisdn, waits);
+  const route = await countryRoute(msisdn);
+  if ("refuse" in route) return { status: "unavailable", name: null, attempts: 0, reason: "country_not_configured" };
+  const r = await lookupAt(route.active, msisdn, waits, route.callingCode);
+  if (r.status === "unavailable" && route.backup && route.autoFailover) return lookupAt(route.backup, msisdn, waits, route.callingCode);
   return r;
 }
 
