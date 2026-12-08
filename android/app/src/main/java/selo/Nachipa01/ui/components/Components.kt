@@ -19,6 +19,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -128,19 +130,22 @@ fun SeloField(
     trailing: ImageVector? = null, singleLine: Boolean = true, placeholder: String? = null,
 ) {
     var reveal by remember { mutableStateOf(false) }
-    // Mobile numbers: +260 is fixed in front, the user types only the 9-digit number (leading 0 or 260 are dropped).
+    // Mobile numbers: the country code is fixed in front (+260 unless another open country is picked); the user types
+    // only the national number (a leading 0 or the country code is dropped).
     val phone = keyboard == KeyboardType.Phone
+    var dial by remember { mutableStateOf(selo.Nachipa01.domain.Dialing.of(value)) }
+    LaunchedEffect(value) { if (value.isNotEmpty()) selo.Nachipa01.domain.Dialing.of(value).let { if (it != dial) dial = it } }
     val phoneError = if (phone) MsisdnInput.problem(value) else null
     Column(modifier) {
         OutlinedTextField(
-            value = if (phone) MsisdnInput.national(value) else value, onValueChange = { v -> if (phone) onChange(MsisdnInput.full(v)) else onChange(v) },
+            value = if (phone) MsisdnInput.national(value, dial) else value, onValueChange = { v -> if (phone) onChange(MsisdnInput.full(v, dial)) else onChange(v) },
             label = { Text(label) }, singleLine = singleLine,
             // always visible (a Material prefix hides until focus): users see +260 and type only their number
             // operator logo appears as soon as the prefix identifies Airtel, MTN or Zamtel
             leadingIcon = if (phone) { { Row(Modifier.padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 selo.Nachipa01.domain.Operator.detect(value)?.let { selo.Nachipa01.ui.payments.OperatorMark(it, 24.dp); Spacer(Modifier.width(6.dp)) }
-                Text("+260", fontWeight = FontWeight.Bold, color = Selo.Ink) } } } else null,
-            placeholder = (if (phone) "97 123 4567" else placeholder)?.let { { Text(it, color = Selo.Mute) } },
+                DialPrefix(dial) { c -> val n = MsisdnInput.national(value, dial); dial = c; onChange(if (n.isEmpty()) "" else MsisdnInput.full(n, c)) } } } } else null,
+            placeholder = (if (phone) (if (dial.code == "ZM") "97 123 4567" else dial.example.ifBlank { "Mobile number" }) else placeholder)?.let { { Text(it, color = Selo.Mute) } },
             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), isError = (error ?: phoneError) != null,
             keyboardOptions = KeyboardOptions(keyboardType = keyboard),
             visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
@@ -156,19 +161,48 @@ fun SeloField(
     }
 }
 
-/** +260 handling for every mobile number input (pure; unit-tested). Field state holds "+260XXXXXXXXX" or "". */
+/**
+ * Country code handling for every mobile number input (pure; unit-tested). Field state holds "+<code><number>" or "".
+ * Zambia (+260) is the default; other countries appear in the picker once SeloNaChipa is open for sign-up there.
+ */
 object MsisdnInput {
-    /** What the user sees after the fixed +260: up to 9 digits, without a typed leading 0 or 260. */
-    fun national(raw: String): String {
+    /** Countries the picker offers (Zambia until the server's list arrives). */
+    val countries = androidx.compose.runtime.mutableStateOf(listOf(selo.Nachipa01.domain.Dialing.ZAMBIA))
+
+    /** What the user sees after the fixed country code: the national number, without a typed leading 0 or country code. */
+    fun national(raw: String, dial: selo.Nachipa01.domain.DialCountry = selo.Nachipa01.domain.Dialing.of(raw)): String {
         var d = raw.filter(Char::isDigit)
-        if (d.startsWith("260") && (raw.trim().startsWith("+") || d.length > 9)) d = d.drop(3)
+        val cc = dial.callingCode
+        if (d.startsWith("00")) d = d.drop(2)
+        if (d.startsWith(cc) && (raw.trim().startsWith("+") || raw.trim().startsWith("00") || d.length > dial.nationalLengths.max())) d = d.drop(cc.length)
         if (d.startsWith("0")) d = d.drop(1)
-        return d.take(9)
+        return d.take(dial.nationalLengths.max())
     }
-    fun full(raw: String): String = national(raw).let { if (it.isEmpty()) "" else "+260$it" }
-    /** Live hint once the number is complete but isn't an Airtel, MTN or Zamtel mobile. */
-    fun problem(value: String): String? { val n = national(value)
-        return if (n.length == 9 && selo.Nachipa01.domain.Validation.normaliseMsisdn(n) == null) "Use an Airtel (97/77), MTN (96/76) or Zamtel (95/75) number." else null }
+    fun full(raw: String, dial: selo.Nachipa01.domain.DialCountry = selo.Nachipa01.domain.Dialing.of(raw)): String =
+        national(raw, dial).let { if (it.isEmpty()) "" else "+${dial.callingCode}$it" }
+    /** Live hint once the number is complete but isn't valid there (Zambia: Airtel, MTN or Zamtel). */
+    fun problem(value: String): String? {
+        val dial = selo.Nachipa01.domain.Dialing.of(value); val n = national(value, dial)
+        if (n.length < dial.nationalLengths.max()) return null
+        val ok = selo.Nachipa01.domain.Validation.normaliseMsisdn(if (dial.code == "ZM") n else value) != null
+        return if (ok) null else if (dial.code == "ZM") "Use an Airtel (97/77), MTN (96/76) or Zamtel (95/75) number." else "Check the ${dial.name} number."
+    }
+}
+
+/** The tappable "+260 ▾" in front of a phone field; a plain label when only Zambia is open. */
+@Composable
+fun DialPrefix(dial: selo.Nachipa01.domain.DialCountry, onPick: (selo.Nachipa01.domain.DialCountry) -> Unit) {
+    val list = MsisdnInput.countries.value
+    var open by remember { mutableStateOf(false) }
+    if (list.size <= 1 && dial.code == "ZM") { Text("+260", fontWeight = FontWeight.Bold, color = Selo.Ink); return }
+    Box {
+        Text("+${dial.callingCode} ▾", fontWeight = FontWeight.Bold, color = Selo.Ink,
+            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { open = true }.padding(horizontal = 2.dp, vertical = 4.dp)
+                .semantics { contentDescription = "Country code ${dial.name}. Tap to change." })
+        DropdownMenu(open, { open = false }) {
+            list.forEach { c -> DropdownMenuItem(text = { Text("${c.name}  +${c.callingCode}") }, onClick = { open = false; onPick(c) }) }
+        }
+    }
 }
 
 /** Five boxes driven by a hidden numeric field. */

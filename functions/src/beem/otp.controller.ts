@@ -30,6 +30,11 @@ export async function requestOtp(msisdnRaw: unknown, appContext: unknown, meta: 
   // Check before sending, so no SMS is spent on a number that can't sign up.
   if (m && ctx === "signup" && (await db.doc(`msisdnIndex/+${m}`).get()).exists)
     return { success: false, reason: "exists", message: "This number already has an account. Log in instead." };
+  // Outside Zambia: no code is sent until SeloNaChipa operates in that country and sign-up there is open.
+  if (m && ctx === "signup" && !m.startsWith("260")) {
+    const gate = await (await import("../country/signup")).signupCountryFor(`+${m}`).then(() => null).catch((e: any) => String(e?.message ?? "Sign-up isn't open in this country yet."));
+    if (gate) return { success: false, reason: "country_not_open", message: gate } as RequestResult;
+  }
   return otpService.request(msisdnRaw, ctx, meta);
 }
 
@@ -49,7 +54,7 @@ export async function verifyOtp(pinId: unknown, pin: unknown, msisdnRaw: unknown
 
 const fail = (r: { reason: string; message: string; beemCode?: number | null; retryAfterSeconds?: number }) => {
   const code = r.reason === "rate_limited" ? "resource-exhausted" : r.reason === "exists" ? "already-exists" : r.reason === "invalid_number" || r.reason === "invalid_input" ? "invalid-argument"
-    : r.reason === "config" || r.reason === "auth" ? "failed-precondition" : r.reason === "network" || r.reason === "server" ? "unavailable" : r.reason === "beem_101" ? "aborted" : "permission-denied";
+    : r.reason === "config" || r.reason === "auth" || r.reason === "country_not_open" ? "failed-precondition" : r.reason === "network" || r.reason === "server" ? "unavailable" : r.reason === "beem_101" ? "aborted" : "permission-denied";
   return new HttpsError(code, r.message, { reason: r.reason, beemCode: r.beemCode ?? null, retryAfterSeconds: r.retryAfterSeconds ?? null });
 };
 

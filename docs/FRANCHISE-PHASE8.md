@@ -145,10 +145,77 @@ While testing, I found and fixed a bug: generic SMS and payment providers format
 
 Back office: the build passes, and in demo mode both tabs and the gateway editor render with no console errors.
 
+## Sign-up outside Zambia (app 7.17.0)
+People in the launch countries can open an account once SeloNaChipa operates there.
+
+**Launch countries.** In the back office, go to **Countries & tax → Add launch countries**. This creates the following in **planning**, with reference data only (name, currency, minor-unit precision, calling code, timezone, language):
+
+| Country | Code | Currency | Calling code | Language |
+|---|---|---|---|---|
+| Malawi | MW | MWK | +265 | en |
+| Botswana | BW | BWP | +267 | en |
+| Zimbabwe | ZW | ZWG (USD also supported) | +263 | en |
+| Namibia | NA | NAD | +264 | en |
+| Mozambique | MZ | MZN | +258 | pt |
+| Tanzania | TZ | TZS | +255 | sw |
+| South Africa | ZA | ZAR | +27 | en |
+| Kenya | KE | KES | +254 | en |
+| Uganda | UG | UGX (no decimals) | +256 | en |
+| Angola | AO | AOA | +244 | pt |
+| Nigeria | NG | NGN | +234 | en |
+
+- Tax is left **not configured**, and no SMS or payment provider is set.
+- The action can be run again safely: existing countries are never changed.
+- A country added by hand under Countries & tax now also starts in planning. Before this change it counted as active.
+
+**What opens sign-up in a country.** All three must be true:
+1. The country is in **pilot** or **active**. The activation checklist already requires its own SMS setup, payment gateways and tax.
+2. **Sign-up open** is on, under Country configuration → Profile (on by default; it can be paused at any time).
+3. For **sellers and agents** only: a **registration fee** is set, in the country's currency. While no fee is set, only buyers and riders can join there. A fee of 0 makes registration free.
+
+Zambia is always open, as before.
+
+**Phone numbers.**
+- Zambian numbers keep their existing rules. A local form such as 097… always means Zambia.
+- Other countries' numbers must be entered in international form (+265…). They are checked against Google's phone-number data (libphonenumber) and must be a valid mobile number in a launch country.
+- In the app, the country code in front of the phone field becomes a picker ("+260 ▾") once at least one other country is open; the list comes from `public_signupCountries`. While only Zambia is open, the field looks exactly as before.
+
+**Codes and accounts.**
+- **SMS codes** for another country go only through that country's own SMS setup, never through the Zambian routes. While the country isn't open, no code is sent and the person sees "SeloNaChipa isn't open for sign-up in Malawi yet."
+- **Accounts** record `countryCode` and `currency`.
+- **Payout and fee wallets** must be in the same country as the account; a wallet from another country is ignored.
+- **The seller or agent fee** is charged in the country's currency through its own gateways, with refunds and receipts in that currency. It never goes through Zambian Lipila.
+
+**Currency guard.** Every collection and payout now carries a currency (kwacha unless stated):
+- A gateway is only used for currencies it lists.
+- The existing Zambian route only takes kwacha.
+- A kwacha price can therefore never be charged as Malawi kwacha, or any other currency, through another country's gateway: the payment is refused instead. Tested.
+
+**Tests.**
+
+| Suite | Tests | Result |
+|---|---|---|
+| Server unit (international numbers, Zambian forms unchanged, Beem number check) | +3 | pass |
+| `rules-test/signup-intl.integration.test.ts` (launch countries, closed and open sign-up, buyer account in Malawi, seller fee in MWK never sent to Lipila, sign-up paused, currency guard, Zambia unchanged) | 9 | pass |
+| Android `InternationalNumbersTest` | 4 | pass |
+| Full server unit suite | 559 | pass |
+| Full emulator suite (35 files) | 384 | pass |
+| Full Android unit suite | 244 | pass |
+
+App 7.17.0 debug build passes.
+
 ## Still to decide or build
-- **Sign-up and accounts outside Zambia.** Phone numbers are still validated as Zambian (`normaliseMsisdn`), so people in another country can't register yet. Opening sign-up needs an app release and is a separate change.
-- **Decision 11, the next country** (Malawi or Zimbabwe), and **decision 12, providers there** (whether Lipila and Beem cover it, or which local providers to use). These are yours. No country, provider or rate has been configured in production. Once decided:
-  1. add the country under Countries & tax;
+- **Prices in local currency.** Listings, delivery fees and orders are still priced in kwacha. Buyers in another country can sign up, browse and log in, but paying a kwacha price from a non-Zambian wallet is refused by the currency guard. Selling and delivering in each country's own currency (listing currency, local fee rules and tariffs) is the next build. Until then, keep a country at pilot for sign-up and local sellers' onboarding.
+- **Per country, before pilot:**
+  1. confirm the currency (Zimbabwe: ZWG or USD);
+  2. set tax;
+  3. add SMS and mobile-money providers under Payment & SMS providers;
+  4. fill in Country configuration;
+  5. set the seller and agent fee;
+  6. record exchange rates.
+- **Full functions redeploy before the first country goes to pilot.** Functions that weren't redeployed keep the Zambia-only number check (see the deploy note).
+- **Providers in each launch country** (decision 12): whether Lipila and Beem cover it, or which local providers to use. These are yours. No provider or rate has been configured in production, and the launch countries hold reference data only. Once decided:
+  1. add the country (Add launch countries, or Countries & tax);
   2. add its providers under Payment & SMS providers;
   3. fill in Country configuration;
   4. record exchange rates;

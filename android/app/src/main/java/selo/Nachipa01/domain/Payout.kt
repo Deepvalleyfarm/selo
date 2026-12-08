@@ -10,7 +10,9 @@ object Payout {
     /** Network names as shown on the wallet page. */
     val NETWORKS = listOf("Airtel Money" to Operator.AIRTEL, "MTN MoMo" to Operator.MTN, "Zamtel Kwacha" to Operator.ZAMTEL)
     fun networkName(op: Operator?): String? = NETWORKS.firstOrNull { it.second == op }?.first
-    fun networkFor(number: String): String? = networkName(Operator.detect(number))
+    /** Zambia: the operator from the prefix. Other countries: "Mobile money" (the country's gateway handles the network). */
+    fun networkFor(number: String): String? =
+        if (Dialing.of(number).code != "ZM") (if (Validation.normaliseMsisdn(number) != null) "Mobile money" else null) else networkName(Operator.detect(number))
 
     /** "+260971234567" → "0971 234 567", shown in full so the person can check every digit. */
     fun display(e164: String?): String {
@@ -38,7 +40,8 @@ object Payout {
             if (registered == null) return "Go back and enter a valid mobile number."
             if (networkFor(registered) == null) return "Your registered number isn't on Airtel, MTN or Zamtel. Choose another number to be paid on."
         } else {
-            if (Validation.normaliseMsisdn(other) == null) return "Enter a valid Airtel, MTN or Zamtel number."
+            if (Validation.normaliseMsisdn(other) == null) return if (Dialing.of(other).code == "ZM") "Enter a valid Airtel, MTN or Zamtel number." else "Enter a valid mobile number."
+            if (Dialing.of(other).code != Dialing.of(registered ?: "").code) return "Use a number in the same country as your registered number."
             if (other.filter(Char::isDigit) != otherConfirm.filter(Char::isDigit)) return "The payout numbers don't match."
             val detected = networkFor(other)
             if (detected != null && detected != network) return "That number is on $detected, not $network. Choose $detected."

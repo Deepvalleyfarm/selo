@@ -89,6 +89,9 @@ object DemoData {
  */
 class DemoBackend : Backend {
     override val isDemo = true
+    /** Demo: shows how the picker looks once another country opens (Malawi here). Illustrative only. */
+    override suspend fun signupCountries() = listOf(selo.Nachipa01.domain.Dialing.ZAMBIA,
+        selo.Nachipa01.domain.DialCountry("MW", "Malawi", "265", listOf(9), "099 123 4567"))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal var session: SessionUser? = null
     private val orders = MutableStateFlow<Map<String, Order>>(emptyMap())

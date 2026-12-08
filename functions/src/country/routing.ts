@@ -28,7 +28,7 @@ export const clearCountryCache = () => cache.clear();
 
 export async function countryDials(): Promise<(CountryDial & { operatingStatus: string; currency: string; precision: number })[]> {
   return cached("dials", async () => (await db.collection("countries").get()).docs.map((d) => ({ code: d.id, callingCode: String(d.get("callingCode") ?? (d.id === HOME_COUNTRY ? "260" : "")),
-    operatingStatus: String(d.get("operatingStatus") ?? (d.get("status") === "inactive" ? "suspended" : "active")), currency: d.get("currency") ?? "ZMW", precision: d.get("precision") ?? 2 })));
+    operatingStatus: String(d.get("operatingStatus") ?? (d.get("status") === "inactive" ? "suspended" : d.id === HOME_COUNTRY ? "active" : "planning")), currency: d.get("currency") ?? "ZMW", precision: d.get("precision") ?? 2 })));
 }
 export const smsConfig = (cc: string) => cached(`sms:${cc}`, async () => ((await db.doc(`countrySms/${cc}`).get()).data() ?? null) as SmsCountryConfig | null);
 export const paymentConfig = (cc: string) => cached(`pay:${cc}`, async () => ((await db.doc(`countryPayments/${cc}`).get()).data() ?? null) as PaymentCountryConfig | null);
@@ -128,13 +128,16 @@ export type PaymentRouteDecision = { use: "global" } | { use: "refuse"; reason: 
  * Which gateways serve a payment to/from this number. Zambia uses the existing route unless a Super Admin turned on
  * Zambia's country routing. Other countries need their own enabled routing; nothing falls back to Zambian Lipila.
  */
-export async function paymentRouteFor(msisdn: string, amountMinor?: number): Promise<PaymentRouteDecision> {
+export async function paymentRouteFor(msisdn: string, amountMinor?: number, currency = "ZMW"): Promise<PaymentRouteDecision> {
   const c = await countryOf(msisdn).catch(() => null);
-  if (!c) return { use: "global" };
+  if (!c) return currency === "ZMW" ? { use: "global" } : { use: "refuse", reason: `Payments in ${currency} aren't available for this number.` };
   const cfg = await paymentConfig(c.code).catch(() => null);
-  if (!cfg?.routingEnabled) return c.code === HOME_COUNTRY ? { use: "global" } : { use: "refuse", reason: `Payments aren't set up for ${c.code}.` };
+  // The existing (Zambian) route only ever takes kwacha.
+  if (!cfg?.routingEnabled) return c.code === HOME_COUNTRY && currency === "ZMW" ? { use: "global" } : { use: "refuse", reason: c.code === HOME_COUNTRY ? `Payments in ${currency} aren't available in ZM.` : `Payments aren't set up for ${c.code}.` };
   if (c.country && !["pilot", "active"].includes(c.country.operatingStatus)) return { use: "refuse", reason: `${c.code} isn't operating yet.` };
-  let order = gatewayOrder(cfg).filter((g) => g.mode === "production");
+  // Never charge an amount through a gateway that doesn't take its currency (a kwacha price isn't a Malawi kwacha price).
+  let order = gatewayOrder(cfg).filter((g) => g.mode === "production" && g.currencies.includes(currency));
+  if (!order.length) return { use: "refuse", reason: `Payments in ${currency} aren't available for ${c.code} numbers.` };
   if (amountMinor != null) order = order.filter((g) => withinLimits(g, amountMinor));
   if (!order.length) return { use: "refuse", reason: amountMinor != null ? "The amount is outside every gateway's limits." : "No production gateway is enabled." };
   return { use: "country", country: c.code, callingCode: c.country?.callingCode || "260", order: order.map((g) => ({ providerId: g.providerId, minMinor: g.minMinor, maxMinor: g.maxMinor })), autoFailover: cfg.autoFailover !== false };

@@ -56,7 +56,9 @@ fun WelcomeScreen(onLoggedIn: (SessionUser) -> Unit, onCreateProfile: () -> Unit
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val cfg by app.config.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(app.pinLockedUntil.value) { while (now < app.pinLockedUntil.value) { kotlinx.coroutines.delay(1000); now = System.currentTimeMillis() } }
+    // Countries open for sign-up (the phone field's country picker); Zambia only if this fails.
+    LaunchedEffect(Unit) { runCatching { app.backend.signupCountries() }.onSuccess { selo.Nachipa01.ui.components.MsisdnInput.countries.value = it } }
+        LaunchedEffect(app.pinLockedUntil.value) { while (now < app.pinLockedUntil.value) { kotlinx.coroutines.delay(1000); now = System.currentTimeMillis() } }
     val locked = now < app.pinLockedUntil.value
     fun lock() {
         val until = System.currentTimeMillis() + 30 * 60_000L
@@ -73,7 +75,7 @@ fun WelcomeScreen(onLoggedIn: (SessionUser) -> Unit, onCreateProfile: () -> Unit
     fun login() {
         if (locked) return
         val msisdn = if (switchNumber) Validation.normaliseMsisdn(number) else remembered
-        if (msisdn == null) { error = if (number.isBlank()) "Enter your mobile number." else "Enter a valid Airtel (97/77), MTN (96/76) or Zamtel (95/75) number."; return }
+        if (msisdn == null) { error = if (number.isBlank()) "Enter your mobile number." else if (selo.Nachipa01.domain.Dialing.of(number).code == "ZM") "Enter a valid Airtel (97/77), MTN (96/76) or Zamtel (95/75) number." else "Enter a valid ${selo.Nachipa01.domain.Dialing.of(number).name} mobile number."; return }
         if (pin.length != Validation.PIN_LENGTH) { error = "Enter your 5-digit PIN."; return }
         loading = true; error = null
         scope.launch {

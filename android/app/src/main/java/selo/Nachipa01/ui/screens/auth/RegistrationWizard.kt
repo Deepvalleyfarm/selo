@@ -180,6 +180,8 @@ fun RegistrationWizard(role: Role, onExit: () -> Unit, onRegistered: (SessionUse
                 // Demo: no registration fee is charged, so sellers and agents just create the account.
                 val cta = when { role == Role.BUYER -> "Create my account"; role == Role.RIDER -> "Submit application"
                     app.backend is selo.Nachipa01.data.repo.DemoBackend -> "Create my account"
+                    // Outside Zambia the fee is set per country, in its currency (the server charges it; the prompt shows the amount).
+                    selo.Nachipa01.domain.Dialing.of(state["mobile"]).code != "ZM" -> if (state.pendingRegId != null && state.paymentFailed) "Send the payment prompt again" else if (state.pendingRegId != null) "Check payment" else "Authorise registration fee & submit"
                     state.pendingRegId != null && state.paymentFailed -> "Send the K ${app.config.collectAsState().value.sellerRegistrationFee.toInt()} prompt again"
                     state.pendingRegId != null -> "Check payment"
                     else -> "Authorise K ${app.config.collectAsState().value.sellerRegistrationFee.toInt()} & submit" }
@@ -249,7 +251,7 @@ private fun OtpPage(s: RegState) {
 /* ============================================================ validation */
 
 private fun req(s: RegState, vararg f: Pair<String, String>): String? = f.firstOrNull { s[it.first].isBlank() }?.let { "Enter your ${it.second}." }
-private fun mobileProblem(s: RegState) = if (s.msisdn() == null) "Enter a valid Airtel, MTN or Zamtel number." else null
+private fun mobileProblem(s: RegState) = if (s.msisdn() == null) (if (selo.Nachipa01.domain.Dialing.of(s["mobile"]).code == "ZM") "Enter a valid Airtel, MTN or Zamtel number." else "Enter a valid ${selo.Nachipa01.domain.Dialing.of(s["mobile"]).name} mobile number.") else null
 private fun docs(s: RegState, vararg keys: String) = keys.firstOrNull { it !in s.docs }?.let { "Add a photo of your ${docLabel(it)}." }
 private fun terms(s: RegState, vararg keys: String) = if (keys.any { s.ticks[it] != true }) "Tick each agreement to continue." else null
 private fun walletMode(s: RegState) = s["walletMode"].ifBlank { Payout.REGISTERED }
@@ -611,9 +613,10 @@ private fun SellerReview(s: RegState) {
     if (LocalAppState.current.backend is selo.Nachipa01.data.repo.DemoBackend) NoteBox("Demo: no registration fee — your shop is active as soon as you finish.", Tone.OK)
     else SeloCard {
         Text("One-time registration fee", fontWeight = FontWeight.ExtraBold)
-        KvRow("Amount", Fees.formatK(Fees.kwachaToNgwee(cfg.sellerRegistrationFee)))
+        val home = selo.Nachipa01.domain.Dialing.of(s["mobile"]).code == "ZM"
+        KvRow("Amount", if (home) Fees.formatK(Fees.kwachaToNgwee(cfg.sellerRegistrationFee)) else "Set for ${selo.Nachipa01.domain.Dialing.of(s["mobile"]).name}, in local currency")
         KvRow("Charged to", s.walletNetwork)
-        Sub("You'll get a Lipila prompt on your phone to approve.")
+        Sub(if (home) "You'll get a Lipila prompt on your phone to approve." else "You'll get a mobile money prompt on your phone showing the amount to approve.")
     }
 }
 

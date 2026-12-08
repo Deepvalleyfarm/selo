@@ -15,8 +15,8 @@ object Validation {
     }
 
     /**
-     * Normalises a Zambian mobile number to E.164 (+2609XXXXXXXX).
-     * Accepts 09XXXXXXXX, 9XXXXXXXX, 2609XXXXXXXX and +2609XXXXXXXX with spaces or dashes.
+     * Normalises a mobile number to E.164. Zambia: 09XXXXXXXX, 9XXXXXXXX, 2609XXXXXXXX and +2609XXXXXXXX (Airtel, MTN,
+     * Zamtel). Other launch countries: international form, e.g. +265 99 123 4567.
      */
     fun normaliseMsisdn(raw: String): String? {
         val digits = raw.filter { it.isDigit() }
@@ -24,7 +24,8 @@ object Validation {
             digits.startsWith("260") && digits.length == 12 -> digits.substring(3)
             digits.startsWith("0") && digits.length == 10 -> digits.substring(1)
             digits.length == 9 -> digits
-            else -> return null
+            // Launch countries outside Zambia: international form only (the server checks the number fully).
+            else -> return Dialing.international(raw)
         }
         // Airtel 097/077, MTN 096/076, Zamtel 095/075
         if (national.take(2) !in setOf("97", "77", "96", "76", "95", "75")) return null
@@ -32,6 +33,7 @@ object Validation {
     }
 
     fun maskMsisdn(e164: String): String {
+        if (!e164.startsWith("+260")) return if (e164.length > 8) "${e164.take(6)} ••• ••${e164.takeLast(2)}" else e164
         val n = e164.removePrefix("+260")
         return if (n.length == 9) "0${n.take(2)} ••• ••${n.takeLast(2)}" else e164
     }

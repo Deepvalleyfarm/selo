@@ -10,6 +10,7 @@
  * Credentials are never sent to an app or written to a log.
  */
 import { defineSecret, defineString } from "firebase-functions/params";
+import { parseInternationalMobile } from "../phone";
 
 export const BEEM_API_KEY = defineSecret("BEEM_API_KEY");
 export const BEEM_SECRET_KEY = defineSecret("BEEM_SECRET_KEY");
@@ -93,7 +94,11 @@ export function cleanMsisdn(raw: unknown, countryCodes: string[] = ["260"]): str
     else if (/^[79]\d{8}$/.test(s)) s = `260${s}`;
     if (s.startsWith("260")) return /^260(7[5-7]|9[5-7])\d{7}$/.test(s) ? s : null;
   }
-  return countryCodes.some((cc) => cc !== "260" && s.startsWith(cc)) && s.length >= 10 && s.length <= 15 ? s : null;
+  if (countryCodes.some((cc) => cc !== "260" && s.startsWith(cc)) && s.length >= 10 && s.length <= 15) return s;
+  // Launch countries (franchise Phase 8): a valid mobile number there; whether that country is open is checked elsewhere.
+  if (s.startsWith("260")) return null;
+  const intl = parseInternationalMobile(`+${s}`);
+  return intl ? intl.e164.slice(1) : null;
 }
 
 /** Admin-screen masking: first 6 and last 3 digits (260977***001). */

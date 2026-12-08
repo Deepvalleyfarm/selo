@@ -583,7 +583,7 @@ async function failPayout(ref: string, attempts: number) {
 export async function disburse(ref: string, leg: string, uid: string, amountNgwee: number, msisdn: string, orderId?: string, extra: Record<string, unknown> = {}) {
   await db.doc(`payouts/${ref}`).set({ ref, leg, uid, amountNgwee, msisdn, orderId: orderId ?? null, status: "PENDING", attempts: 0,
     createdAt: FieldValue.serverTimestamp(), ...extra }, { merge: true });
-  const r = await lipila.disburse(ref, amountNgwee, msisdn, `SeloNaChipa ${leg}`).catch(() => ({ ok: false, status: 0 }));
+  const r = await lipila.disburse(ref, amountNgwee, msisdn, `SeloNaChipa ${leg}`, String(extra.currency ?? "ZMW")).catch(() => ({ ok: false, status: 0 }));
   if (!r.ok) await failPayout(ref, 0);
 }
 
@@ -591,7 +591,7 @@ export async function retryPayout(ref: string) {
   const p = (await db.doc(`payouts/${ref}`).get()).data();
   if (!p || p.status === "DISBURSED") return;
   await db.doc(`payouts/${ref}`).update({ status: "PENDING" });
-  const r = await lipila.disburse(ref, p.amountNgwee, p.msisdn, `SeloNaChipa ${p.leg} retry`).catch(() => ({ ok: false, status: 0 }));
+  const r = await lipila.disburse(ref, p.amountNgwee, p.msisdn, `SeloNaChipa ${p.leg} retry`, p.currency ?? "ZMW").catch(() => ({ ok: false, status: 0 }));
   if (!r.ok) await failPayout(ref, p.attempts ?? 0);
 }
 

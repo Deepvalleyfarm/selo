@@ -21,6 +21,7 @@ import {
   type FxRate, type Gateway, type OperatingStatus, type PaymentCountryConfig, type SmsCountryConfig,
 } from "./model";
 import { clearCountryCache, HOME_COUNTRY } from "./routing";
+import { LAUNCH_COUNTRIES } from "../phone";
 
 const ip = (r: CallableRequest) => r.rawRequest?.ip;
 const str = (v: unknown, max = 200) => String(v ?? "").trim().slice(0, max);
@@ -37,7 +38,8 @@ async function countryDoc(cc: string) {
   if (!c) throw new HttpsError("not-found", `Country ${cc} isn't set up. Add it under Countries & tax first.`);
   return c;
 }
-const operatingStatusOf = (c: Record<string, any>) => (c.operatingStatus ?? (c.status === "inactive" ? "suspended" : "active")) as OperatingStatus;
+// Zambia predates operating statuses (it is live); any other country without one is still being planned.
+const operatingStatusOf = (c: Record<string, any>, cc?: string) => (c.operatingStatus ?? (c.status === "inactive" ? "suspended" : (cc ?? c.code) === HOME_COUNTRY ? "active" : "planning")) as OperatingStatus;
 
 async function providersByKind(kind: "sms" | "payments") {
   const s = await db.collection("railProviders").where("kind", "==", kind).get();
@@ -66,7 +68,7 @@ export const admin_countryConfig = onCall(async (req) => {
   ]);
   const h = Object.fromEntries(health.docs.map((d) => [d.id, { ok: d.get("ok") ?? 0, fail: d.get("fail") ?? 0, lastError: d.get("lastError") ?? null }]));
   return {
-    country: { ...c, code: cc, operatingStatus: operatingStatusOf(c), updatedAt: null },
+    country: { ...c, code: cc, operatingStatus: operatingStatusOf(c, cc), updatedAt: null, registrationFeeMinor: c.registrationFeeMinor ?? null, signupOpen: c.signupOpen !== false },
     sms: sms.data() ?? null, payments: pay.data() ?? null, checklist: await checklistFor(cc, c),
     smsUsage: usage.data() ?? null, recentSmsErrors: (attempts?.docs ?? []).map((d) => d.data()).filter((x) => !x.ok).slice(0, 20),
     providers: { sms: [{ id: "env", name: "Beem (deployment settings)", type: "beem", status: "enabled" }, ...smsProviders],
@@ -95,13 +97,16 @@ export const admin_countryProfile_save = onCall(async (req) => {
     compliance: { kycDocuments: ((Array.isArray(d.compliance?.kycDocuments) ? d.compliance.kycDocuments : []) as unknown[]).map((x) => str(x, 80)).filter(Boolean).slice(0, 12),
       dataProtection: str(d.compliance?.dataProtection, 1000), regulatorNotes: str(d.compliance?.regulatorNotes, 2000),
       legalReview: { status: reviewStatus, reviewer: str(review.reviewer, 120), firm: str(review.firm, 120), dateMs: num(review.dateMs) || null, note: str(review.note, 1000) } },
+    // Sign-up in this country (only while it's in pilot or active). Seller/agent fee in the country's minor units; null = not open to them yet.
+    signupOpen: d.signupOpen !== false,
+    registrationFeeMinor: d.registrationFeeMinor === null || d.registrationFeeMinor === "" || d.registrationFeeMinor === undefined ? null : Math.max(0, int(d.registrationFeeMinor)),
     policies: { termsUrl: httpsUrl(d.policies?.termsUrl, "Terms"), privacyUrl: httpsUrl(d.policies?.privacyUrl, "Privacy policy"), refundPolicyUrl: httpsUrl(d.policies?.refundPolicyUrl, "Refund policy") },
     profileUpdatedBy: a.email, profileUpdatedAt: FieldValue.serverTimestamp(),
   };
   await db.doc(`countries/${cc}`).set(patch, { merge: true });
   clearCountryCache();
   await audit(a, "country.profile_save", `countries/${cc}`, { supportedCurrencies: before.supportedCurrencies ?? null, settlement: before.settlement ?? null, compliance: before.compliance ?? null,
-    policies: before.policies ?? null }, { ...patch, profileUpdatedAt: null }, ip(req));
+    policies: before.policies ?? null, signupOpen: before.signupOpen ?? null, registrationFeeMinor: before.registrationFeeMinor ?? null }, { ...patch, profileUpdatedAt: null }, ip(req));
   return { ok: true };
 });
 
@@ -115,7 +120,7 @@ export const admin_country_setOperatingStatus = onCall(async (req) => {
   const reason = reasonOf(req.data?.reason);
   const missing = missingFor(await checklistFor(cc, c), to);
   if (missing.length) throw new HttpsError("failed-precondition", `Not ready for ${to}: ${missing.map((m) => m.label).join("; ")}.`);
-  const from = operatingStatusOf(c);
+  const from = operatingStatusOf(c, cc);
   await db.doc(`countries/${cc}`).set({ operatingStatus: to, operatingStatusHistory: FieldValue.arrayUnion({ from, to, by: a.email, atMs: Date.now(), reason }) }, { merge: true });
   clearCountryCache();
   await audit(a, "country.operating_status", `countries/${cc}`, { operatingStatus: from }, { operatingStatus: to, reason }, ip(req));
@@ -242,4 +247,32 @@ export const admin_consolidatedReport = onCall(async (req) => {
     note: "Original amounts stay in each country's currency. Converted values use the recorded rate in force at each transaction." });
   await audit(a, "country.consolidated_report", ref.path, null, { fromMs, toMs, reportingCurrency }, ip(req));
   return { id: ref.id, ...out, truncated: ev.size >= 20_000 };
+});
+
+/* ------------------------------------------------------------------ launch countries */
+
+/**
+ * Adds the launch countries that aren't set up yet, with reference data only (name, currency, precision, calling code,
+ * timezone, language), in planning: no sign-up, SMS or payments until each is configured and moved to pilot.
+ * Tax is left "not configured" and nothing existing is changed.
+ */
+export const admin_country_seedLaunchSet = onCall(async (req) => {
+  const a = await superOnly(req);
+  const created: string[] = [], skipped: string[] = [];
+  for (const lc of LAUNCH_COUNTRIES) {
+    const ref = db.doc(`countries/${lc.code}`);
+    const made = await db.runTransaction(async (tx) => {
+      if ((await tx.get(ref)).exists) return false;
+      tx.create(ref, { code: lc.code, name: lc.name, currency: lc.currency, precision: lc.precision, callingCode: lc.callingCode, timezone: lc.timezone, language: lc.language,
+        supportedCurrencies: lc.supportedCurrencies ?? [lc.currency], tax: { mode: "not_configured", ratePct: 0, label: "" }, status: "active", operatingStatus: "planning",
+        operatingStatusHistory: [{ from: null, to: "planning", by: a.email, atMs: Date.now(), reason: "Launch country added" }],
+        signupOpen: true, registrationFeeMinor: null, createdBy: a.email, createdAt: FieldValue.serverTimestamp(),
+        note: "Reference data only. Confirm currency, tax, SMS and payment providers before pilot." });
+      return true;
+    });
+    (made ? created : skipped).push(lc.code);
+  }
+  clearCountryCache();
+  await audit(a, "country.seed_launch_set", "countries", null, { created, skipped }, ip(req));
+  return { ok: true, created, skipped };
 });

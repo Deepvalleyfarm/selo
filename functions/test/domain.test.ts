@@ -141,3 +141,32 @@ describe("TPIN", () => {
     for (const bad of ["100234567", "10023456789", "TPIN1002345678", "10023-45678", "1002 345678", "", "abcdefghij"]) expect(tpinProblem(bad)).not.toBeNull();
   });
 });
+
+describe("numbers outside Zambia (sign-up in launch countries)", () => {
+  it("accepts valid mobiles from the launch countries in international form, as E.164", async () => {
+    const { normaliseMsisdn, maskMsisdn, operatorLabel } = await import("../src/domain");
+    const ok: Record<string, string> = { "+265 99 123 4567": "+265991234567", "00267 71 234 567": "+26771234567", "+263771234567": "+263771234567", "+264811234567": "+264811234567",
+      "+258841234567": "+258841234567", "+255712345678": "+255712345678", "+27 82 123 4567": "+27821234567", "+254712345678": "+254712345678", "+256771234567": "+256771234567",
+      "+244923123456": "+244923123456", "+234 803 123 4567": "+2348031234567" };
+    for (const [raw, e164] of Object.entries(ok)) expect(normaliseMsisdn(raw), raw).toBe(e164);
+    expect(normaliseMsisdn("+2659912345")).toBeNull();          // too short
+    expect(normaliseMsisdn("+44 7700 900123")).toBeNull();     // not a launch country
+    expect(normaliseMsisdn("+1 202 555 0123")).toBeNull();
+    expect(normaliseMsisdn("+26512345678")).toBeNull();        // not a valid Malawi number
+    expect(maskMsisdn("+265991234567")).toBe("+2659 ••• 567");
+    expect(operatorLabel("+265991234567")).toBe("mobile money");
+  });
+  it("keeps every Zambian form exactly as before (local forms always mean Zambia)", async () => {
+    const { normaliseMsisdn } = await import("../src/domain");
+    for (const raw of ["0977001001", "977001001", "260977001001", "+260 977 001 001"]) expect(normaliseMsisdn(raw)).toBe("+260977001001");
+    expect(normaliseMsisdn("+260 911 001 001")).toBeNull();
+    expect(normaliseMsisdn("09770010011")).toBeNull();
+    expect(normaliseMsisdn("0991234567")).toBeNull();          // a Malawi number typed locally isn't guessed
+  });
+  it("Beem's number check accepts launch-country mobiles (country gate is separate)", async () => {
+    const { cleanMsisdn } = await import("../src/beem/beem.config");
+    expect(cleanMsisdn("+265991234567")).toBe("265991234567");
+    expect(cleanMsisdn("0977001001")).toBe("260977001001");
+    expect(cleanMsisdn("+447700900123")).toBeNull();
+  });
+});

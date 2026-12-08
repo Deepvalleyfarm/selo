@@ -16,7 +16,7 @@ export type ReceiptKind = "order" | "parcel" | "boost" | "story" | "registration
 export interface ReceiptParty { type: "seller" | "agent" | "rider" | "selonachipa"; name: string; uid?: string | null; via?: string | null }
 export interface ReceiptLine { label: string; amountNgwee: number; onBehalfOf?: string }
 export interface ReceiptInput { reference: string; kind: ReceiptKind; refId: string; payerUid: string; payerName: string; payerMsisdn: string;
-  onBehalfOf: ReceiptParty; lines: ReceiptLine[]; totalNgwee: number; walletMsisdn: string }
+  onBehalfOf: ReceiptParty; lines: ReceiptLine[]; totalNgwee: number; walletMsisdn: string; /** amounts are minor units of this currency (default ZMW) */ currency?: string }
 
 /** SNC-R-YYMMDD-XXXXXX, stable for a given payment reference (so a repeated callback never makes a second receipt). */
 export function receiptNumber(reference: string, at = new Date()): string {
@@ -33,7 +33,7 @@ export async function issueReceipt(r: ReceiptInput): Promise<string> {
     tx.create(ref, { number: receiptNumber(r.reference), kind: r.kind, refId: r.refId, paymentReference: r.reference,
       issuer: "SeloNaChipa", issuerNote: `Issued by SeloNaChipa on behalf of ${r.onBehalfOf.name}${r.onBehalfOf.via ? ` (via ${r.onBehalfOf.via})` : ""}`,
       payerUid: r.payerUid, payerName: r.payerName, payerMsisdn: r.payerMsisdn, onBehalfOf: r.onBehalfOf, partyUids: [r.payerUid, r.onBehalfOf.uid].filter(Boolean),
-      lines: r.lines, totalNgwee: r.totalNgwee, currency: "ZMW", method: operatorLabel(r.walletMsisdn), wallet: maskWallet(r.walletMsisdn),
+      lines: r.lines, totalNgwee: r.totalNgwee, currency: r.currency ?? "ZMW", method: operatorLabel(r.walletMsisdn), wallet: maskWallet(r.walletMsisdn),
       token: randomBytes(12).toString("base64url"), status: "PAID", paidAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp() });
   });
   return id;

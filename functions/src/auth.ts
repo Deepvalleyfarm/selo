@@ -7,6 +7,7 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "./activity";
 import { LIPILA_API_KEY, db, loadConfig, SMS_SECRETS } from "./config";
 import { SECURITY_QUESTION_BANK } from "./domain-defaults";
+import { parseInternationalMobile } from "./phone";
 import { collectionFailureReason, normaliseAnswer, normaliseMsisdn, operatorLabel, pinProblem, kwachaToNgwee } from "./domain";
 import { lipila } from "./lipila";
 import { peekOtpToken } from "./account";
@@ -63,6 +64,8 @@ interface Prepared {
   role: AppRole; msisdn: string; pinHash: string; answerHashes: { questionId: string; answerHash: string }[];
   profile: Record<string, any>; id: { key: string; idType: string; idNumber: string }; corporate: boolean; accountStatus: string; fullName: string;
   payoutWallet: string | null; referredBy: string | null; acceptedTermsVersion: string | null; msisdnVerified: boolean;
+  /** Country of the account (from the number) and its currency; Zambia unless signing up from a launch country. */
+  countryCode: string; currency: string; precision: number; registrationFeeMinor: number | null;
   /** Growth Network attribution captured at sign-up (attached server-side after the account exists). */
   growth?: { code: string | null; token: string | null; deviceId: string | null; ip: string | null; campaignId: string | null };
 }
@@ -71,7 +74,9 @@ async function prepareRegistration(d: Record<string, any>): Promise<Prepared> {
   const role = d.role as AppRole;
   if (!ROLES.includes(role)) throw new HttpsError("invalid-argument", "Choose a role.");
   const msisdn = normaliseMsisdn(d.msisdn);
-  if (!msisdn) throw new HttpsError("invalid-argument", "Enter a valid Airtel, MTN or Zamtel number.");
+  if (!msisdn) throw new HttpsError("invalid-argument", "Enter a valid mobile number: Airtel, MTN or Zamtel in Zambia, or another country's number with its country code.");
+  // Outside Zambia only where SeloNaChipa is operating (pilot or active) and sign-up is open.
+  const country = await (await import("./country/signup")).signupCountryFor(msisdn);
   const pinErr = pinProblem(d.pin);
   if (pinErr) throw new HttpsError("invalid-argument", pinErr);
   // Only checked here; the pass is spent when the account is actually created, so a failed attempt can be retried.
@@ -103,7 +108,14 @@ async function prepareRegistration(d: Record<string, any>): Promise<Prepared> {
   return { role, msisdn, pinHash, answerHashes, profile: JSON.parse(JSON.stringify(profile)), id, corporate,
     accountStatus: role === "BUYER" ? "ACTIVE" : role === "RIDER" ? "PENDING_VERIFICATION" : "PENDING_KYC",
     fullName: corporate ? String(profile.storeName ?? "").trim().slice(0, 120) : String(profile.fullName ?? [profile.firstName, profile.otherName, profile.surname].filter(Boolean).join(" ")).slice(0, 120),
-    payoutWallet: normaliseMsisdn(d.payoutWallet), referredBy, acceptedTermsVersion: d.acceptedTermsVersion ?? null, msisdnVerified };
+    payoutWallet: sameCountry(normaliseMsisdn(d.payoutWallet), msisdn), referredBy, acceptedTermsVersion: d.acceptedTermsVersion ?? null, msisdnVerified,
+    countryCode: country.code, currency: country.currency, precision: country.precision, registrationFeeMinor: country.registrationFeeMinor };
+}
+
+/** Wallets must be in the account's own country (its currency and payment gateways). */
+const ccOfNumber = (m: string) => m.startsWith("+260") ? "ZM" : (parseInternationalMobile(m)?.country ?? "??");
+function sameCountry(wallet: string | null, msisdn: string): string | null {
+  return wallet && ccOfNumber(wallet) === ccOfNumber(msisdn) ? wallet : null;
 }
 
 /**
@@ -125,7 +137,7 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
     tx.create(db.doc(`users/${uid}/private/kyc`), { idType: p.id.idType, idNumber: p.id.idNumber, tpin: profile.tpin && !tpinProblem(profile.tpin) ? String(profile.tpin).trim() : null,
       corporate: p.corporate ? { regNumber: p.id.idNumber, regAddress: String(profile.regAddress ?? "").trim().slice(0, 200) } : null, createdAt: FieldValue.serverTimestamp() });
     tx.create(db.doc(`users/${uid}`), {
-      role: p.role, msisdn: p.msisdn, msisdnVerified: p.msisdnVerified, fullName: p.fullName, firstName: p.corporate ? p.fullName : String(profile.firstName ?? p.fullName.split(" ")[0] ?? ""),
+      role: p.role, msisdn: p.msisdn, msisdnVerified: p.msisdnVerified, countryCode: p.countryCode ?? "ZM", currency: p.currency ?? "ZMW", fullName: p.fullName, firstName: p.corporate ? p.fullName : String(profile.firstName ?? p.fullName.split(" ")[0] ?? ""),
       accountStatus: p.accountStatus, kycStatus: p.role === "BUYER" ? "NOT_REQUIRED" : "SUBMITTED",
       storeName: profile.storeName ?? null, area: profile.area ?? profile.hub ?? null, province: profile.province ?? null,
       district: profile.district ?? null, landmark: profile.landmark ?? null,
@@ -175,27 +187,31 @@ export const auth_register = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY],
   p.growth = { code: gs(req.data?.referralCode, 16), token: gs(req.data?.growthToken, 40), deviceId: gs(req.data?.deviceId, 80),
     ip: gs(String(req.rawRequest?.headers?.["x-forwarded-for"] ?? req.rawRequest?.ip ?? ""), 60), campaignId: gs(req.data?.growthCampaign, 40) };
   const cfg = await loadConfig();
-  const fee = kwachaToNgwee(cfg.sellerRegistrationFee);
+  const home = p.countryCode === "ZM";
+  // Outside Zambia the fee is set per country, in its currency; not set yet = seller and agent sign-up not open there.
+  if (!home && FEE_ROLES.includes(p.role) && p.registrationFeeMinor == null)
+    throw new HttpsError("failed-precondition", `Seller and agent sign-up isn't open in ${p.countryCode} yet. You can join as a buyer.`, { reason: "role_not_open" });
+  const fee = home ? kwachaToNgwee(cfg.sellerRegistrationFee) : (p.registrationFeeMinor ?? 0);
   if (!FEE_ROLES.includes(p.role) || fee <= 0) {
     const uid = await createAccount(p);
     return { token: await token(uid, p.role), uid };
   }
-  const wallet = normaliseMsisdn(req.data?.feeWallet) ?? p.payoutWallet ?? p.msisdn;
+  const wallet = sameCountry(normaliseMsisdn(req.data?.feeWallet), p.msisdn) ?? p.payoutWallet ?? p.msisdn;
   // One live application per number: an older unpaid one is replaced.
   const old = await db.collection("pendingRegistrations").where("msisdn", "==", p.msisdn).where("status", "in", ["AWAITING_PAYMENT", "PAYMENT_FAILED"]).get();
   await Promise.all(old.docs.map((o) => o.ref.update({ status: "SUPERSEDED", updatedAt: FieldValue.serverTimestamp() })));
   const regId = `reg_${randomBytes(8).toString("hex")}`;
-  await db.doc(`pendingRegistrations/${regId}`).set({ ...p, status: "AWAITING_PAYMENT", amountNgwee: fee, walletMsisdn: wallet, attempt: 0, references: [], statusChecks: 0,
+  await db.doc(`pendingRegistrations/${regId}`).set({ ...p, status: "AWAITING_PAYMENT", amountNgwee: fee, currency: p.currency ?? "ZMW", walletMsisdn: wallet, attempt: 0, references: [], statusChecks: 0,
     expiresAt: Timestamp.fromMillis(Date.now() + PENDING_HOURS * 3_600_000), createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
   const started = await chargeRegistration(regId, wallet, 0);
-  return { pending: true, regId, amountNgwee: fee, walletMsisdn: wallet, status: started.ok ? "AWAITING_PAYMENT" : "PAYMENT_FAILED", message: started.message };
+  return { pending: true, regId, amountNgwee: fee, currency: p.currency ?? "ZMW", walletMsisdn: wallet, status: started.ok ? "AWAITING_PAYMENT" : "PAYMENT_FAILED", message: started.message };
 });
 
 async function chargeRegistration(regId: string, wallet: string, attempt: number): Promise<{ ok: boolean; message: string | null }> {
   const r = (await db.doc(`pendingRegistrations/${regId}`).get()).data()!;
   const ref = `SELO-REG-${regId}${attempt ? `-R${attempt}` : ""}`;
-  await db.doc(`registrationFees/${ref}`).set({ regId, uid: null, msisdn: r.msisdn, amountNgwee: r.amountNgwee, walletMsisdn: wallet, status: "PENDING", createdAt: FieldValue.serverTimestamp() });
-  const res = await lipila.collect(ref, r.amountNgwee, wallet, "SeloNaChipa registration fee").catch(() => ({ ok: false, status: 0 }));
+  await db.doc(`registrationFees/${ref}`).set({ regId, uid: null, msisdn: r.msisdn, amountNgwee: r.amountNgwee, currency: r.currency ?? "ZMW", walletMsisdn: wallet, status: "PENDING", createdAt: FieldValue.serverTimestamp() });
+  const res = await lipila.collect(ref, r.amountNgwee, wallet, "SeloNaChipa registration fee", r.currency ?? "ZMW").catch(() => ({ ok: false, status: 0 }));
   const message = res.ok ? null : `${operatorLabel(wallet)} couldn't start the payment. Try again or pay with another number.`;
   await db.doc(`pendingRegistrations/${regId}`).update({ status: res.ok ? "AWAITING_PAYMENT" : "PAYMENT_FAILED", attempt, walletMsisdn: wallet, currentRef: ref,
     references: FieldValue.arrayUnion(ref), paymentMessage: message, updatedAt: FieldValue.serverTimestamp() });
@@ -227,7 +243,7 @@ export async function onRegistrationPayment(ref: string, ok: boolean, status: st
   if (!claim) {
     // Paid twice (another attempt already created the account): send this payment back.
     const { disburse } = await import("./escrow");
-    await disburse(`SELO-REGREF-${ref}`, "registration_refund", "", fee.amountNgwee, fee.walletMsisdn).catch(() => undefined);
+    await disburse(`SELO-REGREF-${ref}`, "registration_refund", "", fee.amountNgwee, fee.walletMsisdn, undefined, { currency: fee.currency ?? "ZMW" }).catch(() => undefined);
     return true;
   }
   try {
@@ -237,13 +253,15 @@ export async function onRegistrationPayment(ref: string, ok: boolean, status: st
     await (await import("./payments/receipts")).issueReceipt({ reference: ref, kind: "registration", refId: ref, payerUid: uid, payerName: claim.profile.storeName ?? claim.fullName,
       payerMsisdn: claim.msisdn, onBehalfOf: { type: "selonachipa", name: "SeloNaChipa" },
       lines: [{ label: `${claim.role === "AGENT" ? "Agent" : "Seller"} registration fee (one-time)`, amountNgwee: claim.amountNgwee }],
-      totalNgwee: claim.amountNgwee, walletMsisdn: fee.walletMsisdn ?? "" }).catch(() => undefined);
+      totalNgwee: claim.amountNgwee, walletMsisdn: fee.walletMsisdn ?? "", currency: claim.currency ?? "ZMW" }).catch(() => undefined);
   } catch (e) {
     // Number or ID registered by someone else after this application: refund the fee in full.
     const why = e instanceof HttpsError ? e.message : "We couldn't create your account.";
-    await pref.update({ status: "FAILED", paymentMessage: `${why} Your K${(claim.amountNgwee / 100).toFixed(0)} is being refunded.`, updatedAt: FieldValue.serverTimestamp() });
+    const cur = claim.currency ?? "ZMW";
+    const amt = cur === "ZMW" ? `K${(claim.amountNgwee / 100).toFixed(0)}` : `${cur} ${(claim.amountNgwee / 10 ** Number(claim.precision ?? 2)).toFixed(0)}`;
+    await pref.update({ status: "FAILED", paymentMessage: `${why} Your ${amt} is being refunded.`, updatedAt: FieldValue.serverTimestamp() });
     const { disburse } = await import("./escrow");
-    await disburse(`SELO-REGREF-${ref}`, "registration_refund", "", claim.amountNgwee, fee.walletMsisdn).catch(() => undefined);
+    await disburse(`SELO-REGREF-${ref}`, "registration_refund", "", claim.amountNgwee, fee.walletMsisdn, undefined, { currency: cur }).catch(() => undefined);
   }
   return true;
 }
@@ -286,7 +304,7 @@ export const auth_retryRegistrationPayment = onCall({ secrets: [...SMS_SECRETS, 
   if (!r || !r.pinHash || !(await bcrypt.compare(String(req.data?.pin ?? ""), r.pinHash))) throw new HttpsError("permission-denied", "Incorrect PIN.");
   if (!["PAYMENT_FAILED", "EXPIRED", "AWAITING_PAYMENT"].includes(r.status)) throw new HttpsError("failed-precondition", r.status === "COMPLETED" ? "Your account is already created. Log in." : "Start the registration again.");
   if ((r.attempt ?? 0) >= 5) throw new HttpsError("resource-exhausted", "Too many payment attempts. Submit the registration again.");
-  const wallet = normaliseMsisdn(req.data?.walletMsisdn) ?? r.walletMsisdn;
+  const wallet = sameCountry(normaliseMsisdn(req.data?.walletMsisdn), r.msisdn) ?? r.walletMsisdn;
   await ref.update({ expiresAt: Timestamp.fromMillis(Date.now() + PENDING_HOURS * 3_600_000) });
   const res = await chargeRegistration(regId, wallet, (r.attempt ?? 0) + 1);
   return { status: res.ok ? "AWAITING_PAYMENT" : "PAYMENT_FAILED", message: res.message, walletMsisdn: wallet };

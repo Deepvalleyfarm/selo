@@ -38,10 +38,10 @@ function lipilaFor(p: RailProvider) {
 
 /* ---------------------------------------------------------------- generic REST */
 
-function varsFor(p: RailProvider, v: { reference?: string; amountNgwee?: number; msisdn?: string; narration?: string; identifier?: string | null; callingCode?: string }): Vars {
+function varsFor(p: RailProvider, v: { reference?: string; amountNgwee?: number; msisdn?: string; narration?: string; identifier?: string | null; callingCode?: string; currency?: string }): Vars {
   const c = p.config;
   const out: Vars = {
-    reference: v.reference ?? "", identifier: v.identifier ?? "", narration: (v.narration ?? "").slice(0, 100), currency: c.currency || "ZMW",
+    reference: v.reference ?? "", identifier: v.identifier ?? "", narration: (v.narration ?? "").slice(0, 100), currency: v.currency || c.currency || "ZMW",
     amountNgwee: v.amountNgwee ?? 0, amountKwacha: v.amountNgwee != null ? Math.round(v.amountNgwee) / 100 : 0,
     amount: v.amountNgwee == null ? 0 : c.amountUnit === "ngwee" ? Math.round(v.amountNgwee) : Math.round(v.amountNgwee) / 100,
     msisdn: v.msisdn ? formatMsisdn(v.msisdn, c.msisdnFormat, v.callingCode) : "", callbackUrl: c.callbackUrl || webhookUrl(p.id), timestamp: new Date().toISOString(),
@@ -82,9 +82,9 @@ export async function genericCall(p: RailProvider, op: "collect" | "disburse" | 
   finally { clearTimeout(t); }
 }
 
-async function genericMove(p: RailProvider, op: "collect" | "disburse", reference: string, amountNgwee: number, msisdn: string, narration: string, callingCode?: string): Promise<LipilaResult> {
+async function genericMove(p: RailProvider, op: "collect" | "disburse", reference: string, amountNgwee: number, msisdn: string, narration: string, callingCode?: string, currency?: string): Promise<LipilaResult> {
   const o = p.config.ops?.[op] ?? {};
-  const r = await genericCall(p, op, varsFor(p, { reference, amountNgwee, msisdn, narration, callingCode }));
+  const r = await genericCall(p, op, varsFor(p, { reference, amountNgwee, msisdn, narration, callingCode, currency }));
   const providerStatus = getPath(r.raw, o.statusPath);
   const mapped = providerStatus === undefined ? "Pending" : mapStatus(providerStatus, p.config.statusMap);
   return { ok: r.ok && mapped !== "Failed", status: r.status, reference, lipilaStatus: providerStatus == null ? undefined : String(providerStatus),
@@ -94,24 +94,24 @@ async function genericMove(p: RailProvider, op: "collect" | "disburse", referenc
 
 /* ---------------------------------------------------------------- the rail */
 
-const run = (p: Pick, op: "collect" | "disburse", reference: string, amountNgwee: number, msisdn: string, narration: string, callingCode?: string): Promise<LipilaResult> =>
+const run = (p: Pick, op: "collect" | "disburse", reference: string, amountNgwee: number, msisdn: string, narration: string, callingCode?: string, currency?: string): Promise<LipilaResult> =>
   p === "env" ? (op === "collect" ? lipilaEnv.collect(reference, amountNgwee, msisdn, narration) : lipilaEnv.disburse(reference, amountNgwee, msisdn, narration))
-    : p.type === "lipila" ? lipilaFor(p)[op](reference, amountNgwee, msisdn, narration) : genericMove(p, op, reference, amountNgwee, msisdn, narration, callingCode);
+    : p.type === "lipila" ? lipilaFor(p)[op](reference, amountNgwee, msisdn, narration) : genericMove(p, op, reference, amountNgwee, msisdn, narration, callingCode, currency);
 
 /**
  * Phase 8: the route for this number's country. Zambia (and any number without a country setup) uses the existing
  * global route unless Zambia's country routing is switched on; another country uses only its own gateways.
  */
-async function countryRoute(msisdn: string, amountMinor?: number): Promise<(Route & { callingCode?: string }) | { refuse: string }> {
+async function countryRoute(msisdn: string, amountMinor?: number, currency = "ZMW"): Promise<(Route & { callingCode?: string; currency?: string }) | { refuse: string }> {
   const global = () => routeFor("payments").catch(() => ({ active: "env" as Pick, backup: null, autoFailover: false }));
-  const d = await (await import("../country/routing")).paymentRouteFor(msisdn, amountMinor).catch(() => ({ use: "global" as const }));
+  const d = await (await import("../country/routing")).paymentRouteFor(msisdn, amountMinor, currency).catch(() => ({ use: "global" as const }));
   if (d.use === "global") return global();
   if (d.use === "refuse") return { refuse: d.reason };
   const pick = async (id: string): Promise<Pick | null> => id === "env" ? (d.country === "ZM" ? "env" : null) : await getProvider(id).catch(() => null);
   const active = await pick(d.order[0].providerId);
   if (!active) return { refuse: "The country's payment gateway is unavailable." };
   const backup = d.order[1] ? await pick(d.order[1].providerId) : null;
-  return { active, backup, autoFailover: d.autoFailover, callingCode: d.callingCode };
+  return { active, backup, autoFailover: d.autoFailover, callingCode: d.callingCode, currency };
 }
 
 /** The provider didn't take the request at all (unreachable, server error, bad credentials, not configured) — safe to try the backup. */
@@ -123,16 +123,16 @@ export const providerDown = (r: LipilaResult) => !r.ok && (r.network === true ||
  * Payouts never retry on another provider by themselves: a slow provider might still pay, and money must not go
  * out twice — they stay pending for reconciliation and operations switch the active provider.
  */
-export async function railCollect(op: "collect" | "disburse", reference: string, amountNgwee: number, msisdn: string, narration: string): Promise<LipilaResult> {
-  const route = await countryRoute(msisdn, amountNgwee);
+export async function railCollect(op: "collect" | "disburse", reference: string, amountNgwee: number, msisdn: string, narration: string, currency = "ZMW"): Promise<LipilaResult> {
+  const route = await countryRoute(msisdn, amountNgwee, currency);
   if ("refuse" in route) return { ok: false, status: 0, reference, message: route.refuse };
   let used = route.active;
-  let r = await run(used, op, reference, amountNgwee, msisdn, narration, route.callingCode);
+  let r = await run(used, op, reference, amountNgwee, msisdn, narration, route.callingCode, route.currency);
   await recordHealth(healthId("payments", used), !providerDown(r), r.message);
   if (op === "collect" && providerDown(r) && route.autoFailover && route.backup) {
     logger.warn("payments failover", { from: providerId(used), to: providerId(route.backup), reference, status: r.status });
     used = route.backup;
-    r = await run(used, op, reference, amountNgwee, msisdn, narration, route.callingCode);
+    r = await run(used, op, reference, amountNgwee, msisdn, narration, route.callingCode, route.currency);
     await recordHealth(healthId("payments", used), !providerDown(r), r.message);
   }
   if (r.ok && used !== "env") await rememberTx(reference, used.id, op === "collect" ? "collection" : "disbursement");

@@ -66,7 +66,9 @@ export const admin_country_save = onCall(async (req) => {
   const doc = { code, name: str(d.name, 60) || code, currency, precision: clampInt(d.precision, 0, 3, 2), timezone: str(d.timezone, 60) || "Africa/Lusaka",
     callingCode: str(d.callingCode, 6), language: str(d.language, 10) || "en", tax: { mode: taxMode, ratePct, label: str(d.tax?.label, 20) } as TaxConfig,
     policy, status: d.status === "inactive" ? "inactive" : "active", updatedBy: a.email, updatedAt: FieldValue.serverTimestamp() };
-  await ref.set(doc, { merge: true });
+  // A new country other than Zambia starts in planning (franchise Phase 8): nothing opens until it's configured.
+  await ref.set(before || code === "ZM" ? doc : { ...doc, operatingStatus: "planning" }, { merge: true });
+  try { (await import("../country/routing")).clearCountryCache(); } catch { /* optional */ }
   await audit(a, "franchise.country_save", `countries/${code}`, before, { ...doc, updatedAt: null }, ip(req));
   return { ok: true };
 });

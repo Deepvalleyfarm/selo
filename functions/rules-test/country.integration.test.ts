@@ -183,21 +183,21 @@ describe("per-country SMS (§11)", () => {
 describe("per-country payment gateways (§12)", () => {
   it("collections use the country's gateways in priority order and fail over; payouts don't", async () => {
     calls.length = 0;
-    const c = await RP.railCollect("collect", `SELO-COL-xm1-${T}`, 2500, num("971234567"), "Order xm1");
+    const c = await RP.railCollect("collect", `SELO-COL-xm1-${T}`, 2500, num("971234567"), "Order xm1", "XMC");
     expect(c.ok).toBe(true); expect(calls[0].url).toBe("https://pay-a.test/collections");
     expect(calls[0].body).toEqual({ ref: `SELO-COL-xm1-${T}`, amount: 25, phone: "0971234567" });
     gwDown = true; calls.length = 0;
-    const f = await RP.railCollect("collect", `SELO-COL-xm2-${T}`, 2500, num("971234567"), "Order xm2");
+    const f = await RP.railCollect("collect", `SELO-COL-xm2-${T}`, 2500, num("971234567"), "Order xm2", "XMC");
     expect(f.ok).toBe(true); expect(calls.map((x) => x.url)).toEqual(["https://pay-a.test/collections", "https://pay-b.test/collections"]);
     calls.length = 0;
-    const d = await RP.railCollect("disburse", `SELO-WD-xm1-${T}`, 2500, num("971234567"), "Payout");
+    const d = await RP.railCollect("disburse", `SELO-WD-xm1-${T}`, 2500, num("971234567"), "Payout", "XMC");
     expect(d.ok).toBe(false); expect(calls).toHaveLength(1);
     gwDown = false;
   });
   it("amounts outside every gateway's limits, and countries without routing, are refused — never sent to Zambian Lipila", async () => {
     calls.length = 0;
-    expect(await RP.railCollect("collect", `SELO-COL-big-${T}`, 900_000, num("971234567"), "Big")).toMatchObject({ ok: false, status: 0, message: expect.stringMatching(/limits/) });
-    expect(await RP.railCollect("collect", `SELO-COL-xn-${T}`, 2500, "+889971234567", "XN")).toMatchObject({ ok: false, status: 0, message: expect.stringMatching(/XN/) });
+    expect(await RP.railCollect("collect", `SELO-COL-big-${T}`, 900_000, num("971234567"), "Big", "XMC")).toMatchObject({ ok: false, status: 0, message: expect.stringMatching(/limits/) });
+    expect(await RP.railCollect("collect", `SELO-COL-xn-${T}`, 2500, "+889971234567", "XN", "XMC")).toMatchObject({ ok: false, status: 0, message: expect.stringMatching(/XN/) });
     expect(calls).toHaveLength(0);
     expect((await RP.railLookup("+889971234567")).status).toBe("unavailable");
   });

@@ -52,6 +52,8 @@ interface Backend {
     suspend fun growth(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoGrowth.answer(name)
     /** Motion Studio (motion_* callables): animated ads from a listing's media. Demo mode shows the catalogue and a sample. */
     suspend fun motion(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoGrowth.motion(name)
+    /** Countries open for sign-up (public_signupCountries). Zambia only until the server says otherwise. */
+    suspend fun signupCountries(): List<selo.Nachipa01.domain.DialCountry> = listOf(selo.Nachipa01.domain.Dialing.ZAMBIA)
     fun currentUser(): SessionUser?
     suspend fun restoreSession(): SessionUser?
     fun config(): Flow<PlatformConfig>

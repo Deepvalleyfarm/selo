@@ -131,10 +131,11 @@ export const lipilaEnv = makeLipila(lipilaEnvConfig);
  * set up there — and falls back to the deployment's Lipila settings. Switching provider needs no code change.
  */
 export const lipila = {
-  collect: async (referenceId: string, amountNgwee: number, msisdn: string, narration: string): Promise<LipilaResult> =>
-    (await import("./rails/payments")).railCollect("collect", referenceId, amountNgwee, msisdn, narration),
-  disburse: async (referenceId: string, amountNgwee: number, msisdn: string, narration: string): Promise<LipilaResult> =>
-    (await import("./rails/payments")).railCollect("disburse", referenceId, amountNgwee, msisdn, narration),
+  /** Amounts are minor units of `currency` (ZMW ngwee unless stated). A currency the number's country can't take is refused. */
+  collect: async (referenceId: string, amountNgwee: number, msisdn: string, narration: string, currency = "ZMW"): Promise<LipilaResult> =>
+    (await import("./rails/payments")).railCollect("collect", referenceId, amountNgwee, msisdn, narration, currency),
+  disburse: async (referenceId: string, amountNgwee: number, msisdn: string, narration: string, currency = "ZMW"): Promise<LipilaResult> =>
+    (await import("./rails/payments")).railCollect("disburse", referenceId, amountNgwee, msisdn, narration, currency),
   status: async (kind: "collection" | "disbursement", referenceId: string, identifier?: string | null) =>
     (await import("./rails/payments")).railStatus(kind, referenceId, identifier),
   async lookup(msisdn: string): Promise<string | null> { const r = await this.lookupDetailed(msisdn); return r.status === "found" ? r.name : null; },

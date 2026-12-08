@@ -54,6 +54,7 @@ export function CountryConfig({ sa, countries }: { sa: boolean; countries: any[]
           <tr><th>Currency</th><td>{cur} · {p} decimals · supported: {csv(c.supportedCurrencies ?? [cur])}</td></tr>
           <tr><th>Calling code · timezone · language</th><td>{c.callingCode || "—"} · {c.timezone || "—"} · {c.language || "—"}</td></tr>
           <tr><th>Tax</th><td>{c.tax?.mode ?? "not_configured"}{c.tax?.ratePct ? ` · ${c.tax.label || "tax"} ${c.tax.ratePct}%` : ""} <span style={mute}>(edit under Countries & tax)</span></td></tr>
+          <tr><th>Sign-up</th><td>{c.signupOpen === false ? "paused" : ["pilot", "active"].includes(c.operatingStatus) ? "open" : `opens at pilot`}{c.code !== "ZM" && ` · seller/agent fee: ${c.registrationFeeMinor == null ? "not set (closed to sellers and agents)" : money(c.registrationFeeMinor, cur, p)}`}</td></tr>
           <tr><th>Settlement</th><td>{c.settlement ? `${c.settlement.currency} · payouts after ${c.settlement.payoutDelayDays} day(s)` : "—"}</td></tr>
           <tr><th>Delivery</th><td>{c.delivery ? `${c.delivery.enabled ? "on" : "off"} · ${c.delivery.distanceUnit}` : "—"}</td></tr>
           <tr><th>KYC documents</th><td>{csv(c.compliance?.kycDocuments) || "—"}</td></tr>
@@ -108,7 +109,8 @@ function ProfileDrawer({ c, onClose }: { c: any; onClose: () => void }) {
     settleNotes: c.settlement?.notes ?? "", deliveryOn: c.delivery?.enabled !== false, unit: c.delivery?.distanceUnit ?? "km", kyc: (c.compliance?.kycDocuments ?? []).join("\n"),
     dataProtection: c.compliance?.dataProtection ?? "", regulatorNotes: c.compliance?.regulatorNotes ?? "", review: c.compliance?.legalReview?.status ?? "not_started",
     reviewer: c.compliance?.legalReview?.reviewer ?? "", firm: c.compliance?.legalReview?.firm ?? "", reviewDate: c.compliance?.legalReview?.dateMs ? new Date(c.compliance.legalReview.dateMs).toISOString().slice(0, 10) : "",
-    reviewNote: c.compliance?.legalReview?.note ?? "", terms: c.policies?.termsUrl ?? "", privacy: c.policies?.privacyUrl ?? "", refund: c.policies?.refundPolicyUrl ?? "" }));
+    reviewNote: c.compliance?.legalReview?.note ?? "", signupOpen: c.signupOpen !== false,
+    fee: c.registrationFeeMinor == null ? "" : String(c.registrationFeeMinor / 10 ** (c.precision ?? 2)), terms: c.policies?.termsUrl ?? "", privacy: c.policies?.privacyUrl ?? "", refund: c.policies?.refundPolicyUrl ?? "" }));
   const { busy, run, Msg } = useAction();
   const s = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
   return <Drawer title={`Profile — ${c.name}`} onClose={onClose}><div className="form">
@@ -118,6 +120,11 @@ function ProfileDrawer({ c, onClose }: { c: any; onClose: () => void }) {
     <div className="field"><label htmlFor="cp-sn">Settlement notes</label><textarea id="cp-sn" rows={2} value={f.settleNotes} onChange={s("settleNotes")} /></div>
     <label className="check"><input type="checkbox" checked={f.deliveryOn} onChange={s("deliveryOn")} /> Delivery available in this country</label>
     <div className="field"><label htmlFor="cp-du">Distance unit</label><select id="cp-du" value={f.unit} onChange={s("unit")}><option value="km">km</option><option value="mi">mi</option></select></div>
+    <h4>Sign-up</h4>
+    <label className="check"><input type="checkbox" checked={f.signupOpen} onChange={s("signupOpen")} /> People with a {c.name} number can sign up (only while the country is in pilot or active)</label>
+    {c.code !== "ZM" && <div className="field"><label htmlFor="cp-fee">Seller and agent registration fee in {c.currency} (blank = seller and agent sign-up not open yet; 0 = free)</label>
+      <input id="cp-fee" value={f.fee} onChange={s("fee")} /></div>}
+    {c.code === "ZM" && <p style={mute}>Zambia's registration fee is set under Configuration.</p>}
     <div className="field"><label htmlFor="cp-kyc">KYC documents required (one per line)</label><textarea id="cp-kyc" rows={3} value={f.kyc} onChange={s("kyc")} /></div>
     <div className="field"><label htmlFor="cp-dp">Data protection notes</label><textarea id="cp-dp" rows={2} value={f.dataProtection} onChange={s("dataProtection")} /></div>
     <div className="field"><label htmlFor="cp-rn">Regulator notes</label><textarea id="cp-rn" rows={2} value={f.regulatorNotes} onChange={s("regulatorNotes")} /></div>
@@ -135,7 +142,8 @@ function ProfileDrawer({ c, onClose }: { c: any; onClose: () => void }) {
       settlement: { currency: f.settleCur, payoutDelayDays: Number(f.payoutDelayDays), notes: f.settleNotes }, delivery: { enabled: f.deliveryOn, distanceUnit: f.unit },
       compliance: { kycDocuments: f.kyc.split("\n").map((x: string) => x.trim()).filter(Boolean), dataProtection: f.dataProtection, regulatorNotes: f.regulatorNotes,
         legalReview: { status: f.review, reviewer: f.reviewer, firm: f.firm, dateMs: f.reviewDate ? Date.parse(f.reviewDate) : null, note: f.reviewNote } },
-      policies: { termsUrl: f.terms, privacyUrl: f.privacy, refundPolicyUrl: f.refund } }, "Profile saved.")) onClose(); }}>Save profile</button><Msg />
+      policies: { termsUrl: f.terms, privacyUrl: f.privacy, refundPolicyUrl: f.refund }, signupOpen: f.signupOpen,
+      registrationFeeMinor: f.fee.trim() === "" ? null : Math.round(Number(f.fee) * 10 ** (c.precision ?? 2)) }, "Profile saved.")) onClose(); }}>Save profile</button><Msg />
   </div></Drawer>;
 }
 

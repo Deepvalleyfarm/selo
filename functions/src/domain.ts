@@ -1,4 +1,5 @@
 import { restaurantDeduction } from "./restaurants/finance-rules";
+import { parseInternationalMobile } from "./phone";
 /** Pure business rules shared with the Android app (selo.Nachipa01.domain). Unit tested. */
 
 export const PIN_LENGTH = 5;
@@ -16,8 +17,10 @@ export function normaliseMsisdn(raw: unknown): string | null {
   const d = raw.replace(/\D/g, "");
   let n: string;
   if (d.startsWith("260") && d.length === 12) n = d.slice(3);
-  else if (d.startsWith("0") && d.length === 10) n = d.slice(1);
+  else if (d.startsWith("0") && d.length === 10 && !d.startsWith("00")) n = d.slice(1);
   else if (d.length === 9) n = d;
+  // Launch countries (international form only; local forms always mean Zambia).
+  else if (!d.startsWith("260")) return parseInternationalMobile(raw)?.e164 ?? null;
   else return null;
   if (!["97", "77", "96", "76", "95", "75"].includes(n.slice(0, 2))) return null;
   return `+260${n}`;
@@ -25,9 +28,10 @@ export function normaliseMsisdn(raw: unknown): string | null {
 
 /** Operator from the number prefix: 097/077 Airtel Money, 096/076 MTN Money, 095/075 Zamtel Money. */
 export function operatorLabel(e164: string) {
+  if (!e164.startsWith("+260")) return "mobile money";
   return { airtel: "Airtel Money", mtn: "MTN Money", zamtel: "Zamtel Money" }[network(e164)];
 }
-export const maskMsisdn = (e164: string) => { const d = e164.replace("+260", "0"); return `${d.slice(0, 4)} ••• ${d.slice(-3)}`; };
+export const maskMsisdn = (e164: string) => { if (!e164.startsWith("+260")) return `${e164.slice(0, 5)} ••• ${e164.slice(-3)}`; const d = e164.replace("+260", "0"); return `${d.slice(0, 4)} ••• ${d.slice(-3)}`; };
 
 /** Buyer-facing reason for a failed collection, from the gateway status/message. */
 export function collectionFailureReason(status: string, message: string | undefined, msisdn: string) {

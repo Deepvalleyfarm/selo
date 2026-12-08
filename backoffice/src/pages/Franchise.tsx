@@ -351,12 +351,16 @@ function Countries({ rows, sa, reload }: { rows: any[]; sa: boolean; reload: () 
   const { busy, run, Msg } = useAction();
   const TAX: Record<string, string> = { not_configured: "Not configured — invoicing blocked", none: "No tax", inclusive: "Included in the fee", exclusive: "Added on top of the fee" };
   return <>
-    <Panel title="Countries" right={sa && <button className="btn" onClick={() => setE({ code: "", name: "", currency: "", timezone: "Africa/Lusaka", callingCode: "", tax: { mode: "not_configured", ratePct: 0, label: "" }, policy: { renewalDueDays: 30, invoiceDueDays: 14, graceDays: 14, accessDuringGrace: true, reminderDays: [60, 30, 14, 7, 1] } })}>Add country</button>}>
+    <Panel title="Countries" right={sa && <><button className="btn ghost" style={{ marginRight: 8 }} disabled={busy} onClick={async () => { const r: any = await run("admin_country_seedLaunchSet", {}, "Launch countries checked.");
+      if (r) { alert(`Added: ${r.created.join(", ") || "none"}. Already set up: ${r.skipped.join(", ") || "none"}.`); reload(); } }}>Add launch countries</button><button className="btn" onClick={() => setE({ code: "", name: "", currency: "", timezone: "Africa/Lusaka", callingCode: "", tax: { mode: "not_configured", ratePct: 0, label: "" }, policy: { renewalDueDays: 30, invoiceDueDays: 14, graceDays: 14, accessDuringGrace: true, reminderDays: [60, 30, 14, 7, 1] } })}>Add country</button></>}>
       <Table rows={rows.map((c) => ({ ...c, id: c.code }))} onRow={sa ? setE : undefined} empty="No countries configured. Zambia is used until one is added." cols={[
         { h: "Country", r: (c) => <><b>{c.name}</b> ({c.code})</> }, { h: "Currency", r: (c) => c.currency },
         { h: "Tax on subscriptions", r: (c) => c.tax?.mode === "not_configured" ? <span className="pill red">{TAX.not_configured}</span> : `${TAX[c.tax?.mode]}${c.tax?.ratePct ? ` · ${c.tax.label || "tax"} ${c.tax.ratePct}%` : ""}` },
         { h: "Renewal / grace", r: (c) => `${c.policy?.renewalDueDays ?? 30} days before expiry · ${c.policy?.graceDays ?? 14} days grace${c.policy?.accessDuringGrace === false ? " (no access)" : ""}` },
-        { h: "Reminders (days before)", r: (c) => (c.policy?.reminderDays ?? []).join(", ") }, { h: "Status", r: (c) => <StatePill s={c.status} /> }]} />
+        { h: "Reminders (days before)", r: (c) => (c.policy?.reminderDays ?? []).join(", ") },
+        { h: "Operating", r: (c) => <StatePill s={c.operatingStatus ?? (c.code === "ZM" ? "active" : "planning")} /> }, { h: "Status", r: (c) => <StatePill s={c.status} /> }]} />
+      {sa && <Msg />}
+      <p style={{ color: "var(--mute)" }}>Add launch countries creates Malawi, Botswana, Zimbabwe, Namibia, Mozambique, Tanzania, South Africa, Kenya, Uganda, Angola and Nigeria with reference data only (currency, calling code, timezone, language), in planning. Nothing opens there until each is configured under Country configuration and moved to pilot.</p>
     </Panel>
     {e && <Drawer title={e.name || "New country"} onClose={() => setE(null)}><div className="form">
       <div className="toolbar">

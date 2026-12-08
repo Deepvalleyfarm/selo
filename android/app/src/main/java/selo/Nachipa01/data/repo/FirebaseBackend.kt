@@ -361,6 +361,14 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     /** Growth Network callables (growth_*): the screens read the maps directly; the server does every calculation. */
     override suspend fun growth(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
     override suspend fun motion(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
+    override suspend fun signupCountries(): List<selo.Nachipa01.domain.DialCountry> =
+        ((call("public_signupCountries", emptyMap())["countries"] as? List<*>) ?: emptyList<Any>()).mapNotNull { r ->
+            val m = r as? Map<*, *> ?: return@mapNotNull null
+            val cc = (m["callingCode"] as? String)?.filter(Char::isDigit).orEmpty()
+            val lengths = (m["nationalLengths"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()
+            if (cc.isEmpty() || lengths.isEmpty()) null
+            else selo.Nachipa01.domain.DialCountry(m["code"] as? String ?: return@mapNotNull null, m["name"] as? String ?: "", cc, lengths, m["example"] as? String ?: "")
+        }.ifEmpty { listOf(selo.Nachipa01.domain.Dialing.ZAMBIA) }
 
 
     override suspend fun createShareLink(listingId: String): Pair<String, String> {

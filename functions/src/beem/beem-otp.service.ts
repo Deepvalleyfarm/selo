@@ -85,6 +85,11 @@ export class BeemOtpService {
     const svc = new BeemSmsService(store, cfg);
     // Sign-up codes follow the SMS provider chosen in the back office; deployment Beem when none is chosen.
     this.sms = sms ?? (async (to, text, ref) => {
+      // Outside Zambia: only the recipient country's own SMS setup (franchise Phase 8), never the Zambian routes.
+      if (!to.replace(/\D/g, "").startsWith("260")) {
+        const c = await (await import("../country/routing")).countrySendSms(`+${to.replace(/\D/g, "")}`, text, { eventType: "OTP_REQUESTED", referenceId: ref, sensitive: true }).catch(() => null);
+        return c ? { success: c.ok, error: c.error, requestId: c.requestId, provider: c.provider, routeId: c.providerId ?? "country" } : { success: false, error: "country_not_configured", provider: "none", routeId: "none" };
+      }
       const routed = await (await import("../rails/sms")).railSendSms({ to, text, eventType: "OTP_REQUESTED", referenceId: ref, sensitive: true }).catch(() => null);
       if (routed) return { success: routed.ok, error: routed.error, requestId: routed.requestId, provider: routed.provider, routeId: routed.providerId };
       const r = await svc.send({ to, message: text, eventType: "OTP_REQUESTED", referenceId: ref, sensitive: true });
@@ -102,9 +107,11 @@ export class BeemOtpService {
       await this.store.logOtp({ ...base, beem_code: null, beem_message: null, success: false, error_detail: "invalid_format (rejected before Beem)" });
       return { success: false, reason: "invalid_number", message: BEEM_OTP_CODES[102].user };
     }
-    const problem = configProblem(cfg);
+    // Outside Zambia codes go only by SMS through the country's own setup (Beem OTP isn't used there).
+    const foreign = !msisdn.startsWith("260");
+    const problem = foreign ? null : configProblem(cfg);
     // Beem not configured but another SMS provider is chosen in the back office: codes go out by SMS only.
-    const railOnly = problem ? await import("../rails/sms").then((m) => m.smsRailActive()).catch(() => false) : false;
+    const railOnly = foreign || (problem ? await import("../rails/sms").then((m) => m.smsRailActive()).catch(() => false) : false);
     if (problem && !railOnly) {
       await this.store.logOtp({ ...base, beem_code: null, beem_message: null, success: false, error_detail: `config: ${problem}` });
       return { success: false, reason: "config", message: HTTP_ERRORS.CONFIG.user };
@@ -265,7 +272,8 @@ export class BeemOtpService {
       const s = (await this.store.getSession(w.msisdn)) ?? w;
       const age = (now - s.requestedAt) / 1000;
       const stop = (extra: Partial<OtpSession> = {}) => this.store.saveSession({ ...s, ...extra, watch: false });
-      if (!s.watch || s.verified || s.mode !== "local" || s.backupPinId || s.pinId !== w.pinId || age > LOCAL_CODE_MINUTES * 60) { await stop(); continue; }
+      // Codes outside Zambia went through the country's own SMS setup (with its own failover): no Zambian re-send routes.
+      if (!s.watch || s.verified || s.mode !== "local" || s.backupPinId || s.pinId !== w.pinId || age > LOCAL_CODE_MINUTES * 60 || !s.msisdn.startsWith("260")) { await stop(); continue; }
       const since = (now - (s.lastSentAt ?? s.requestedAt)) / 1000;
       if (since < DLR_FIRST_CHECK_SECONDS) continue;
       out.checked++;

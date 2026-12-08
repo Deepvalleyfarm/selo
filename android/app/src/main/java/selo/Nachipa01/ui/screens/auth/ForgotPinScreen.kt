@@ -49,7 +49,7 @@ fun ForgotPinScreen(onBack: () -> Unit, onDone: () -> Unit) {
                     SeloField("Mobile number", number, { number = it }, keyboard = KeyboardType.Phone)
                     ErrorText(error)
                     PrimaryButton("Continue", loading = busy) {
-                        val m = Validation.normaliseMsisdn(number) ?: run { error = "Enter a valid Airtel, MTN or Zamtel number."; return@PrimaryButton }
+                        val m = Validation.normaliseMsisdn(number) ?: run { error = "Enter a valid mobile number (Airtel, MTN or Zamtel in Zambia)."; return@PrimaryButton }
                         go { questions = app.backend.recoveryQuestions(m); step = 2 }
                     }
                 }
