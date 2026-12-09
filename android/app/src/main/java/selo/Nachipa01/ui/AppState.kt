@@ -149,6 +149,8 @@ class AppState(val backend: Backend) : ViewModel() {
         block().also { if (okMsg != null) ok(okMsg) }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { fail(e.message); null }
     val navRequest = mutableStateOf<String?>(null)
+    /** Guardian status for the signed-in user (null until loaded; off unless switched on for their country). */
+    val guardian = mutableStateOf<selo.Nachipa01.data.model.GuardianStatus?>(null)
     /** A seller order notification (selo://seller/orders/{id}) opens the seller's Orders tab, where Confirm & pack is. */
     val sellerTabRequest = mutableStateOf<String?>(null)
     /** Rider screen opened from a notification (e.g. "demand" for a busy-zone alert). */

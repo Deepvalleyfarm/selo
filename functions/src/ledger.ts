@@ -15,10 +15,12 @@ export type Leg = "delivery_fee" | "sending_fee" | "insurance" | "goods" | "serv
   // Inter-town (Logistics Phase 6): the hub-to-hub transport charge, split into the operator's payout and SeloNaChipa's margin
   | "linehaul_fee" | "operator_payout"
   // Growth Network: reward credits used at checkout, funded by the platform (settles the rewards liability)
-  | "growth_credit";
+  | "growth_credit"
+  // Passenger trips: the fare held in escrow, then released as platform_fee / rider_earnings / social_fund
+  | "trip_fare";
 
 export interface LedgerEntry {
-  kind: OrderKind; orderId: string; type: LedgerType; leg: Leg; amountNgwee: number;
+  kind: OrderKind | "trip"; orderId: string; type: LedgerType; leg: Leg; amountNgwee: number;
   party: "escrow" | "rider" | "platform" | "rider_social_fund" | "seller" | "payer" | "courier" | "operator";
   partyUid?: string | null; balanceBefore?: number | null; balanceAfter?: number | null;
   override?: boolean; by?: string; ref?: string | null; note?: string | null;

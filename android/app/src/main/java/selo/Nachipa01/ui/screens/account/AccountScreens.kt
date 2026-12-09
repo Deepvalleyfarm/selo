@@ -75,7 +75,11 @@ fun AccountSettingsCard(open: (String) -> Unit, extra: List<Triple<ImageVector, 
     val notes by app.backend.notifications().collectAsState(emptyList())
     val unread = notes.count { !it.read }
     SeloCard(padding = 4.dp) {
-        val rows = listOf(Triple(Icons.Outlined.Notifications, "Notifications" + (if (unread > 0) " ($unread new)" else "")) { app.navRequest.value = "account?r=inbox" }) + extra + listOf(
+        val g = app.guardian.value
+        val safety = listOfNotNull(
+            if (g?.on == true) Triple(Icons.Outlined.HealthAndSafety, "Guardian · SOS & trusted contacts") { app.navRequest.value = "guardian" } else null,
+            if (g?.tripsOn == true) Triple(Icons.Outlined.LocalTaxi, "Ride · book a trip") { app.navRequest.value = "trips" } else null)
+        val rows = safety + listOf(Triple(Icons.Outlined.Notifications, "Notifications" + (if (unread > 0) " ($unread new)" else "")) { app.navRequest.value = "account?r=inbox" }) + extra + listOf(
             Triple(Icons.Outlined.Groups, "My Growth Network · invite & earn") { app.navRequest.value = "growth" },
             Triple(Icons.Outlined.Person, "Edit profile & picture") { open("profile") },
             Triple(Icons.Outlined.Receipt, "My receipts") { app.navRequest.value = "receipts" },

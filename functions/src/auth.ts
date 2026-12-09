@@ -332,7 +332,15 @@ export const auth_loginWithPin = onCall(async (req) => {
     throw new HttpsError("resource-exhausted", `Too many attempts. Locked until ${new Date(lockedMs).toLocaleTimeString("en-GB", { timeZone: "Africa/Lusaka", hour: "2-digit", minute: "2-digit" })}.`);
   if (user.accountStatus === "SUSPENDED") throw new HttpsError("permission-denied", "This account is suspended. Contact support.");
 
-  if (!(await bcrypt.compare(req.data.pin, sec.pinHash))) {
+  // Guardian distress PIN: signs in exactly like the real PIN (normal home screen) and quietly raises a silent incident.
+  const pinOk = await bcrypt.compare(req.data.pin, sec.pinHash);
+  const distress = !pinOk && await (await import("./guardian")).isDistressPin(uid, req.data.pin, sec, user).catch(() => false);
+  if (distress) {
+    const loc = req.data?.location;
+    await (await import("./guardian")).raiseIncident({ uid, kind: "distress_pin", lat: loc?.lat ?? null, lng: loc?.lng ?? null, accuracy: Number(loc?.accuracy) || null, source: "login" })
+      .catch((e) => logger.error("distress incident failed", { uid, error: String(e) }));
+  }
+  if (!pinOk && !distress) {
     const failed = (Number(sec.failedPinAttempts) || 0) + 1;
     const lock = failed >= cfg.pinMaxAttempts;
     await secRef.update({ failedPinAttempts: lock ? 0 : failed, pinLockedUntil: lock ? minutes(cfg.pinLockMinutes) : null });

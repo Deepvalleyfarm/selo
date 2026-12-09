@@ -29,8 +29,8 @@ android {
         applicationId = "selo.Nachipa01"
         minSdk = 26
         targetSdk = 36
-        versionCode = 56
-        versionName = "7.19.0"
+        versionCode = 57
+        versionName = "7.20.0"
         vectorDrawables { useSupportLibrary = true }
         // Named Firestore database shared with the web back office
         buildConfigField("String", "FIRESTORE_DB_ID", "\"ai-studio-611c950c-febe-47c1-afff-35dcb0788339\"")
@@ -118,6 +118,8 @@ dependencies {
     implementation("androidx.media3:media3-common:1.8.0")
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
     implementation("com.google.mlkit:image-labeling:17.0.9")
+    // QR / barcode scanning (bundled model: works offline, no Play Services download): driver ID check on passenger trips.
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
     implementation("com.google.zxing:core:3.5.3") // QR code on the verified rider ID
     // Google Maps SDK for Android (map display only) + marker clustering; osmdroid is the fallback for builds without a key

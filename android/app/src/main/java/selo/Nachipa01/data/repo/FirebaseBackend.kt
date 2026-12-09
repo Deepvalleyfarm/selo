@@ -158,7 +158,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val log = selo.Nachipa01.data.log.ActivityLog
         log.setMsisdn(msisdn)
         log.action("login_attempt")
-        val res = call("auth_loginWithPin", mapOf("msisdn" to msisdn, "pin" to pin))
+        val fix = selo.Nachipa01.ui.components.LastFix.fresh(600_000)
+        val res = call("auth_loginWithPin", mapOf("msisdn" to msisdn, "pin" to pin, "location" to fix?.let { mapOf("lat" to it.first, "lng" to it.second) }))
         // Each later step is logged separately, so a failure after the PIN check shows exactly where it stopped.
         runCatching { auth.signInWithCustomToken(res["token"] as String).await() }
             .onFailure { log.error("login_sign_in", "${it.javaClass.simpleName}: ${it.message}"); throw BackendException("We couldn't sign you in (${it.message}). Try again.") }
@@ -1287,4 +1288,89 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         try { storage.reference.child(path).putPhoto(photo) } catch (e: Exception) { throw BackendException("We couldn't upload the photo. Check your connection and try again.") }
         return (call("delivery_addEvidence", mapOf("kind" to kind, "id" to id, "path" to path, "stage" to stage, "lat" to lat, "lng" to lng))["count"] as? Number)?.toInt() ?: 1
     }
+
+    /* ======================================================== Guardian */
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun guardianStatus(): GuardianStatus {
+        val r = call("guardian_status", emptyMap())
+        fun n(v: Any?) = (v as? Number)?.toInt() ?: 0
+        val o = r["openIncident"] as? Map<*, *>
+        return GuardianStatus(r["on"] == true, r["tripsOn"] == true,
+            (r["contacts"] as? List<Map<*, *>>).orEmpty().map { GuardianContact(it["id"] as? String ?: "", it["name"] as? String ?: "", it["relation"] as? String ?: "other",
+                it["phone"] as? String ?: "", it["status"] as? String ?: "pending", it["verified"] == true, it["imported"] == true) },
+            (r["maxContacts"] as? Number)?.toInt() ?: 3, r["silentSos"] == true, r["hasDistressPin"] == true,
+            o?.let { GuardianIncident(it["id"] as? String ?: "", it["kind"] as? String ?: "sos", it["state"] as? String ?: "open", it["shareUrl"] as? String ?: "", n(it["contactsNotified"])) },
+            (r["emergencyNumbers"] as? List<Map<*, *>>).orEmpty().map { EmergencyNumber(it["label"] as? String ?: "", it["number"] as? String ?: "") })
+    }
+    override suspend fun guardianAddContact(name: String, phone: String, relation: String) =
+        call("guardian_contactAdd", mapOf("name" to name, "phone" to phone, "relation" to relation))["contactId"] as String
+    override suspend fun guardianResendCode(contactId: String) { call("guardian_contactResend", mapOf("contactId" to contactId)) }
+    override suspend fun guardianVerifyContact(contactId: String, code: String): ContactVerifyResult {
+        val r = call("guardian_contactVerify", mapOf("contactId" to contactId, "code" to code))
+        return ContactVerifyResult(r["status"] == "verified", (r["attemptsLeft"] as? Number)?.toInt())
+    }
+    override suspend fun guardianRemoveContact(contactId: String) { call("guardian_contactRemove", mapOf("contactId" to contactId)) }
+    override suspend fun guardianSettings(silentSos: Boolean?, currentPin: String?, distressPin: String?, clearDistressPin: Boolean): Pair<Boolean, Boolean> {
+        val r = call("guardian_settings", buildMap {
+            silentSos?.let { put("silentSos", it) }; currentPin?.let { put("currentPin", it) }; distressPin?.let { put("distressPin", it) }
+            if (clearDistressPin) put("clearDistressPin", true) })
+        return (r["silentSos"] == true) to (r["hasDistressPin"] == true)
+    }
+    override suspend fun guardianSos(lat: Double?, lng: Double?, accuracy: Float?, kind: String, silent: Boolean, tripId: String?, note: String): GuardianSosResult? {
+        val r = call("guardian_sos", mapOf("lat" to lat, "lng" to lng, "accuracy" to accuracy, "kind" to kind, "silent" to silent, "tripId" to tripId, "note" to note))
+        val id = r["incidentId"] as? String ?: return null
+        return GuardianSosResult(id, r["shareUrl"] as? String ?: "", (r["contactsNotified"] as? Number)?.toInt() ?: 0, (r["contactsVerified"] as? Number)?.toInt() ?: 0, r["kind"] as? String ?: kind)
+    }
+    override suspend fun guardianUpdate(incidentId: String, lat: Double?, lng: Double?, accuracy: Float?, safe: Boolean) {
+        call("guardian_sosUpdate", if (safe) mapOf("incidentId" to incidentId, "safe" to true) else mapOf("incidentId" to incidentId, "lat" to lat, "lng" to lng, "accuracy" to accuracy))
+    }
+    override suspend fun guardianPing(lat: Double, lng: Double, accuracy: Float?) { runCatching { call("guardian_ping", mapOf("lat" to lat, "lng" to lng, "accuracy" to accuracy)) } }
+
+    /* ======================================================== Passenger trips */
+    private fun Place.toTripPlace() = mapOf("lat" to lat, "lng" to lng, "label" to label.ifBlank { address })
+    private fun Map<*, *>.num(k: String) = (this[k] as? Number)
+    private fun Map<*, *>.toTripPlace() = TripPlace(this["label"] as? String ?: "", num("lat")?.toDouble() ?: 0.0, num("lng")?.toDouble() ?: 0.0)
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun tripQuote(pickup: Place, dropoff: Place, seats: Int): TripQuote {
+        val r = call("trip_quote", mapOf("pickup" to pickup.toTripPlace(), "dropoff" to dropoff.toTripPlace(), "seats" to seats))
+        return TripQuote(r.num("distanceKm")?.toDouble() ?: 0.0, r.num("etaMin")?.toInt() ?: 0, r["approximate"] == true, r["currency"] as? String ?: "ZMW",
+            (r["options"] as? List<Map<*, *>>).orEmpty().map { TripOption(it["categoryId"] as String, it["label"] as? String ?: "", it.num("seats")?.toInt() ?: 1, it.num("fareNgwee")?.toLong() ?: 0) })
+    }
+    override suspend fun tripRequest(pickup: Place, dropoff: Place, seats: Int, categoryId: String, expectedFareNgwee: Long, walletMsisdn: String, shareWithContacts: Boolean, note: String) =
+        call("trip_request", mapOf("pickup" to pickup.toTripPlace(), "dropoff" to dropoff.toTripPlace(), "seats" to seats, "categoryId" to categoryId,
+            "expectedFareNgwee" to expectedFareNgwee, "walletMsisdn" to walletMsisdn, "shareWithContacts" to shareWithContacts, "note" to note))["tripId"] as String
+    override suspend fun tripRetryPayment(tripId: String, walletMsisdn: String) { call("trip_retryPayment", mapOf("tripId" to tripId, "walletMsisdn" to walletMsisdn)) }
+    override suspend fun tripGet(tripId: String): TripDetail {
+        val r = call("trip_get", mapOf("tripId" to tripId))
+        val p = r["passenger"] as? Map<*, *>
+        val d = (r["driver"] as? Map<*, *>)?.let { TripDriver(it["name"] as? String ?: "Driver", it["plate"] as? String, it["vehicle"] as? String, it["photoUrl"] as? String,
+            it["riderCode"] as? String, it["msisdn"] as? String, it["verifiedByPassenger"] == true, it.num("lat")?.toDouble(), it.num("lng")?.toDouble()) }
+        return TripDetail(r["id"] as? String ?: tripId, r["status"] as? String ?: "", (r["pickup"] as? Map<*, *>)?.toTripPlace() ?: TripPlace("", 0.0, 0.0),
+            (r["dropoff"] as? Map<*, *>)?.toTripPlace() ?: TripPlace("", 0.0, 0.0), r.num("seats")?.toInt() ?: 1, r.num("distanceKm")?.toDouble() ?: 0.0, r.num("etaMin")?.toInt() ?: 0,
+            r["vehicleLabel"] as? String ?: "", r["currency"] as? String ?: "ZMW", r.num("fareNgwee")?.toLong(), r.num("driverEarningsNgwee")?.toLong(),
+            r["paymentStatus"] as? String, r["paymentFailure"] as? String, p?.get("name") as? String, p?.get("msisdn") as? String, d,
+            r["boardingPin"] as? String, r["shareUrl"] as? String, r["shareWithContacts"] == true, r["overdue"] == true, r["canConfirm"] == true)
+    }
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun tripMine(): List<TripRow> = (call("trip_mine", emptyMap())["trips"] as? List<Map<*, *>>).orEmpty().map {
+        TripRow(it["id"] as String, it["as"] as? String ?: "passenger", it["status"] as? String ?: "", it["pickup"] as? String ?: "", it["dropoff"] as? String ?: "",
+            it["vehicleLabel"] as? String ?: "", it["currency"] as? String ?: "ZMW", it.num("amountNgwee")?.toLong() ?: 0, it.num("createdAtMs")?.toLong()) }
+    override suspend fun tripVerifyDriver(tripId: String, code: String) = call("trip_verifyDriver", mapOf("tripId" to tripId, "code" to code))["match"] == true
+    override suspend fun tripCancel(tripId: String, reason: String) { call("trip_cancel", mapOf("tripId" to tripId, "reason" to reason)) }
+    override suspend fun tripConfirmArrival(tripId: String) { call("trip_confirmArrival", mapOf("tripId" to tripId)) }
+    override suspend fun tripReportIssue(tripId: String, text: String) { call("trip_reportIssue", mapOf("tripId" to tripId, "text" to text)) }
+    override suspend fun tripCheckInOk(tripId: String) { call("trip_checkInOk", mapOf("tripId" to tripId)) }
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun riderTripOffers(): TripOffers {
+        val r = call("rider_tripOffers", emptyMap())
+        return TripOffers((r["offers"] as? List<Map<*, *>>).orEmpty().map { TripOffer(it["id"] as String, it["pickup"] as? String ?: "", it["dropoff"] as? String ?: "",
+            it.num("distanceKm")?.toDouble() ?: 0.0, it.num("seats")?.toInt() ?: 1, it["vehicleLabel"] as? String ?: "", it["currency"] as? String ?: "ZMW",
+            it.num("driverEarningsNgwee")?.toLong() ?: 0) }, r["activeTripId"] as? String)
+    }
+    override suspend fun riderAcceptTrip(tripId: String) { call("rider_acceptTrip", mapOf("tripId" to tripId)) }
+    override suspend fun riderDeclineTrip(tripId: String) { call("rider_declineTrip", mapOf("tripId" to tripId)) }
+    override suspend fun riderWithdrawTrip(tripId: String, reason: String) { call("rider_withdrawTrip", mapOf("tripId" to tripId, "reason" to reason)) }
+    override suspend fun riderTripArrived(tripId: String, lat: Double?, lng: Double?) { call("rider_tripArrived", mapOf("tripId" to tripId, "lat" to lat, "lng" to lng)) }
+    override suspend fun riderTripStart(tripId: String, pin: String) { call("rider_tripStart", mapOf("tripId" to tripId, "pin" to pin)) }
+    override suspend fun riderTripEnd(tripId: String, lat: Double?, lng: Double?) = call("rider_tripEnd", mapOf("tripId" to tripId, "lat" to lat, "lng" to lng))["status"] as? String ?: "COMPLETED"
 }

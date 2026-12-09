@@ -49,6 +49,13 @@
         }
       },
       {
+        "source": "/r/**",
+        "function": {
+          "functionId": "trip_view",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/g/**",
         "function": {
           "functionId": "growth_link",

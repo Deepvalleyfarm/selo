@@ -280,7 +280,43 @@ interface Backend {
     suspend fun closeSos(alertId: String, safe: Boolean)
     suspend fun riderIdCard(): RiderIdCard
     suspend fun addDeliveryEvidence(kind: String, id: String, photo: android.net.Uri, stage: String, lat: Double?, lng: Double?): Int
+
+    // ------------------------------------------------ Guardian (off by default; the demo build has it off)
+    suspend fun guardianStatus(): GuardianStatus = GuardianStatus()
+    suspend fun guardianAddContact(name: String, phone: String, relation: String): String = throw BackendException(GUARDIAN_OFF)
+    suspend fun guardianResendCode(contactId: String): Unit = throw BackendException(GUARDIAN_OFF)
+    suspend fun guardianVerifyContact(contactId: String, code: String): ContactVerifyResult = throw BackendException(GUARDIAN_OFF)
+    suspend fun guardianRemoveContact(contactId: String): Unit = throw BackendException(GUARDIAN_OFF)
+    suspend fun guardianSettings(silentSos: Boolean? = null, currentPin: String? = null, distressPin: String? = null, clearDistressPin: Boolean = false): Pair<Boolean, Boolean> = throw BackendException(GUARDIAN_OFF)
+    /** kind = "sos" | "share"; silent = true sends a silent SOS (returns null: nothing on screen). */
+    suspend fun guardianSos(lat: Double?, lng: Double?, accuracy: Float?, kind: String = "sos", silent: Boolean = false, tripId: String? = null, note: String = ""): GuardianSosResult? = throw BackendException(GUARDIAN_OFF)
+    suspend fun guardianUpdate(incidentId: String, lat: Double? = null, lng: Double? = null, accuracy: Float? = null, safe: Boolean = false): Unit = throw BackendException(GUARDIAN_OFF)
+    suspend fun guardianPing(lat: Double, lng: Double, accuracy: Float?) {}
+
+    // ------------------------------------------------ Passenger trips (off by default)
+    suspend fun tripQuote(pickup: Place, dropoff: Place, seats: Int): TripQuote = throw BackendException(TRIPS_OFF)
+    suspend fun tripRequest(pickup: Place, dropoff: Place, seats: Int, categoryId: String, expectedFareNgwee: Long, walletMsisdn: String, shareWithContacts: Boolean, note: String): String = throw BackendException(TRIPS_OFF)
+    suspend fun tripRetryPayment(tripId: String, walletMsisdn: String): Unit = throw BackendException(TRIPS_OFF)
+    suspend fun tripGet(tripId: String): TripDetail = throw BackendException(TRIPS_OFF)
+    suspend fun tripMine(): List<TripRow> = emptyList()
+    suspend fun tripVerifyDriver(tripId: String, code: String): Boolean = throw BackendException(TRIPS_OFF)
+    suspend fun tripCancel(tripId: String, reason: String): Unit = throw BackendException(TRIPS_OFF)
+    suspend fun tripConfirmArrival(tripId: String): Unit = throw BackendException(TRIPS_OFF)
+    suspend fun tripReportIssue(tripId: String, text: String): Unit = throw BackendException(TRIPS_OFF)
+    suspend fun tripCheckInOk(tripId: String): Unit = throw BackendException(TRIPS_OFF)
+    suspend fun riderTripOffers(): TripOffers = TripOffers(emptyList(), null)
+    suspend fun riderAcceptTrip(tripId: String): Unit = throw BackendException(TRIPS_OFF)
+    suspend fun riderDeclineTrip(tripId: String): Unit = throw BackendException(TRIPS_OFF)
+    suspend fun riderWithdrawTrip(tripId: String, reason: String): Unit = throw BackendException(TRIPS_OFF)
+    suspend fun riderTripArrived(tripId: String, lat: Double?, lng: Double?): Unit = throw BackendException(TRIPS_OFF)
+    /** A wrong PIN throws with the attempts left. */
+    suspend fun riderTripStart(tripId: String, pin: String): Unit = throw BackendException(TRIPS_OFF)
+    /** Returns the new status: COMPLETED or AWAITING_CONFIRMATION. */
+    suspend fun riderTripEnd(tripId: String, lat: Double?, lng: Double?): String = throw BackendException(TRIPS_OFF)
 }
+
+const val GUARDIAN_OFF = "Guardian isn't switched on in your country yet."
+const val TRIPS_OFF = "Passenger trips aren't available in your area yet."
 
 /** Everything the AI pre-fill + review screen sends when posting (PRD v6.1 §4.1). */
 data class PublishRequest(

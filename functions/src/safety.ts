@@ -54,6 +54,16 @@ export const rider_sos = onCall({ secrets: [...SMS_SECRETS, SMS_API_KEY] }, asyn
   const { uid } = requireUser(req, "RIDER");
   if (!isLL(req.data)) throw new HttpsError("invalid-argument", "We need your location to send help. Turn location on and try again.");
   const kind = req.data?.kind === "SHARE" ? "SHARE" : "SOS";
+  // Guardian on for the rider's country: the same SOS goes through the Guardian service (verified contacts, caps, Command Centre).
+  const G = await import("./guardian");
+  const cc = String((await db.doc(`users/${uid}`).get()).get("countryCode") ?? "ZM");
+  if ((await import("./guardian/model")).guardianOn(await G.loadGuardian(), cc)) {
+    const r = await G.raiseIncident({ uid, kind: kind === "SHARE" ? "share" : "sos", lat: Number(req.data.lat), lng: Number(req.data.lng), accuracy: Number(req.data?.accuracy) || null,
+      note: req.data?.note, orderId: typeof req.data?.orderId === "string" ? req.data.orderId.slice(0, 40) : null, source: "rider_sos" });
+    const first = (await db.collection(`users/${uid}/guardianContacts`).where("status", "==", "verified").limit(1).get()).docs[0];
+    return { alertId: r.incidentId, shareUrl: r.shareUrl, mapsUrl: mapsLink(Number(req.data.lat), Number(req.data.lng)), contactNotified: r.contactsNotified > 0,
+      hasContact: r.contactsVerified > 0, contactName: first?.get("name") ?? null, contactsNotified: r.contactsNotified };
+  }
   const at = { lat: Number(req.data.lat), lng: Number(req.data.lng) };
   const recent = await db.collection("sosAlerts").where("riderUid", "==", uid).where("status", "==", "OPEN").limit(1).get();
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
@@ -100,21 +110,29 @@ export const sos_view = onRequest(async (req, res) => {
   const token = String(req.path.split("/").pop() ?? "").slice(0, 40);
   const q = token ? await db.collection("sosAlerts").where("token", "==", token).limit(1).get() : null;
   const a = q?.docs[0]?.data();
-  if (!a) { res.status(404).send("This link has expired."); return; }
-  const live = a.status === "OPEN" ? (await db.doc(`riderLocations/${a.riderUid}`).get()).data() : null;
+  const G = await import("./guardian"), M = await import("./guardian/model");
+  const gcfg = await G.loadGuardian();
+  if (!a || !M.linkLive({ state: a.state, status: a.status, closedAtMs: a.closedAtMs ?? a.closedAt?.toMillis?.() ?? null, linkRevoked: a.linkRevoked === true }, gcfg, Date.now())) {
+    res.status(404).set("Cache-Control", "no-store").send("This link has expired."); return;
+  }
+  // Riders: their live position. Everyone else: the incident's latest position (app updates).
+  const live = a.status === "OPEN" && a.riderUid ? (await db.doc(`riderLocations/${a.riderUid}`).get()).data() : null;
+  const emergency = M.numbersLine(M.numbersFor(gcfg, a.countryCode ?? "ZM"));
+  const isRider = !!a.riderUid || a.role === "RIDER";
   const lat = Number(live?.lat ?? a.lat), lng = Number(live?.lng ?? a.lng);
   const when = ((live?.at ?? a.updatedAt) as Timestamp | undefined)?.toDate().toLocaleString("en-GB", { timeZone: "Africa/Lusaka", timeStyle: "short", dateStyle: "medium" }) ?? "";
   res.set("Cache-Control", "no-store").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${a.status === "OPEN" ? '<meta http-equiv="refresh" content="20">' : ""}<meta name="robots" content="noindex"><title>${a.kind === "SOS" ? "SOS" : "Shared location"} · SeloNaChipa</title>
+${a.status === "OPEN" ? '<meta http-equiv="refresh" content="20">' : ""}<meta name="robots" content="noindex"><title>${a.kind === "SHARE" || a.kind === "share" ? "Shared location" : "SOS"} · SeloNaChipa</title>
 <style>body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#f4f4f6;color:#111}.c{max-width:480px;margin:auto;background:#fff;border-radius:16px;padding:20px}
-.b{display:inline-block;border-radius:99px;padding:4px 12px;font-weight:800;color:#fff;background:${a.status === "OPEN" ? (a.kind === "SOS" ? "#C8102E" : "#0F766E") : "#166534"}}
+.b{display:inline-block;border-radius:99px;padding:4px 12px;font-weight:800;color:#fff;background:${a.status === "OPEN" ? (a.kind === "SHARE" || a.kind === "share" ? "#0F766E" : "#C8102E") : "#166534"}}
 a.btn{display:block;text-align:center;background:#C8102E;color:#fff;padding:14px;border-radius:12px;font-weight:800;text-decoration:none;margin-top:12px}.m{color:#6b7280;font-size:13px}</style></head>
-<body><div class="c"><span class="b">${a.status === "OPEN" ? (a.kind === "SOS" ? "SOS · NEEDS HELP" : "LIVE LOCATION") : a.status === "SAFE" ? "SAFE" : "CLOSED"}</span>
-<h2>${esc(a.riderName)}</h2><p>Verified SeloNaChipa rider${a.plate ? ` · plate <b>${esc(a.plate)}</b>` : ""}</p>
+<body><div class="c"><span class="b">${a.status === "OPEN" ? (a.kind === "SHARE" || a.kind === "share" ? "LIVE LOCATION" : "SOS · NEEDS HELP") : a.status === "SAFE" ? "SAFE" : "CLOSED"}</span>
+<h2>${esc(a.riderName || a.name)}</h2><p>${isRider ? `Verified SeloNaChipa rider${a.plate ? ` · plate <b>${esc(a.plate)}</b>` : ""}` : "SeloNaChipa user"}</p>
+${a.trip ? `<p>On a SeloNaChipa trip${a.trip.driver ? ` with <b>${esc(a.trip.driver)}</b>` : ""}${a.trip.plate ? ` · plate <b>${esc(a.trip.plate)}</b>` : ""}${a.trip.vehicle ? ` · ${esc(a.trip.vehicle)}` : ""}</p>` : ""}
 <p class="m">Last position ${esc(when)}${a.note ? ` · “${esc(a.note)}”` : ""}</p>
 <a class="btn" href="${mapsLink(lat, lng)}">Open location in Maps</a>
-${a.riderMsisdn && a.status === "OPEN" ? `<a class="btn" style="background:#111" href="tel:${esc(a.riderMsisdn)}">Call ${esc(a.riderName.split(" ")[0])}</a>` : ""}
-<p class="m">Emergency: Police 999 · Ambulance 991 · SeloNaChipa support +260 978 070 734</p></div></body></html>`);
+${(a.riderMsisdn || a.msisdn) && a.status === "OPEN" ? `<a class="btn" style="background:#111" href="tel:${esc(a.riderMsisdn || a.msisdn)}">Call ${esc(String(a.riderName || a.name || "them").split(" ")[0])}</a>` : ""}
+<p class="m">Emergency: ${esc(emergency)} · SeloNaChipa support +260 978 070 734</p></div></body></html>`);
 });
 
 const riderCode = () => `SNR-${randomBytes(3).toString("hex").toUpperCase()}`;

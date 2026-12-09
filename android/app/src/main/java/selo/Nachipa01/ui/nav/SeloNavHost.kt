@@ -178,9 +178,15 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable(R.REVIEW) { ReviewListingScreen(onBack = { nav.popBackStack() }, onDone = {
             app.resetListingFlow(); app.session.value?.let { nav.goHome(it) } }, onPreview = { nav.navigate(R.PREVIEW) }) }
 
+        composable("guardian") { selo.Nachipa01.ui.screens.safety.GuardianScreen { nav.popBackStack() } }
+        composable("trips") { selo.Nachipa01.ui.screens.trips.TripsHome(onBack = { nav.popBackStack() }, onBook = { nav.navigate("tripBook") }, onOpen = { nav.navigate("trip/$it") }) }
+        composable("tripBook") { selo.Nachipa01.ui.screens.trips.TripBookScreen(onBack = { nav.popBackStack() }, onBooked = { id -> nav.navigate("trip/$id") { popUpTo("trips") } }) }
+        composable("trip/{id}") { e -> selo.Nachipa01.ui.screens.trips.TripScreen(e.arguments?.getString("id") ?: "") { nav.popBackStack() } }
+        composable("riderTrips") { selo.Nachipa01.ui.screens.trips.RiderTripsScreen { nav.popBackStack() } }
         composable(R.RIDER) { RiderShell(onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }) }
         composable(R.AGENT) { AgentHomeScreen(onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }, onAddListing = { nav.navigate(R.ADD_LISTING) }) }
     }
+    selo.Nachipa01.ui.screens.safety.GuardianHeartbeat()
     ToastHost()
     OfflineBanner()
     }

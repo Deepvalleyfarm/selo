@@ -78,14 +78,14 @@ fun SafetyCentreScreen(back: () -> Unit, open: (String) -> Unit) {
     fun send(kind: String) {
         sending = kind
         locator.locate { fix, problem ->
-            if (fix == null) { sending = null; app.fail("$problem If you're in danger call 999 now."); return@locate }
+            if (fix == null) { sending = null; app.fail("$problem If you're in danger call ${app.guardian.value?.emergencyNumbers?.firstOrNull()?.number ?: "999"} now."); return@locate }
             scope.launch {
                 runCatching { app.backend.sendSos(fix.lat, fix.lng, fix.accuracyM, kind) }.onSuccess { r ->
                     alert = r; st = st?.copy(openAlertId = r.alertId, openAlertUrl = r.shareUrl)
                     if (kind == "SOS") app.ok(if (r.contactNotified) "SOS sent · ${r.contactName ?: "your emergency contact"} has your live location" else "SOS sent to SeloNaChipa operations")
                     else ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_TEXT, "My live location (SeloNaChipa rider): ${r.shareUrl}\nMap: ${r.mapsUrl}"), "Share my location"))
-                }.onFailure { app.fail((it.message ?: "Couldn't send.") + " If you're in danger call 999 now.") }
+                }.onFailure { app.fail((it.message ?: "Couldn't send.") + " If you're in danger call ${app.guardian.value?.emergencyNumbers?.firstOrNull()?.number ?: "999"} now.") }
                 sending = null
             }
         }
@@ -116,7 +116,8 @@ fun SafetyCentreScreen(back: () -> Unit, open: (String) -> Unit) {
                     Text("Your live location keeps updating while the alert is open.", color = Color.White.copy(.9f), fontSize = 13.sp, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button({ ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:999"))) }, colors = ButtonDefaults.buttonColors(containerColor = Color.White)) { Text("Call 999", color = Selo.Red, fontWeight = FontWeight.Bold) }
+                        val em = app.guardian.value?.emergencyNumbers?.firstOrNull()?.number ?: "999"
+                        Button({ ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$em"))) }, colors = ButtonDefaults.buttonColors(containerColor = Color.White)) { Text("Call $em", color = Selo.Red, fontWeight = FontWeight.Bold) }
                         Button({ val aid = alert?.alertId ?: st?.openAlertId ?: return@Button
                             scope.launch { runCatching { app.backend.closeSos(aid, safe = true) }.onSuccess { alert = null; st = st?.copy(openAlertId = null, openAlertUrl = null); app.ok("Marked safe. We've let your contact know.") } } },
                             colors = ButtonDefaults.buttonColors(containerColor = Selo.GreenDark)) { Text("I'm safe", fontWeight = FontWeight.Bold) }

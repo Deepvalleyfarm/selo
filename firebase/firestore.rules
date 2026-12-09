@@ -48,7 +48,18 @@ service cloud.firestore {
     match /riderCover/{id} { allow read: if admin(); allow write: if false; }
     match /riderCoverPremiums/{id} { allow read: if admin(); allow write: if false; }
     match /coverRemittances/{id} { allow read: if admin(); allow write: if false; }
-    match /sosAlerts/{id} { allow read: if signedIn() && (resource.data.riderUid == request.auth.uid || admin()); allow write: if false; }
+    // Guardian incidents: written only by Cloud Functions. A silent / distress incident is never readable from the person's device.
+    // Timeline, notices and location track (subcollections) are server-only: the Command Centre reads them through admin_guardian_incident.
+    match /sosAlerts/{id} { allow read: if (signedIn() && resource.data.riderUid == request.auth.uid && resource.data.get('silent', false) != true) || admin(); allow write: if false; }
+    // Emergency contacts hold code hashes: read and written only through guardian_* functions.
+    match /users/{uid}/guardianContacts/{id} { allow read, write: if false; }
+    match /guardianUsage/{id} { allow read, write: if false; }
+    // Passenger trips: passenger and assigned driver read the trip; the boarding PIN, timeline and everything else go
+    // through trip_* functions only (the driver must never read the PIN). Written only by Cloud Functions.
+    match /trips/{id} {
+      allow read: if (signedIn() && (resource.data.passengerUid == request.auth.uid || resource.data.riderUid == request.auth.uid)) || admin();
+      allow write: if false;
+    }
     match /performanceReports/{id} { allow read: if signedIn() && (resource.data.uid == request.auth.uid || admin()); allow write: if false; }
     match /listings/{id} {
       allow read: if resource.data.status == 'live' || (signedIn() && (resource.data.sellerUid == request.auth.uid || resource.data.agentUid == request.auth.uid)) || admin();
