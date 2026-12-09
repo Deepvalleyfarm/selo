@@ -13,7 +13,7 @@ Back office → Safety Command Centre → Guardian settings (typing `TURN ON`). 
 | Emergency numbers for each country (ZM ships with Police 999, Ambulance 991) | Super Admin | Guardian settings → Emergency numbers |
 | SMS caps (per incident, per user per day, platform per day, verification codes per contact per day). The platform pays for these SMS. | Super Admin | Guardian settings → SMS caps |
 | Data retention: counsel's decision and a reference | Compliance admin | Guardian settings → Retention |
-| Trips: a published vehicle tariff with the passenger categories (motorbike, car, SUV) | Super Admin | Tariffs, then Passenger trips settings |
+| Rides: ride prices per country (Bike, Saloon car, SUV, optional Minivan) | Super Admin | Safety Command Centre → Guardian settings → Rides |
 
 You can't switch a country on until it has emergency numbers. Retention purging does nothing until a compliance admin
 records counsel's decision (`confirmedAt` and `counselRef`). Until then, location history is kept.
@@ -46,6 +46,18 @@ records counsel's decision (`confirmedAt` and `counselRef`). Until then, locatio
   - Accept or decline; "I've arrived" (radius check); start with the passenger's PIN.
   - End at the destination releases the fare once: driver share, platform fee and Social Fund.
   - Ending elsewhere waits for the passenger to confirm (auto-release after the configured hours).
+
+## Rides are separate from parcels
+
+- **Rides carry people only.** They have their own price list per country in `config/trips.rides`, and never use the goods (parcel) vehicle tariff.
+  - Each ride type is carried only by its own driver vehicle: Bike → Motorbike, Saloon car → Car, SUV → SUV, Minivan → Van.
+  - Pickups, trucks and bicycles never carry passengers.
+- **Parcels carry goods only.** They keep the vehicle tariff (motorbike up to truck).
+- **Price follows the transport chosen:** max(minimum, base + km × per-km), at that type's own rates. The passenger sees every type with its price and picks one.
+- **Order rule (server-enforced):** a Bike must cost less than a Saloon car, and a Saloon car less than an SUV (then a Minivan).
+  - Prices are checked at 1, 3, 8, 15 and 30 km.
+  - Settings that break the order are refused, so the order holds at short and long distances.
+- No prices are preset. The back office offers example Zambia starting prices to edit, and a country can't be switched on without valid prices.
 
 ## Server
 

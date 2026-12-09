@@ -25,7 +25,7 @@ fun ParcelServicesCard() {
     SeloCard(Modifier.clickable { app.navRequest.value = "parcel" }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.LocalShipping, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) { Text("Send a parcel", fontWeight = FontWeight.Bold); Sub("Motorbike, car, SUV, pickup or van · track your parcels and see your history") }
+            Column(Modifier.weight(1f)) { Text("Send a parcel (goods)", fontWeight = FontWeight.Bold); Sub("Goods only, by motorbike up to van · track parcels and see your history. For people, use Ride.") }
             Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
         }
     }

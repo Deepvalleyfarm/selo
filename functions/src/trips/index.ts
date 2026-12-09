@@ -26,7 +26,7 @@ import { formatMoney } from "../country/commerce";
 import { audit, notify, requireAdmin, requireUser, str } from "../util";
 import {
   ACTIVE_TRIP, BOARDING_PIN_ATTEMPTS, PAID_STATES, canMoveTrip, driverProblem, endOutcome, mergeTrips, metres, overdueAfterMin, passengerOptions, tripsOn, tripsProblems,
-  type FareCategory, type TripState, type TripsConfig,
+  type RideType, type TripState, type TripsConfig,
 } from "./model";
 
 export const TRIPS_REF = "config/trips";
@@ -45,19 +45,12 @@ export async function loadTrips(force = false) {
 }
 export const _clearTripsCache = () => { cache = null; };
 
-/** The published vehicle tariff of a country (Zambia: platform config; elsewhere the country's own). */
-type TariffSource = (cc: string) => Promise<{ cats: FareCategory[]; socialFundPct: number; currency: string }>;
-let tariffOverride: TariffSource | null = null;
-/** Tests only: price trips from a fixed tariff without republishing the platform's (shared) tariff set. */
-export const _setTripTariffs = (f: TariffSource | null) => { tariffOverride = f; };
-async function tariffFor(cc: string): Promise<{ cats: FareCategory[]; socialFundPct: number; currency: string }> {
-  if (tariffOverride) return tariffOverride(cc);
+/** Ride prices and money settings of a country: its ride types (config/trips), Social Fund % and currency. */
+async function ridesFor(c: TripsConfig, cc: string): Promise<{ cats: RideType[]; socialFundPct: number; currency: string }> {
   const cfg = await loadConfig();
-  const T = await import("../tariffs");
-  let currency = "ZMW", src: any = cfg;
-  if (cc !== "ZM") { const L = await (await import("../country/local")).localContext(cc); src = L?.tariffs ?? {}; currency = L?.currency ?? currency; }
-  const set = T.activeSet(src);
-  return { cats: (set?.categories ?? []) as FareCategory[], socialFundPct: Number((cfg as any).socialFundPct ?? 5), currency };
+  let currency = "ZMW";
+  if (cc !== "ZM") currency = (await (await import("../country/local")).localContext(cc))?.currency ?? currency;
+  return { cats: c.rides[cc] ?? [], socialFundPct: Number((cfg as any).socialFundPct ?? 5), currency };
 }
 
 function move(tx: Transaction, id: string, from: TripState, to: TripState, extra: Record<string, unknown> = {}, event?: string, by = "system") {
@@ -87,10 +80,10 @@ async function place(v: any, field: string, cc: string): Promise<Place> {
 
 async function quoteFor(cc: string, c: TripsConfig, pickup: Place, dropoff: Place, seats: number) {
   if (pickup.cityId !== dropoff.cityId) throw new HttpsError("failed-precondition", `Trips are within one city for now. Choose a destination in ${pickup.cityName}.`);
-  const t = await tariffFor(cc);
-  if (!t.cats.length) throw new HttpsError("failed-precondition", "Trip prices haven't been published yet.");
+  const t = await ridesFor(c, cc);
+  if (!t.cats.some((x) => x.active)) throw new HttpsError("failed-precondition", "Ride prices haven't been set yet.");
   const r = await routeDistance(pickup, dropoff);
-  const options = passengerOptions(c, t.cats, r.distanceKm, t.socialFundPct, seats);
+  const options = passengerOptions(t.cats, r.distanceKm, t.socialFundPct, seats);
   if (!options.length) throw new HttpsError("failed-precondition", `No vehicle offers ${seats} seat${seats === 1 ? "" : "s"} yet.`);
   return { distanceKm: Math.round(r.distanceKm * 10) / 10, etaMin: Math.ceil(r.durationMin) + 3, approximate: r.approximate, options, currency: t.currency, cats: t.cats };
 }
@@ -663,10 +656,10 @@ export const admin_trip_config = onCall(async (req) => {
   const turnedOn = Object.entries(next.countries).filter(([cc, on]) => on && !before.countries[cc]).map(([cc]) => cc);
   if ((turnedOn.length || (next.enabled && !before.enabled)) && String(req.data?.confirm ?? "") !== "TURN ON")
     throw new HttpsError("failed-precondition", "Turning passenger trips on is a production change. Type TURN ON to confirm.");
-  for (const cc of Object.keys(next.countries).filter((k) => next.countries[k])) {
-    const t = await tariffFor(cc);
-    const p = tripsProblems(next, t.cats.map((x) => x.id));
-    if (p.length) throw new HttpsError("invalid-argument", `${cc}: ${p[0]}`);
+  // Ride prices are checked for every country that has them (and are required where trips are on).
+  for (const cc of new Set([...Object.keys(next.countries).filter((k) => next.countries[k]), ...Object.keys(next.rides)])) {
+    const p = tripsProblems(next, cc);
+    if (p.length) throw new HttpsError("invalid-argument", p[0]);
   }
   await db.doc(TRIPS_REF).set({ ...next, updatedAt: FieldValue.serverTimestamp(), updatedBy: a.email });
   _clearTripsCache();

@@ -78,9 +78,9 @@ fun AccountSettingsCard(open: (String) -> Unit, extra: List<Triple<ImageVector, 
         val g = app.guardian.value
         val safety = listOfNotNull(
             if (g?.on == true) Triple(Icons.Outlined.HealthAndSafety, "Guardian · SOS & trusted contacts") { app.navRequest.value = "guardian" } else null,
-            if (g?.tripsOn == true) Triple(Icons.Outlined.LocalTaxi, "Ride · book a trip") { app.navRequest.value = "trips" } else null)
+            if (g?.tripsOn == true) Triple(Icons.Outlined.LocalTaxi, "Ride · bike, saloon car or SUV (people)") { app.navRequest.value = "trips" } else null)
         val rows = safety + listOf(Triple(Icons.Outlined.Notifications, "Notifications" + (if (unread > 0) " ($unread new)" else "")) { app.navRequest.value = "account?r=inbox" }) + extra + listOf(
-            Triple(Icons.Outlined.LocalShipping, "My parcels · send by motorbike, car, SUV or van") { app.navRequest.value = "parcel" },
+            Triple(Icons.Outlined.LocalShipping, "Parcels · send goods") { app.navRequest.value = "parcel" },
             Triple(Icons.Outlined.Groups, "My Growth Network · invite & earn") { app.navRequest.value = "growth" },
             Triple(Icons.Outlined.Person, "Edit profile & picture") { open("profile") },
             Triple(Icons.Outlined.Receipt, "My receipts") { app.navRequest.value = "receipts" },

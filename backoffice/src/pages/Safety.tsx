@@ -20,7 +20,7 @@ export default function Safety() {
   return <Page title="Safety Command Centre" sub="Guardian incidents from every role · call the person first, then their contacts · escalate with a reason">
     <div className="tabs">
       {(["incidents", "trips", "settings"] as Tab[]).map((t) => <button key={t} className={`tab ${tab === t ? "on" : ""}`} onClick={() => setTab(t)}>
-        {t === "incidents" ? "Incidents" : t === "trips" ? "Passenger trips" : "Guardian settings"}</button>)}
+        {t === "incidents" ? "Incidents" : t === "trips" ? "Rides" : "Guardian settings"}</button>)}
     </div>
     {tab === "incidents" && <Incidents />}
     {tab === "trips" && <Trips />}
@@ -123,7 +123,7 @@ function Trips() {
   const settle = async (action: "release" | "refund") => { if (await run("admin_trip_settle", { tripId: sel.id, action, reason }, action === "release" ? "Fare released to the driver." : "Refund sent to the passenger.")) { setSel(null); setReason(""); load(); } };
   return <>
     <Msg />
-    <Panel title="Passenger trips" right={cfg && <Pill tone={cfg.enabled ? "ok" : "grey"}>{cfg.enabled ? `On: ${Object.keys(cfg.countries ?? {}).filter((c) => cfg.countries[c]).join(", ") || "no country"}` : "Off"}</Pill>}>
+    <Panel title="Rides (people)" right={cfg && <Pill tone={cfg.enabled ? "ok" : "grey"}>{cfg.enabled ? `On: ${Object.keys(cfg.countries ?? {}).filter((c) => cfg.countries[c]).join(", ") || "no country"}` : "Off"}</Pill>}>
       <p><small>Priced from the published vehicle tariff (Tariffs page), paid by mobile money into escrow, released to the driver when the trip ends at the destination. Only ID-verified drivers with a matching vehicle and nothing else on board are offered trips.</small></p>
       <Table rows={rows} onRow={setSel} empty="No trips yet." cols={[
         { h: "Trip", r: (r) => r.id }, { h: "Status", r: (r) => <StatePill s={r.status} /> },
@@ -213,30 +213,67 @@ function Settings() {
   </>;
 }
 
+const RIDE_TIERS = [
+  { id: "bike", label: "Bike", seats: 1, vehicle: "Motorbike" },
+  { id: "saloon", label: "Saloon car", seats: 4, vehicle: "Car" },
+  { id: "suv", label: "SUV", seats: 6, vehicle: "SUV" },
+  { id: "minivan", label: "Minivan", seats: 14, vehicle: "Van" },
+];
+/** Example Zambia starting prices (kwacha) to edit before switching on: a bike is cheapest, then saloon, then SUV. */
+const SUGGESTED_ZM = [
+  { id: "bike", label: "Bike", seats: 1, baseFee: 10, perKm: 4, minFee: 15, platformPct: 8, active: true },
+  { id: "saloon", label: "Saloon car", seats: 4, baseFee: 20, perKm: 7, minFee: 30, platformPct: 8, active: true },
+  { id: "suv", label: "SUV", seats: 6, baseFee: 30, perKm: 10, minFee: 45, platformPct: 8, active: true },
+];
+const COUNTRIES = ["ZM", "ZW", "MW", "TZ", "KE"];
+
 function TripSettings({ cfg: initial, sa, onSaved }: { cfg: any; sa: boolean; onSaved: () => void }) {
-  const [cfg, setCfg] = useState<any>(initial);
+  const [cfg, setCfg] = useState<any>({ ...initial, rides: initial.rides ?? {} });
+  const [cc, setCc] = useState("ZM");
   const [confirm, setConfirm] = useState("");
   const { busy, run, Msg } = useAction();
-  const cats: { id: string; seats: number }[] = cfg.categories ?? [];
-  return <Panel title="Passenger trips" right={<Pill tone={cfg.enabled ? "ok" : "grey"}>{cfg.enabled ? "On" : "Off"}</Pill>}>
+  const list: any[] = cfg.rides?.[cc] ?? [];
+  const setList = (l: any[]) => setCfg({ ...cfg, rides: { ...cfg.rides, [cc]: l } });
+  const row = (id: string) => list.find((r) => r.id === id);
+  const upd = (id: string, patch: any) => {
+    const t = RIDE_TIERS.find((x) => x.id === id)!;
+    const cur = row(id) ?? { id, label: t.label, seats: t.seats, baseFee: 0, perKm: 0, minFee: 0, platformPct: 8, active: true };
+    const next = { ...cur, ...patch };
+    setList(RIDE_TIERS.map((x) => (x.id === id ? next : row(x.id))).filter(Boolean));
+  };
+  const fare = (r: any, km: number) => Math.max(Number(r.minFee) || 0, (Number(r.baseFee) || 0) + km * (Number(r.perKm) || 0));
+  const active = RIDE_TIERS.map((t) => row(t.id)).filter((r) => r && r.active !== false);
+  return <Panel title="Rides (people only)" right={<Pill tone={cfg.enabled ? "ok" : "grey"}>{cfg.enabled ? "On" : "Off"}</Pill>}>
     <Msg />
-    <p><small>Trips use the published vehicle tariff. Choose which tariff categories carry passengers and how many seats. Turning trips on is a production change and a financial feature: type TURN ON.</small></p>
-    <label><input type="checkbox" checked={cfg.enabled} disabled={!sa} onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })} /> Passenger trips on</label>
-    <div>{["ZM", "ZW", "MW", "TZ", "KE"].map((c) => <label key={c} style={{ marginRight: 12 }}><input type="checkbox" checked={cfg.countries?.[c] === true} disabled={!sa}
+    <p><small>Rides carry people, never goods (goods go by Parcels, priced from the vehicle tariff). Each ride type has its own price,
+      paid by the passenger for the transport they choose. A Bike must cost less than a Saloon car, and a Saloon car less than an SUV, at every distance;
+      the server refuses prices that break this. Turning rides on is a production change and a financial feature: type TURN ON.</small></p>
+    <label><input type="checkbox" checked={cfg.enabled} disabled={!sa} onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })} /> Rides on</label>
+    <div>{COUNTRIES.map((c) => <label key={c} style={{ marginRight: 12 }}><input type="checkbox" checked={cfg.countries?.[c] === true} disabled={!sa}
       onChange={(e) => setCfg({ ...cfg, countries: { ...cfg.countries, [c]: e.target.checked } })} /> {c}</label>)}</div>
-    {cats.map((c, k) => <div className="row" key={k} style={{ gap: 8 }}>
-      <input value={c.id} disabled={!sa} onChange={(e) => setCfg({ ...cfg, categories: cats.map((x, j) => j === k ? { ...x, id: e.target.value } : x) })} />
-      <label>Seats<input type="number" value={c.seats} disabled={!sa} onChange={(e) => setCfg({ ...cfg, categories: cats.map((x, j) => j === k ? { ...x, seats: Number(e.target.value) } : x) })} /></label>
-      {sa && <button className="link" onClick={() => setCfg({ ...cfg, categories: cats.filter((_, j) => j !== k) })}>Remove</button>}
-    </div>)}
-    {sa && <><button className="btn out" onClick={() => setCfg({ ...cfg, categories: [...cats, { id: "", seats: 1 }] })}>Add category</button>
-      <div className="grid4">
+    <div className="row" style={{ gap: 8, marginTop: 8 }}>
+      <label>Prices for <select value={cc} onChange={(e) => setCc(e.target.value)}>{COUNTRIES.map((c) => <option key={c}>{c}</option>)}</select></label>
+      <small>in {cc === "ZM" ? "kwacha" : "the country's currency"} (major units)</small>
+      {sa && cc === "ZM" && !list.length && <button className="btn out" onClick={() => setList(SUGGESTED_ZM)}>Fill example starting prices</button>}
+    </div>
+    <div className="tablewrap"><table className="tbl"><thead><tr><th>Ride type</th><th>Driver vehicle</th><th>On</th><th>Seats</th><th>Base fee</th><th>Per km</th><th>Minimum</th><th>Platform %</th><th>3 km</th><th>10 km</th></tr></thead>
+      <tbody>{RIDE_TIERS.map((t) => { const r = row(t.id); const on = !!r && r.active !== false;
+        const num = (k: string) => <input type="number" step="0.5" style={{ width: 70 }} disabled={!sa || !on} value={r?.[k] ?? ""} onChange={(e) => upd(t.id, { [k]: Number(e.target.value) })} />;
+        return <tr key={t.id}>
+          <td>{t.label}</td><td>{t.vehicle}</td>
+          <td><input type="checkbox" checked={on} disabled={!sa} onChange={(e) => upd(t.id, { active: e.target.checked })} /></td>
+          <td>{num("seats")}</td><td>{num("baseFee")}</td><td>{num("perKm")}</td><td>{num("minFee")}</td><td>{num("platformPct")}</td>
+          <td>{on ? fare(r, 3).toFixed(2) : "—"}</td><td>{on ? fare(r, 10).toFixed(2) : "—"}</td>
+        </tr>; })}</tbody></table></div>
+    {active.slice(1).some((r, i) => fare(r, 3) <= fare(active[i], 3) || fare(r, 10) <= fare(active[i], 10)) &&
+      <p style={{ color: "#b91c1c" }}><small>Each type must cost more than the one above it. Raise the dearer type's prices.</small></p>}
+    {sa && <><div className="grid4">
         <label>Driver search (min)<input type="number" value={cfg.maxSearchMin} onChange={(e) => setCfg({ ...cfg, maxSearchMin: Number(e.target.value) })} /></label>
         <label>Pickup radius (m)<input type="number" value={cfg.arriveRadiusM} onChange={(e) => setCfg({ ...cfg, arriveRadiusM: Number(e.target.value) })} /></label>
         <label>Drop-off radius (m)<input type="number" value={cfg.endRadiusM} onChange={(e) => setCfg({ ...cfg, endRadiusM: Number(e.target.value) })} /></label>
         <label>Passenger confirms within (h)<input type="number" value={cfg.confirmHours} onChange={(e) => setCfg({ ...cfg, confirmHours: Number(e.target.value) })} /></label>
       </div>
-      <input placeholder="Type TURN ON when switching trips on" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-      <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_trip_config", { set: cfg, confirm }, "Passenger trip settings saved.")) { setConfirm(""); onSaved(); } }}>Save trip settings</button></>}
+      <input placeholder="Type TURN ON when switching rides on" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+      <button className="btn" disabled={busy} onClick={async () => { const { categories, ...set } = cfg; if (await run("admin_trip_config", { set, confirm }, "Ride settings saved.")) { setConfirm(""); onSaved(); } }}>Save ride settings</button></>}
   </Panel>;
 }

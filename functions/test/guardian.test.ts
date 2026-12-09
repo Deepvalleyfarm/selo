@@ -4,7 +4,7 @@ import {
   linkLive, locationPurgeBefore, maskPhone, mergeConfig, numbersFor, numbersLine, smsAllowance, sosContactSms, staffMove,
 } from "../src/guardian/model";
 import {
-  canMoveTrip, driverProblem, endOutcome, metres, mergeTrips, overdueAfterMin, passengerOptions, tripFare, tripsOn, tripsProblems, type FareCategory,
+  canMoveTrip, driverProblem, endOutcome, metres, mergeTrips, overdueAfterMin, passengerOptions, ridePriceProblems, tripFare, tripsOn, tripsProblems, type RideType,
 } from "../src/trips/model";
 
 describe("Guardian incidents", () => {
@@ -109,12 +109,12 @@ describe("Guardian contacts and the distress PIN (recommendation 4)", () => {
   });
 });
 
-const CATS: FareCategory[] = [
-  { id: "motorbike", label: "Motorbike", baseFee: 10, perKm: 3.5, minFee: 20, platformPct: 8, vehicles: ["Motorbike"], active: true },
-  { id: "car", label: "Car / sedan", baseFee: 20, perKm: 6.5, minFee: 35, platformPct: 8, vehicles: ["Car"], active: true },
-  { id: "suv", label: "SUV", baseFee: 25, perKm: 7.5, minFee: 40, platformPct: 8, vehicles: ["SUV"], active: false },
-  { id: "van", label: "Van", baseFee: 40, perKm: 10, minFee: 60, platformPct: 8, vehicles: ["Van"], active: true },
-];
+const RIDES: RideType[] = mergeTrips({ rides: { ZM: [
+  { id: "suv", baseFee: 30, perKm: 10, minFee: 45, seats: 6 },
+  { id: "bike", baseFee: 10, perKm: 4, minFee: 15, seats: 1 },
+  { id: "saloon", baseFee: 20, perKm: 7, minFee: 30, seats: 4 },
+  { id: "minivan", baseFee: 40, perKm: 12, minFee: 60, seats: 14, active: false },
+] } as any }).rides.ZM;
 
 describe("Passenger trips (recommendation 1)", () => {
   it("are off by default per country", () => {
@@ -122,19 +122,40 @@ describe("Passenger trips (recommendation 1)", () => {
     expect(tripsOn(c, "ZM")).toBe(false);
     expect(tripsOn({ ...c, enabled: true, countries: { ZM: true } }, "ZM")).toBe(true);
   });
-  it("fare comes from the published vehicle tariff: minimum, then base + km × rate; driver gets fare less platform and Social Fund", () => {
-    expect(tripFare(CATS[1], 1, 5)).toEqual({ fareNgwee: 3500, platformFeeNgwee: 280, socialFundNgwee: 175, driverEarningsNgwee: 3045 });
-    const f = tripFare(CATS[1], 10, 5);
-    expect(f.fareNgwee).toBe(8500);
+  it("each ride type has its own price: minimum, then base + km × rate; driver gets fare less platform and Social Fund", () => {
+    const saloon = RIDES.find((r) => r.id === "saloon")!;
+    expect(tripFare(saloon, 1, 5)).toEqual({ fareNgwee: 3000, platformFeeNgwee: 240, socialFundNgwee: 150, driverEarningsNgwee: 2610 });
+    const f = tripFare(saloon, 10, 5);
+    expect(f.fareNgwee).toBe(9000);
     expect(f.platformFeeNgwee + f.socialFundNgwee + f.driverEarningsNgwee).toBe(f.fareNgwee);
   });
-  it("only passenger categories that are published and active, with enough seats, cheapest first", () => {
-    const c = mergeTrips(null);
-    expect(passengerOptions(c, CATS, 5, 5).map((o) => o.categoryId)).toEqual(["motorbike", "car"]);
-    expect(passengerOptions(c, CATS, 5, 5, 2).map((o) => o.categoryId)).toEqual(["car"]);
-    expect(passengerOptions(c, CATS, 5, 5, 5)).toEqual([]);
-    expect(tripsProblems(c, ["motorbike", "car"])).toContain('"suv" isn\'t in the published vehicle tariff.');
-    expect(tripsProblems(c, ["motorbike", "car", "suv"])).toEqual([]);
+  it("ride types are people carriers only, ordered bike → saloon → SUV, each on its own vehicles", () => {
+    expect(RIDES.map((r) => r.id)).toEqual(["bike", "saloon", "suv", "minivan"]);
+    expect(RIDES.find((r) => r.id === "bike")!.vehicles).toEqual(["Motorbike"]);
+    expect(RIDES.find((r) => r.id === "suv")!.vehicles).toEqual(["SUV"]);
+    // goods vehicles and unknown ids are dropped
+    expect(mergeTrips({ rides: { ZM: [{ id: "truck", baseFee: 1, perKm: 1, minFee: 1 }, { id: "pickup" }] } } as any).rides.ZM).toEqual([]);
+  });
+  it("a bike is always cheaper than a saloon, and a saloon cheaper than an SUV, at every distance", () => {
+    for (const km of [0.5, 2, 5, 12, 40]) {
+      const [bike, saloon, suv] = passengerOptions(RIDES, km, 5).map((o) => o.fareNgwee);
+      expect(bike).toBeLessThan(saloon);
+      expect(saloon).toBeLessThan(suv);
+    }
+    expect(ridePriceProblems(RIDES)).toEqual([]);
+    // a saloon priced like a bike is refused
+    const flat = RIDES.map((r) => r.id === "saloon" ? { ...r, baseFee: 10, perKm: 4, minFee: 15 } : r);
+    expect(ridePriceProblems(flat).join()).toMatch(/Saloon car must cost more than Bike/);
+    // an SUV that is dearer at short range but cheaper on long trips is refused too
+    const crossing = RIDES.map((r) => r.id === "suv" ? { ...r, perKm: 5 } : r);
+    expect(ridePriceProblems(crossing).join()).toMatch(/SUV must cost more than Saloon car/);
+  });
+  it("options: active types with enough seats, bike first; a country needs prices before switching on", () => {
+    expect(passengerOptions(RIDES, 5, 5).map((o) => o.categoryId)).toEqual(["bike", "saloon", "suv"]);
+    expect(passengerOptions(RIDES, 5, 5, 2).map((o) => o.categoryId)).toEqual(["saloon", "suv"]);
+    expect(passengerOptions(RIDES, 5, 5, 7)).toEqual([]);
+    expect(tripsProblems(mergeTrips(null), "ZM").join()).toMatch(/at least one ride type/);
+    expect(tripsProblems(mergeTrips({ rides: { ZM: RIDES } } as any), "ZM")).toEqual([]);
   });
   it("states only move forward; a driver withdrawing returns the trip to searching", () => {
     expect(canMoveTrip("SEARCHING", "DRIVER_ASSIGNED")).toBe(true);

@@ -92,7 +92,7 @@ fun MoreMenu(profile: RiderProfile?, open: (String) -> Unit, onLogout: () -> Uni
             Column(Modifier.background(Color.White, RoundedCornerShape(14.dp))) {
                 MenuRow(Icons.Outlined.HealthAndSafety, "Safety Centre · SOS") { open("safety") }
                 if (app.guardian.value?.on == true) MenuRow(Icons.Outlined.ContactPhone, "Guardian · trusted contacts & distress PIN") { app.navRequest.value = "guardian" }
-                if (app.guardian.value?.tripsOn == true) MenuRow(Icons.Outlined.LocalTaxi, "Passenger trips") { app.navRequest.value = "riderTrips" }
+                if (app.guardian.value?.tripsOn == true) MenuRow(Icons.Outlined.LocalTaxi, "Rides · passenger trips") { app.navRequest.value = "riderTrips" }
                 MenuRow(Icons.Outlined.Groups, "My Growth Network · invite & earn") { app.navRequest.value = "growth" }
                 MenuRow(Icons.Outlined.Assessment, "Monthly performance report") { open("report") }
                 MenuRow(Icons.Outlined.Chat, "Messages", threads.sumOf { it.unread }) { open("messages") }

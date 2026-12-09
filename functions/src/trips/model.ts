@@ -1,8 +1,8 @@
 /**
  * Passenger trips: pure rules (unit-tested in test/trips.test.ts).
  *
- * A passenger trip is priced, paid, dispatched and settled on the platform's existing engines: the published vehicle
- * tariff set (tariffs.ts) gives the fare for the vehicle category, Lipila mobile money collects it into escrow, riders
+ * A passenger trip (rides are for people, never goods: parcels have their own flow) is priced from the ride price list
+ * for the type the passenger picks (bike, saloon car, SUV, minivan), Lipila mobile money collects it into escrow, riders
  * are offered the trip in smart-dispatch waves (dispatch.ts), and the fare is released to the driver through the escrow
  * ledger when the trip ends at the destination (or the passenger confirms arrival).
  *
@@ -30,12 +30,27 @@ export const canMoveTrip = (from: TripState, to: TripState) => MOVES[from]?.incl
 /** Money was taken for these states: leaving them other than by completing means a refund. */
 export const PAID_STATES: TripState[] = ["SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED"];
 
-export interface TripCategory { id: string; seats: number }
+/**
+ * Rides are for people only, priced from their own list (not the goods / parcel vehicle tariff). Each ride type says
+ * which rider vehicles may carry it; goods vehicles (pickups, trucks) and bicycles never carry passengers.
+ * Tiers run cheapest to dearest: a bike ride always costs less than a saloon car, a saloon less than an SUV, and so on.
+ */
+export const RIDE_TIERS = ["bike", "saloon", "suv", "minivan"] as const;
+export type RideTier = (typeof RIDE_TIERS)[number];
+export const RIDE_TIER_LABEL: Record<RideTier, string> = { bike: "Bike", saloon: "Saloon car", suv: "SUV", minivan: "Minivan" };
+/** Rider vehicles that may carry each ride type. */
+export const RIDE_TIER_VEHICLES: Record<RideTier, string[]> = { bike: ["Motorbike"], saloon: ["Car"], suv: ["SUV"], minivan: ["Van"] };
+export const RIDE_TIER_MAX_SEATS: Record<RideTier, number> = { bike: 1, saloon: 4, suv: 6, minivan: 14 };
+
+/** Fare fields, in the country's major unit (e.g. kwacha). */
+export interface FareCategory { id: string; label: string; baseFee: number; perKm: number; minFee: number; platformPct: number; vehicles: string[]; active: boolean }
+export interface RideType extends FareCategory { id: RideTier; seats: number }
+
 export interface TripsConfig {
   enabled: boolean;
   countries: Record<string, boolean>;
-  /** Vehicle tariff categories that carry passengers, with the seats offered. */
-  categories: TripCategory[];
+  /** Ride prices per country (ISO code → ride types). A country can't be switched on without them. */
+  rides: Record<string, RideType[]>;
   /** Minutes to find a driver before the trip is refunded in full. */
   maxSearchMin: number;
   /** Driver must be this close (m) to mark arrival at the pickup, and to end the trip without the passenger confirming. */
@@ -46,34 +61,61 @@ export interface TripsConfig {
   overdueFactor: number; overdueExtraMin: number;
 }
 export const DEFAULT_TRIPS: TripsConfig = {
-  enabled: false, countries: {},
-  categories: [{ id: "motorbike", seats: 1 }, { id: "car", seats: 4 }, { id: "suv", seats: 6 }],
+  enabled: false, countries: {}, rides: {},
   maxSearchMin: 10, arriveRadiusM: 300, endRadiusM: 400, confirmHours: 2, overdueFactor: 2, overdueExtraMin: 20,
 };
+
+function cleanRide(v: any): RideType | null {
+  const id = String(v?.id ?? "") as RideTier;
+  if (!(RIDE_TIERS as readonly string[]).includes(id)) return null;
+  const n = (x: unknown, d = 0) => (Number.isFinite(Number(x)) ? Number(x) : d);
+  return { id, label: String(v.label ?? "").trim().slice(0, 40) || RIDE_TIER_LABEL[id], seats: Math.round(n(v.seats, RIDE_TIER_MAX_SEATS[id])),
+    vehicles: RIDE_TIER_VEHICLES[id], baseFee: n(v.baseFee), perKm: n(v.perKm), minFee: n(v.minFee), platformPct: n(v.platformPct, 8), active: v.active !== false };
+}
 export function mergeTrips(raw: Partial<TripsConfig> | null | undefined): TripsConfig {
   const r = raw ?? {};
   const num = (k: keyof TripsConfig) => (Number.isFinite(Number((r as any)[k])) ? Number((r as any)[k]) : (DEFAULT_TRIPS as any)[k]);
-  return { enabled: r.enabled === true, countries: { ...(r.countries ?? {}) }, categories: Array.isArray(r.categories) && r.categories.length ? r.categories.map((c) => ({ id: String(c.id), seats: Math.round(Number(c.seats) || 1) })) : DEFAULT_TRIPS.categories.map((c) => ({ ...c })),
+  const rides: Record<string, RideType[]> = {};
+  for (const [cc, list] of Object.entries((r as any).rides ?? {})) {
+    if (!/^[A-Z]{2}$/.test(cc) || !Array.isArray(list)) continue;
+    const seen = new Set<string>();
+    rides[cc] = (list as any[]).map(cleanRide).filter((x): x is RideType => !!x && !seen.has(x.id) && !!seen.add(x.id))
+      .sort((a, b) => RIDE_TIERS.indexOf(a.id) - RIDE_TIERS.indexOf(b.id));
+  }
+  return { enabled: r.enabled === true, countries: { ...(r.countries ?? {}) }, rides,
     maxSearchMin: num("maxSearchMin"), arriveRadiusM: num("arriveRadiusM"), endRadiusM: num("endRadiusM"), confirmHours: num("confirmHours"),
     overdueFactor: num("overdueFactor"), overdueExtraMin: num("overdueExtraMin") };
 }
 export const tripsOn = (c: TripsConfig, cc: string | null | undefined) => c.enabled && c.countries[String(cc ?? "ZM")] === true;
-export function tripsProblems(c: TripsConfig, tariffCategoryIds: string[]): string[] {
+
+/** Distances (km) at which each dearer ride type must cost more than the one below it. */
+const CHECK_KM = [1, 3, 8, 15, 30];
+/** Problems with a country's ride prices (empty = fine). */
+export function ridePriceProblems(list: RideType[]): string[] {
   const p: string[] = [];
-  if (!c.categories.length) p.push("Choose at least one vehicle category for passengers.");
-  for (const k of c.categories) {
-    if (!tariffCategoryIds.includes(k.id)) p.push(`"${k.id}" isn't in the published vehicle tariff.`);
-    if (!(k.seats >= 1 && k.seats <= 14)) p.push(`${k.id}: seats must be 1–14.`);
+  const on = list.filter((r) => r.active);
+  if (!on.length) return ["Set at least one ride type with prices."];
+  for (const r of on) {
+    if (!(r.baseFee >= 0 && r.perKm > 0 && r.minFee > 0)) p.push(`${r.label}: base fee, per-km rate and minimum fare must be set.`);
+    if (!(r.platformPct >= 0 && r.platformPct <= 30)) p.push(`${r.label}: platform share must be 0–30%.`);
+    if (!(r.seats >= 1 && r.seats <= RIDE_TIER_MAX_SEATS[r.id])) p.push(`${r.label}: seats must be 1–${RIDE_TIER_MAX_SEATS[r.id]}.`);
   }
+  for (let i = 1; i < on.length; i++) {
+    const lo = on[i - 1], hi = on[i];
+    const bad = CHECK_KM.find((km) => tripFare(hi, km, 0).fareNgwee <= tripFare(lo, km, 0).fareNgwee);
+    if (bad !== undefined) p.push(`${hi.label} must cost more than ${lo.label} at every distance (not at ${bad} km). Raise its base fee, per-km rate or minimum.`);
+  }
+  return p;
+}
+export function tripsProblems(c: TripsConfig, cc?: string): string[] {
+  const p: string[] = [];
+  if (cc) p.push(...ridePriceProblems(c.rides[cc] ?? []).map((x) => `${cc}: ${x}`));
   if (!(c.maxSearchMin >= 2 && c.maxSearchMin <= 60)) p.push("Driver search time must be 2–60 minutes.");
   if (!(c.arriveRadiusM >= 50 && c.arriveRadiusM <= 2000) || !(c.endRadiusM >= 50 && c.endRadiusM <= 3000)) p.push("Arrival and drop-off radius must be 50–3,000 m.");
   if (!(c.confirmHours >= 0.5 && c.confirmHours <= 72)) p.push("Confirmation window must be 0.5–72 hours.");
   if (!(c.overdueFactor >= 1.2 && c.overdueFactor <= 5) || !(c.overdueExtraMin >= 5 && c.overdueExtraMin <= 120)) p.push("Overdue check settings are out of range.");
   return p;
 }
-
-/** Tariff category fields the fare needs (a subset of tariffs.VehicleTariff), in the country's major unit. */
-export interface FareCategory { id: string; label: string; baseFee: number; perKm: number; minFee: number; platformPct: number; vehicles: string[]; active: boolean }
 
 /** Fare in minor units: max(minimum, base + km × rate). Driver gets the fare less the platform % and the Social Fund %. */
 export function tripFare(c: FareCategory, km: number, socialFundPct: number) {
@@ -83,13 +125,10 @@ export function tripFare(c: FareCategory, km: number, socialFundPct: number) {
   return { fareNgwee: fare, platformFeeNgwee: platform, socialFundNgwee: fund, driverEarningsNgwee: fare - platform - fund };
 }
 
-/** Passenger categories available under the published tariff, cheapest first. */
-export function passengerOptions(cfg: TripsConfig, tariffCats: FareCategory[], km: number, socialFundPct: number, seats = 1) {
-  return cfg.categories
-    .map((k) => ({ k, t: tariffCats.find((t) => t.id === k.id && t.active) }))
-    .filter((x): x is { k: TripCategory; t: FareCategory } => !!x.t && x.k.seats >= seats)
-    .map(({ k, t }) => ({ categoryId: t.id, label: t.label, seats: k.seats, ...tripFare(t, km, socialFundPct) }))
-    .sort((a, b) => a.fareNgwee - b.fareNgwee);
+/** Ride types the passenger can choose for this many seats, bike first (each priced by its own rates). */
+export function passengerOptions(rides: RideType[], km: number, socialFundPct: number, seats = 1) {
+  return rides.filter((r) => r.active && r.seats >= seats)
+    .map((r) => ({ categoryId: r.id, label: r.label, seats: r.seats, ...tripFare(r, km, socialFundPct) }));
 }
 
 /** A driver can take a passenger trip: verified account and ID, a vehicle in the category, nothing else on board. */

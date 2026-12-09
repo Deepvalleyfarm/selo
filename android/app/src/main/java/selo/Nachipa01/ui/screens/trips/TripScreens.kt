@@ -50,10 +50,11 @@ fun TripsHome(onBack: () -> Unit, onBook: () -> Unit, onOpen: (String) -> Unit) 
     var rows by remember { mutableStateOf<List<TripRow>?>(null) }
     LaunchedEffect(Unit) { rows = runCatching { app.backend.tripMine() }.getOrElse { app.fail(it.message); emptyList() } }
     Column(Modifier.fillMaxSize().background(Selo.Surface)) {
-        SeloHeader("Ride", "Book a car or motorbike trip in your city", onBack = onBack)
+        SeloHeader("Ride", "Book a bike, saloon car or SUV for yourself or others", onBack = onBack)
         Column(Modifier.verticalScrollable().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (app.guardian.value?.tripsOn != true) NoteBox(TRIPS_OFF_TEXT, Tone.WARN, Icons.Outlined.Info)
             else PrimaryButton("Book a trip", onClick = onBook)
+            OutlineButton("Sending goods? Use Parcels") { app.navRequest.value = "parcel" }
             NoteBox("You pay by mobile money when you book. The money is held safely and only goes to the driver after the trip. " +
                 "Check the driver's ID before you get in: scan the QR code on their SeloNaChipa ID, then give them your boarding PIN.", Tone.INFO, Icons.Outlined.VerifiedUser)
             val list = rows
@@ -99,6 +100,7 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit) {
     Column(Modifier.fillMaxSize().background(Selo.Surface)) {
         SeloHeader("Book a trip", onBack = onBack)
         Column(Modifier.verticalScrollable().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            NoteBox("Rides are for people. To send goods, use Parcels.", Tone.GREY, Icons.Outlined.Info)
             AddressField("Pickup", pickup, { pickup = it }, showSaved = true, icon = Icons.Outlined.TripOrigin)
             AddressField("Where to?", dropoff, { dropoff = it }, cityId = pickup?.cityId, showSaved = true)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -113,9 +115,9 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit) {
                 scope.launch { runCatching { app.backend.tripQuote(pickup!!, dropoff!!, seats) }.onSuccess { quote = it; choice = it.options.firstOrNull() }.onFailure { err = it.message }; busy = false }
             } else {
                 Sub("${q.distanceKm} km · about ${q.etaMin} min" + if (q.approximate) " (estimated distance)" else "")
-                q.options.forEach { o -> RadioCard(choice == o, o.label, "Up to ${o.seats} passenger${if (o.seats == 1) "" else "s"}",
-                    icon = if (o.categoryId == "motorbike") Icons.Outlined.TwoWheeler else Icons.Outlined.DirectionsCar) { choice = o }
-                    if (choice == o) Text(Fees.withCode(o.fareNgwee, q.currency), fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Selo.Red, modifier = Modifier.padding(start = 6.dp)) }
+                SectionLabel("Choose your transport")
+                q.options.forEach { o -> RadioCard(choice == o, "${o.label} · ${Fees.withCode(o.fareNgwee, q.currency)}",
+                    "Up to ${o.seats} passenger${if (o.seats == 1) "" else "s"}", icon = rideIcon(o.categoryId)) { choice = o } }
                 SectionLabel("Pay with mobile money")
                 (listOf(own) + wallets).filter { it.isNotBlank() }.distinct().forEach { w -> RadioCard(wallet == w, w, if (w == own) "My number" else null) { wallet = w } }
                 if (g?.on == true) CheckRow(share && verified > 0, { share = it }, if (verified > 0) "Text my $verified trusted contact${if (verified == 1) "" else "s"} a live trip link when the trip starts"
@@ -273,7 +275,7 @@ fun RiderTripsScreen(onBack: () -> Unit) {
     fun withFix(block: suspend (Double?, Double?) -> Unit) { busy = true; locator.locate { f, _ -> scope.launch { app.attempt(null) { block(f?.lat, f?.lng) }; busy = false; tick++ } } }
 
     Column(Modifier.fillMaxSize().background(Selo.Surface)) {
-        SeloHeader("Passenger trips", "Verified drivers only · paid from escrow after the trip", onBack = onBack)
+        SeloHeader("Rides", "People only · verified drivers · paid after the trip", onBack = onBack)
         Column(Modifier.verticalScrollable().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val a = active
             if (a != null) {
@@ -321,4 +323,12 @@ fun RiderTripsScreen(onBack: () -> Unit) {
             }
         }
     }
+}
+
+/** Icon for a ride type (bike, saloon, suv, minivan). */
+internal fun rideIcon(id: String): androidx.compose.ui.graphics.vector.ImageVector = when (id) {
+    "bike" -> Icons.Outlined.TwoWheeler
+    "suv" -> Icons.Outlined.DirectionsCarFilled
+    "minivan" -> Icons.Outlined.AirportShuttle
+    else -> Icons.Outlined.LocalTaxi
 }

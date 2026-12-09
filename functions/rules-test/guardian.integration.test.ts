@@ -33,6 +33,11 @@ const phone = (k: number) => `+26097${n7(k)}`;
 
 const buyer = `gBuy_${R}`, rider = `gRid_${R}`, driver = `gDrv_${R}`, other = `gOth_${R}`;
 const BUYER_MSISDN = phone(1), C1 = phone(2), C2 = phone(3), C3 = phone(4);
+const RIDES = [
+  { id: "bike", baseFee: 10, perKm: 4, minFee: 15, seats: 1, platformPct: 8 },
+  { id: "saloon", baseFee: 20, perKm: 7, minFee: 30, seats: 4, platformPct: 8 },
+  { id: "suv", baseFee: 30, perKm: 10, minFee: 45, seats: 6, platformPct: 8 },
+];
 const PICK = { lat: -15.4167, lng: 28.2833, label: "Cairo Road" }, DROP = { lat: -15.4400, lng: 28.3200, label: "Arcades" };
 const lastCode = (to: string) => { const m = [...sink].reverse().find((s) => s.to === to && /code: (\d{6})/.test(s.text)); return m?.text.match(/code: (\d{6})/)?.[1] ?? ""; };
 
@@ -67,13 +72,9 @@ beforeAll(async () => {
     await db.doc(`riderWallets/${u}`).set({ availableNgwee: 0, pendingNgwee: 0, activeCount: 0, socialFundNgwee: 0 });
     await db.doc(`riderPresence/${u}`).set({ isOnline: true, activeCount: 0 });
   }
-  T._setTripTariffs(async () => ({ currency: "ZMW", socialFundPct: 5, cats: [
-    { id: "motorbike", label: "Motorbike", baseFee: 10, perKm: 3.5, minFee: 20, platformPct: 8, vehicles: ["Motorbike"], active: true },
-    { id: "car", label: "Car / sedan", baseFee: 20, perKm: 6.5, minFee: 35, platformPct: 8, vehicles: ["Car"], active: true }] }));
 });
 
 afterAll(async () => {
-  T._setTripTariffs(null);
   await db.doc("config/guardian").delete().catch(() => undefined);
   await db.doc("config/trips").delete().catch(() => undefined);
 });
@@ -263,18 +264,25 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
   it("are off until a Super Admin turns them on with TURN ON", async () => {
     expect((await errOf(call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }))))?.message).toMatch(/aren't available/);
     expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true } } }))))?.message).toMatch(/TURN ON/);
-    expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true } }, confirm: "TURN ON" }))))?.message).toMatch(/suv/);
-    await call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, categories: [{ id: "motorbike", seats: 1 }, { id: "car", seats: 4 }] }, confirm: "TURN ON" }));
+    expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true } }, confirm: "TURN ON" }))))?.message).toMatch(/at least one ride type/);
+    // a saloon priced like a bike is refused: bikes must be the cheapest
+    const flat = RIDES.map((r) => r.id === "saloon" ? { ...r, baseFee: 10, perKm: 4, minFee: 15 } : r);
+    expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, rides: { ZM: flat } }, confirm: "TURN ON" }))))?.message)
+      .toMatch(/Saloon car must cost more than Bike/);
+    await call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, rides: { ZM: RIDES } }, confirm: "TURN ON" }));
   });
   it("quote lists the published passenger categories; request holds the price the passenger saw", async () => {
     const q = await call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }));
-    expect(q.options.map((o: any) => o.categoryId)).toEqual(["motorbike", "car"]);
-    const car = q.options.find((o: any) => o.categoryId === "car");
-    expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "car", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee + 1 }))))?.code).toBe("aborted");
-    const r = await call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "car", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee, shareWithContacts: true }));
+    expect(q.options.map((o: any) => o.categoryId)).toEqual(["bike", "saloon", "suv"]);
+    // priced by the transport chosen: bike < saloon car < SUV
+    const [bike, saloon, suv] = q.options.map((o: any) => o.fareNgwee);
+    expect(bike).toBeLessThan(saloon); expect(saloon).toBeLessThan(suv);
+    const car = q.options.find((o: any) => o.categoryId === "saloon");
+    expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "saloon", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee + 1 }))))?.code).toBe("aborted");
+    const r = await call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "saloon", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee, shareWithContacts: true }));
     tripId = r.tripId;
     expect(r.fareNgwee).toBe(car.fareNgwee);
-    expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "car", walletMsisdn: "0971200002" }))))?.message).toMatch(/already have a trip/);
+    expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "saloon", walletMsisdn: "0971200002" }))))?.message).toMatch(/already have a trip/);
   });
   it("payment confirmed → escrow HELD and offered to verified car drivers only", async () => {
     const t = (await db.doc(`trips/${tripId}`).get()).data()!;
@@ -356,7 +364,7 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
     expect((await db.doc(`riderPresence/${driver}`).get()).get("activeCount")).toBe(0);
   });
   it("cancelling before the start refunds in full", async () => {
-    const r = await call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "motorbike", walletMsisdn: "0971200002" }));
+    const r = await call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "bike", walletMsisdn: "0971200002" }));
     const t = (await db.doc(`trips/${r.tripId}`).get()).data()!;
     await T.onTripCollection(t.lipilaRef, true, "Successful");
     await call(T.trip_cancel, as(buyer, { tripId: r.tripId }));
