@@ -29,6 +29,9 @@ import {
   assignTerritory, createSubscription, loadRules, partnerOperatingAccess, PARTNER_KIND, requestInvoicePayment, territoriesById, territoryVisible,
 } from "./admin";
 import { priceTerritories, ruleAt } from "./model";
+import { agreementDocx, docxName } from "./agreementDocx";
+import { STANDARD_AGREEMENT_NOTE, STANDARD_AGREEMENT_SECTIONS, STANDARD_AGREEMENT_TITLE } from "./standardAgreement";
+import { cleanRecipients, maskEmail, sendEmail } from "../rails/email";
 import { can, canManage, permsOf, PLACEHOLDER, renderAgreement, REQUIRED_PROVISIONS, staffChangeProblem, templateOutline, templateProblems, type PartnerPerm, type TemplateSection } from "./partnerModel";
 
 const DAY = 86_400_000;
@@ -303,7 +306,7 @@ export const admin_agreementTemplates = onCall(async (req) => {
     .sort((a: any, b: any) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0)), provisions: REQUIRED_PROVISIONS };
 });
 
-/** New draft: from the outline of required provisions (counsel writes the text) or as a copy of an earlier version. */
+/** New draft: from the outline of required provisions (counsel writes the text), from SeloNaChipa's standard draft, or as a copy of an earlier version. */
 export const admin_agreementTemplate_create = onCall(async (req) => {
   const a = await superOnly(req);
   const countryCode = str(req.data?.countryCode, 2).toUpperCase() || "ZM";
@@ -319,7 +322,9 @@ export const admin_agreementTemplate_create = onCall(async (req) => {
   let n = Math.max(0, ...nums) + 1;
   while ((await TPL().doc(`${countryCode.toLowerCase()}_v${n}`).get()).exists) n++;
   const ref = TPL().doc(`${countryCode.toLowerCase()}_v${n}`);
-  const doc = { countryCode, version: `${countryCode}-${n}`, title: copy?.title ?? "Territorial Franchise and Platform Operating Agreement", sections: Array.isArray(copy?.sections) ? copy!.sections : templateOutline(),
+  const standard = !copy && req.data?.standard === true;
+  const doc = { countryCode, version: `${countryCode}-${n}`, title: copy?.title ?? STANDARD_AGREEMENT_TITLE,
+    sections: Array.isArray(copy?.sections) ? copy!.sections : standard ? STANDARD_AGREEMENT_SECTIONS.map((x) => ({ ...x, provisions: [...x.provisions] })) : templateOutline(), source: copy ? "copy" : standard ? "standard_draft" : "outline",
     status: "draft", legalReview: null, basedOn: copy ? req.data.copyOf : null, createdBy: a.email, createdAtMs: Date.now(), createdAt: FieldValue.serverTimestamp() };
   await ref.create(doc);
   await audit(a, "franchise.template_create", `franchiseAgreementTemplates/${ref.id}`, null, { version: doc.version, basedOn: doc.basedOn }, ip(req));
@@ -471,6 +476,84 @@ export const admin_agreement = onCall(async (req) => {
   const [d, ev] = await Promise.all([ref.get(), ref.collection("evidence").doc("acceptance").get()]);
   if (!d.exists) throw new HttpsError("not-found", "Agreement not found.");
   return { agreement: { id: d.id, ...d.data(), createdAt: null }, evidence: ev.exists ? { ...ev.data(), createdAt: null } : null, hashMatches: sha(d.get("text")) === d.get("contentHash") };
+});
+
+/* ------------------------------------------------------------------ Word copies and email (one authoritative text) */
+
+const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/** The text a template would issue with, its schedules marked as filled in at issue. */
+function templatePreviewText(t: any) {
+  const text = renderAgreement({ title: t.title, version: t.version, legalEntity: "[Partner legal name]", territories: ["[Territories in Schedule A]"], sections: t.sections ?? [], pilot: false,
+    subscription: "[Filled in at issue from the partner's subscription invoice: territories, fees, discounts, tax and due date.]",
+    commission: "[Filled in at issue from the commission schedule in force: rates per revenue stream, override, hold period and minimum payout.]" });
+  const status = t.status === "approved" ? `Approved by counsel (${t.legalReview?.counsel ?? ""}${t.legalReview?.firm ? `, ${t.legalReview.firm}` : ""}, ${t.legalReview?.reviewedOn ?? ""}).` : STANDARD_AGREEMENT_NOTE;
+  return text.replace(/^(.*\n)/, `$1${status}\n`);
+}
+
+/** The Word file for an issued agreement (exact accepted text + fingerprint) or a template. */
+async function agreementFile(o: { agreementId?: string; templateId?: string; orgId?: string }) {
+  if (o.agreementId) {
+    const d = await AGR().doc(o.agreementId).get();
+    if (!d.exists || (o.orgId && d.get("partnerOrgId") !== o.orgId)) throw new HttpsError("not-found", "Agreement not found.");
+    const a = d.data()!;
+    const footer = `${a.templateVersion ?? ""} · ${a.status} · fingerprint ${String(a.contentHash).slice(0, 16)}`;
+    const text = `${a.text}\n\nDocument fingerprint (SHA-256): ${a.contentHash}${a.acceptedAtMs ? `\nAccepted electronically on ${new Date(a.acceptedAtMs).toISOString().slice(0, 16).replace("T", " ")} UTC.` : ""}`;
+    return { kind: "agreement" as const, id: d.id, title: `${a.legalEntity} — ${a.templateVersion}`, status: a.status, partnerOrgId: a.partnerOrgId as string,
+      filename: docxName(`Territorial-Franchise-Agreement-${a.legalEntity}-${a.templateVersion}`), bytes: agreementDocx(text, { footer, title: STANDARD_AGREEMENT_TITLE }) };
+  }
+  const t = o.templateId ? (await TPL().doc(o.templateId).get()).data() : null;
+  if (!t) throw new HttpsError("not-found", "Template not found.");
+  return { kind: "template" as const, id: o.templateId!, title: `${t.title} — ${t.version}`, status: t.status, partnerOrgId: null as string | null,
+    filename: docxName(`Territorial-Franchise-Agreement-template-${t.version}-${t.status}`), bytes: agreementDocx(templatePreviewText(t), { footer: `Template ${t.version} · ${t.status.replace(/_/g, " ")}`, title: t.title }) };
+}
+
+async function emailAgreementFile(f: Awaited<ReturnType<typeof agreementFile>>, to: string[], note: string, by: string, eventType: string) {
+  const text = [`Please find attached the ${f.kind === "template" ? "agreement template" : "Territorial Franchise and Platform Operating Agreement"}: ${f.title} (${String(f.status).replace(/_/g, " ").toLowerCase()}).`,
+    note, f.kind === "agreement" ? "You can also read and download it in the SeloNaChipa Business portal under Territory Partner → Agreement. Only the agreement accepted electronically in the portal, with its recorded fingerprint, is the accepted text." : "",
+    "SeloNaChipa"].filter(Boolean).join("\n\n");
+  const r = await sendEmail({ to, subject: `SeloNaChipa — ${f.title}`, text, eventType, referenceId: `${f.kind}:${f.id}`,
+    attachments: [{ filename: f.filename, contentType: DOCX_TYPE, base64: f.bytes.toString("base64") }] });
+  const coll = f.kind === "agreement" ? AGR() : TPL();
+  await coll.doc(f.id).collection("emails").add({ to: to.map(maskEmail), by, ok: r.ok, attached: !!r.attached, provider: r.provider, error: r.error ?? null, atMs: Date.now() });
+  if (!r.ok) throw new HttpsError("failed-precondition", r.error === "email_not_configured" ? "Email isn't set up yet. A Super Admin adds an email provider under Payment, SMS & email providers." : `The email wasn't sent (${r.error ?? "provider error"}).`);
+  return { ok: true, sent: to.length, attached: !!r.attached };
+}
+
+/** Word (.docx) copy of an agreement or template for the back office. */
+export const admin_agreement_docx = onCall(async (req) => {
+  await requireScopedAdmin(req, "compliance", "finance", "operations");
+  const f = await agreementFile({ agreementId: str(req.data?.agreementId, 60) || undefined, templateId: str(req.data?.templateId, 60) || undefined });
+  return { filename: f.filename, contentType: DOCX_TYPE, base64: f.bytes.toString("base64") };
+});
+
+/** Email the Word copy (attached) to up to 10 addresses. Every send is logged on the record and audited. */
+export const admin_agreement_email = onCall(async (req) => {
+  const a = await requireScopedAdmin(req, "compliance", "operations");
+  const to = cleanRecipients(((req.data?.to ?? []) as unknown[]).map(String)).slice(0, 10);
+  if (!to.length) throw new HttpsError("invalid-argument", "Enter at least one valid email address.");
+  const f = await agreementFile({ agreementId: str(req.data?.agreementId, 60) || undefined, templateId: str(req.data?.templateId, 60) || undefined });
+  const r = await emailAgreementFile(f, to, str(req.data?.note, 1000), a.email, "AGREEMENT_EMAIL");
+  await audit(a, "franchise.agreement_email", `${f.kind === "agreement" ? "franchiseAgreements" : "franchiseAgreementTemplates"}/${f.id}`, null, { to: to.map(maskEmail), attached: r.attached }, ip(req));
+  return r;
+});
+
+/** The partner's own agreement as a Word file. */
+export const partner_agreement_docx = onCall(async (req) => {
+  const m = await requirePartnerMember(req, req.data?.orgId, "view_territories", { allowOnboarding: true, allowExited: true });
+  const f = await agreementFile({ agreementId: str(req.data?.agreementId, 60), orgId: m.orgId });
+  return { filename: f.filename, contentType: DOCX_TYPE, base64: f.bytes.toString("base64") };
+});
+
+/** Email the partner's own agreement (Word attached), to the member's saved address or up to 5 addresses (export permission). */
+export const partner_agreement_email = onCall(async (req) => {
+  const m = await requirePartnerMember(req, req.data?.orgId, "view_territories", { allowOnboarding: true, allowExited: true });
+  let to = cleanRecipients(((req.data?.to ?? []) as unknown[]).map(String)).slice(0, 5);
+  if (to.length && !can(m.role, "export")) throw new HttpsError("permission-denied", "Only the owner or finance can send the agreement to other addresses.");
+  if (!to.length) to = cleanRecipients(String((await db.doc(`users/${m.uid}`).get()).get("email") ?? ""));
+  if (!to.length) throw new HttpsError("failed-precondition", "Add your email address in your account settings, or enter one here.");
+  const f = await agreementFile({ agreementId: str(req.data?.agreementId, 60), orgId: m.orgId });
+  return emailAgreementFile(f, to, "", `partner:${m.uid}`, "AGREEMENT_EMAIL_PARTNER");
 });
 
 /* ------------------------------------------------------------------ activation */

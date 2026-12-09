@@ -138,6 +138,33 @@ export function Partners({ sa, role }: { sa: boolean; role: string }) {
 
 /* ------------------------------------------------------------------ agreements and templates */
 
+
+/** Word (.docx) download and email for an issued agreement or a template: the same file the partner gets. */
+function saveBase64(name: string, base64: string, type: string) {
+  const bin = atob(base64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+function WordAndEmail({ agreementId, templateId, canEmail }: { agreementId?: string; templateId?: string; canEmail: boolean }) {
+  const [to, setTo] = useState(""), [note, setNote] = useState(""), [open, setOpen] = useState(false);
+  const { busy, run, Msg } = useAction();
+  const ids = agreementId ? { agreementId } : { templateId };
+  return <div className="form" style={{ marginTop: 8 }}>
+    <div className="toolbar">
+      <button className="btn ghost" disabled={busy} onClick={async () => { const r: any = await run("admin_agreement_docx", ids, "Word copy downloaded."); if (r) saveBase64(r.filename, r.base64, r.contentType); }}>Download Word (.docx)</button>
+      {canEmail && <button className="btn ghost" onClick={() => setOpen(!open)}>Email…</button>}
+    </div>
+    {open && <>
+      <div className="field"><label htmlFor="em">Send to (up to 10 addresses, comma-separated)</label><input id="em" value={to} onChange={(e) => setTo(e.target.value)} placeholder="partner@example.com, counsel@firm.example" /></div>
+      <div className="field"><label htmlFor="en">Message (optional)</label><textarea id="en" rows={2} value={note} onChange={(e) => setNote(e.target.value)} /></div>
+      <button className="btn" disabled={busy || !to.includes("@")} onClick={async () => { const r: any = await run("admin_agreement_email", { ...ids, to: to.split(/[\s,;]+/).filter(Boolean), note },
+        "Sent."); if (r) { setOpen(false); setTo(""); setNote(""); } }}>Send with the Word file attached</button>
+      <p style={mute}>Sent through the email provider set under Payment, SMS & email providers. Each send is logged on the record and in the audit log.</p></>}
+    <Msg />
+  </div>;
+}
+
 export function Agreements({ sa }: { sa: boolean }) {
   const [t, setT] = useState<any>(null), [ags, setAgs] = useState<any[] | null>(null), [edit, setEdit] = useState<any>(null), [view, setView] = useState<string | null>(null), [issue, setIssue] = useState<any>(null);
   const [counsel, setCounsel] = useState<any>(null);
@@ -146,8 +173,9 @@ export function Agreements({ sa }: { sa: boolean }) {
   useEffect(() => { load(); }, []);
   return <>
     <Panel title="Agreement templates" right={sa && <span className="toolbar"><button className="btn ghost" onClick={() => setIssue({ orgId: "", territoryIds: "", templateId: "" })}>Issue agreement</button>
-      <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_agreementTemplate_create", { countryCode: "ZM" }, "Draft created from the outline of required provisions.")) load(); }}>New template</button></span>}>
-      <p style={mute}>A template starts as an outline of every provision the agreement must cover; counsel writes the text. Sending it for legal review locks the text. Until counsel approves it, it can be issued only to the pilot partner, marked "pending legal review" with the refund promise. Nothing here claims legal enforceability.</p>
+      <button className="btn ghost" disabled={busy} onClick={async () => { if (await run("admin_agreementTemplate_create", { countryCode: "ZM" }, "Draft created from the outline of required provisions.")) load(); }}>New outline</button>
+      <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_agreementTemplate_create", { countryCode: "ZM", standard: true }, "Draft created from the SeloNaChipa standard agreement. Review it, then send it for legal review.")) load(); }}>Start from the standard draft</button></span>}>
+      <p style={mute}>A template starts either as an outline of every provision the agreement must cover, for counsel to write, or from SeloNaChipa's standard draft agreement. Either way it stays a draft until counsel approves it. Sending it for legal review locks the text. Until counsel approves it, it can be issued only to the pilot partner, marked "pending legal review" with the refund promise. Nothing here claims legal enforceability.</p>
       <Table<any> rows={t?.templates ?? []} onRow={(x) => setEdit(x)} empty={t ? "No templates yet." : "Loading…"} cols={[
         { h: "Version", r: (x) => <b>{x.version}</b> }, { h: "Title", r: (x) => x.title }, { h: "Status", r: (x) => <StatePill s={x.status} /> },
         { h: "Counsel", r: (x) => x.legalReview ? `${x.legalReview.counsel}${x.legalReview.firm ? `, ${x.legalReview.firm}` : ""} (${x.legalReview.reviewedOn})` : "—" },
@@ -179,6 +207,8 @@ export function Agreements({ sa }: { sa: boolean }) {
       {sa && edit.status !== "draft" && <button className="btn ghost" disabled={busy} onClick={async () => { if (await run("admin_agreementTemplate_create", { countryCode: edit.countryCode, copyOf: edit.id }, "New draft version created.")) { setEdit(null); load(); } }}>New version from this</button>}
       {sa && edit.status !== "retired" && <button className="link" disabled={busy} onClick={async () => { if (await run("admin_agreementTemplate_retire", { id: edit.id }, "Retired.")) { setEdit(null); load(); } }}>Retire</button>}
       <Msg />
+      <h4>Word copy</h4>
+      <WordAndEmail templateId={edit.id} canEmail={sa} />
     </div></Drawer>}
     {view && <AgreementDrawer id={view} sa={sa} onClose={() => setView(null)} reload={load} />}
     {issue && <Drawer title="Issue an agreement" onClose={() => setIssue(null)}><div className="form">
@@ -201,6 +231,8 @@ function AgreementDrawer({ id, sa, onClose, reload }: { id: string; sa: boolean;
     <p><StatePill s={a.status} /> · template {a.templateVersion}{a.pilot ? " · pilot, pending legal review" : ""} · {d.hashMatches ? "text fingerprint matches" : <b style={{ color: "var(--red)" }}>text fingerprint does NOT match</b>}</p>
     {ev && <><h4>Acceptance evidence</h4><p>{ev.typedName} · {new Date(ev.acceptedAtMs).toLocaleString("en-GB")} · {ev.msisdn ?? ""} · IP {ev.ip ?? "—"} · {ev.method}</p>
       <p style={mute}>Fingerprint {ev.contentHash.slice(0, 24)}… · identity check {ev.identityRef ?? "—"}</p></>}
+    <h4>Word copy</h4>
+    <WordAndEmail agreementId={id} canEmail={true} />
     <h4>Text</h4><pre style={{ whiteSpace: "pre-wrap", maxHeight: 360, overflow: "auto", font: "inherit", background: "var(--soft, #f7f7f9)", padding: 10 }}>{a.text}</pre>
     {sa && ["ACCEPTED", "ACTIVE"].includes(a.status) && <><h4>Material change</h4>
       <p style={mute}>Agreements are never edited. A variation is issued for the partner to accept; the accepted original is kept.</p>

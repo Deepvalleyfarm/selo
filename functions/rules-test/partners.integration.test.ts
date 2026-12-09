@@ -123,6 +123,36 @@ describe("54. agreement templates", () => {
     expect((await db.doc(`orgs/${S.org}`).get()).get("status")).toBe("onboarding");
     expect((await F.partnerOperatingAccess(S.org, tCity)).allowed).toBe(false);
   });
+  it("the standard draft starts complete and can go straight to legal review", async () => {
+    const id = (await call(PT.admin_agreementTemplate_create, SA({ countryCode: "XR", standard: true }))).id;
+    const t = (await db.doc(`franchiseAgreementTemplates/${id}`).get()).data()!;
+    expect(t.source).toBe("standard_draft");
+    expect(t.sections.length).toBeGreaterThan(10);
+    await call(PT.admin_agreementTemplate_submit, SA({ id }));
+    expect((await db.doc(`franchiseAgreementTemplates/${id}`).get()).get("status")).toBe("pending_legal_review");
+  });
+  it("Word copies: the exact issued text with its fingerprint; a partner only gets its own", async () => {
+    const r = await call(PT.admin_agreement_docx, SA({ agreementId: S.agr }));
+    expect(r.filename).toMatch(/\.docx$/);
+    const bytes = Buffer.from(r.base64, "base64");
+    expect(bytes.readUInt32LE(0)).toBe(0x04034b50);
+    const { agreementParagraphs } = await import("../src/franchise/agreementDocx");
+    const a = (await db.doc(`franchiseAgreements/${S.agr}`).get()).data()!;
+    expect(agreementParagraphs(a.text).length).toBeGreaterThan(5);
+    const tpl = await call(PT.admin_agreement_docx, SA({ templateId: S.tpl }));
+    expect(tpl.filename).toMatch(/template/);
+    expect((await errOf(call(PT.admin_agreement_docx, as("analyst", { agreementId: S.agr }))))?.code).toBe("permission-denied");
+    expect((await errOf(call(PT.partner_agreement_docx, user(U.rival, { orgId: S.org, agreementId: S.agr }))))).not.toBeNull();
+    const own = await call(PT.partner_agreement_docx, user(U.applicant, { orgId: S.org, agreementId: S.agr }));
+    expect(own.base64).toBe(r.base64);
+  });
+  it("emailing needs an email provider; each attempt is logged on the agreement", async () => {
+    expect((await errOf(call(PT.admin_agreement_email, SA({ agreementId: S.agr, to: ["not-an-address"] }))))?.code).toBe("invalid-argument");
+    const e = await errOf(call(PT.admin_agreement_email, SA({ agreementId: S.agr, to: ["partner@example.com"] })));
+    expect(e?.message).toMatch(/Email isn't set up/);
+    const log = await db.collection(`franchiseAgreements/${S.agr}/emails`).get();
+    expect(log.docs.map((d) => d.data())).toEqual([expect.objectContaining({ to: ["p•••@example.com"], ok: false })]);
+  });
   it("the subscription invoice carries VAT on top", async () => {
     const s = (await db.doc(`franchiseSubscriptions/${S.sub}`).get()).data()!;
     const inv = (await db.doc(`franchiseSubscriptions/${S.sub}/invoices/${s.currentInvoiceId}`).get()).data()!;

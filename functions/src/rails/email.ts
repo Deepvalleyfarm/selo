@@ -12,8 +12,10 @@ import { db } from "../config";
 import { getPath, renderBody, renderString, type Vars } from "./rails-core";
 import { getProvider, healthId, recordHealth, routeFor, type Pick, type RailProvider } from "./store";
 
-export interface EmailMessage { to: string | string[]; subject: string; text: string; html?: string; eventType?: string; referenceId?: string; sensitive?: boolean }
-export interface EmailResult { ok: boolean; provider: string; error?: string; providerId?: string; skipped?: boolean }
+/** A file sent with the email. Providers receive [{ filename, content (base64), type }] wherever their body template has "{{attachments}}". */
+export interface EmailAttachment { filename: string; contentType: string; base64: string }
+export interface EmailMessage { to: string | string[]; subject: string; text: string; html?: string; eventType?: string; referenceId?: string; sensitive?: boolean; attachments?: EmailAttachment[] }
+export interface EmailResult { ok: boolean; provider: string; error?: string; providerId?: string; skipped?: boolean; attached?: boolean }
 
 let fetchImpl: typeof fetch = (...a) => fetch(...a);
 export function _setEmailTransport(f: typeof fetch) { fetchImpl = f; }
@@ -36,20 +38,24 @@ export function textToHtml(text: string) {
 export function emailRequest(p: RailProvider, m: EmailMessage, to: string[]) {
   const c = p.config, o = c.ops?.send ?? {};
   const vars: Vars = { to: to.join(","), toFirst: to[0] ?? "", subject: m.subject.slice(0, 200), text: m.text.slice(0, 20_000), html: (m.html ?? textToHtml(m.text)).slice(0, 100_000),
-    toList: "\u0000SELO_TOLIST\u0000", from: c.from ?? "", fromName: c.fromName ?? "SeloNaChipa", replyTo: c.replyTo ?? c.from ?? "", reference: m.referenceId ?? "" };
+    toList: "\u0000SELO_TOLIST\u0000", attachments: "\u0000SELO_ATTACH\u0000", from: c.from ?? "", fromName: c.fromName ?? "SeloNaChipa", replyTo: c.replyTo ?? c.from ?? "", reference: m.referenceId ?? "" };
   for (const [k, x] of Object.entries((c.variables ?? {}) as Record<string, string>)) vars[`var.${k}`] = x;
   for (const [k, x] of Object.entries(p.secrets)) vars[`secret.${k}`] = x;
   const url = `${String(c.baseUrl ?? "").replace(/\/+$/, "")}${String(renderString(o.path ?? "", vars))}`;
   const method = String(o.method || "POST").toUpperCase();
-  let body = renderBody(o.body ?? { from: "{{fromName}} <{{from}}>", to: "{{to}}", subject: "{{subject}}", text: "{{text}}", html: "{{html}}" }, vars) as any;
-  // A body field "{{toList}}" becomes the recipients as an array (many APIs want ["a@x", "b@y"]).
-  body = JSON.parse(JSON.stringify(body ?? null).replace(/"\\u0000SELO_TOLIST\\u0000"/g, JSON.stringify(to)));
+  const files = (m.attachments ?? []).map((a) => ({ filename: a.filename, content: a.base64, type: a.contentType }));
+  let body = renderBody(o.body ?? { from: "{{fromName}} <{{from}}>", to: "{{to}}", subject: "{{subject}}", text: "{{text}}", html: "{{html}}", ...(files.length ? { attachments: "{{attachments}}" } : {}) }, vars) as any;
+  // A body field "{{toList}}" becomes the recipients as an array (many APIs want ["a@x", "b@y"]); "{{attachments}}" the files.
+  let json = JSON.stringify(body ?? null);
+  const attached = files.length > 0 && json.includes("\\u0000SELO_ATTACH\\u0000");
+  json = json.replace(/"\\u0000SELO_TOLIST\\u0000"/g, JSON.stringify(to)).replace(/"\\u0000SELO_ATTACH\\u0000"/g, JSON.stringify(files));
+  body = JSON.parse(json);
   const headers: Record<string, string> = { accept: "application/json", "content-type": "application/json" };
   const a = c.auth ?? {};
   if (a.type === "bearer") headers.authorization = `Bearer ${p.secrets.apiKey ?? ""}`;
   else if (a.type === "basic") headers.authorization = `Basic ${Buffer.from(`${a.user ?? p.secrets.apiUser ?? "api"}:${p.secrets.apiKey ?? ""}`).toString("base64")}`;
   else if (a.type === "header" && a.header) headers[String(a.header).toLowerCase()] = String(renderString(a.value || "{{secret.apiKey}}", vars));
-  return { url, method, body, headers, okPath: o.okPath as string | undefined, okValues: o.okValues as string[] | undefined };
+  return { url, method, body, headers, attached, okPath: o.okPath as string | undefined, okValues: o.okValues as string[] | undefined };
 }
 
 export async function viaEmailProvider(p: RailProvider, m: EmailMessage, to: string[], dryRun = false): Promise<EmailResult & { request?: unknown }> {
@@ -70,7 +76,7 @@ export async function viaEmailProvider(p: RailProvider, m: EmailMessage, to: str
     ok = res.ok && (r.okPath ? (r.okValues ?? ["true", "success", "sent", "queued", "accepted"]).map((x) => String(x).toLowerCase()).includes(String(flag).toLowerCase()) : true);
     if (!ok) error = `HTTP ${res.status}${flag != null ? ` (${String(flag).slice(0, 40)})` : ""}`;
   } catch (e) { error = `network: ${String((e as Error).message ?? e).slice(0, 80)}`; }
-  return { ok, provider: p.name, error };
+  return { ok, provider: p.name, error, attached: r.attached };
 }
 
 /** True when an email provider is active (the UI shows email options as available). */

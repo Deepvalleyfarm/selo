@@ -131,8 +131,16 @@ function Overview({ o }: Ws) {
   </div>;
 }
 
+/** Save a base64 file returned by the server (the Word copy of an agreement). */
+function saveBase64(name: string, base64: string, type: string) {
+  const bin = atob(base64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+
 function Agreements({ orgId, reload }: Ws) {
-  const [d, setD] = useState<any>(null), [read, setRead] = useState<string | null>(null), [name, setName] = useState(""), [ok, setOk] = useState(false);
+  const [d, setD] = useState<any>(null), [read, setRead] = useState<string | null>(null), [name, setName] = useState(""), [ok, setOk] = useState(false), [emailTo, setEmailTo] = useState("");
   const { m, run } = useMsg();
   const load = () => call("partner_agreements", { orgId }).then(setD);
   useEffect(() => { load(); }, []);
@@ -145,7 +153,13 @@ function Agreements({ orgId, reload }: Ws) {
     {a && <div className="card stack">
       {a.pilot && <div className="banner">This pilot agreement hasn't been approved by SeloNaChipa's legal counsel yet. {a.refundPromise}</div>}
       <pre className="agreement" style={{ whiteSpace: "pre-wrap", maxHeight: 420, overflow: "auto", font: "inherit" }}>{a.text}</pre>
-      <div className="row"><button className="btn sm out" onClick={() => download(`agreement-${a.id}.txt`, a.text, "text/plain")}>Download</button><span className="small mute">Fingerprint {a.contentHash.slice(0, 16)}…</span></div>
+      <div className="row wrap">
+        <button className="btn sm out" onClick={() => run(async () => { const r = await call("partner_agreement_docx", { orgId, agreementId: a.id }); saveBase64(r.filename, r.base64, r.contentType); }, "Word copy downloaded.")}>Download Word (.docx)</button>
+        <button className="btn sm out" onClick={() => download(`agreement-${a.id}.txt`, a.text, "text/plain")}>Download text</button>
+        <button className="btn sm out" onClick={() => run(async () => { const r = await call("partner_agreement_email", { orgId, agreementId: a.id, to: emailTo.split(/[\s,;]+/).filter(Boolean) }); setEmailTo(""); return r; }, "Emailed with the Word copy attached.")}>Email a copy</button>
+        <input className="sm" style={{ minWidth: 220 }} value={emailTo} onChange={(e) => setEmailTo(e.target.value)} placeholder="To: your account email, or addresses (owner/finance)" aria-label="Email addresses" />
+        <span className="small mute">Fingerprint {a.contentHash.slice(0, 16)}…</span></div>
+      {a.status !== "ISSUED" && <Msg m={m} />}
       {a.status === "ISSUED" && d.canAccept && <div className="stack">
         <label className="check"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />I have read this agreement and accept it on behalf of the organisation.</label>
         <label>Type your full name, as verified<input value={name} onChange={(e) => setName(e.target.value)} /></label>
