@@ -85,6 +85,8 @@ data class ParcelQuoteResult(
     val distanceKm: Double, val approximate: Boolean, val deliveryNgwee: Long, val serviceNgwee: Long, val insuranceNgwee: Long,
     val totalNgwee: Long, val etaMin: Int, val cityName: String,
     val pickupSmsFeeNgwee: Long = 0, val smsCouponDiscountNgwee: Long = 0, val pickupSmsPriceNgwee: Long = 150, val smsCouponProblem: String? = null,
+    /** Vehicle used for the price (the sender's choice, or the smallest that carries the weight) and the other vehicles they can book. */
+    val vehicleCategory: String? = null, val vehicleLabel: String? = null, val vehicleOptions: List<VehicleOption> = emptyList(),
 )
 
 data class NewParcel(
@@ -97,6 +99,8 @@ data class NewParcel(
     val useGrowthCredits: Boolean = false,
     /** Inter-town: route between two hubs; "door" (last-mile rider) or "hub_collect" (receiver collects at the hub). */
     val intertownRouteId: String? = null, val intertownMode: String = "door",
+    /** Vehicle category chosen (motorbike, car, SUV, pickup, van…) and the delivery fee the sender saw for it. */
+    val vehicleCategory: String? = null, val expectedDeliveryNgwee: Long? = null,
 )
 
 /** An inter-town line-haul route SeloNaChipa runs between two hubs (empty until the service is switched on). */

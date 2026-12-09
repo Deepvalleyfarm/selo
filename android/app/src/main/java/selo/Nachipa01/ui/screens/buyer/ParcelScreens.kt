@@ -147,14 +147,16 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
     var notifyReceiver by remember { mutableStateOf(false) }
     var useRewards by remember { mutableStateOf(false) }
     var smsCoupon by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(step, pickup, dropoff, insured, declared, notifyReceiver, smsCoupon, route, hubCollect) {
+    var vehicle by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(weight) { vehicle = null }
+    LaunchedEffect(step, pickup, dropoff, insured, declared, notifyReceiver, smsCoupon, route, hubCollect, vehicle) {
         if (step != 3) return@LaunchedEffect
         quote = null; error = null
         val a = pickup ?: return@LaunchedEffect; val b = dropoff ?: return@LaunchedEffect
         busy = true
         val dv = ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong()
         runCatching { if (route != null) app.backend.intertownQuote(route.routeId, if (hubCollect) "hub_collect" else "door", a, b, weight, insured, dv)
-            else app.backend.parcelQuote(a, b, insured, dv, notifyReceiver, smsCoupon) }.onSuccess { quote = it }.onFailure { error = it.message }
+            else app.backend.parcelQuote(a, b, insured, dv, notifyReceiver, smsCoupon, weight, vehicle) }.onSuccess { quote = it }.onFailure { error = it.message }
         busy = false
     }
 
@@ -229,6 +231,12 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                         busy && quote == null -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Selo.Red); Text("  Getting the price…", color = Selo.Mute) }
                         quote != null -> {
                             val q = quote!!
+                            if (route == null && q.vehicleOptions.size > 1) {
+                                Text("Vehicle", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("Choose a bigger vehicle for bulky items. Only riders with that vehicle are offered the job.", color = Selo.Mute, fontSize = 12.sp)
+                                q.vehicleOptions.forEach { o -> RadioCard((q.vehicleCategory ?: vehicle) == o.id, o.label, "Delivery ${k(o.deliveryNgwee)}",
+                                    icon = vehicleIcon(o.id)) { if (o.id != q.vehicleCategory) vehicle = o.id } }
+                            } else if (route == null && q.vehicleLabel != null) KvRow("Vehicle", q.vehicleLabel)
                             Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).border(1.dp, Selo.Line, RoundedCornerShape(14.dp)).padding(14.dp)) {
                                 if (route != null) KvRow("Inter-town", "${q.cityName} · about ${(q.etaMin + 59) / 60} h")
                                 else KvRow("Distance", "${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km · about ${q.etaMin} min")
@@ -273,7 +281,8 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                         dropoff!!.copy(unit = dUnit.trim().ifBlank { null }, road = dRoad.trim().ifBlank { null }, landmark = dMark.trim().ifBlank { dropoff!!.landmark }), weight, desc.trim(), category.ifEmpty { suggested }, notes, rName.trim(), rPhone, instructions,
                         insured, ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong(), choice.msisdn!!, if (schedule) cal.timeInMillis.takeIf { it > System.currentTimeMillis() + 30 * 60_000 } else null,
                         notifyReceiverOnPickup = notifyReceiver || (smsCoupon != null && quote?.smsCouponProblem == null), smsCouponCode = smsCoupon?.takeIf { quote?.smsCouponProblem == null },
-                        intertownRouteId = route?.routeId, intertownMode = if (hubCollect) "hub_collect" else "door", useGrowthCredits = useRewards && route == null)) }
+                        intertownRouteId = route?.routeId, intertownMode = if (hubCollect) "hub_collect" else "door", useGrowthCredits = useRewards && route == null,
+                        vehicleCategory = quote?.vehicleCategory?.takeIf { route == null }, expectedDeliveryNgwee = quote?.deliveryNgwee?.takeIf { route == null })) }
                         .onSuccess(onBooked).onFailure { error = it.message ?: "We couldn't start the payment. Try again." }
                     busy = false
                 }
@@ -569,4 +578,12 @@ fun DeliveryCodeScreen(kind: String, id: String, onBack: () -> Unit) {
             order?.let { o -> SeloCard { KvRow("Seller", o.sellerName); KvRow("Rider", o.riderName ?: "—"); KvRow("Items", o.items.joinToString { "${it.qty} × ${it.title}" }) } }
         }
     }
+}
+
+/** Icon for a vehicle tariff category id (motorbike, car, suv, pickup, van, truck_*). */
+internal fun vehicleIcon(id: String): androidx.compose.ui.graphics.vector.ImageVector = when {
+    id.contains("motor") || id.contains("bike") -> Icons.Outlined.TwoWheeler
+    id.contains("truck") || id.contains("lorry") -> Icons.Outlined.LocalShipping
+    id.contains("van") || id.contains("pickup") -> Icons.Outlined.AirportShuttle
+    else -> Icons.Outlined.DirectionsCar
 }

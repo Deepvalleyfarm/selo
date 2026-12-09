@@ -1073,21 +1073,25 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun orderPickupCode(orderId: String): String? = call("order_pickupCode", mapOf("orderId" to orderId))["code"] as? String
 
     /* ======================================================== v6.4 parcels */
-    override suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean, smsCouponCode: String?): ParcelQuoteResult {
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean, smsCouponCode: String?, weightBand: String?, vehicleCategory: String?): ParcelQuoteResult {
         val r = call("parcel_quote", mapOf("pickup" to pickup.wire(), "dropoff" to dropoff.wire(), "insured" to insured, "declaredValueNgwee" to declaredNgwee,
-            "pickupSms" to pickupSms, "smsCouponCode" to smsCouponCode))
+            "pickupSms" to pickupSms, "smsCouponCode" to smsCouponCode, "weightBand" to weightBand, "vehicleCategory" to vehicleCategory))
         fun l(k: String) = (r[k] as? Number)?.toLong() ?: 0
         return ParcelQuoteResult((r["distanceKm"] as Number).toDouble(), r["approximate"] == true, l("deliveryFeeNgwee"), l("serviceFeeNgwee"), l("insuranceNgwee"),
             l("totalNgwee"), (r["etaMin"] as? Number)?.toInt() ?: 0, r["cityName"] as? String ?: "",
             pickupSmsFeeNgwee = l("pickupSmsFeeNgwee"), smsCouponDiscountNgwee = l("smsCouponDiscountNgwee"),
-            pickupSmsPriceNgwee = (r["pickupSmsAvailableFeeNgwee"] as? Number)?.toLong() ?: 150, smsCouponProblem = r["smsCouponProblem"] as? String)
+            pickupSmsPriceNgwee = (r["pickupSmsAvailableFeeNgwee"] as? Number)?.toLong() ?: 150, smsCouponProblem = r["smsCouponProblem"] as? String,
+            vehicleCategory = r["vehicleCategory"] as? String, vehicleLabel = r["vehicleLabel"] as? String,
+            vehicleOptions = (r["vehicleOptions"] as? List<Map<*, *>>).orEmpty().mapNotNull { o -> (o["categoryId"] as? String)?.let { VehicleOption(it, o["label"] as? String ?: it, (o["deliveryNgwee"] as? Number)?.toLong() ?: 0) } })
     }
     override suspend fun createParcel(r: NewParcel): String = call("parcel_create", mapOf("pickup" to r.pickup.wire(), "dropoff" to r.dropoff.wire(),
         "weightBand" to r.weightBand, "description" to r.description, "category" to r.category, "handlingNotes" to r.handlingNotes,
         "receiver" to mapOf("name" to r.receiverName, "msisdn" to r.receiverMsisdn), "deliveryInstructions" to r.deliveryInstructions,
         "insured" to r.insured, "declaredValueNgwee" to r.declaredValueNgwee, "walletMsisdn" to r.walletMsisdn, "scheduledFor" to r.scheduledFor,
         "notifyReceiverOnPickup" to r.notifyReceiverOnPickup, "smsCouponCode" to r.smsCouponCode, "useGrowthCredits" to r.useGrowthCredits,
-        "intertown" to r.intertownRouteId?.let { mapOf("routeId" to it, "mode" to r.intertownMode) }))["parcelId"] as String
+        "intertown" to r.intertownRouteId?.let { mapOf("routeId" to it, "mode" to r.intertownMode) },
+        "vehicleCategory" to r.vehicleCategory, "expectedDeliveryNgwee" to r.expectedDeliveryNgwee))["parcelId"] as String
 
     @Suppress("UNCHECKED_CAST")
     override suspend fun intertownRoutes(): List<IntertownRoute> {

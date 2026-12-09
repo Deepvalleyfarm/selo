@@ -164,6 +164,25 @@ describe("checkout with published tariffs", () => {
     const heavy = await call(P.parcel_quote, as(buyer, { pickup: stop(PICK, "Cairo Road"), dropoff: stop(DROP, "Woodlands"), weightBand: bands.at(-1) }));
     expect(heavy.deliveryFeeNgwee).toBeGreaterThan(light.deliveryFeeNgwee);
   });
+  it("parcels: any sender can choose a bigger vehicle (car, SUV, van…); only riders with it are offered the job", async () => {
+    const stop = (g: { lat: number; lng: number }, a: string) => ({ ...g, address: a, neighbourhood: a });
+    const base = { pickup: stop(PICK, "Cairo Road"), dropoff: stop(DROP, "Woodlands") };
+    const q = await call(P.parcel_quote, as(buyer, base));
+    expect(q.vehicleCategory).toBe("motorbike");
+    expect(q.vehicleOptions.map((o: any) => o.categoryId)).toEqual(expect.arrayContaining(["motorbike", "van"]));
+    const van = await call(P.parcel_quote, as(buyer, { ...base, vehicleCategory: "van" }));
+    expect(van.vehicleCategory).toBe("van");
+    expect(van.deliveryFeeNgwee).toBe(q.vehicleOptions.find((o: any) => o.categoryId === "van").deliveryNgwee);
+    expect(van.deliveryFeeNgwee).toBeGreaterThan(q.deliveryFeeNgwee);
+    const create = (extra: Record<string, unknown>) => call(P.parcel_create, as(buyer, { ...base, weightBand: "Under 1 kg", description: "Box of shoes", category: "Other",
+      receiver: { name: "Mwila", msisdn: "0977000111" }, walletMsisdn: "0977000222", ...extra }));
+    expect((await errOf(create({ vehicleCategory: "spaceship" })))?.code).toBe("invalid-argument");
+    expect((await errOf(create({ vehicleCategory: "van", expectedDeliveryNgwee: van.deliveryFeeNgwee + 100 })))?.code).toBe("aborted");
+    const { parcelId } = await create({ vehicleCategory: "van", expectedDeliveryNgwee: van.deliveryFeeNgwee });
+    const p = (await db.doc(`parcels/${parcelId}`).get()).data()!;
+    expect(p.fees.tariff).toMatchObject({ categoryId: "van" });
+    expect(p.fees.deliveryNgwee).toBe(van.deliveryFeeNgwee);
+  });
 });
 
 describe("fuel prices and switching off", () => {

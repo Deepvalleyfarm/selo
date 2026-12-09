@@ -195,6 +195,8 @@ private fun BuyerProfile(onLogout: () -> Unit, onOrders: () -> Unit, onOpen: (Li
                 StatCard("${lists.sumOf { it.itemIds.size }}", "Saved", Modifier.weight(1f))
             }
             selo.Nachipa01.ui.screens.discover.LikedSavedTabs(onOpen)
+            SectionLabel("Parcels")
+            selo.Nachipa01.ui.components.ParcelServicesCard()
             SectionLabel("Privacy")
             SeloCard {
                 var consent by rememberSaveable { mutableStateOf(false) }
@@ -208,7 +210,7 @@ private fun BuyerProfile(onLogout: () -> Unit, onOrders: () -> Unit, onOpen: (Li
             }
             SectionLabel("Account settings")
             selo.Nachipa01.ui.screens.account.AccountSettingsCard(open = { app.navRequest.value = "account?r=$it" },
-                extra = listOf(Triple(Icons.Outlined.Inventory2, "My orders", onOrders), Triple(Icons.Outlined.LocalShipping, "My parcels") { app.navRequest.value = "parcel" }))
+                extra = listOf(Triple(Icons.Outlined.Inventory2, "My orders", onOrders)))
             OutlineButton("Log out") { confirm = true }
             Spacer(Modifier.height(32.dp))
         }

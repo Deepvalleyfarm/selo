@@ -75,7 +75,7 @@ function nearestNb(at: LL) { return nearestNeighbourhood(at)?.name ?? cityOf(at)
 
 /* ------------------------------------------------------------------ quote (§4 step 3) */
 
-async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg0: PlatformConfig, weightBand?: string, ctx?: LocalContext) {
+async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg0: PlatformConfig, weightBand?: string, ctx?: LocalContext, vehicleCategory?: unknown) {
   const local = !!ctx && !ctx.home;
   const problem = local
     ? (pickup.cityId !== dropoff.cityId ? `SeloNaChipa only supports same-city deliveries. Please enter a ${pickup.cityName} address.` : null)
@@ -89,11 +89,24 @@ async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg0: P
   const set = T.activeSet(cfg as any);
   const dropZoneIds = set && (set.surcharges?.difficultAccessZoneIds ?? []).length
     ? (await (await import("./geozones/store")).zonesContaining(dropoff).catch(() => [])).map((z) => z.id) : [];
-  const t = T.resolveDelivery(cfg as any, "parcels", r.distanceKm, { loadKg: weightBand ? bandMaxKg(weightBand) : 0, dropZoneIds });
+  // The sender may choose any category that can carry the weight (motorbike, car, SUV, pickup, van, truck…); default the smallest.
+  const choice = typeof vehicleCategory === "string" && vehicleCategory ? vehicleCategory : null;
+  const t = T.resolveDelivery(cfg as any, "parcels", r.distanceKm, { loadKg: weightBand ? bandMaxKg(weightBand) : 0, dropZoneIds, vehicleCategory: choice });
   const pcfg = t ? T.parcelConfigFor(cfg, t.set, t.category, t.surcharges) : cfg;
+  const vehicleOptions = t ? t.eligible.map((c) => { const q = quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, T.parcelConfigFor(cfg, t.set, c, t.surcharges), weightBand);
+    return { categoryId: c.id, label: c.label, deliveryNgwee: q.deliveryNgwee, totalNgwee: q.totalNgwee }; }) : [];
   return { ...quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, pcfg, weightBand), approximate: r.approximate,
+    vehicleOptions, vehicleCategory: t?.category.id ?? null, vehicleLabel: t?.category.label ?? null, vehicleChoiceInvalid: !!t?.invalidChoice,
     cityId: local ? pickup.cityId! : cityOf(pickup)!.id, cityName: local ? pickup.cityName! : cityOf(pickup)!.name,
     pcfg, tariff: t ? T.snapshotOf(t.set, t.category, t.surcharges) : null, countryCode: ctx?.countryCode ?? "ZM", currency: ctx?.currency ?? "ZMW" };
+}
+
+/** A chosen vehicle must be one that can carry the parcel, at the price the sender saw. */
+function vehicleGuard(q: { vehicleChoiceInvalid?: boolean; vehicleLabel?: string | null; deliveryNgwee: number }, d: { vehicleCategory?: unknown; expectedDeliveryNgwee?: unknown }) {
+  if (q.vehicleChoiceInvalid) throw new HttpsError("invalid-argument", "That vehicle can't carry this parcel. Choose one of the options shown.");
+  const exp = d.expectedDeliveryNgwee;
+  if (exp != null && exp !== "" && Number.isFinite(Number(exp)) && Number(exp) !== q.deliveryNgwee)
+    throw new HttpsError("aborted", "The delivery price has changed. Check the new price and confirm again.");
 }
 
 /** What the sender sees: delivery fee, service fee, insurance, total, ETA. Never a per-km rate or percentages (§3.4). */
@@ -110,7 +123,7 @@ export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, 
   const cfg = await loadConfig();
   const declared = Math.max(0, Math.round(Number(req.data?.declaredValueNgwee) || 0));
   const band = weightOk(req.data?.weightBand, cfg.parcelMaxWeightKg) ? String(req.data.weightBand) : undefined;
-  const q = await quote(await stopIn(req.data?.pickup, "pickup", ctx), await stopIn(req.data?.dropoff, "delivery address", ctx), req.data?.insured ? declared : 0, cfg, band, ctx);
+  const q = await quote(await stopIn(req.data?.pickup, "pickup", ctx), await stopIn(req.data?.dropoff, "delivery address", ctx), req.data?.insured ? declared : 0, cfg, band, ctx, req.data?.vehicleCategory);
   const me = (await db.doc(`users/${req.auth!.uid}`).get()).data() ?? {};
   const couponsOn = ctx.home || ctx.extras.coupons;
   const code = couponsOn && req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
@@ -121,6 +134,7 @@ export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, 
   return { distanceKm: q.distanceKm, approximate: q.approximate, deliveryFeeNgwee: q.deliveryNgwee, serviceFeeNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee,
     pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, pickupSmsAvailableFeeNgwee: smsOn ? smsFee : null, smsCouponProblem: couponIssue,
     totalNgwee: q.totalNgwee + sms.netNgwee, etaMin: q.etaMin, cityName: q.cityName, countryCode: ctx.countryCode, currency: ctx.currency,
+    vehicleCategory: q.vehicleCategory, vehicleLabel: q.vehicleLabel, vehicleOptions: q.vehicleOptions, vehicleChoiceInvalid: q.vehicleChoiceInvalid,
     extras: { pickupSms: smsOn, coupons: couponsOn, growth: ctx.home || ctx.extras.growth } };
 });
 
@@ -146,7 +160,7 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
     const me = (await db.doc(`users/${uid}`).get()).data() ?? {};
     const r = await createParcelFor({ sender: { uid, name: me.fullName ?? "", msisdn: me.msisdn ?? null, role }, pickup: d.pickup, dropoff: d.dropoff, weightBand: d.weightBand,
       description: d.description, category: d.category, handlingNotes: d.handlingNotes, instructions: d.deliveryInstructions, receiver: d.receiver, scheduledFor: d.scheduledFor,
-      declaredValueNgwee: d.insured ? d.declaredValueNgwee : 0, payment: { mode: "account", accountId: `u_${uid}` } });
+      declaredValueNgwee: d.insured ? d.declaredValueNgwee : 0, payment: { mode: "account", accountId: `u_${uid}` }, vehicleCategory: d.vehicleCategory, expectedDeliveryNgwee: d.expectedDeliveryNgwee });
     return { parcelId: r.parcelId, totalNgwee: r.payableNgwee, onAccount: true };
   }
   const cfg = await loadConfig();
@@ -163,7 +177,8 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
   const active = await db.collection("parcels").where("senderUid", "==", uid).where("status", "in", ACTIVE).count().get();
   if (active.data().count >= cfg.maxActiveOrdersPerUser) throw new HttpsError("resource-exhausted", `You can have up to ${cfg.maxActiveOrdersPerUser} active parcels at a time.`);
   const declared = d.insured ? Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0)) : 0;
-  const q = await quote(pickup, dropoff, declared, cfg, d.weightBand, ctx);
+  const q = await quote(pickup, dropoff, declared, cfg, d.weightBand, ctx, d.vehicleCategory);
+  vehicleGuard(q, d);
   const scheduledFor = d.scheduledFor ? Number(d.scheduledFor) : null;
   if (scheduledFor && (scheduledFor < Date.now() + 30 * 60_000 || scheduledFor > Date.now() + 7 * 86_400_000))
     throw new HttpsError("invalid-argument", "Schedule between 30 minutes and 7 days from now.");
@@ -231,6 +246,8 @@ export interface ParcelFor {
   courier?: { orgId: string; name: string; customerId?: string | null; fleetMode: "shared" | "own"; marginNgwee: number; customerPriceNgwee?: number | null };
   /** Country of the shipment (default: the sender's account country). Sets cities, prices, currency and riders. */
   countryCode?: string | null;
+  /** Vehicle category the sender chose (car, SUV, van…); default the smallest that carries the weight. */
+  vehicleCategory?: unknown; expectedDeliveryNgwee?: unknown;
   /** Inter-town (Logistics Phase 6): sender → origin hub → line-haul → destination hub → receiver (or hub collection). */
   intertown?: { routeId: string; mode: "door" | "hub_collect" } | null;
 }
@@ -254,7 +271,9 @@ export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string;
   const declared = Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0));
   const itq = d.intertown?.routeId
     ? await (await import("./logistics/intertown")).intertownQuote(pickup, d.dropoff, d.weightBand, d.intertown.routeId, d.intertown.mode === "hub_collect" ? "hub_collect" : "door", declared, cfg) : null;
-  const q0 = itq ? { ...itq.first, totalNgwee: itq.totalNgwee } : await quote(pickup, dropoff, declared, cfg, d.weightBand, ctx);
+  const qd = itq ? null : await quote(pickup, dropoff, declared, cfg, d.weightBand, ctx, d.vehicleCategory);
+  if (qd) vehicleGuard(qd, d);
+  const q0 = itq ? { ...itq.first, totalNgwee: itq.totalNgwee } : qd!;
   // Logistics Phase 7: an organisation's contract lowers SeloNaChipa's service fee only (rider pay and insurance unchanged).
   const q = d.org?.orgId ? await (await import("./logistics/phase7")).withContract(d.org.orgId, q0) : { ...q0, contractSavingNgwee: 0 };
   const scheduledFor = d.scheduledFor ? Number(d.scheduledFor) : null;
