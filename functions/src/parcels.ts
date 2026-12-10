@@ -18,7 +18,7 @@ import { writeLedger } from "./ledger";
 import { lipila } from "./lipila";
 import {
   batchProblem, canMoveParcel, cityById, cityOf, generatePickupPin, INTERCITY_MESSAGE, quoteParcel, receiverLocked, sameCityProblem, suggestCategory,
-  weightOk, PARCEL_CATEGORIES, bandMaxKg, vehicleCanCarry, type LL, type ParcelStatus,
+  weightOk, PARCEL_CATEGORIES, bandMaxKg, vehicleCanCarry, isCargoBand, heavySurchargeNgwee, type LL, type ParcelStatus,
 } from "./parcel-rules";
 import { logger } from "firebase-functions/v2";
 import { offerInWaves } from "./dispatch";
@@ -75,6 +75,14 @@ function nearestNb(at: LL) { return nearestNeighbourhood(at)?.name ?? cityOf(at)
 
 /* ------------------------------------------------------------------ quote (§4 step 3) */
 
+/** Riders choose their services at onboarding; riders from before that (no services saved) keep every job they had. */
+const servesParcel = (u: Record<string, any> | undefined, band: unknown) =>
+  !u?.services || (isCargoBand(band) ? u.services.cargo === true : u.services.parcels !== false);
+const cargoMax = (cfg: PlatformConfig) => Math.max(0, Number((cfg as any).parcelCargoMaxKg ?? 8000));
+const weightProblem = (cfg: PlatformConfig) => cargoMax(cfg) > 30
+  ? `Choose a weight: small parcels up to ${Math.max(5, cfg.parcelMaxWeightKg)} kg, or cargo up to ${cargoMax(cfg) >= 1000 ? `${cargoMax(cfg) / 1000} t` : `${cargoMax(cfg)} kg`}.`
+  : `Parcels must be ${Math.max(5, cfg.parcelMaxWeightKg)} kg or less.`;
+
 async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg0: PlatformConfig, weightBand?: string, ctx?: LocalContext, vehicleCategory?: unknown) {
   const local = !!ctx && !ctx.home;
   const problem = local
@@ -91,12 +99,17 @@ async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg0: P
     ? (await (await import("./geozones/store")).zonesContaining(dropoff).catch(() => [])).map((z) => z.id) : [];
   // The sender may choose any category that can carry the weight (motorbike, car, SUV, pickup, van, truck…); default the smallest.
   const choice = typeof vehicleCategory === "string" && vehicleCategory ? vehicleCategory : null;
-  const t = T.resolveDelivery(cfg as any, "parcels", r.distanceKm, { loadKg: weightBand ? bandMaxKg(weightBand) : 0, dropZoneIds, vehicleCategory: choice });
+  // Small parcel (bicycle, motorbike, car, SUV) or cargo (pickup, light van, trucks): the weight band decides which.
+  const size = isCargoBand(weightBand) ? "cargo" as const : "small" as const;
+  const t = T.resolveDelivery(cfg as any, "parcels", r.distanceKm, { loadKg: weightBand ? bandMaxKg(weightBand) : 0, dropZoneIds, vehicleCategory: choice, size });
+  if (size === "cargo" && (!t || T.sizeOf(t.category) !== "cargo"))
+    throw new HttpsError("failed-precondition", "Cargo delivery by van or truck isn't priced here yet. Choose a small parcel (up to 30 kg) or try again later.");
   const pcfg = t ? T.parcelConfigFor(cfg, t.set, t.category, t.surcharges) : cfg;
   const vehicleOptions = t ? t.eligible.map((c) => { const q = quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, T.parcelConfigFor(cfg, t.set, c, t.surcharges), weightBand);
-    return { categoryId: c.id, label: c.label, deliveryNgwee: q.deliveryNgwee, totalNgwee: q.totalNgwee }; }) : [];
+    return { categoryId: c.id, label: c.label, deliveryNgwee: q.deliveryNgwee, totalNgwee: q.totalNgwee, size: T.sizeOf(c), maxKg: c.maxKg }; }) : [];
   return { ...quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, pcfg, weightBand), approximate: r.approximate,
-    vehicleOptions, vehicleCategory: t?.category.id ?? null, vehicleLabel: t?.category.label ?? null, vehicleChoiceInvalid: !!t?.invalidChoice,
+    vehicleOptions, vehicleCategory: t?.category.id ?? null, vehicleLabel: t?.category.label ?? null, vehicleChoiceInvalid: !!t?.invalidChoice, size,
+    surchargeLines: t?.surcharges ?? [],
     cityId: local ? pickup.cityId! : cityOf(pickup)!.id, cityName: local ? pickup.cityName! : cityOf(pickup)!.name,
     pcfg, tariff: t ? T.snapshotOf(t.set, t.category, t.surcharges) : null, countryCode: ctx?.countryCode ?? "ZM", currency: ctx?.currency ?? "ZMW" };
 }
@@ -122,7 +135,7 @@ export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, 
   (await import("./franchise/buyerFees")).assertNoBuyerAccessFee(req.data); // buyers never pay subscription/membership/access fees
   const cfg = await loadConfig();
   const declared = Math.max(0, Math.round(Number(req.data?.declaredValueNgwee) || 0));
-  const band = weightOk(req.data?.weightBand, cfg.parcelMaxWeightKg) ? String(req.data.weightBand) : undefined;
+  const band = weightOk(req.data?.weightBand, cfg.parcelMaxWeightKg, cargoMax(cfg)) ? String(req.data.weightBand) : undefined;
   const q = await quote(await stopIn(req.data?.pickup, "pickup", ctx), await stopIn(req.data?.dropoff, "delivery address", ctx), req.data?.insured ? declared : 0, cfg, band, ctx, req.data?.vehicleCategory);
   const me = (await db.doc(`users/${req.auth!.uid}`).get()).data() ?? {};
   const couponsOn = ctx.home || ctx.extras.coupons;
@@ -135,6 +148,7 @@ export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, 
     pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, pickupSmsAvailableFeeNgwee: smsOn ? smsFee : null, smsCouponProblem: couponIssue,
     totalNgwee: q.totalNgwee + sms.netNgwee, etaMin: q.etaMin, cityName: q.cityName, countryCode: ctx.countryCode, currency: ctx.currency,
     vehicleCategory: q.vehicleCategory, vehicleLabel: q.vehicleLabel, vehicleOptions: q.vehicleOptions, vehicleChoiceInvalid: q.vehicleChoiceInvalid,
+    size: q.size, surcharges: q.surchargeLines.map((x) => ({ label: x.label, ngwee: x.ngwee })), heavyNgwee: heavySurchargeNgwee(band, q.pcfg),
     extras: { pickupSms: smsOn, coupons: couponsOn, growth: ctx.home || ctx.extras.growth } };
 });
 
@@ -146,6 +160,7 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
   const d = req.data ?? {};
   const ctx = await senderContext(uid);
   if (d.intertown?.routeId && !ctx.home) throw new HttpsError("failed-precondition", "Inter-town delivery is available in Zambia only for now.");
+  if (d.intertown?.routeId && isCargoBand(d.weightBand)) throw new HttpsError("failed-precondition", "Inter-town delivery takes parcels up to 30 kg. Book cargo within one city.");
   if (d.intertown?.routeId) {
     // Inter-town (Logistics Phase 6): one booking for first mile + line-haul + last mile, through the shared booking core.
     const me = (await db.doc(`users/${uid}`).get()).data() ?? {};
@@ -164,7 +179,7 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
     return { parcelId: r.parcelId, totalNgwee: r.payableNgwee, onAccount: true };
   }
   const cfg = await loadConfig();
-  if (!weightOk(d.weightBand, cfg.parcelMaxWeightKg)) throw new HttpsError("invalid-argument", `Parcels must be ${Math.max(5, cfg.parcelMaxWeightKg)} kg or less.`);
+  if (!weightOk(d.weightBand, cfg.parcelMaxWeightKg, cargoMax(cfg))) throw new HttpsError("invalid-argument", weightProblem(cfg));
   const description = str(d.description, "description", 200);
   const category = (PARCEL_CATEGORIES as readonly string[]).includes(d.category) ? d.category : suggestCategory(description);
   const receiverMsisdn = await msisdnIn(d.receiver?.msisdn, ctx.countryCode);
@@ -256,7 +271,8 @@ export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string;
   if (d.id) { const ex = (await ref(d.id).get()).data(); if (ex) return { parcelId: d.id, payableNgwee: payable(ex), status: ex.status, duplicate: true, currency: ex.currency ?? "ZMW" }; }
   const ctx = d.countryCode ? await parcelContext(d.countryCode) : await senderContext(d.sender.uid);
   if (d.intertown?.routeId && !ctx.home) throw new HttpsError("failed-precondition", "Inter-town delivery is available in Zambia only for now.");
-  if (!weightOk(d.weightBand, cfg.parcelMaxWeightKg)) throw new HttpsError("invalid-argument", `Parcels must be ${Math.max(5, cfg.parcelMaxWeightKg)} kg or less.`);
+  if (d.intertown?.routeId && isCargoBand(d.weightBand)) throw new HttpsError("failed-precondition", "Inter-town delivery takes parcels up to 30 kg. Book cargo within one city.");
+  if (!weightOk(d.weightBand, cfg.parcelMaxWeightKg, cargoMax(cfg))) throw new HttpsError("invalid-argument", weightProblem(cfg));
   const description = String(d.description ?? "").trim().slice(0, 200);
   if (description.length < 2) throw new HttpsError("invalid-argument", "Describe what's being sent.");
   const receiverMsisdn = await msisdnIn(d.receiver?.msisdn, ctx.countryCode);
@@ -446,6 +462,7 @@ export async function broadcastParcel(id: string) {
     if (!widen && !a.wholeCity && !(a.neighbourhoods ?? []).includes(p.pickup.neighbourhood)) return false;
     if (heavy && !vehicleCanCarry(users[i]?.get("vehicle"), p.weightBand)) return false;
     if (!riderEligible(tset, users[i]?.get("vehicle"), p.fees?.tariff?.categoryId)) return false; // vehicle tariff the sender paid for
+    if (!servesParcel(users[i]?.data(), p.weightBand)) return false; // services the rider signed up for (parcels / cargo)
     if (!fleetAllows(users[i]?.data(), p)) return false;
     if (ids[i] === p.senderUid) return false; // never offer riders their own parcel
     return withinWorkingHours(zones[i]?.get("workingHours"));
@@ -527,6 +544,8 @@ export const rider_acceptParcel = onCall(async (req) => {
     if (!fleetAllows(rider, p)) throw new HttpsError("failed-precondition", "This job isn't available to your fleet.");
     if (!vehicleCanCarry(rider.vehicle, p.weightBand ?? "Under 1 kg") && bandMaxKg(p.weightBand ?? "") > 5)
       throw new HttpsError("failed-precondition", `This parcel is ${p.weightBand}; your vehicle (${rider.vehicle ?? "not set"}) can't carry it.`);
+    if (!servesParcel(rider, p.weightBand)) throw new HttpsError("failed-precondition", isCargoBand(p.weightBand)
+      ? "This is a cargo job. Turn on Cargo in Services you offer to take it." : "Turn on Parcels in Services you offer to take parcel jobs.");
     if (!tariffs.riderEligible(riderSet, rider.vehicle, p.fees?.tariff?.categoryId))
       throw new HttpsError("failed-precondition", `This delivery was booked for a ${p.fees?.tariff?.label ?? "larger vehicle"}; your vehicle (${rider.vehicle ?? "not set"}) isn't in that category.`);
     if (area?.cityId && area.cityId !== p.cityId) throw new HttpsError("failed-precondition", INTERCITY_MESSAGE);

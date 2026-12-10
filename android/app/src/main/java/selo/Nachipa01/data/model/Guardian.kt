@@ -16,7 +16,9 @@ data class ContactVerifyResult(val verified: Boolean, val attemptsLeft: Int?)
 val GUARDIAN_RELATIONS = listOf("parent", "partner", "sibling", "child", "relative", "friend", "colleague", "other")
 
 /** Passenger trips (built on the vehicle tariff, dispatch and escrow engine). */
-data class TripOption(val categoryId: String, val label: String, val seats: Int, val fareNgwee: Long)
+data class TripOption(val categoryId: String, val label: String, val seats: Int, val fareNgwee: Long, val hint: String = "", val platformFeeNgwee: Long = 0)
+/** Book a Ride where you are: visible = on where you registered; hereOn = on at this point. asked = you already told us you want it here. */
+data class RideAvailability(val visible: Boolean, val hereOn: Boolean, val areaLabel: String, val asked: Boolean, val message: String?)
 data class TripQuote(val distanceKm: Double, val etaMin: Int, val approximate: Boolean, val currency: String, val options: List<TripOption>)
 data class TripPlace(val label: String, val lat: Double, val lng: Double)
 data class TripDriver(val name: String, val plate: String?, val vehicle: String?, val photoUrl: String?, val riderCode: String?, val msisdn: String?,

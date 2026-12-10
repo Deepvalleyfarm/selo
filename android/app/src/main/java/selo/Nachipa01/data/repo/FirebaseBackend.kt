@@ -787,7 +787,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
                 (w.getLong("completionRate") ?: 100).toInt(), (w.getLong("acceptanceRate") ?: 100).toInt(),
                 ec["name"] as? String ?: "", ec["phone"] as? String ?: "", p.getString("payoutWallet") ?: "",
                 p.getString("memberSince") ?: "",
-                (rs["weeklyTargetNgwee"] as? Number)?.toLong() ?: 100_000, rs["autoSettle"] as? Boolean ?: true)
+                (rs["weeklyTargetNgwee"] as? Number)?.toLong() ?: 100_000, rs["autoSettle"] as? Boolean ?: true,
+                offersPassenger = p.getBoolean("services.passenger"), offersParcels = p.getBoolean("services.parcels"), offersCargo = p.getBoolean("services.cargo"),
+                passengerClass = p.getString("passengerClass"), kycVerified = p.getString("kycStatus") == "VERIFIED")
             prof
         }.catch { emit(null) }
     } ?: flowOf(null)
@@ -1083,7 +1085,10 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             pickupSmsFeeNgwee = l("pickupSmsFeeNgwee"), smsCouponDiscountNgwee = l("smsCouponDiscountNgwee"),
             pickupSmsPriceNgwee = (r["pickupSmsAvailableFeeNgwee"] as? Number)?.toLong() ?: 150, smsCouponProblem = r["smsCouponProblem"] as? String,
             vehicleCategory = r["vehicleCategory"] as? String, vehicleLabel = r["vehicleLabel"] as? String,
-            vehicleOptions = (r["vehicleOptions"] as? List<Map<*, *>>).orEmpty().mapNotNull { o -> (o["categoryId"] as? String)?.let { VehicleOption(it, o["label"] as? String ?: it, (o["deliveryNgwee"] as? Number)?.toLong() ?: 0) } })
+            vehicleOptions = (r["vehicleOptions"] as? List<Map<*, *>>).orEmpty().mapNotNull { o -> (o["categoryId"] as? String)?.let { VehicleOption(it, o["label"] as? String ?: it,
+                (o["deliveryNgwee"] as? Number)?.toLong() ?: 0, (o["totalNgwee"] as? Number)?.toLong() ?: 0, (o["maxKg"] as? Number)?.toInt() ?: 0) } },
+            size = r["size"] as? String ?: "small", heavyNgwee = l("heavyNgwee"),
+            surcharges = (r["surcharges"] as? List<Map<*, *>>).orEmpty().map { (it["label"] as? String ?: "Surcharge") to ((it["ngwee"] as? Number)?.toLong() ?: 0) })
     }
     override suspend fun createParcel(r: NewParcel): String = call("parcel_create", mapOf("pickup" to r.pickup.wire(), "dropoff" to r.dropoff.wire(),
         "weightBand" to r.weightBand, "description" to r.description, "category" to r.category, "handlingNotes" to r.handlingNotes,
@@ -1338,7 +1343,17 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun tripQuote(pickup: Place, dropoff: Place, seats: Int): TripQuote {
         val r = call("trip_quote", mapOf("pickup" to pickup.toTripPlace(), "dropoff" to dropoff.toTripPlace(), "seats" to seats))
         return TripQuote(r.num("distanceKm")?.toDouble() ?: 0.0, r.num("etaMin")?.toInt() ?: 0, r["approximate"] == true, r["currency"] as? String ?: "ZMW",
-            (r["options"] as? List<Map<*, *>>).orEmpty().map { TripOption(it["categoryId"] as String, it["label"] as? String ?: "", it.num("seats")?.toInt() ?: 1, it.num("fareNgwee")?.toLong() ?: 0) })
+            (r["options"] as? List<Map<*, *>>).orEmpty().map { TripOption(it["categoryId"] as String, it["label"] as? String ?: "", it.num("seats")?.toInt() ?: 1, it.num("fareNgwee")?.toLong() ?: 0,
+                it["hint"] as? String ?: "", it.num("platformFeeNgwee")?.toLong() ?: 0) })
+    }
+    override suspend fun rideAvailability(lat: Double?, lng: Double?): RideAvailability {
+        val r = call("ride_availability", if (lat != null && lng != null) mapOf("lat" to lat, "lng" to lng) else emptyMap())
+        val a = r["area"] as? Map<*, *>
+        return RideAvailability(r["visible"] == true, r["hereOn"] == true, a?.get("label") as? String ?: "this area", r["asked"] == true, r["message"] as? String)
+    }
+    override suspend fun rideDemand(lat: Double?, lng: Double?): String {
+        val r = call("ride_demand", (if (lat != null && lng != null) mapOf("lat" to lat, "lng" to lng) else emptyMap<String, Any>()) + mapOf("source" to "app"))
+        return r["message"] as? String ?: "Thanks. We've noted that you want rides here."
     }
     override suspend fun tripRequest(pickup: Place, dropoff: Place, seats: Int, categoryId: String, expectedFareNgwee: Long, walletMsisdn: String, shareWithContacts: Boolean, note: String) =
         call("trip_request", mapOf("pickup" to pickup.toTripPlace(), "dropoff" to dropoff.toTripPlace(), "seats" to seats, "categoryId" to categoryId,

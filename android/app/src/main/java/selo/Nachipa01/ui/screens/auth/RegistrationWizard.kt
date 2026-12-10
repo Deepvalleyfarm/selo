@@ -129,9 +129,10 @@ fun RegistrationWizard(role: Role, onExit: () -> Unit, onRegistered: (SessionUse
                 app.backend.register(RegistrationRequest(
                     role = role, msisdn = msisdn, pin = state.pin,
                     questions = state.questionIds.map { QuestionAnswer(it, state.answers[it].orEmpty()) },
-                    profile = submittedText(state) + state.chips.mapValues { it.value.toList() } +
+                    profile = submittedText(state) + state.chips.filterKeys { it != "services" }.mapValues { it.value.toList() } +
                         mapOf("workingDays" to state.hours.filterValues { it }.keys.toList(), "biometric" to state.biometric,
-                            "walletNetwork" to state.walletNetwork),
+                            "walletNetwork" to state.walletNetwork) +
+                        (if (role == Role.RIDER) riderServicesOf(state) else emptyMap()),
                     payoutWallet = Validation.normaliseMsisdn(state["wallet"]),
                     referralCode = state["referral"].ifBlank { null },
                     kycDocs = state.docs.filterKeys { k -> if (corporate(state)) k !in PERSONAL_DOCS else k !in CORPORATE_DOCS }, otpToken = state.otpToken,
@@ -714,7 +715,48 @@ private fun RiderVehicle(s: RegState) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { F(s, "make", "Make", m = Modifier.weight(1f), ph = "Honda"); F(s, "model", "Model", m = Modifier.weight(1f), ph = "CB125") }
     F(s, "plate", "Number plate", ph = "ABC 1234 ZM")
     DocGrid(s, listOf("vehicle" to "Vehicle photo", "blueBook" to "Blue book"))
+    RiderServicesPicker(s)
     NoteBox("Changing your vehicle later sends it back for re-verification.")
+}
+
+private val PASSENGER_VEHICLES = setOf("Motorbike", "Car", "SUV", "Van")
+private val CARGO_VEHICLES = setOf("Pickup", "Van", "Small truck", "Medium truck", "Heavy truck")
+/** What this vehicle can do: passengers, small parcels, larger cargo (the server applies the same limits). */
+private fun riderCan(v: String) = Triple(v in PASSENGER_VEHICLES, v !in CARGO_VEHICLES || v == "Van" || v == "Pickup", v in CARGO_VEHICLES)
+
+/** Services chosen at sign-up, limited to what the vehicle can do. Parcels are on by default. */
+internal fun riderServicesOf(s: RegState): Map<String, Any?> {
+    val v = s["vehicleType"].ifBlank { "Motorbike" }
+    val (p, d, c) = riderCan(v)
+    val on = s.chips["services"] ?: setOf("parcels")
+    val services = mapOf("passenger" to (p && "passenger" in on), "parcels" to (d && "parcels" in on), "cargo" to (c && "cargo" in on))
+    val cls = s["passengerClass"].ifBlank { if (v == "SUV") "comfort" else "ordinary" }
+    return mapOf("services" to services, "passengerClass" to if (services["passenger"] == true && v != "Motorbike") cls else null)
+}
+
+@Composable
+private fun RiderServicesPicker(s: RegState) {
+    val v = s["vehicleType"].ifBlank { "Motorbike" }
+    val (p, d, c) = riderCan(v)
+    val on = s.chips["services"] ?: setOf("parcels")
+    H("Services you offer", 14)
+    SeloCard(padding = 6.dp) {
+        if (p) SwitchRow("Passenger rides", "passenger" in on, { s.chips["services"] = if (it) on + "passenger" else on - "passenger" },
+            sub = if (v == "Motorbike") "Carry one passenger (Bike rides)" else "Carry passengers booked through Book a Ride")
+        if (d) SwitchRow("Small parcels", "parcels" in on, { s.chips["services"] = if (it) on + "parcels" else on - "parcels" },
+            sub = if (v == "Bicycle") "Light parcels up to 5 kg on short trips" else "Parcels up to 30 kg")
+        if (c) SwitchRow("Larger cargo", "cargo" in on, { s.chips["services"] = if (it) on + "cargo" else on - "cargo" }, sub = "Loads from 30 kg, priced by vehicle size")
+    }
+    if (p && v != "Motorbike" && "passenger" in on) {
+        H("Passenger class", 14)
+        val cur = s["passengerClass"].ifBlank { if (v == "SUV") "comfort" else "ordinary" }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("ordinary" to "Ordinary", "comfort" to "Comfort", "luxury" to "Luxury").forEach { (id, label) ->
+                SeloChip(label, cur == id) { s.set("passengerClass", id) }
+            }
+        }
+        Sub("Your class is confirmed when your vehicle is checked. Luxury needs a recent, premium vehicle.")
+    }
 }
 
 @Composable

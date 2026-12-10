@@ -155,7 +155,9 @@ class DemoRider(private val scope: CoroutineScope, private val cfg: PlatformConf
             "emergencyName" -> p.copy(emergencyName = v as String); "emergencyPhone" -> p.copy(emergencyPhone = v as String)
             "vehicle" -> p.copy(vehicle = v as String); "plate" -> p.copy(plate = (v as String).uppercase())
             "weeklyTargetNgwee" -> p.copy(weeklyTargetNgwee = (v as Number).toLong()); "autoSettle" -> p.copy(autoSettle = v as Boolean)
-            "photoUrl" -> p.copy(photoUrl = v as String?); else -> p } }
+            "photoUrl" -> p.copy(photoUrl = v as String?)
+            "services" -> (v as Map<*, *>).let { m -> p.copy(offersPassenger = m["passenger"] as? Boolean, offersParcels = m["parcels"] as? Boolean, offersCargo = m["cargo"] as? Boolean) }
+            "passengerClass" -> p.copy(passengerClass = v as String?); else -> p } }
         profile.value = p
     }
     fun setWallet(m: String) { profile.value = profile.value.copy(payoutWallet = m) }

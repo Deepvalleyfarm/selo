@@ -64,10 +64,10 @@ describe("every registered user can send; vehicles decide who carries heavy parc
     await call(P.rider_acceptParcel, u.car, "RIDER", { parcelId: id });
     expect((await db.doc(`parcels/${id}`).get()).get("riderUid")).toBe(u.car);
   });
-  it("a motorbike may take 10–15 kg; over 30 kg is refused", async () => {
+  it("a motorbike may take 10–15 kg; a weight that is not a listed band is refused", async () => {
     const { id } = await paid(u.receiver, "BUYER", "10–15 kg");
     expect((await db.doc(`parcels/${id}`).get()).get("notifiedRiders")).toEqual(expect.arrayContaining([u.moto]));
-    await expect(call(P.parcel_create, u.receiver, "BUYER", book("40 kg"))).rejects.toThrow(/30 kg or less/);
+    await expect(call(P.parcel_create, u.receiver, "BUYER", book("40 kg"))).rejects.toThrow(/small parcels up to 30 kg, or cargo/);
   });
 });
 

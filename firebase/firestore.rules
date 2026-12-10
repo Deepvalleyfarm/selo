@@ -54,6 +54,9 @@ service cloud.firestore {
     // Emergency contacts hold code hashes: read and written only through guardian_* functions.
     match /users/{uid}/guardianContacts/{id} { allow read, write: if false; }
     match /guardianUsage/{id} { allow read, write: if false; }
+    // Book a Ride demand signals (trips/areas.ts): written by the server only, read through admin_ride_demand.
+    match /rideDemand/{id} { allow read, write: if false; }
+    match /rideDemandAreas/{id} { allow read, write: if false; }
     // Passenger trips: passenger and assigned driver read the trip; the boarding PIN, timeline and everything else go
     // through trip_* functions only (the driver must never read the PIN). Written only by Cloud Functions.
     match /trips/{id} {

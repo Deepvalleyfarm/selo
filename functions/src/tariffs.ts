@@ -29,6 +29,8 @@ export interface VehicleTariff {
   maintenancePerKm: number; tyresPerKm: number; depreciationPerKm: number; otherPerKm: number; // ZMW per km (estimates)
   labourPerHour: number; avgSpeedKmh: number;                                                 // rider/driver time (estimate)
   active: boolean;
+  /** Never picked automatically (e.g. bicycle): only when the sender chooses it, so default prices don't drop. */
+  optIn?: boolean;
 }
 export interface Surcharges {
   /** Per km beyond extendedFromKm (long trips). 0 = off. */
@@ -55,17 +57,18 @@ export const DEFAULT_FUEL: FuelPrices = { petrol: 34.63, diesel: 38.18 };
 const cat = (id: string, label: string, vehicles: string[], maxKg: number, baseFee: number, perKm: number, minFee: number, fuelType: FuelType,
   litresPer100Km: number, maintenancePerKm: number, tyresPerKm: number, depreciationPerKm: number, labourPerHour: number, avgSpeedKmh: number): VehicleTariff =>
   ({ id, label, vehicles, maxKg, baseFee, perKm, minFee, platformPct: 8, fuelType, litresPer100Km, maintenancePerKm, tyresPerKm, depreciationPerKm, otherPerKm: 0,
-    labourPerHour, avgSpeedKmh, active: true });
+    labourPerHour, avgSpeedKmh, active: true, ...(id === "bicycle" ? { optIn: true } : {}) });
 /** Recommended starting tariffs (brief §4) with operating assumptions. Estimates, editable, not permanent prices. */
 export const PROPOSED_CATEGORIES: VehicleTariff[] = [
-  // Motorbike also covers the platform's existing light riders (bicycle, on foot); their own load limits still apply.
-  cat("motorbike", "Motorbike", ["Motorbike", "Bicycle", "On foot"], 15, 10, 3.5, 20, "petrol", 3, 0.3, 0.1, 0.4, 25, 25),
+  // Bicycle (and on-foot) couriers: small parcels only, always cheaper than a motorbike. Chosen by the sender, never the default.
+  cat("bicycle", "Bicycle", ["Bicycle", "On foot"], 5, 7, 2.5, 14, "petrol", 0, 0.1, 0.05, 0.1, 20, 14),
+  cat("motorbike", "Motorbike", ["Motorbike"], 15, 10, 3.5, 20, "petrol", 3, 0.3, 0.1, 0.4, 25, 25),
   cat("car", "Car / sedan", ["Car"], 30, 20, 6.5, 35, "petrol", 7.5, 0.8, 0.3, 1.2, 30, 30),
   cat("suv", "SUV / crossover", ["SUV"], 60, 25, 7.5, 40, "petrol", 10, 1, 0.4, 1.6, 30, 30),
   cat("pickup", "Pickup truck", ["Pickup"], 1000, 35, 9, 50, "diesel", 11, 1.2, 0.5, 1.8, 35, 30),
-  cat("van", "Delivery van", ["Van"], 1200, 40, 10, 60, "diesel", 12, 1.3, 0.5, 2, 35, 30),
-  cat("small_truck", "Small truck", ["Small truck"], 3500, 65, 14, 90, "diesel", 16, 2, 0.8, 3, 40, 28),
-  cat("medium_truck", "Medium truck", ["Medium truck"], 8000, 90, 17, 120, "diesel", 25, 3, 1.2, 4.5, 45, 25),
+  cat("van", "Light van", ["Van"], 1200, 40, 10, 60, "diesel", 12, 1.3, 0.5, 2, 35, 30),
+  cat("small_truck", "Truck", ["Small truck"], 3500, 65, 14, 90, "diesel", 16, 2, 0.8, 3, 40, 28),
+  cat("medium_truck", "Large truck", ["Medium truck"], 8000, 90, 17, 120, "diesel", 25, 3, 1.2, 4.5, 45, 25),
   cat("heavy_truck", "Heavy truck", ["Heavy truck"], 30000, 120, 22, 160, "diesel", 35, 4.5, 2, 6, 50, 22),
 ];
 export const DEFAULT_SURCHARGES: Surcharges = { extendedFromKm: 0, extendedPerKm: 0, difficultAccessFee: 0, difficultAccessZoneIds: [], heavyFromKg: 5, heavyPerKg: 0,
@@ -78,6 +81,12 @@ export const RIDER_VEHICLES = ["Motorbike", "Bicycle", "On foot", "Car", "SUV", 
 
 /* ------------------------------------------------------------------ validation */
 
+/** Distances (km) at which vehicle prices must keep their order. */
+export const PRICE_CHECK_KM = [1, 3, 8, 15, 30];
+/** Parcel sizes: small parcels go by bicycle, motorbike, car or SUV; cargo by pickup, van and trucks. */
+export const SMALL_MAX_KG = 60;
+export type ParcelSize = "small" | "cargo";
+export const sizeOf = (c: Pick<VehicleTariff, "maxKg">): ParcelSize => (c.maxKg > SMALL_MAX_KG ? "cargo" : "small");
 const fin = (v: unknown) => typeof v === "number" && Number.isFinite(v);
 /** Problems with a draft (empty = publishable). */
 export function validateSet(s: Partial<TariffSet>, currency = "ZMW"): string[] {
@@ -102,6 +111,15 @@ export function validateSet(s: Partial<TariffSet>, currency = "ZMW"): string[] {
   const taken = new Map<string, string>();
   for (const c of cats) for (const v of c.vehicles ?? []) { if (taken.has(v)) p.push(`"${v}" riders are in both ${taken.get(v)} and ${c.label}.`); taken.set(v, c.label); }
   if (cats.length && !cats.some((c) => c.active)) p.push("At least one category must stay active, or checkout would have no delivery price.");
+  // A bigger vehicle never costs less than a smaller one (bicycle < motorbike < car < … < trucks) at typical distances.
+  const on = cats.filter((c) => c.active && fin(c.maxKg) && fin(c.baseFee) && fin(c.perKm) && fin(c.minFee)).sort((a, b) => a.maxKg - b.maxKg || a.baseFee - b.baseFee);
+  const fee = (c: VehicleTariff, km: number) => Math.max(c.minFee, c.baseFee + km * c.perKm);
+  for (let i = 1; i < on.length; i++) {
+    const lo = on[i - 1], hi = on[i];
+    if (hi.maxKg === lo.maxKg) continue;
+    const bad = PRICE_CHECK_KM.find((km) => fee(hi, km) < fee(lo, km) || (isOptIn(lo) && fee(hi, km) <= fee(lo, km)));
+    if (bad !== undefined) p.push(`${hi.label} must not cost less than ${lo.label} (at ${bad} km it does). Raise its base fee, per-km rate or minimum.`);
+  }
   const sc = s.surcharges;
   if (sc) for (const [k, v] of Object.entries(sc)) if (k !== "difficultAccessZoneIds" && (!fin(v) || (v as number) < 0)) p.push(`Surcharge ${k} must be a number ≥ 0.`);
   if (sc && !Array.isArray(sc.difficultAccessZoneIds ?? [])) p.push("Hard-to-reach zones must be a list.");
@@ -115,8 +133,26 @@ export function validateSet(s: Partial<TariffSet>, currency = "ZMW"): string[] {
 export function activeSet(cfg: Record<string, any>, nowMs = Date.now()): TariffSet | null {
   const next = cfg.vehicleTariffsNext as TariffSet | undefined, cur = cfg.vehicleTariffs as TariffSet | undefined;
   const s = next && nowMs >= Number(next.effectiveFromMs ?? 0) ? next : cur && nowMs >= Number(cur.effectiveFromMs ?? 0) ? cur : null;
-  return s && Array.isArray(s.categories) && s.categories.some((c) => c.active) ? s : null;
+  return s && Array.isArray(s.categories) && s.categories.some((c) => c.active) ? withBicycle(s) : null;
 }
+
+/** Share of the motorbike price a bicycle pays when the published set has no bicycle category of its own. */
+export const BICYCLE_FACTOR = 0.7;
+const half = (v: number) => Math.round(v * 2) / 2;
+/**
+ * Sets published before bicycles had their own category: derive one from the motorbike at BICYCLE_FACTOR of its price
+ * (opt-in only, so no default price changes). Publishing a set with a "bicycle" category replaces this.
+ */
+export function withBicycle(s: TariffSet): TariffSet {
+  if (s.categories.some((c) => c.id === "bicycle")) return s;
+  const mb = s.categories.find((c) => c.id === "motorbike" && c.active);
+  if (!mb) return s;
+  const bike: VehicleTariff = { ...mb, id: "bicycle", label: "Bicycle", vehicles: ["Bicycle", "On foot"], maxKg: Math.min(5, mb.maxKg),
+    baseFee: half(mb.baseFee * BICYCLE_FACTOR), perKm: half(mb.perKm * BICYCLE_FACTOR), minFee: half(mb.minFee * BICYCLE_FACTOR), litresPer100Km: 0, optIn: true };
+  return { ...s, categories: [bike, ...s.categories.map((c) => (c.id === "motorbike" ? { ...c, vehicles: c.vehicles.filter((v) => v !== "Bicycle" && v !== "On foot") } : c))] };
+}
+/** Opt-in categories (bicycle) are only used when the sender picks them. */
+export const isOptIn = (c: Pick<VehicleTariff, "id" | "optIn">) => c.optIn === true || c.id === "bicycle";
 const ordered = (s: TariffSet) => s.categories.filter((c) => c.active).sort((a, b) => a.maxKg - b.maxKg || a.baseFee - b.baseFee);
 
 /** Category of a registered rider vehicle (null when no active category lists it). */
@@ -125,16 +161,16 @@ export function categoryOfVehicle(s: TariffSet, vehicle: string | null | undefin
   return s.categories.find((c) => c.active && c.vehicles.includes(v)) ?? null;
 }
 
-/** Smallest active category that can take the load (kg unknown → the lightest active category). */
+/** Smallest active category that can take the load (kg unknown → the lightest). Opt-in categories (bicycle) are never the default. */
 export function requiredCategory(s: TariffSet, loadKg = 0): VehicleTariff | null {
-  const list = ordered(s);
+  const list = ordered(s).filter((c) => !isOptIn(c));
   return list.find((c) => c.maxKg >= loadKg) ?? list[list.length - 1] ?? null;
 }
 
 /** Categories a buyer may choose: the required one and every larger active one. */
 export function eligibleCategories(s: TariffSet, loadKg = 0): VehicleTariff[] {
   const req = requiredCategory(s, loadKg);
-  return req ? ordered(s).filter((c) => c.maxKg >= req.maxKg) : [];
+  return req ? ordered(s).filter((c) => c.maxKg >= req.maxKg || (isOptIn(c) && c.maxKg >= loadKg)) : [];
 }
 
 /** May a rider with this vehicle take a delivery priced for `categoryId`? Their category must be at least as large. */
@@ -143,7 +179,10 @@ export function riderEligible(s: TariffSet | null, riderVehicle: string | null |
   const need = s.categories.find((c) => c.id === categoryId);
   if (!need) return true;                                     // category since removed: don't strand the order
   const mine = categoryOfVehicle(s, riderVehicle);
-  return !!mine && mine.maxKg >= need.maxKg;
+  if (!mine) return false;
+  if (mine.maxKg >= need.maxKg) return true;
+  // Bicycle couriers keep the light jobs they always had (the default, smallest category); weight limits still apply.
+  return isOptIn(mine) && requiredCategory(s, 0)?.id === need.id;
 }
 
 /* ------------------------------------------------------------------ surcharges */
@@ -231,14 +270,19 @@ export function compareWithProduction(cfg: Record<string, any>, draft: Pick<Tari
  * suitable), the buyer's options with their fees, and surcharges. null = legacy fees (no published set / scope off).
  */
 export function resolveDelivery(cfg: Record<string, any>, kind: "marketplace" | "parcels", km: number,
-  opts: { vehicleCategory?: string | null; loadKg?: number; dropZoneIds?: string[]; nowMs?: number } = {}) {
+  opts: { vehicleCategory?: string | null; loadKg?: number; dropZoneIds?: string[]; nowMs?: number; size?: ParcelSize | null } = {}) {
   const s = activeSet(cfg, opts.nowMs);
   if (!s || !s.scope?.[kind]) return null;
-  const eligible = eligibleCategories(s, opts.loadKg ?? 0);
+  // Bicycles carry parcels only (chosen by the sender); marketplace orders keep their usual vehicles.
+  const all = eligibleCategories(s, opts.loadKg ?? 0).filter((c) => kind === "parcels" || !isOptIn(c));
+  // Parcels: small parcels → bicycle/motorbike/car/SUV, cargo → pickup, vans and trucks (when that size has a vehicle).
+  const bySize = opts.size ? all.filter((c) => sizeOf(c) === opts.size) : all;
+  const eligible = bySize.length ? bySize : all;
   if (!eligible.length) return null;
-  const chosen = (opts.vehicleCategory && eligible.find((c) => c.id === opts.vehicleCategory)) || eligible[0];
+  const chosen = (opts.vehicleCategory && eligible.find((c) => c.id === opts.vehicleCategory)) || eligible.find((c) => !isOptIn(c)) || eligible[0];
   const sc = { ...DEFAULT_SURCHARGES, ...(s.surcharges ?? {}) };
   const difficult = (opts.dropZoneIds ?? []).some((z) => (sc.difficultAccessZoneIds ?? []).includes(z));
-  const lines = (c: VehicleTariff) => surchargeLines(sc, km, { difficultAccess: difficult, loadKg: kind === "parcels" ? opts.loadKg : undefined });
+  // The heavy-load charge stops at 30 kg: above that (cargo) the vehicle class price covers the weight.
+  const lines = (c: VehicleTariff) => surchargeLines(sc, km, { difficultAccess: difficult, loadKg: kind === "parcels" ? Math.min(30, opts.loadKg ?? 0) : undefined });
   return { set: { ...s, surcharges: sc }, category: chosen, surcharges: lines(chosen), eligible, invalidChoice: !!opts.vehicleCategory && chosen.id !== opts.vehicleCategory };
 }

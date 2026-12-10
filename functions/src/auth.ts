@@ -1,3 +1,4 @@
+import { cleanServices, PASSENGER_CLASSES } from "./trips/model";
 import { logger } from "firebase-functions/v2";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
@@ -146,6 +147,7 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
         placeId: typeof profile.placeId === "string" ? profile.placeId : null, source: "registration", updatedAt: FieldValue.serverTimestamp() } : null,
       categories: profile.categories ?? [], vehicle: profile.vehicleType ?? null,
       vehicleDetails: p.role === "RIDER" ? { make: profile.make ?? null, model: profile.model ?? null, plate: profile.plate ?? null } : null,
+      ...(p.role === "RIDER" ? riderServices(profile) : {}),
       hub: profile.hub ?? null, workingDays: profile.workingDays ?? null, businessType: profile.businessType ?? null,
       accountType: p.corporate ? "CORPORATE" : "INDIVIDUAL", registeredAddress: p.corporate ? String(profile.regAddress ?? "").trim().slice(0, 200) : null,
       corporate: p.corporate ? { regNumber: p.id.idNumber, tpin: String(profile.tpin ?? "").trim() } : null,
@@ -174,6 +176,14 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
       latitude: at.lat, longitude: at.lng, geohash: geohash(at), geohash5: geohash(at, 5), sellerUid: uid, active: false, updatedAt: FieldValue.serverTimestamp() });
   }
   return uid;
+}
+
+/** Rider onboarding: services offered (passenger rides, parcels incl. bicycle couriers, cargo) and passenger class. */
+function riderServices(profile: Record<string, any>) {
+  const vehicle = profile.vehicleType ?? null;
+  const services = cleanServices(profile.services ?? { parcels: true }, vehicle);
+  const cls = (PASSENGER_CLASSES as readonly string[]).includes(profile.passengerClass) ? profile.passengerClass : null;
+  return { services, passengerClass: services.passenger && vehicle !== "Motorbike" ? (cls ?? (vehicle === "SUV" ? "comfort" : "ordinary")) : null };
 }
 
 /**

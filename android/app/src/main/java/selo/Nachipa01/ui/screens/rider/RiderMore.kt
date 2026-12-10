@@ -64,8 +64,11 @@ fun MoreScreens(s: String, profile: RiderProfile?, stats: RiderStats, open: (Str
         s == "demand" -> DemandMapScreen(back)
         s == "notifications" -> NotificationsScreen(back)
         s == "profile" -> ProfileScreen(profile, back)
-        s == "settings" -> SettingsScreen(profile, back, onLogout, open)
-        s == "incident" -> IncidentScreen { open("settings") }
+        s == "settings" -> SettingsScreen(profile, back, onLogout, open, "settings")
+        s == "acct" -> SettingsScreen(profile, back, onLogout, open, "account")
+        s == "help" -> SettingsScreen(profile, back, onLogout, open, "support")
+        s == "services" -> RiderServicesScreen(profile, back)
+        s == "incident" -> IncidentScreen { open("help") }
         s == "safety" -> SafetyCentreScreen(back, open)
         s == "report" -> selo.Nachipa01.ui.screens.account.PerformanceReportScreen(null, back)
         s == "claim" -> ClaimFlow(stats, back)
@@ -99,8 +102,12 @@ fun MoreMenu(profile: RiderProfile?, open: (String) -> Unit, onLogout: () -> Uni
                 MenuRow(Icons.Outlined.Whatshot, "Demand map · where deliveries are waiting") { open("demand") }
                 MenuRow(Icons.Outlined.Map, "Zone & availability") { open("zones") }
                 MenuRow(Icons.Outlined.Notifications, "Notifications", notes.count { !it.read }) { open("notifications") }
-                MenuRow(Icons.Outlined.Person, "Rider profile") { open("profile") }
-                MenuRow(Icons.Outlined.Settings, "Settings & support", last = true) { open("settings") }
+            }
+            // The same three modules as every other account: each line opens its own list.
+            Column(Modifier.background(Color.White, RoundedCornerShape(14.dp))) {
+                MenuRow(Icons.Outlined.Person, "Account · profile, wallet, services") { open("acct") }
+                MenuRow(Icons.Outlined.Settings, "Settings · PIN, security, safety") { open("settings") }
+                MenuRow(Icons.Outlined.SupportAgent, "Support · help, incidents, policies", last = true) { open("help") }
             }
         }
     }
@@ -392,7 +399,7 @@ fun ProfileScreen(profile: RiderProfile?, back: () -> Unit) {
 /* =================================================================== SETTINGS & SUPPORT (6.13) */
 
 @Composable
-fun SettingsScreen(profile: RiderProfile?, back: () -> Unit, onLogout: () -> Unit, open: (String) -> Unit) {
+fun SettingsScreen(profile: RiderProfile?, back: () -> Unit, onLogout: () -> Unit, open: (String) -> Unit, section: String = "settings") {
     val app = LocalAppState.current
     val uri = LocalUriHandler.current
     val scope = rememberCoroutineScope()
@@ -402,14 +409,21 @@ fun SettingsScreen(profile: RiderProfile?, back: () -> Unit, onLogout: () -> Uni
     var msg by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { support = runCatching { app.backend.supportStatus() }.getOrNull() }
     Column(Modifier.fillMaxSize()) {
-        RiderTitle("Settings & support", onBack = back)
+        RiderTitle(when (section) { "account" -> "Account"; "support" -> "Support"; else -> "Settings" }, onBack = back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             msg?.let { NoteBox(it, Tone.OK) }
-            RedHeading("ACCOUNT")
-            Column(Modifier.background(Color.White, RoundedCornerShape(14.dp))) {
-                SettingRow(Icons.Outlined.AccountBalanceWallet, "Change payout wallet", profile?.payoutWallet?.let { walletBadge(it) }) { sheet = "wallet" }
+            if (section == "settings") Column(Modifier.background(Color.White, RoundedCornerShape(14.dp))) {
                 SettingRow(Icons.Outlined.Pin, "Change PIN", "Current PIN required") { sheet = "pin" }
                 SettingRow(Icons.Outlined.Quiz, "Security questions", "View or change · current PIN required") { open("questions") }
+                SettingRow(Icons.Outlined.NotificationsActive, "Notifications", "Job alerts and messages") { open("notifications") }
+                SettingRow(Icons.Outlined.HealthAndSafety, "Safety Centre · SOS", "Emergency help and incident reports", last = app.guardian.value?.on != true) { open("safety") }
+                if (app.guardian.value?.on == true) SettingRow(Icons.Outlined.ContactPhone, "Guardian", "Trusted contacts and distress PIN", last = true) { app.navRequest.value = "guardian" }
+            }
+            if (section == "account") {
+            Column(Modifier.background(Color.White, RoundedCornerShape(14.dp))) {
+                SettingRow(Icons.Outlined.Person, "Rider profile", "Photo, vehicle and plate") { open("profile") }
+                SettingRow(Icons.Outlined.TwoWheeler, "Services you offer", serviceSummary(profile)) { open("services") }
+                SettingRow(Icons.Outlined.AccountBalanceWallet, "Change payout wallet", profile?.payoutWallet?.let { walletBadge(it) }) { sheet = "wallet" }
                 SettingRow(Icons.Outlined.ContactEmergency, "Update emergency contact", profile?.let { "${it.emergencyName} · ${it.emergencyPhone.replace("+260", "0")}" }, last = true) { sheet = "emergency" }
             }
             RedHeading("WEEKLY EARNINGS TARGET")
@@ -420,8 +434,10 @@ fun SettingsScreen(profile: RiderProfile?, back: () -> Unit, onLogout: () -> Uni
             }
             Text("Targets above ZMW 3,000 that you reach earn a bonus of 20% of the platform's share of that week's deliveries, paid on Monday. A new target applies from next Monday.",
                 color = Selo.Mute, fontSize = 12.sp)
-            RedHeading("SUPPORT")
-            Column(Modifier.background(Color.White, RoundedCornerShape(14.dp))) {
+            Spacer(Modifier.height(8.dp))
+            OutlineButton("Log out") { sheet = "logout" }
+            }
+            if (section == "support") Column(Modifier.background(Color.White, RoundedCornerShape(14.dp))) {
                 SettingRow(Icons.Outlined.SupportAgent, "Live chat", support?.let { (on, min) -> if (on) "● Online · replies in about $min min" else "● Offline · leave a message" },
                     subColor = if (support?.first == true) Selo.Green else Selo.Mute) { open("support/new") }
                 SettingRow(Icons.Outlined.HelpOutline, "Help centre & my requests", "FAQs and replies from support") { open("support") }
@@ -429,8 +445,6 @@ fun SettingsScreen(profile: RiderProfile?, back: () -> Unit, onLogout: () -> Uni
                 SettingRow(Icons.Outlined.ReportProblem, "Report an incident", "Reviewed by operations within 24 hours") { open("incident") }
                 SettingRow(Icons.Outlined.Gavel, "Terms of Use & policies", "Terms, Rider and Agent Terms, Privacy Policy", last = true) { app.navRequest.value = "legal/terms" }
             }
-            Spacer(Modifier.height(8.dp))
-            OutlineButton("Log out") { sheet = "logout" }
             Spacer(Modifier.height(32.dp))
             Text("Version ${selo.Nachipa01.BuildConfig.VERSION_NAME}", color = Selo.Mute, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
@@ -635,6 +649,64 @@ private fun ParcelAreasCard() {
             scope.launch { runCatching { app.backend.setRiderAreas(city.id, picked.toList(), whole) }
                 .onSuccess { app.ok(if (whole) "You'll get jobs from all of ${city.name}" else "Saved — you'll get jobs from ${picked.size} neighbourhoods") }
                 .onFailure { app.fail(it.message ?: "Couldn't save your areas.") }; saving = false }
+        }
+    }
+}
+
+
+private fun serviceSummary(p: RiderProfile?): String {
+    if (p == null) return ""
+    if (p.offersPassenger == null && p.offersParcels == null && p.offersCargo == null) return "Choose passenger rides, parcels or cargo"
+    return listOfNotNull(if (p.offersPassenger == true) "Passengers" + (p.passengerClass?.let { " (${it.replaceFirstChar(Char::uppercase)})" } ?: "") else null,
+        if (p.offersParcels != false) "Parcels" else null, if (p.offersCargo == true) "Cargo" else null).joinToString(" · ").ifBlank { "None" }
+}
+
+/**
+ * Services you offer (v7.23): passenger rides (motorbike or car), small parcels (including bicycle couriers) and cargo
+ * (pickup, van, trucks). Car drivers pick a passenger class; the server keeps choices the vehicle can't do switched off.
+ */
+@Composable
+fun RiderServicesScreen(profile: RiderProfile?, back: () -> Unit) {
+    val app = LocalAppState.current
+    val scope = rememberCoroutineScope()
+    val v = profile?.vehicle ?: "Motorbike"
+    val canPassenger = v in listOf("Motorbike", "Car", "SUV", "Van")
+    val canCargo = v in listOf("Pickup", "Van", "Small truck", "Medium truck", "Heavy truck")
+    val canParcels = !canCargo || v == "Van" || v == "Pickup"
+    var passenger by remember(profile) { mutableStateOf(profile?.offersPassenger == true) }
+    var parcels by remember(profile) { mutableStateOf(profile?.offersParcels != false && canParcels) }
+    var cargo by remember(profile) { mutableStateOf(profile?.offersCargo == true) }
+    var cls by remember(profile) { mutableStateOf(profile?.passengerClass ?: if (v == "SUV") "comfort" else "ordinary") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxSize()) {
+        RiderTitle("Services you offer", onBack = back)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Your vehicle: $v. You're offered only the jobs you switch on here.", color = Selo.Mute, fontSize = 13.sp)
+            SwitchRow("Passenger rides", passenger && canPassenger, { passenger = it }, enabled = canPassenger,
+                sub = if (canPassenger) "Carry people. Needs ID verification." else "Needs a motorbike, car, SUV or van.")
+            if (passenger && canPassenger && v != "Motorbike") {
+                Text("Passenger class", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                listOf("ordinary" to "Ordinary · everyday saloon car", "comfort" to "Comfort · newer, roomier car or SUV", "luxury" to "Luxury · premium car (car or SUV only)").forEach { (id, l) ->
+                    RadioCard(cls == id, l.substringBefore(" ·"), l.substringAfter("· ")) { cls = id } }
+                Text("You can take trips of your class and the classes below it. Moving up a class after verification needs a vehicle check through support.",
+                    color = Selo.Mute, fontSize = 12.sp)
+            }
+            SwitchRow("Parcels", parcels && canParcels, { parcels = it }, enabled = canParcels,
+                sub = if (v == "Bicycle" || v == "On foot") "Small parcels up to 5 kg. Bicycle deliveries are priced below motorbike." else "Small parcels up to your vehicle's limit.")
+            SwitchRow("Cargo", cargo && canCargo, { cargo = it }, enabled = canCargo,
+                sub = if (canCargo) "Larger loads booked as cargo (light van, truck, larger truck)." else "Needs a pickup, van or truck.")
+            ErrorText(err)
+            PrimaryButton("Save", loading = busy, enabled = (passenger && canPassenger) || (parcels && canParcels) || (cargo && canCargo), whyDisabled = "Switch on at least one service.") {
+                busy = true; err = null
+                scope.launch {
+                    runCatching { app.backend.updateRiderProfile(buildMap {
+                        put("services", mapOf("passenger" to (passenger && canPassenger), "parcels" to (parcels && canParcels), "cargo" to (cargo && canCargo)))
+                        if (passenger && canPassenger && v != "Motorbike" && cls != profile?.passengerClass) put("passengerClass", cls) }, null) }
+                        .onSuccess { app.ok("Services saved"); back() }.onFailure { err = it.message }
+                    busy = false
+                }
+            }
         }
     }
 }

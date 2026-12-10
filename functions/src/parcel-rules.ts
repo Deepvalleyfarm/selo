@@ -17,6 +17,7 @@ export interface ParcelConfig {
   parcelPlatformFeePct: number;     // %, default 10
   parcelSocialFundPct: number;      // %, default 1
   parcelMaxWeightKg: number;        // default 30 (by vehicle); set 5 to keep the old local limit
+  parcelCargoMaxKg?: number;        // largest cargo band (kg) senders may book with vans/trucks; default 8000, 0 = no cargo
   parcelHeavyPerKgFee: number;      // K per kg above 5 kg (heaviest kg of the band), default 3 — parcels ≤ 5 kg are priced as before
   parcelInsurancePct: number;       // %, default 2
   parcelInsuranceMaxDeclared: number; // K, default 5000
@@ -48,7 +49,7 @@ export interface ParcelConfig {
 
 export const PARCEL_DEFAULTS: ParcelConfig = {
   parcelBaseFee: 30, parcelPerKmRate: 4.5, parcelMinFee: 30, sendingFeeRate: 15, sendingFeeCapPct: 50, minSendingFee: 10,
-  parcelPlatformFeePct: 10, parcelSocialFundPct: 1, parcelMaxWeightKg: 30, parcelHeavyPerKgFee: 3, parcelInsurancePct: 2, parcelInsuranceMaxDeclared: 5000,
+  parcelPlatformFeePct: 10, parcelSocialFundPct: 1, parcelMaxWeightKg: 30, parcelCargoMaxKg: 8000, parcelHeavyPerKgFee: 3, parcelInsurancePct: 2, parcelInsuranceMaxDeclared: 5000,
   parcelInsuranceMin: 5, deliveryGeofenceM: 150, deliveryCodeExpiryMin: 15, deliveryCodeMaxAttempts: 5, deliveryCodeCooldownMin: 2,
   deliveryCodeMaxPerOrder: 3, pushAckTimeoutSec: 30, receiverWaitMin: 10, senderResponseMin: 20, disputeWindowHours: 2,
   disputeReportHours: 24, failedDeliveryFeePct: 0, riderLockFlagCount: 3, parcelBroadcastMin: 5, parcelMaxBroadcastMin: 60,
@@ -92,7 +93,8 @@ export function riderSplit(deliveryNgwee: number, c: Pick<ParcelConfig, "parcelP
 
 /** Extra delivery charge for parcels over 5 kg (paid to the rider through the normal split). 0 for ≤ 5 kg. */
 export const heavySurchargeNgwee = (band: string | undefined, c: Pick<ParcelConfig, "parcelHeavyPerKgFee"> & { parcelHeavyFromKg?: number }) =>
-  band ? Math.max(0, bandMaxKg(band) - (c.parcelHeavyFromKg ?? 5)) * n(c.parcelHeavyPerKgFee ?? 3) : 0;
+  // Capped at 30 kg: cargo above that is priced by the vehicle class, not per kg.
+  band ? Math.max(0, Math.min(30, bandMaxKg(band)) - (c.parcelHeavyFromKg ?? 5)) * n(c.parcelHeavyPerKgFee ?? 3) : 0;
 
 export function quoteParcel(distanceKm: number, durationMin: number, declaredNgwee: number, c: ParcelConfig, weightBand?: string): ParcelQuote {
   // + pre-payment surcharges set by a vehicle tariff (tariffs.parcelConfigFor); 0 on the legacy path
@@ -104,10 +106,15 @@ export function quoteParcel(distanceKm: number, durationMin: number, declaredNgw
 }
 
 export const WEIGHT_BANDS = ["Under 1 kg", "1–2 kg", "2–3 kg", "3–4 kg", "4–5 kg", "5–10 kg", "10–15 kg", "15–20 kg", "20–30 kg"] as const;
-const BAND_MAX_KG: Record<string, number> = { "Under 1 kg": 1, "1–2 kg": 2, "2–3 kg": 3, "3–4 kg": 4, "4–5 kg": 5, "5–10 kg": 10, "10–15 kg": 15, "15–20 kg": 20, "20–30 kg": 30 };
+/** Larger cargo (vans and trucks). Only offered where a vehicle tariff is published, since cargo is priced by vehicle class. */
+export const CARGO_BANDS = ["30–100 kg", "100–500 kg", "500 kg–1 t", "1–3 t", "3–8 t"] as const;
+const BAND_MAX_KG: Record<string, number> = { "Under 1 kg": 1, "1–2 kg": 2, "2–3 kg": 3, "3–4 kg": 4, "4–5 kg": 5, "5–10 kg": 10, "10–15 kg": 15, "15–20 kg": 20, "20–30 kg": 30,
+  "30–100 kg": 100, "100–500 kg": 500, "500 kg–1 t": 1000, "1–3 t": 3000, "3–8 t": 8000 };
 export const bandMaxKg = (band: string) => BAND_MAX_KG[band] ?? 5;
-/** A known band within the configured maximum (the old 5 kg bands are always valid). */
-export const weightOk = (band: unknown, maxKg = 30) => typeof band === "string" && band in BAND_MAX_KG && BAND_MAX_KG[band] <= Math.max(5, maxKg);
+export const isCargoBand = (band: unknown) => typeof band === "string" && (CARGO_BANDS as readonly string[]).includes(band);
+/** A known band within the configured maximum (the old 5 kg bands are always valid); cargo bands up to cargoMaxKg (0 = no cargo). */
+export const weightOk = (band: unknown, maxKg = 30, cargoMaxKg = 0) => typeof band === "string" && band in BAND_MAX_KG &&
+  (isCargoBand(band) ? BAND_MAX_KG[band] <= cargoMaxKg : BAND_MAX_KG[band] <= Math.max(5, maxKg));
 /** What each vehicle may carry. Riders with no recorded vehicle are treated as bicycles (≤ 5 kg, today's limit). */
 export const VEHICLE_MAX_KG: Record<string, number> = { "On foot": 5, Bicycle: 5, Motorbike: 15, Car: 30,
   // larger vehicles riders can register for vehicle tariffs (parcel weight bands stop at 30 kg today)

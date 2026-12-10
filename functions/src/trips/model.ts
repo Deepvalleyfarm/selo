@@ -31,24 +31,76 @@ export const canMoveTrip = (from: TripState, to: TripState) => MOVES[from]?.incl
 export const PAID_STATES: TripState[] = ["SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED"];
 
 /**
- * Rides are for people only, priced from their own list (not the goods / parcel vehicle tariff). Each ride type says
- * which rider vehicles may carry it; goods vehicles (pickups, trucks) and bicycles never carry passengers.
- * Tiers run cheapest to dearest: a bike ride always costs less than a saloon car, a saloon less than an SUV, and so on.
+ * Rides are for people only, priced from their own list (not the goods / parcel vehicle tariff).
+ * Ride types, cheapest to dearest: Bike (motorbike taxi), Ordinary, Comfort, Luxury. A dearer type always costs more
+ * than the one below it at every distance. Car types are served by drivers whose approved passenger class is at least
+ * that class (a Luxury driver may take Comfort and Ordinary trips; an Ordinary driver only Ordinary).
  */
-export const RIDE_TIERS = ["bike", "saloon", "suv", "minivan"] as const;
+export const RIDE_TIERS = ["bike", "ordinary", "comfort", "luxury"] as const;
 export type RideTier = (typeof RIDE_TIERS)[number];
-export const RIDE_TIER_LABEL: Record<RideTier, string> = { bike: "Bike", saloon: "Saloon car", suv: "SUV", minivan: "Minivan" };
-/** Rider vehicles that may carry each ride type. */
-export const RIDE_TIER_VEHICLES: Record<RideTier, string[]> = { bike: ["Motorbike"], saloon: ["Car"], suv: ["SUV"], minivan: ["Van"] };
-export const RIDE_TIER_MAX_SEATS: Record<RideTier, number> = { bike: 1, saloon: 4, suv: 6, minivan: 14 };
+export const RIDE_TIER_LABEL: Record<RideTier, string> = { bike: "Bike", ordinary: "Ordinary", comfort: "Comfort", luxury: "Luxury" };
+export const RIDE_TIER_HINT: Record<RideTier, string> = { bike: "Motorbike taxi · 1 passenger", ordinary: "Everyday saloon car", comfort: "Newer, roomier car or SUV",
+  luxury: "Premium car, top-rated driver" };
+/** Rider vehicles that may carry each ride type. Goods vehicles (pickups, trucks) and bicycles never carry passengers. */
+export const RIDE_TIER_VEHICLES: Record<RideTier, string[]> = { bike: ["Motorbike"], ordinary: ["Car", "SUV", "Van"], comfort: ["Car", "SUV", "Van"], luxury: ["Car", "SUV"] };
+export const RIDE_TIER_MAX_SEATS: Record<RideTier, number> = { bike: 1, ordinary: 4, comfort: 6, luxury: 4 };
+/** Passenger classes a car driver can be approved for. */
+export const PASSENGER_CLASSES = ["ordinary", "comfort", "luxury"] as const;
+export type PassengerClass = (typeof PASSENGER_CLASSES)[number];
+/** Older ride ids (before Ordinary/Comfort/Luxury) map onto the new ones. */
+const LEGACY_TIER: Record<string, RideTier> = { saloon: "ordinary", suv: "comfort" };
+/** A driver's passenger class: the approved one, else what the vehicle implies (car → Ordinary, SUV → Comfort). */
+export function driverClass(r: { vehicle?: string | null; passengerClass?: string | null }): PassengerClass | null {
+  if ((PASSENGER_CLASSES as readonly string[]).includes(String(r.passengerClass ?? ""))) return r.passengerClass as PassengerClass;
+  const v = String(r.vehicle ?? "");
+  return v === "SUV" ? "comfort" : v === "Car" || v === "Van" ? "ordinary" : null;
+}
+/** Can this driver carry this ride type? */
+export function driverServesTier(r: { vehicle?: string | null; passengerClass?: string | null }, tier: string): boolean {
+  const t = (LEGACY_TIER[tier] ?? tier) as RideTier;
+  if (!(RIDE_TIERS as readonly string[]).includes(t)) return false;
+  if (!RIDE_TIER_VEHICLES[t].includes(String(r.vehicle ?? ""))) return false;
+  if (t === "bike") return true;
+  const c = driverClass(r);
+  return !!c && PASSENGER_CLASSES.indexOf(c) >= PASSENGER_CLASSES.indexOf(t as PassengerClass);
+}
 
 /** Fare fields, in the country's major unit (e.g. kwacha). */
 export interface FareCategory { id: string; label: string; baseFee: number; perKm: number; minFee: number; platformPct: number; vehicles: string[]; active: boolean }
 export interface RideType extends FareCategory { id: RideTier; seats: number }
 
+/* ------------------------------------------------------------------ where rides are on (country, province, city, zone) */
+
+/** Area key: "country:ZM", "province:lusaka", "city:lusaka", "zone:kabulonga" (the franchise / geozone hierarchy). */
+export const AREA_KEY = /^(country|province|city|zone):[A-Za-z0-9_.-]{1,80}$/;
+/**
+ * Is booking on for this area chain (most specific first, e.g. [zone, city, province, country])?
+ * The most specific explicit switch wins; with none, the legacy per-country switch applies. Master switch off = off everywhere.
+ */
+export function rideAreaOn(c: Pick<TripsConfig, "enabled" | "countries" | "areas">, chain: string[]): boolean {
+  if (!c.enabled) return false;
+  for (const k of chain) if (typeof c.areas?.[k] === "boolean") return c.areas[k];
+  const cc = chain.find((k) => k.startsWith("country:"))?.slice(8);
+  return !!cc && c.countries[cc] === true;
+}
+/** The key in the chain that decided (for messages and the demand report): the switch that applied, else the most specific area. */
+export const decidingArea = (c: Pick<TripsConfig, "areas">, chain: string[]) => chain.find((k) => typeof c.areas?.[k] === "boolean") ?? chain[0] ?? null;
+/** Country codes that have any ride area switched on (they need ride prices). */
+export function countriesWithRidesOn(c: TripsConfig, cityCountry: Record<string, string> = {}): string[] {
+  const out = new Set(Object.keys(c.countries).filter((k) => c.countries[k]));
+  for (const [k, on] of Object.entries(c.areas ?? {})) {
+    if (!on) continue;
+    if (k.startsWith("country:")) out.add(k.slice(8));
+    else if (cityCountry[k]) out.add(cityCountry[k]);
+  }
+  return [...out];
+}
+
 export interface TripsConfig {
   enabled: boolean;
   countries: Record<string, boolean>;
+  /** Per-area switches (country / province / city / zone key → on|off). The most specific explicit switch wins. */
+  areas: Record<string, boolean>;
   /** Ride prices per country (ISO code → ride types). A country can't be switched on without them. */
   rides: Record<string, RideType[]>;
   /** Minutes to find a driver before the trip is refunded in full. */
@@ -61,15 +113,17 @@ export interface TripsConfig {
   overdueFactor: number; overdueExtraMin: number;
 }
 export const DEFAULT_TRIPS: TripsConfig = {
-  enabled: false, countries: {}, rides: {},
+  enabled: false, countries: {}, areas: {}, rides: {},
   maxSearchMin: 10, arriveRadiusM: 300, endRadiusM: 400, confirmHours: 2, overdueFactor: 2, overdueExtraMin: 20,
 };
 
 function cleanRide(v: any): RideType | null {
-  const id = String(v?.id ?? "") as RideTier;
+  const raw = String(v?.id ?? "");
+  const id = (LEGACY_TIER[raw] ?? raw) as RideTier;
   if (!(RIDE_TIERS as readonly string[]).includes(id)) return null;
   const n = (x: unknown, d = 0) => (Number.isFinite(Number(x)) ? Number(x) : d);
-  return { id, label: String(v.label ?? "").trim().slice(0, 40) || RIDE_TIER_LABEL[id], seats: Math.round(n(v.seats, RIDE_TIER_MAX_SEATS[id])),
+  const label = LEGACY_TIER[raw] ? RIDE_TIER_LABEL[id] : String(v.label ?? "").trim().slice(0, 40) || RIDE_TIER_LABEL[id];
+  return { id, label, seats: Math.min(RIDE_TIER_MAX_SEATS[id], Math.round(n(v.seats, RIDE_TIER_MAX_SEATS[id]))),
     vehicles: RIDE_TIER_VEHICLES[id], baseFee: n(v.baseFee), perKm: n(v.perKm), minFee: n(v.minFee), platformPct: n(v.platformPct, 8), active: v.active !== false };
 }
 export function mergeTrips(raw: Partial<TripsConfig> | null | undefined): TripsConfig {
@@ -82,11 +136,15 @@ export function mergeTrips(raw: Partial<TripsConfig> | null | undefined): TripsC
     rides[cc] = (list as any[]).map(cleanRide).filter((x): x is RideType => !!x && !seen.has(x.id) && !!seen.add(x.id))
       .sort((a, b) => RIDE_TIERS.indexOf(a.id) - RIDE_TIERS.indexOf(b.id));
   }
-  return { enabled: r.enabled === true, countries: { ...(r.countries ?? {}) }, rides,
+  const areas: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries((r as any).areas ?? {})) if (AREA_KEY.test(k) && typeof v === "boolean") areas[k] = v;
+  return { enabled: r.enabled === true, countries: { ...(r.countries ?? {}) }, areas, rides,
     maxSearchMin: num("maxSearchMin"), arriveRadiusM: num("arriveRadiusM"), endRadiusM: num("endRadiusM"), confirmHours: num("confirmHours"),
     overdueFactor: num("overdueFactor"), overdueExtraMin: num("overdueExtraMin") };
 }
-export const tripsOn = (c: TripsConfig, cc: string | null | undefined) => c.enabled && c.countries[String(cc ?? "ZM")] === true;
+/** Rides on anywhere in the country (a country switch, or any area switched on there). Use rideAreaOn for a place. */
+export const tripsOn = (c: TripsConfig, cc: string | null | undefined, cityCountry: Record<string, string> = {}) =>
+  c.enabled && countriesWithRidesOn(c, cityCountry).includes(String(cc ?? "ZM"));
 
 /** Distances (km) at which each dearer ride type must cost more than the one below it. */
 const CHECK_KM = [1, 3, 8, 15, 30];
@@ -128,17 +186,24 @@ export function tripFare(c: FareCategory, km: number, socialFundPct: number) {
 /** Ride types the passenger can choose for this many seats, bike first (each priced by its own rates). */
 export function passengerOptions(rides: RideType[], km: number, socialFundPct: number, seats = 1) {
   return rides.filter((r) => r.active && r.seats >= seats)
-    .map((r) => ({ categoryId: r.id, label: r.label, seats: r.seats, ...tripFare(r, km, socialFundPct) }));
+    .map((r) => ({ categoryId: r.id, label: r.label, hint: RIDE_TIER_HINT[r.id], seats: r.seats, ...tripFare(r, km, socialFundPct) }));
 }
 
 /** A driver can take a passenger trip: verified account and ID, a vehicle in the category, nothing else on board. */
-export function driverProblem(r: { accountStatus?: string; kycStatus?: string; vehicle?: string | null; countryCode?: string | null } | undefined,
-  trip: { countryCode: string; passengerUid: string; categoryVehicles: string[] }, uid: string, activeJobs: number): string | null {
+export function driverProblem(r: { accountStatus?: string; kycStatus?: string; vehicle?: string | null; countryCode?: string | null; passengerClass?: string | null;
+  services?: { passenger?: boolean } | null } | undefined,
+  trip: { countryCode: string; passengerUid: string; categoryVehicles: string[]; categoryId?: string | null }, uid: string, activeJobs: number): string | null {
   if (!r || r.accountStatus !== "ACTIVE") return "Your account isn't active.";
   if (r.kycStatus !== "VERIFIED") return "Only ID-verified drivers can carry passengers.";
   if (uid === trip.passengerUid) return "You can't drive your own trip.";
   if (String(r.countryCode ?? "ZM") !== trip.countryCode) return "This trip is in another country.";
-  if (!trip.categoryVehicles.includes(String(r.vehicle ?? ""))) return `This trip needs a ${trip.categoryVehicles.join(" / ")}; your vehicle is ${r.vehicle ?? "not set"}.`;
+  if (r.services && r.services.passenger === false) return "You haven't signed up to carry passengers. Turn it on in Services you offer.";
+  if (trip.categoryId && (RIDE_TIERS as readonly string[]).concat(Object.keys(LEGACY_TIER)).includes(trip.categoryId)) {
+    if (!driverServesTier(r, trip.categoryId)) {
+      const t = (LEGACY_TIER[trip.categoryId] ?? trip.categoryId) as RideTier;
+      return t === "bike" ? `This is a bike ride; your vehicle is ${r.vehicle ?? "not set"}.` : `This trip is ${RIDE_TIER_LABEL[t]}; your approved class is ${driverClass(r) ?? "not set"}.`;
+    }
+  } else if (!trip.categoryVehicles.includes(String(r.vehicle ?? ""))) return `This trip needs a ${trip.categoryVehicles.join(" / ")}; your vehicle is ${r.vehicle ?? "not set"}.`;
   if (activeJobs > 0) return "Finish your current deliveries or trip before taking a passenger.";
   return null;
 }
@@ -159,3 +224,32 @@ export const overdueAfterMin = (c: TripsConfig, etaMin: number) => Math.round(Ma
 /** How the trip ends when the driver taps "End trip". */
 export const endOutcome = (c: TripsConfig, driverAt: { lat: number; lng: number } | null, dropoff: { lat: number; lng: number }) =>
   driverAt && metres(driverAt, dropoff) <= c.endRadiusM ? "COMPLETED" as const : "AWAITING_CONFIRMATION" as const;
+
+/* ------------------------------------------------------------------ rider services (onboarding) */
+
+/** What a rider offers: passenger rides, small parcels (incl. bicycle couriers) and/or cargo (vans and trucks). */
+export interface RiderServices { passenger: boolean; parcels: boolean; cargo: boolean }
+const PASSENGER_VEHICLES = ["Motorbike", "Car", "SUV", "Van"];
+const CARGO_VEHICLES = ["Pickup", "Van", "Small truck", "Medium truck", "Heavy truck"];
+/** Services this vehicle can offer at all. */
+export const servicesFor = (vehicle: string | null | undefined): RiderServices => {
+  const v = String(vehicle ?? "");
+  return { passenger: PASSENGER_VEHICLES.includes(v), parcels: !CARGO_VEHICLES.includes(v) || v === "Van" || v === "Pickup", cargo: CARGO_VEHICLES.includes(v) };
+};
+/** The rider's choice, limited to what the vehicle can do; at least one service. */
+export function cleanServices(v: any, vehicle: string | null | undefined): RiderServices {
+  const can = servicesFor(vehicle);
+  const out = { passenger: v?.passenger === true && can.passenger, parcels: v?.parcels !== false && can.parcels, cargo: v?.cargo === true && can.cargo };
+  if (!out.passenger && !out.parcels && !out.cargo) return { passenger: false, parcels: can.parcels, cargo: !can.parcels && can.cargo };
+  return out;
+}
+/**
+ * Passenger class a car driver may set themselves: any class before their ID and vehicle are verified (the check
+ * confirms it); after that only the same or a lower class (an upgrade needs a new vehicle check through support).
+ */
+export function classChangeProblem(cur: string | null | undefined, next: string, verified: boolean): string | null {
+  if (!(PASSENGER_CLASSES as readonly string[]).includes(next)) return "Choose Ordinary, Comfort or Luxury.";
+  if (!verified || !cur) return null;
+  const i = PASSENGER_CLASSES.indexOf(cur as PassengerClass), j = PASSENGER_CLASSES.indexOf(next as PassengerClass);
+  return j > i ? "Moving up a class needs a vehicle check. Contact support to arrange it." : null;
+}

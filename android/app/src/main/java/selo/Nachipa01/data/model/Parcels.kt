@@ -64,7 +64,7 @@ data class OrderQuoteResult(
 )
 
 /** A delivery vehicle the buyer can choose at checkout, with its delivery fee for this order. */
-data class VehicleOption(val id: String, val label: String, val deliveryNgwee: Long)
+data class VehicleOption(val id: String, val label: String, val deliveryNgwee: Long, val totalNgwee: Long = 0, val maxKg: Int = 0)
 
 /* ------------------------------------------------------------------ parcels v2 */
 
@@ -79,6 +79,21 @@ enum class ParcelStatus(val label: String) {
 
 /** Same bands as the server (parcel-rules.ts). Over 5 kg goes only to riders whose vehicle can carry it (motorbike ≤ 15 kg, car ≤ 30 kg). */
 val WEIGHT_BANDS = listOf("Under 1 kg", "1–2 kg", "2–3 kg", "3–4 kg", "4–5 kg", "5–10 kg", "10–15 kg", "15–20 kg", "20–30 kg")
+/** Larger cargo for vans and trucks (priced by vehicle class; needs published vehicle prices). */
+val CARGO_BANDS = listOf("30–100 kg", "100–500 kg", "500 kg–1 t", "1–3 t", "3–8 t")
+/** What each transport mode is for (parcel and cargo vehicle categories). */
+fun transportHint(id: String): String = when (id) {
+    "bicycle" -> "Cheapest · up to 5 kg · short trips"
+    "motorbike" -> "Fast · up to 15 kg"
+    "car" -> "Up to 30 kg · boxes and bags"
+    "suv" -> "Up to 60 kg · bulky items"
+    "pickup" -> "Pickup · up to 1 tonne"
+    "van" -> "Light van · up to 1.2 tonnes, covered"
+    "small_truck" -> "Truck · up to 3.5 tonnes"
+    "medium_truck" -> "Larger truck · up to 8 tonnes"
+    "heavy_truck" -> "Heavy truck · up to 30 tonnes"
+    else -> ""
+}
 val PARCEL_CATEGORIES = listOf("Document", "Letter", "Clothing", "Food", "Sample", "Other")
 
 data class ParcelQuoteResult(
@@ -87,6 +102,8 @@ data class ParcelQuoteResult(
     val pickupSmsFeeNgwee: Long = 0, val smsCouponDiscountNgwee: Long = 0, val pickupSmsPriceNgwee: Long = 150, val smsCouponProblem: String? = null,
     /** Vehicle used for the price (the sender's choice, or the smallest that carries the weight) and the other vehicles they can book. */
     val vehicleCategory: String? = null, val vehicleLabel: String? = null, val vehicleOptions: List<VehicleOption> = emptyList(),
+    /** "small" (bicycle, motorbike, car, SUV) or "cargo" (pickup, light van, trucks), and extra charges included in the delivery fee. */
+    val size: String = "small", val surcharges: List<Pair<String, Long>> = emptyList(), val heavyNgwee: Long = 0,
 )
 
 data class NewParcel(

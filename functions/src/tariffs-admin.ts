@@ -62,7 +62,7 @@ function cleanDraft(raw: any): Draft {
     maxKg: num(c?.maxKg, -1), baseFee: num(c?.baseFee, -1), perKm: num(c?.perKm, -1), minFee: num(c?.minFee, -1), platformPct: num(c?.platformPct, -1),
     fuelType: c?.fuelType === "diesel" ? "diesel" : c?.fuelType === "petrol" ? "petrol" : (c?.fuelType as any), litresPer100Km: num(c?.litresPer100Km, -1),
     maintenancePerKm: num(c?.maintenancePerKm, -1), tyresPerKm: num(c?.tyresPerKm, -1), depreciationPerKm: num(c?.depreciationPerKm, -1), otherPerKm: num(c?.otherPerKm, 0),
-    labourPerHour: num(c?.labourPerHour, -1), avgSpeedKmh: num(c?.avgSpeedKmh, -1), active: c?.active !== false,
+    labourPerHour: num(c?.labourPerHour, -1), avgSpeedKmh: num(c?.avgSpeedKmh, -1), active: c?.active !== false, ...(c?.optIn === true || c?.id === "bicycle" ? { optIn: true } : {}),
   }));
   const sc = { ...DEFAULT_SURCHARGES };
   for (const k of Object.keys(sc) as (keyof typeof sc)[]) if (k !== "difficultAccessZoneIds" && raw?.surcharges?.[k] != null) (sc as any)[k] = num(raw.surcharges[k], -1);

@@ -58,6 +58,7 @@ fun AccountScreen(route: String, onBack: () -> Unit, open: (String) -> Unit) {
         route == "pin" -> ChangePinScreen(onBack)
         route == "questions" -> SecurityQuestionsScreen(onBack)
         route == "notifications" -> NotificationPrefsScreen(onBack)
+        route.startsWith("menu/") -> MenuScreen(route.removePrefix("menu/"), onBack, open)
         route == "support" -> SupportScreen(onBack, open)
         route == "support/new" -> ContactFormScreen(onBack) { id -> open("support/t/$id") }
         route.startsWith("support/t/") -> TicketThreadScreen(route.removePrefix("support/t/"), onBack)
@@ -65,41 +66,85 @@ fun AccountScreen(route: String, onBack: () -> Unit, open: (String) -> Unit) {
     }
 }
 
-/** Account settings list shared by buyer Account and seller More. Each row opens a working screen. */
+/** Role-specific rows added to the Account module (seller shop, agent tools…), set by the screen that shows the menu. */
+object MenuExtras { var account: List<Triple<ImageVector, String, () -> Unit>> = emptyList() }
+
+private typealias MenuRow = Triple<ImageVector, String, () -> Unit>
+
+/**
+ * Profile menu (v7.23): three modules, the same pattern everywhere. Each line opens its own list screen, and each
+ * line in that list opens one feature: Account (who you are, your money and your services), Settings (security,
+ * notifications, safety) and Support (help, requests, policies).
+ */
 @Composable
 fun AccountSettingsCard(open: (String) -> Unit, extra: List<Triple<ImageVector, String, () -> Unit>> = emptyList()) {
+    val app = LocalAppState.current
+    SideEffect { MenuExtras.account = extra }
+    val tickets by app.backend.supportTickets().collectAsState(emptyList())
+    val notes by app.backend.notifications().collectAsState(emptyList())
+    val unread = notes.count { !it.read }; val replies = tickets.sumOf { it.unread }
+    MenuCard(listOf(
+        Triple(Icons.Outlined.Person, "Account" + if (unread > 0) " · $unread new" else "") { open("menu/account") },
+        Triple(Icons.Outlined.Settings, "Settings") { open("menu/settings") },
+        Triple(Icons.Outlined.SupportAgent, "Support" + if (replies > 0) " · $replies new" else "") { open("menu/support") },
+    ), subs = listOf("Profile, wallets, addresses, parcels, rides, receipts", "PIN, security questions, notifications, safety", "Help centre, your requests, terms and policies"))
+}
+
+/** A card of single-line rows; each opens one thing. */
+@Composable
+fun MenuCard(rows: List<MenuRow>, subs: List<String?> = emptyList()) {
+    SeloCard(padding = 4.dp) {
+        rows.forEachIndexed { i, (icon, label, go) ->
+            if (i > 0) HorizontalDivider(color = Selo.Line)
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = go).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, tint = Selo.Red, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(label, fontWeight = FontWeight.SemiBold)
+                    subs.getOrNull(i)?.let { Text(it, color = Selo.Mute, fontSize = 12.sp) }
+                }
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Color(0xFFB5B5BE))
+            }
+        }
+    }
+}
+
+/** The list screen behind each module line. */
+@Composable
+private fun MenuScreen(which: String, onBack: () -> Unit, open: (String) -> Unit) {
     val app = LocalAppState.current
     val saved by app.backend.savedAddresses().collectAsState(emptyList())
     val wallets by app.backend.paymentWallets().collectAsState(emptyList())
     val tickets by app.backend.supportTickets().collectAsState(emptyList())
     val notes by app.backend.notifications().collectAsState(emptyList())
     val unread = notes.count { !it.read }
-    SeloCard(padding = 4.dp) {
-        val g = app.guardian.value
-        val safety = listOfNotNull(
-            if (g?.on == true) Triple(Icons.Outlined.HealthAndSafety, "Guardian · SOS & trusted contacts") { app.navRequest.value = "guardian" } else null,
-            if (g?.tripsOn == true) Triple(Icons.Outlined.LocalTaxi, "Ride · bike, saloon car or SUV (people)") { app.navRequest.value = "trips" } else null)
-        val rows = safety + listOf(Triple(Icons.Outlined.Notifications, "Notifications" + (if (unread > 0) " ($unread new)" else "")) { app.navRequest.value = "account?r=inbox" }) + extra + listOf(
-            Triple(Icons.Outlined.LocalShipping, "Parcels · send goods") { app.navRequest.value = "parcel" },
-            Triple(Icons.Outlined.Groups, "My Growth Network · invite & earn") { app.navRequest.value = "growth" },
+    val g = app.guardian.value
+    val go = { r: String -> { app.navRequest.value = r } }
+    val (title, rows) = when (which) {
+        "account" -> "Account" to (listOf<MenuRow>(
             Triple(Icons.Outlined.Person, "Edit profile & picture") { open("profile") },
-            Triple(Icons.Outlined.Receipt, "My receipts") { app.navRequest.value = "receipts" },
-            Triple(Icons.Outlined.Place, "Delivery addresses (${saved.size})") { open("addresses") },
+            Triple(Icons.Outlined.Notifications, "Notifications inbox" + if (unread > 0) " ($unread new)" else "") { open("inbox") },
             Triple(Icons.Outlined.AccountBalanceWallet, "Payment wallets (${1 + wallets.size})") { open("wallets") },
+            Triple(Icons.Outlined.Place, "Delivery addresses (${saved.size})") { open("addresses") },
+            Triple(Icons.Outlined.LocalShipping, "My parcels & cargo", go("parcel")),
+        ) + listOfNotNull(if (g?.tripsOn == true) Triple(Icons.Outlined.LocalTaxi, "My rides", go("trips")) else null) + listOf(
+            Triple(Icons.Outlined.Receipt, "My receipts", go("receipts")),
+            Triple(Icons.Outlined.Groups, "My Growth Network · invite & earn", go("growth")),
+        ) + MenuExtras.account)
+        "settings" -> "Settings" to (listOf<MenuRow>(
             Triple(Icons.Outlined.Lock, "Change 5-digit PIN") { open("pin") },
             Triple(Icons.Outlined.Shield, "Security questions") { open("questions") },
             Triple(Icons.Outlined.NotificationsActive, "Notification settings & sounds") { open("notifications") },
-            Triple(Icons.Outlined.SupportAgent, "Help & support" + (tickets.sumOf { it.unread }.takeIf { it > 0 }?.let { " ($it new)" } ?: "")) { open("support") },
-            Triple(Icons.Outlined.Gavel, "Terms of Use & policies") { app.navRequest.value = "legal/terms" },
+        ) + listOfNotNull(if (g?.on == true) Triple(Icons.Outlined.HealthAndSafety, "Guardian · SOS & trusted contacts", go("guardian")) else null))
+        else -> "Support" to listOf<MenuRow>(
+            Triple(Icons.Outlined.SupportAgent, "Help centre & FAQ") { open("support") },
+            Triple(Icons.Outlined.Edit, "Contact us · new request") { open("support/new") },
+            Triple(Icons.Outlined.Forum, "My requests" + (tickets.sumOf { it.unread }.takeIf { it > 0 }?.let { " ($it new)" } ?: "")) { open("support") },
+            Triple(Icons.Outlined.Gavel, "Terms of Use & policies", go("legal/terms")),
         )
-        rows.forEachIndexed { i, (icon, label, go) ->
-            if (i > 0) HorizontalDivider(color = Selo.Line)
-            Row(Modifier.fillMaxWidth().clickable(onClick = go).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, tint = Selo.Red, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(12.dp))
-                Text(label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Color(0xFFB5B5BE))
-            }
-        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        SeloHeader(title, onBack = onBack)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) { MenuCard(rows) }
     }
 }
 

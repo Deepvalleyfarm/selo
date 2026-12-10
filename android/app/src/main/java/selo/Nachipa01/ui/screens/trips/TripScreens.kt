@@ -50,7 +50,7 @@ fun TripsHome(onBack: () -> Unit, onBook: () -> Unit, onOpen: (String) -> Unit) 
     var rows by remember { mutableStateOf<List<TripRow>?>(null) }
     LaunchedEffect(Unit) { rows = runCatching { app.backend.tripMine() }.getOrElse { app.fail(it.message); emptyList() } }
     Column(Modifier.fillMaxSize().background(Selo.Surface)) {
-        SeloHeader("Ride", "Book a bike, saloon car or SUV for yourself or others", onBack = onBack)
+        SeloHeader("Ride", "Bike, Ordinary, Comfort or Luxury, for yourself or others", onBack = onBack)
         Column(Modifier.verticalScrollable().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (app.guardian.value?.tripsOn != true) NoteBox(TRIPS_OFF_TEXT, Tone.WARN, Icons.Outlined.Info)
             else PrimaryButton("Book a trip", onClick = onBook)
@@ -96,12 +96,54 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit) {
     var err by remember { mutableStateOf<String?>(null) }
     val g = app.guardian.value
     val verified = g?.contacts?.count { it.verified } ?: 0
-    LaunchedEffect(pickup, dropoff, seats) { quote = null; choice = null; err = null }
+    // Book a Ride can be on in some places and off in others: check the pickup point before pricing.
+    var avail by remember { mutableStateOf<RideAvailability?>(null) }
+    val tripCtx = LocalContext.current
+    var asking by remember { mutableStateOf(false) }
+    var thanks by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        if (pickup == null) runCatching { currentFix(tripCtx, 8_000) }.getOrNull()?.let { at ->
+            runCatching { app.backend.reverseGeocode(at.lat, at.lng).copy(lat = at.lat, lng = at.lng) }.onSuccess { if (pickup == null) pickup = it } }
+    }
+    LaunchedEffect(pickup) { thanks = null; avail = pickup?.let { p -> runCatching { app.backend.rideAvailability(p.lat, p.lng) }.getOrNull() } }
+    val unavailable = avail?.hereOn == false
+    LaunchedEffect(pickup, dropoff, seats, unavailable) {
+        quote = null; choice = null; err = null
+        // Prices load as soon as both points are set, so the fare for each car type shows before confirming.
+        if (pickup != null && dropoff != null && !unavailable) { busy = true
+            runCatching { app.backend.tripQuote(pickup!!, dropoff!!, seats) }.onSuccess { quote = it; choice = it.options.firstOrNull { o -> o.categoryId != "bike" } ?: it.options.firstOrNull() }
+                .onFailure { err = it.message }
+            busy = false }
+    }
     Column(Modifier.fillMaxSize().background(Selo.Surface)) {
-        SeloHeader("Book a trip", onBack = onBack)
+        SeloHeader("Book a Ride", onBack = onBack)
         Column(Modifier.verticalScrollable().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            NoteBox("Rides are for people. To send goods, use Parcels.", Tone.GREY, Icons.Outlined.Info)
+            NoteBox("Rides are for people. To send goods, use Send Parcel.", Tone.GREY, Icons.Outlined.Info)
             AddressField("Pickup", pickup, { pickup = it }, showSaved = true, icon = Icons.Outlined.TripOrigin)
+            if (unavailable) {
+                val a = avail!!
+                SeloCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.DoNotDisturbOn, null, tint = Selo.AmberDark); Spacer(Modifier.width(10.dp))
+                        Text("Book a Ride isn't available in ${a.areaLabel}", fontWeight = FontWeight.ExtraBold)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Sub("You can't book a ride from here yet. Tell us you want it: we count every request to decide where rides start next.")
+                    Spacer(Modifier.height(8.dp))
+                    when {
+                        thanks != null -> NoteBox(thanks!!, Tone.OK, Icons.Outlined.CheckCircle)
+                        a.asked -> NoteBox("You've already asked for rides in ${a.areaLabel}. Thank you.", Tone.OK, Icons.Outlined.CheckCircle)
+                        else -> PrimaryButton("Tell us you want rides here", loading = asking) {
+                            asking = true
+                            scope.launch { runCatching { app.backend.rideDemand(pickup?.lat, pickup?.lng) }.onSuccess { thanks = it }.onFailure { err = it.message }; asking = false }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlineButton("Send a parcel instead") { app.navRequest.value = "parcelSend" }
+                }
+                ErrorText(err)
+                return@Column
+            }
             AddressField("Where to?", dropoff, { dropoff = it }, cityId = pickup?.cityId, showSaved = true)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Passengers", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -110,14 +152,23 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit) {
                 IconButton({ if (seats < 14) seats++ }) { Icon(Icons.Outlined.AddCircleOutline, "More", tint = Selo.Red) }
             }
             val q = quote
-            if (q == null) PrimaryButton("See prices", enabled = pickup != null && dropoff != null, loading = busy, whyDisabled = "Choose the pickup and the destination first.") {
-                busy = true; err = null
-                scope.launch { runCatching { app.backend.tripQuote(pickup!!, dropoff!!, seats) }.onSuccess { quote = it; choice = it.options.firstOrNull() }.onFailure { err = it.message }; busy = false }
+            if (q == null) {
+                if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Selo.Red); Text("  Getting prices…", color = Selo.Mute) }
+                else if (pickup == null || dropoff == null) Sub("Set the pickup and where you're going to see the price of each car type.")
             } else {
                 Sub("${q.distanceKm} km · about ${q.etaMin} min" + if (q.approximate) " (estimated distance)" else "")
-                SectionLabel("Choose your transport")
+                SectionLabel("Choose your car type")
+                if (q.options.isEmpty()) NoteBox("No car type takes $seats passengers here. Try fewer passengers.", Tone.WARN)
                 q.options.forEach { o -> RadioCard(choice == o, "${o.label} · ${Fees.withCode(o.fareNgwee, q.currency)}",
-                    "Up to ${o.seats} passenger${if (o.seats == 1) "" else "s"}", icon = rideIcon(o.categoryId)) { choice = o } }
+                    listOf(o.hint, "up to ${o.seats} passenger${if (o.seats == 1) "" else "s"}").filter { it.isNotBlank() }.joinToString(" · "),
+                    icon = rideIcon(o.categoryId)) { choice = o } }
+                choice?.let { c -> SeloCard {
+                    KvRow("Car type", c.label); KvRow("Distance", "${q.distanceKm} km")
+                    KvRow("Fare", Fees.withCode(c.fareNgwee, q.currency))
+                    HorizontalDivider(color = Selo.Line, modifier = Modifier.padding(vertical = 6.dp))
+                    KvRow("Total to pay", Fees.withCode(c.fareNgwee, q.currency), strong = true, valueColor = Selo.Red)
+                    Text("Fixed before you book. Held safely until the trip ends.", color = Selo.Mute, fontSize = 12.sp)
+                } }
                 SectionLabel("Pay with mobile money")
                 (listOf(own) + wallets).filter { it.isNotBlank() }.distinct().forEach { w -> RadioCard(wallet == w, w, if (w == own) "My number" else null) { wallet = w } }
                 if (g?.on == true) CheckRow(share && verified > 0, { share = it }, if (verified > 0) "Text my $verified trusted contact${if (verified == 1) "" else "s"} a live trip link when the trip starts"
@@ -325,10 +376,10 @@ fun RiderTripsScreen(onBack: () -> Unit) {
     }
 }
 
-/** Icon for a ride type (bike, saloon, suv, minivan). */
+/** Icon for a ride type (bike, ordinary, comfort, luxury). */
 internal fun rideIcon(id: String): androidx.compose.ui.graphics.vector.ImageVector = when (id) {
     "bike" -> Icons.Outlined.TwoWheeler
-    "suv" -> Icons.Outlined.DirectionsCarFilled
-    "minivan" -> Icons.Outlined.AirportShuttle
+    "comfort", "suv" -> Icons.Outlined.DirectionsCarFilled
+    "luxury" -> Icons.Outlined.Star
     else -> Icons.Outlined.LocalTaxi
 }

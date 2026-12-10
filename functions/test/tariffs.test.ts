@@ -87,7 +87,11 @@ describe("vehicle choice and matching", () => {
     expect(eligibleCategories(off, 20).map((c) => c.id)[0]).toBe("suv");
   });
   it("riders: own category or larger; legacy orders unrestricted", () => {
-    expect(categoryOfVehicle(s, "Bicycle")?.id).toBe("motorbike");
+    expect(categoryOfVehicle(s, "Bicycle")?.id).toBe("bicycle");
+    // Bicycle couriers keep the default light jobs; they can't take car jobs.
+    expect(riderEligible(s, "Bicycle", "motorbike")).toBe(true);
+    expect(riderEligible(s, "Bicycle", "car")).toBe(false);
+    expect(riderEligible(s, "Motorbike", "bicycle")).toBe(true);
     expect(categoryOfVehicle(s, null)?.id).toBe("motorbike");
     expect(riderEligible(s, "Motorbike", "car")).toBe(false);
     expect(riderEligible(s, "Van", "car")).toBe(true);
@@ -181,7 +185,9 @@ describe("validation", () => {
     ["platform over 50%", (s: TariffSet) => { s.categories[0].platformPct = 60; }],
     ["bad fuel", (s: TariffSet) => { (s.categories[0] as any).fuelType = "lpg"; }],
     ["duplicate id", (s: TariffSet) => { s.categories[1].id = s.categories[0].id; }],
-    ["vehicle in two categories", (s: TariffSet) => { s.categories[1].vehicles = ["Motorbike"]; }],
+    ["vehicle in two categories", (s: TariffSet) => { s.categories[2].vehicles = ["Motorbike"]; }],
+    ["a bigger vehicle cheaper than a smaller one", (s: TariffSet) => { const car = s.categories.find((c) => c.id === "car")!; car.baseFee = 1; car.perKm = 1; car.minFee = 2; }],
+    ["bicycle not cheaper than motorbike", (s: TariffSet) => { const b = s.categories.find((c) => c.id === "bicycle")!; b.baseFee = 10; b.perKm = 3.5; b.minFee = 20; }],
     ["none active", (s: TariffSet) => { s.categories.forEach((c) => (c.active = false)); }],
     ["minimum below base", (s: TariffSet) => { s.categories[0].minFee = 5; }],
     ["return factor > 1", (s: TariffSet) => { s.returnTripFactor = 2; }],
@@ -200,5 +206,37 @@ describe("comparison with production", () => {
   it("after publishing, compares against the live category", () => {
     const c = compareWithProduction(cfgWith(published({ effectiveFromMs: 0 })), proposedSet());
     expect(c[0].legacy).toBe(false);
+  });
+});
+
+describe("bicycle and cargo (v7.23)", () => {
+  const NOW2 = Date.now();
+  const pub = (cats = proposedSet().categories) => ({ vehicleTariffs: { ...proposedSet(), categories: cats, version: 1, effectiveFromMs: 0 } });
+  it("bicycle is offered for small parcels, cheaper than a motorbike, but never the default", () => {
+    const r = resolveDelivery(pub() as any, "parcels", 5, { loadKg: 2, nowMs: NOW2, size: "small" })!;
+    expect(r.category.id).toBe("motorbike");
+    expect(r.eligible.map((c) => c.id)).toEqual(["bicycle", "motorbike", "car", "suv"]);
+    const fee = (id: string) => { const c = r.eligible.find((x) => x.id === id)!; return Math.max(c.minFee, c.baseFee + 5 * c.perKm); };
+    expect(fee("bicycle")).toBeLessThan(fee("motorbike"));
+    expect(resolveDelivery(pub() as any, "parcels", 5, { loadKg: 2, nowMs: NOW2, vehicleCategory: "bicycle" })!.category.id).toBe("bicycle");
+    // Marketplace default is unchanged (motorbike), and a 10 kg parcel can't go by bicycle.
+    expect(resolveDelivery(pub() as any, "marketplace", 5, { nowMs: NOW2 })!.category.id).toBe("motorbike");
+    expect(resolveDelivery(pub() as any, "parcels", 5, { loadKg: 10, nowMs: NOW2 })!.eligible.map((c) => c.id)).not.toContain("bicycle");
+  });
+  it("cargo offers pickup, light van and trucks only, smallest that fits first", () => {
+    const r = resolveDelivery(pub() as any, "parcels", 5, { loadKg: 500, nowMs: NOW2, size: "cargo" })!;
+    expect(r.eligible.map((c) => c.id)).toEqual(["pickup", "van", "small_truck", "medium_truck", "heavy_truck"]);
+    expect(r.category.id).toBe("pickup");
+    const big = resolveDelivery(pub() as any, "parcels", 5, { loadKg: 3000, nowMs: NOW2, size: "cargo" })!;
+    expect(big.eligible[0].id).toBe("small_truck");
+    expect(validateSet(proposedSet())).toEqual([]);
+  });
+  it("a set published before bicycles gets a derived bicycle price below the motorbike", () => {
+    const old = proposedSet().categories.filter((c) => c.id !== "bicycle").map((c) => c.id === "motorbike" ? { ...c, vehicles: ["Motorbike", "Bicycle", "On foot"] } : c);
+    const r = resolveDelivery(pub(old) as any, "parcels", 3, { loadKg: 1, nowMs: NOW2, vehicleCategory: "bicycle" })!;
+    expect(r.category.id).toBe("bicycle");
+    const mb = r.eligible.find((c) => c.id === "motorbike")!;
+    expect(r.category.baseFee).toBeLessThan(mb.baseFee);
+    expect(mb.vehicles).toEqual(["Motorbike"]);
   });
 });

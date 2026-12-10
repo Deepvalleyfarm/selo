@@ -255,13 +255,13 @@ fun CheckRow(checked: Boolean, onChange: (Boolean) -> Unit, text: String) {
 }
 
 @Composable
-fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, sub: String? = null) {
+fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, sub: String? = null, enabled: Boolean = true) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             if (sub != null) Text(sub, color = Selo.Mute, fontSize = 12.sp)
         }
-        Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = Selo.Green, checkedThumbColor = Color.White))
+        Switch(checked, onChange, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = Selo.Green, checkedThumbColor = Color.White))
     }
 }
 

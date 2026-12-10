@@ -97,6 +97,8 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
     var pickup by remember { mutableStateOf<Place?>(null) }
     var dropoff by remember { mutableStateOf<Place?>(null) }
     var weight by rememberSaveable { mutableStateOf("") }
+    // Small parcel (bicycle, motorbike, car, SUV) or larger cargo (pickup, light van, truck, larger truck).
+    var cargo by rememberSaveable { mutableStateOf(false) }
     var desc by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("") }
     var notes by rememberSaveable { mutableStateOf("") }
@@ -149,14 +151,17 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
     var smsCoupon by remember { mutableStateOf<String?>(null) }
     var vehicle by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(weight) { vehicle = null }
+    var pricedVehicle by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(step, pickup, dropoff, insured, declared, notifyReceiver, smsCoupon, route, hubCollect, vehicle) {
         if (step != 3) return@LaunchedEffect
-        quote = null; error = null
+        // Changing only the transport keeps the current breakdown on screen (with that option's price) while it re-prices.
+        if (vehicle == null || quote?.vehicleOptions?.none { it.id == vehicle } != false) quote = null
+        error = null
         val a = pickup ?: return@LaunchedEffect; val b = dropoff ?: return@LaunchedEffect
         busy = true
         val dv = ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong()
         runCatching { if (route != null) app.backend.intertownQuote(route.routeId, if (hubCollect) "hub_collect" else "door", a, b, weight, insured, dv)
-            else app.backend.parcelQuote(a, b, insured, dv, notifyReceiver, smsCoupon, weight, vehicle) }.onSuccess { quote = it }.onFailure { error = it.message }
+            else app.backend.parcelQuote(a, b, insured, dv, notifyReceiver, smsCoupon, weight, vehicle) }.onSuccess { quote = it; pricedVehicle = it.vehicleCategory }.onFailure { error = it.message }
         busy = false
     }
 
@@ -172,11 +177,20 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                     RouteAddressCard(pickup, dropoff, onFrom = { pickupAuto = false; pickup = it }, onTo = { dropoff = it },
                         fromHint = "Pickup point", toHint = "Where should it go?", toCityId = toCity, problem = sameCity)
                     if (route != null) IntertownChoice(route, hubCollect) { hubCollect = it }
+                    Text("What are you sending?", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SizeTile("Small parcel", "Up to 30 kg · bicycle, motorbike or car", Icons.Outlined.Inventory2, !cargo, Modifier.weight(1f)) { if (cargo) { cargo = false; weight = "" } }
+                        SizeTile("Larger cargo", "30 kg to 8 t · light van or truck", Icons.Outlined.LocalShipping, cargo, Modifier.weight(1f)) { if (!cargo) { cargo = true; weight = "" } }
+                    }
                     Text("Weight", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        WEIGHT_BANDS.forEach { w -> SeloChip(w, weight == w) { weight = w } }
+                        (if (cargo) CARGO_BANDS else WEIGHT_BANDS).forEach { w -> SeloChip(w, weight == w) { weight = w } }
                     }
-                    Text(if (weight in WEIGHT_BANDS.drop(5)) "Over 5 kg goes by a rider whose vehicle can carry it (motorbike up to 15 kg, car up to 30 kg); it may take a little longer to find one." else "Up to 30 kg. Over 5 kg costs a little more.", color = Selo.Mute, fontSize = 12.sp)
+                    Text(when {
+                        cargo -> "You'll choose the vehicle (pickup, light van, truck or larger truck) on the price screen. Bigger vehicles cost more."
+                        weight in WEIGHT_BANDS.drop(5) -> "Over 5 kg goes by motorbike, car or SUV (not bicycle); it may take a little longer to find a rider."
+                        else -> "Up to 5 kg can go by bicycle, the cheapest option. You'll choose on the price screen."
+                    }, color = Selo.Mute, fontSize = 12.sp)
                     SeloField("What's inside? (max 200)", desc, { desc = it.take(200) }, singleLine = false, placeholder = "e.g. Signed contract in an envelope")
                     Text("Category", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -231,21 +245,37 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                         busy && quote == null -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Selo.Red); Text("  Getting the price…", color = Selo.Mute) }
                         quote != null -> {
                             val q = quote!!
+                            val sel = vehicle ?: q.vehicleCategory
+                            val repricing = busy && sel != pricedVehicle
                             if (route == null && q.vehicleOptions.size > 1) {
-                                Text("Vehicle", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Text("Choose a bigger vehicle for bulky items. Only riders with that vehicle are offered the job.", color = Selo.Mute, fontSize = 12.sp)
-                                q.vehicleOptions.forEach { o -> RadioCard((q.vehicleCategory ?: vehicle) == o.id, o.label, "Delivery ${k(o.deliveryNgwee)}",
-                                    icon = vehicleIcon(o.id)) { if (o.id != q.vehicleCategory) vehicle = o.id } }
-                            } else if (route == null && q.vehicleLabel != null) KvRow("Vehicle", q.vehicleLabel)
+                                Text("Mode of transport", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(if (q.size == "cargo") "Pick the vehicle for your cargo. The price updates as you choose."
+                                    else "Bicycle is cheapest; bigger vehicles cost more. The price updates as you choose.", color = Selo.Mute, fontSize = 12.sp)
+                                val cheapest = q.vehicleOptions.minOf { it.deliveryNgwee }
+                                q.vehicleOptions.forEach { o ->
+                                    val diff = o.deliveryNgwee - cheapest
+                                    RadioCard(sel == o.id, o.label, listOf(transportHint(o.id), "Delivery ${k(o.deliveryNgwee)}" + if (diff > 0) " (+${k(diff)})" else " · lowest").filter { it.isNotBlank() }.joinToString(" · "),
+                                        badge = if (o.id == "bicycle") "Cheapest" else null, icon = vehicleIcon(o.id)) { if (o.id != sel) vehicle = o.id }
+                                }
+                            } else if (route == null && q.vehicleLabel != null) KvRow("Mode of transport", q.vehicleLabel)
+                            val opt = q.vehicleOptions.firstOrNull { it.id == sel }
+                            val deliveryShown = if (repricing && opt != null) opt.deliveryNgwee else q.deliveryNgwee
+                            val totalShown = q.totalNgwee - q.deliveryNgwee + deliveryShown
                             Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).border(1.dp, Selo.Line, RoundedCornerShape(14.dp)).padding(14.dp)) {
                                 if (route != null) KvRow("Inter-town", "${q.cityName} · about ${(q.etaMin + 59) / 60} h")
                                 else KvRow("Distance", "${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km · about ${q.etaMin} min")
-                                KvRow("Delivery Fee", k(q.deliveryNgwee)); KvRow("Service Fee", k(q.serviceNgwee))
+                                if (repricing) Text("Updating price…", color = Selo.Mute, fontSize = 12.sp)
+                                KvRow("Delivery Fee" + (opt?.label?.let { " · $it" } ?: q.vehicleLabel?.let { " · $it" } ?: ""), k(deliveryShown))
+                                if (!repricing) {
+                                    if (q.heavyNgwee > 0) KvRow("   incl. weight charge", k(q.heavyNgwee))
+                                    q.surcharges.forEach { (l, n) -> KvRow("   incl. $l", k(n)) }
+                                }
+                                KvRow("Service Fee", k(q.serviceNgwee))
                                 if (q.insuranceNgwee > 0) KvRow("Insurance", k(q.insuranceNgwee))
                                 if (q.pickupSmsFeeNgwee > 0) KvRow("Pickup SMS to receiver", k(q.pickupSmsFeeNgwee))
                                 if (q.smsCouponDiscountNgwee > 0) KvRow("SMS coupon", "−" + k(q.smsCouponDiscountNgwee))
                                 HorizontalDivider(color = Selo.Line, modifier = Modifier.padding(vertical = 6.dp))
-                                KvRow("Total", k(q.totalNgwee), strong = true, valueColor = Selo.Red)
+                                KvRow("Total", k(totalShown), strong = true, valueColor = Selo.Red)
                                 if (q.approximate) Text("Distance is approximate because live routing isn't available right now.", color = Selo.AmberDark, fontSize = 11.5.sp)
                             }
                             if (route == null) PickupSmsOption("Text the receiver when it's picked up", "SMS with the rider's name and arrival time", q.pickupSmsPriceNgwee,
@@ -269,7 +299,7 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
             val canNext = when (step) {
                 1 -> pickup?.inServiceArea == true && dropoff?.inServiceArea == true && sameCity == null && weight.isNotEmpty() && desc.trim().length >= 3
                 2 -> rName.trim().length >= 2 && selo.Nachipa01.domain.Dialing.localNumber(rPhone, selo.Nachipa01.domain.Cities.options.countryCode) != null && dropoff?.inServiceArea == true && sameCity == null
-                else -> quote != null && choice.msisdn != null && (!insured || (declared.toDoubleOrNull() ?: 0.0) > 0)
+                else -> quote != null && !busy && choice.msisdn != null && (!insured || (declared.toDoubleOrNull() ?: 0.0) > 0)
             }
             PrimaryButton(if (step < 3) "Next" else "Pay Now ${quote?.let { k(it.totalNgwee) } ?: ""}", whyDisabled = stepProblem ?: "Fill in the details above first.", enabled = canNext, loading = busy && step == 3 && quote != null,
                 color = if (step == 3) Selo.Green else Selo.Red) {
@@ -580,8 +610,19 @@ fun DeliveryCodeScreen(kind: String, id: String, onBack: () -> Unit) {
     }
 }
 
-/** Icon for a vehicle tariff category id (motorbike, car, suv, pickup, van, truck_*). */
+/** Small parcel / cargo choice: one large tappable tile each. */
+@Composable
+private fun SizeTile(title: String, sub: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(modifier.background(if (selected) Selo.RedTint else Color.White, RoundedCornerShape(14.dp))
+        .border(if (selected) 2.dp else 1.dp, if (selected) Selo.Red else Selo.Line, RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(12.dp)) {
+        Icon(icon, null, tint = Selo.Red); Spacer(Modifier.height(6.dp))
+        Text(title, fontWeight = FontWeight.Bold); Text(sub, color = Selo.Mute, fontSize = 12.sp)
+    }
+}
+
+/** Icon for a vehicle tariff category id (bicycle, motorbike, car, suv, pickup, van, truck_*). */
 internal fun vehicleIcon(id: String): androidx.compose.ui.graphics.vector.ImageVector = when {
+    id == "bicycle" -> Icons.Outlined.PedalBike
     id.contains("motor") || id.contains("bike") -> Icons.Outlined.TwoWheeler
     id.contains("truck") || id.contains("lorry") -> Icons.Outlined.LocalShipping
     id.contains("van") || id.contains("pickup") -> Icons.Outlined.AirportShuttle

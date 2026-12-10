@@ -59,6 +59,18 @@ export const rider_updateProfile = onCall(async (req) => {
     if (prev !== t) await (await import("./targetBonus")).lockWeekTarget(uid, prev == null ? null : Number(prev));
   }
   if (typeof d.autoSettle === "boolean") u["riderSettings.autoSettle"] = d.autoSettle;
+  // Services offered (passenger rides, parcels, cargo) and passenger class (Ordinary / Comfort / Luxury).
+  if (d.services || typeof d.passengerClass === "string") {
+    const M = await import("./trips/model");
+    const me = (await db.doc(`users/${uid}`).get()).data() ?? {};
+    const vehicle = (u.vehicle as string | undefined) ?? me.vehicle;
+    if (d.services) u.services = M.cleanServices(d.services, vehicle);
+    if (typeof d.passengerClass === "string") {
+      const p = M.classChangeProblem(me.passengerClass, d.passengerClass, me.kycStatus === "VERIFIED");
+      if (p) throw new HttpsError("failed-precondition", p);
+      u.passengerClass = d.passengerClass;
+    }
+  }
   if (typeof d.photoPath === "string" && d.photoPath.startsWith(`profiles/${uid}/`)) u.photoPath = d.photoPath;
   if (!Object.keys(u).length) throw new HttpsError("invalid-argument", "Nothing to update.");
   await db.doc(`users/${uid}`).update({ ...u, updatedAt: FieldValue.serverTimestamp() });

@@ -25,9 +25,12 @@ import { cityOf } from "../parcel-rules";
 import { formatMoney } from "../country/commerce";
 import { audit, notify, requireAdmin, requireUser, str } from "../util";
 import {
-  ACTIVE_TRIP, BOARDING_PIN_ATTEMPTS, PAID_STATES, canMoveTrip, driverProblem, endOutcome, mergeTrips, metres, overdueAfterMin, passengerOptions, tripsOn, tripsProblems,
+  ACTIVE_TRIP, BOARDING_PIN_ATTEMPTS, PAID_STATES, canMoveTrip, countriesWithRidesOn, driverProblem, endOutcome, mergeTrips, metres, overdueAfterMin, passengerOptions, tripsProblems,
   type RideType, type TripState, type TripsConfig,
 } from "./model";
+
+import { rideAccess } from "./areas";
+export { ride_availability, ride_demand, admin_ride_demand, admin_ride_areas } from "./areas";
 
 export const TRIPS_REF = "config/trips";
 const tref = (id: string) => db.doc(`trips/${id}`);
@@ -59,11 +62,19 @@ function move(tx: Transaction, id: string, from: TripState, to: TripState, extra
   tx.set(db.collection(`trips/${id}/timeline`).doc(), { event: event ?? to, from, to, by, at: FieldValue.serverTimestamp() });
 }
 
-async function passengerCtx(uid: string) {
+/**
+ * The passenger may book: Book a Ride is on where they registered (country / province / city / zone switches, see
+ * trips/areas.ts) and at the pickup. Anywhere else the app shows the unavailable state with "Tell us you want rides here".
+ */
+async function passengerCtx(uid: string, pickup?: unknown) {
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
   const cc = String(u.countryCode ?? "ZM");
   const c = await loadTrips();
-  if (!tripsOn(c, cc)) throw new HttpsError("failed-precondition", "Passenger trips aren't available in your country yet.");
+  const at = isLL(pickup) ? { lat: Number((pickup as any).lat), lng: Number((pickup as any).lng) } : null;
+  const a = await rideAccess(c, u, at);
+  if (!a.visible) throw new HttpsError("failed-precondition", `Book a Ride isn't available where you registered (${a.home.label}) yet.`, { reason: "RIDES_OFF_HOME", areaKey: a.home.key });
+  if (!a.hereOn) throw new HttpsError("failed-precondition", `Book a Ride isn't available in ${a.here?.label ?? "this area"} yet, so you can't book a ride here. You can tell us you want it.`,
+    { reason: "RIDES_OFF_HERE", areaKey: a.here?.key ?? null });
   return { u, cc, c };
 }
 
@@ -92,17 +103,18 @@ async function quoteFor(cc: string, c: TripsConfig, pickup: Place, dropoff: Plac
 
 export const trip_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, async (req) => {
   const { uid } = requireUser(req);
-  const { cc, c } = await passengerCtx(uid);
+  const { cc, c } = await passengerCtx(uid, req.data?.pickup);
   const seats = Math.min(14, Math.max(1, Math.round(Number(req.data?.seats) || 1)));
   const q = await quoteFor(cc, c, await place(req.data?.pickup, "pickup", cc), await place(req.data?.dropoff, "destination", cc), seats);
   return { distanceKm: q.distanceKm, etaMin: q.etaMin, approximate: q.approximate, currency: q.currency,
-    options: q.options.map((o) => ({ categoryId: o.categoryId, label: o.label, seats: o.seats, fareNgwee: o.fareNgwee })) };
+    options: q.options.map((o) => ({ categoryId: o.categoryId, label: o.label, hint: o.hint, seats: o.seats, fareNgwee: o.fareNgwee,
+      platformFeeNgwee: o.platformFeeNgwee, driverEarningsNgwee: o.driverEarningsNgwee })) };
 });
 
 export const trip_request = onCall(PAY, async (req) => {
   const { uid, role } = requireUser(req);
-  const { u, cc, c } = await passengerCtx(uid);
   const d = req.data ?? {};
+  const { u, cc, c } = await passengerCtx(uid, d.pickup);
   const wallet = await (await import("../country/local")).msisdnIn(d.walletMsisdn, cc);
   if (!wallet) throw new HttpsError("invalid-argument", "Choose a mobile money number to pay with.");
   const active = await db.collection("trips").where("passengerUid", "==", uid).where("status", "in", ACTIVE_TRIP).limit(1).get();
@@ -200,7 +212,7 @@ export async function offerTrip(id: string) {
   const eligible = ids.filter((u, i) => {
     const a = areas[i]?.data(), r = users[i]?.data();
     if (!a || a.cityId !== t.cityId) return false;
-    return !driverProblem(r as any, { countryCode: t.countryCode, passengerUid: t.passengerUid, categoryVehicles: t.categoryVehicles ?? [] }, u, 0);
+    return !driverProblem(r as any, { countryCode: t.countryCode, passengerUid: t.passengerUid, categoryVehicles: t.categoryVehicles ?? [], categoryId: t.categoryId ?? null }, u, 0);
   });
   const round = t.dispatchRound ?? 0;
   const { fresh } = await offerInWaves(`trips/${id}`, eligible, { pickup: { lat: t.pickup.lat, lng: t.pickup.lng }, dropoff: { lat: t.dropoff.lat, lng: t.dropoff.lng } },
@@ -305,7 +317,7 @@ export const rider_acceptTrip = onCall(async (req) => {
   const t = await db.runTransaction(async (tx) => {
     const t = (await tx.get(tref(id))).data();
     if (!t || t.status !== "SEARCHING" || t.riderUid) throw new HttpsError("already-exists", "Another driver took this trip.");
-    const p = driverProblem(r as any, { countryCode: t.countryCode, passengerUid: t.passengerUid, categoryVehicles: t.categoryVehicles ?? [] }, uid, Number(busy));
+    const p = driverProblem(r as any, { countryCode: t.countryCode, passengerUid: t.passengerUid, categoryVehicles: t.categoryVehicles ?? [], categoryId: t.categoryId ?? null }, uid, Number(busy));
     if (p) throw new HttpsError("failed-precondition", p);
     move(tx, id, "SEARCHING", "DRIVER_ASSIGNED", { riderUid: uid, riderName: r!.fullName ?? "", riderMsisdn: r!.msisdn ?? null, plate: r!.vehicleDetails?.plate ?? null,
       riderVehicle: [r!.vehicle, r!.vehicleDetails?.make, r!.vehicleDetails?.model, r!.vehicleDetails?.colour].filter(Boolean).join(" "), riderPhotoUrl: r!.photoUrl ?? null,
@@ -653,11 +665,20 @@ export const admin_trip_config = onCall(async (req) => {
   if (!req.data?.set) return { config: before };
   if (a.role !== "super_admin") throw new HttpsError("permission-denied", "Only a Super Admin changes passenger trip settings.");
   const next = mergeTrips({ ...before, ...req.data.set });
-  const turnedOn = Object.entries(next.countries).filter(([cc, on]) => on && !before.countries[cc]).map(([cc]) => cc);
+  const turnedOn = [...Object.entries(next.countries).filter(([cc, on]) => on && !before.countries[cc]).map(([cc]) => cc),
+    ...Object.entries(next.areas).filter(([k, on]) => on && before.areas[k] !== true).map(([k]) => k)];
   if ((turnedOn.length || (next.enabled && !before.enabled)) && String(req.data?.confirm ?? "") !== "TURN ON")
     throw new HttpsError("failed-precondition", "Turning passenger trips on is a production change. Type TURN ON to confirm.");
   // Ride prices are checked for every country that has them (and are required where trips are on).
-  for (const cc of new Set([...Object.keys(next.countries).filter((k) => next.countries[k]), ...Object.keys(next.rides)])) {
+  // A city or zone switched on needs its country's prices too (the city's country comes from the area hierarchy; Zambia otherwise).
+  const g = await (await import("../geozones/store")).geoData().catch(() => null);
+  const provCountry = new Map((g?.provinces ?? []).map((p) => [p.id, p.countryCode]));
+  const cityCountry: Record<string, string> = {};
+  for (const x of g?.cities ?? []) cityCountry[`city:${x.id}`] = provCountry.get(x.provinceId) ?? "ZM";
+  for (const z of g?.zones ?? []) cityCountry[`zone:${z.id}`] = cityCountry[`city:${z.cityId}`] ?? "ZM";
+  for (const p of g?.provinces ?? []) cityCountry[`province:${p.id}`] = p.countryCode ?? "ZM";
+  for (const k of Object.keys(next.areas)) if (!k.startsWith("country:") && !cityCountry[k]) cityCountry[k] = "ZM";
+  for (const cc of new Set([...countriesWithRidesOn(next, cityCountry), ...Object.keys(next.rides)])) {
     const p = tripsProblems(next, cc);
     if (p.length) throw new HttpsError("invalid-argument", p[0]);
   }

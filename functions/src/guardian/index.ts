@@ -79,9 +79,9 @@ export const guardian_status = onCall(async (req) => {
   const cc = String(u.countryCode ?? "ZM");
   const cfg = await loadGuardian();
   const on = guardianOn(cfg, cc);
+  // Book a Ride shows only for users registered where rides are switched on (country / city / zone, trips/areas.ts).
   const { loadTrips } = await import("../trips");
-  const { tripsOn } = await import("../trips/model");
-  const trips = tripsOn(await loadTrips(), cc);
+  const trips = (await (await import("../trips/areas")).rideAccess(await loadTrips(), u)).visible;
   if (!on) return { on: false, tripsOn: trips, contacts: [], silentSos: false, hasDistressPin: false, openIncident: null, emergencyNumbers: numbersFor(cfg, cc), role };
   const [cs, sec, open] = await Promise.all([contacts(uid).orderBy("createdAt").get(), db.doc(`users/${uid}/private/security`).get(), openIncidentOf(uid, role)]);
   const o = open?.data();

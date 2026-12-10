@@ -1,13 +1,17 @@
 package selo.Nachipa01.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.LocalShipping
+import androidx.compose.material.icons.outlined.LocalTaxi
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,8 +29,36 @@ fun ParcelServicesCard() {
     SeloCard(Modifier.clickable { app.navRequest.value = "parcel" }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.LocalShipping, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) { Text("Send a parcel (goods)", fontWeight = FontWeight.Bold); Sub("Goods only, by motorbike up to van · track parcels and see your history. For people, use Ride.") }
+            Column(Modifier.weight(1f)) { Text("Send a parcel (goods)", fontWeight = FontWeight.Bold); Sub("Small parcels by bicycle or motorbike, cargo by van or truck · track parcels and see your history.") }
             Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
+        }
+    }
+}
+
+/**
+ * Home screen services (v7.23): Send Parcel is always one tap from Home for every account; Book a Ride appears next to it
+ * only where rides are switched on for the place the user registered (the server decides: guardian_status.tripsOn).
+ */
+@Composable
+fun HomeServiceTiles(modifier: Modifier = Modifier) {
+    val app = LocalAppState.current
+    val rides = app.guardian.value?.tripsOn == true
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ServiceTile("Send Parcel", "Small parcels or cargo", Icons.Outlined.LocalShipping, Modifier.weight(1f)) { app.navRequest.value = "parcelSend" }
+        if (rides) ServiceTile("Book a Ride", "Ordinary, Comfort or Luxury", Icons.Outlined.LocalTaxi, Modifier.weight(1f)) { app.navRequest.value = "tripBook" }
+    }
+}
+
+@Composable
+private fun ServiceTile(title: String, sub: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    Row(modifier.heightIn(min = 72.dp).clip(RoundedCornerShape(16.dp)).background(Selo.Red).clickable(onClickLabel = title, onClick = onClick).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(40.dp).background(Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = Color.White) }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+            Text(sub, color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, maxLines = 2)
         }
     }
 }

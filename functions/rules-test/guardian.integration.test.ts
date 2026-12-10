@@ -35,8 +35,8 @@ const buyer = `gBuy_${R}`, rider = `gRid_${R}`, driver = `gDrv_${R}`, other = `g
 const BUYER_MSISDN = phone(1), C1 = phone(2), C2 = phone(3), C3 = phone(4);
 const RIDES = [
   { id: "bike", baseFee: 10, perKm: 4, minFee: 15, seats: 1, platformPct: 8 },
-  { id: "saloon", baseFee: 20, perKm: 7, minFee: 30, seats: 4, platformPct: 8 },
-  { id: "suv", baseFee: 30, perKm: 10, minFee: 45, seats: 6, platformPct: 8 },
+  { id: "ordinary", baseFee: 20, perKm: 7, minFee: 30, seats: 4, platformPct: 8 },
+  { id: "comfort", baseFee: 30, perKm: 10, minFee: 45, seats: 6, platformPct: 8 },
 ];
 const PICK = { lat: -15.4167, lng: 28.2833, label: "Cairo Road" }, DROP = { lat: -15.4400, lng: 28.3200, label: "Arcades" };
 const lastCode = (to: string) => { const m = [...sink].reverse().find((s) => s.to === to && /code: (\d{6})/.test(s.text)); return m?.text.match(/code: (\d{6})/)?.[1] ?? ""; };
@@ -262,27 +262,27 @@ describe("retention (recommendation 5)", () => {
 describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
   let tripId = "";
   it("are off until a Super Admin turns them on with TURN ON", async () => {
-    expect((await errOf(call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }))))?.message).toMatch(/aren't available/);
+    expect((await errOf(call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }))))?.message).toMatch(/isn't available/);
     expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true } } }))))?.message).toMatch(/TURN ON/);
     expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true } }, confirm: "TURN ON" }))))?.message).toMatch(/at least one ride type/);
-    // a saloon priced like a bike is refused: bikes must be the cheapest
-    const flat = RIDES.map((r) => r.id === "saloon" ? { ...r, baseFee: 10, perKm: 4, minFee: 15 } : r);
+    // an Ordinary car priced like a bike is refused: bikes must be the cheapest
+    const flat = RIDES.map((r) => r.id === "ordinary" ? { ...r, baseFee: 10, perKm: 4, minFee: 15 } : r);
     expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, rides: { ZM: flat } }, confirm: "TURN ON" }))))?.message)
-      .toMatch(/Saloon car must cost more than Bike/);
+      .toMatch(/Ordinary must cost more than Bike/);
     await call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, rides: { ZM: RIDES } }, confirm: "TURN ON" }));
   });
   it("quote lists the published passenger categories; request holds the price the passenger saw", async () => {
     const q = await call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }));
-    expect(q.options.map((o: any) => o.categoryId)).toEqual(["bike", "saloon", "suv"]);
-    // priced by the transport chosen: bike < saloon car < SUV
+    expect(q.options.map((o: any) => o.categoryId)).toEqual(["bike", "ordinary", "comfort"]);
+    // priced by the transport chosen: bike < Ordinary < Comfort
     const [bike, saloon, suv] = q.options.map((o: any) => o.fareNgwee);
     expect(bike).toBeLessThan(saloon); expect(saloon).toBeLessThan(suv);
-    const car = q.options.find((o: any) => o.categoryId === "saloon");
-    expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "saloon", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee + 1 }))))?.code).toBe("aborted");
-    const r = await call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "saloon", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee, shareWithContacts: true }));
+    const car = q.options.find((o: any) => o.categoryId === "ordinary");
+    expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee + 1 }))))?.code).toBe("aborted");
+    const r = await call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee, shareWithContacts: true }));
     tripId = r.tripId;
     expect(r.fareNgwee).toBe(car.fareNgwee);
-    expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "saloon", walletMsisdn: "0971200002" }))))?.message).toMatch(/already have a trip/);
+    expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", walletMsisdn: "0971200002" }))))?.message).toMatch(/already have a trip/);
   });
   it("payment confirmed → escrow HELD and offered to verified car drivers only", async () => {
     const t = (await db.doc(`trips/${tripId}`).get()).data()!;
@@ -374,6 +374,29 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
     expect((await db.collection("escrow_ledger").where("orderId", "==", r.tripId).where("type", "==", "REFUNDED").get()).docs[0].get("amountNgwee")).toBe(t.fees.fareNgwee);
     expect((await db.doc(`payouts/SELO-REF-TRIP-${r.tripId}`).get()).get("leg")).toBe("trip_refund");
   });
+  it("location switch: off where the user is → unavailable, demand recorded once per user, reported to admins", async () => {
+    // Switch rides off for Zambia as an area (country on, area off: the area switch wins).
+    await call(T.admin_trip_config, admin("super_admin", { set: { areas: { "country:ZM": false } } }));
+    const a = await call(T.ride_availability, as(buyer, PICK));
+    expect(a).toMatchObject({ visible: false, hereOn: false, asked: false });
+    expect(a.message).toMatch(/isn't available/);
+    expect((await call(G.guardian_status, as(buyer))).tripsOn).toBe(false);
+    expect((await errOf(call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }))))?.message).toMatch(/isn't available/);
+    const d1 = await call(T.ride_demand, as(buyer, { ...PICK, source: "test" }));
+    expect(d1).toMatchObject({ ok: true, alreadyOn: false, repeat: false });
+    expect((await call(T.ride_demand, as(buyer, PICK))).repeat).toBe(true);       // same user, same day: not counted again
+    await call(T.ride_demand, as(other, PICK));
+    const agg = (await db.doc(`rideDemandAreas/${d1.area.key}`).get()).data()!;
+    expect(agg.uniqueUsers).toBeGreaterThanOrEqual(2);
+    expect((await call(T.ride_availability, as(buyer, PICK))).asked).toBe(true);
+    const rep = await call(T.admin_ride_demand, admin("operations", {}));
+    expect(rep.rows.find((r: any) => r.areaKey === d1.area.key)).toMatchObject({ onNow: false });
+    expect((await errOf(call(T.admin_ride_demand, as(buyer, {}))))?.code).toBe("permission-denied");
+    // Switching the area back on is a production change.
+    expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { areas: { "country:ZM": true } } }))))?.message).toMatch(/TURN ON/);
+    await call(T.admin_trip_config, admin("super_admin", { set: { areas: {} } }));
+    expect((await call(T.ride_availability, as(buyer, PICK))).hereOn).toBe(true);
+  });
   it("Firestore rules: drivers can't read the boarding PIN; strangers can't read the trip", async () => {
     const { initializeTestEnvironment, assertFails, assertSucceeds } = await import("@firebase/rules-unit-testing");
     const { doc, getDoc, setDoc } = await import("firebase/firestore");
@@ -385,6 +408,7 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
       await setDoc(doc(f, "trips/t1/private/boarding"), { pin: "1234" });
       await setDoc(doc(f, "sosAlerts/s1"), { riderUid: "d1", silent: true });
       await setDoc(doc(f, "users/p1/guardianContacts/c1"), { phone: "x", codeHash: "y" });
+      await setDoc(doc(f, "rideDemand/country_ZM__p1"), { uid: "p1" });
     });
     const as2 = (uid: string) => env.authenticatedContext(uid, { role: "BUYER" }).firestore();
     await assertSucceeds(getDoc(doc(as2("d1"), "trips/t1")));
@@ -392,6 +416,7 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
     await assertFails(getDoc(doc(as2("x9"), "trips/t1")));
     await assertFails(getDoc(doc(as2("d1"), "sosAlerts/s1")));
     await assertFails(getDoc(doc(as2("p1"), "users/p1/guardianContacts/c1")));
+    await assertFails(getDoc(doc(as2("p1"), "rideDemand/country_ZM__p1")));
     await env.cleanup();
   });
 });

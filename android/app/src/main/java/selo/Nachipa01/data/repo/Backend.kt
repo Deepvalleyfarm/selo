@@ -296,6 +296,10 @@ interface Backend {
 
     // ------------------------------------------------ Passenger trips (off by default)
     suspend fun tripQuote(pickup: Place, dropoff: Place, seats: Int): TripQuote = throw BackendException(TRIPS_OFF)
+    /** Is Book a Ride on at this point (null = where I registered)? */
+    suspend fun rideAvailability(lat: Double?, lng: Double?): RideAvailability = RideAvailability(false, false, "your area", false, TRIPS_OFF)
+    /** "Tell us you want rides here": records demand for this area; returns the thank-you message. */
+    suspend fun rideDemand(lat: Double?, lng: Double?): String = "Thanks. We've noted that you want rides here."
     suspend fun tripRequest(pickup: Place, dropoff: Place, seats: Int, categoryId: String, expectedFareNgwee: Long, walletMsisdn: String, shareWithContacts: Boolean, note: String): String = throw BackendException(TRIPS_OFF)
     suspend fun tripRetryPayment(tripId: String, walletMsisdn: String): Unit = throw BackendException(TRIPS_OFF)
     suspend fun tripGet(tripId: String): TripDetail = throw BackendException(TRIPS_OFF)

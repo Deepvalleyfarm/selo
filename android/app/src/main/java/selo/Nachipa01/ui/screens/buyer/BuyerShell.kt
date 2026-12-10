@@ -74,8 +74,9 @@ private fun BuyerHome(onParcel: () -> Unit, onCategory: (String) -> Unit, onOrde
             }
         }
         WalletCard("Quick actions", "Pay with Airtel Money, MTN MoMo or Zamtel Kwacha at checkout", null,
-            listOf(QuickAction(Icons.Outlined.ShoppingCart, "Cart") { onCategory("cart") }, QuickAction(Icons.Outlined.Inventory2, "Send parcel", onParcel),
-                QuickAction(Icons.Outlined.Map, "Shops map", onShops), QuickAction(Icons.Outlined.Inventory2, "Orders", onOrders)), Modifier.padding(horizontal = 14.dp).offset(y = (-10).dp))
+            listOf(QuickAction(Icons.Outlined.ShoppingCart, "Cart") { onCategory("cart") }, QuickAction(Icons.Outlined.Map, "Shops map", onShops), QuickAction(Icons.Outlined.Inventory2, "Orders", onOrders)), Modifier.padding(horizontal = 14.dp).offset(y = (-10).dp))
+        // Send Parcel (and Book a Ride where it's on) one tap from Home.
+        selo.Nachipa01.ui.components.HomeServiceTiles(Modifier.padding(horizontal = 14.dp).padding(bottom = 6.dp))
         selo.Nachipa01.ui.screens.discover.StoriesRow(onOpen)
         PillTabs(listOf("For you", "Nearby", "Deals"), pill) { pill = it }
         val tiles = listOf<Triple<ImageVector, String, String?>>(

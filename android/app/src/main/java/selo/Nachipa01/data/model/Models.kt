@@ -228,6 +228,9 @@ data class RiderProfile(
     val totalDeliveries: Int = 0, val completionRate: Int = 100, val acceptanceRate: Int = 100,
     val emergencyName: String = "", val emergencyPhone: String = "", val payoutWallet: String = "", val memberSince: String = "",
     val weeklyTargetNgwee: Long = 100_000, val autoSettle: Boolean = true,
+    /** Services offered (null = signed up before services existed: every job as before) and passenger class for car drivers. */
+    val offersPassenger: Boolean? = null, val offersParcels: Boolean? = null, val offersCargo: Boolean? = null, val passengerClass: String? = null,
+    val kycVerified: Boolean = false,
 )
 
 /** One completed delivery in the rider's history, with the money breakdown and proof-of-delivery photo. */

@@ -480,7 +480,17 @@ class DemoBackend : Backend {
     }
     override suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean, smsCouponCode: String?, weightBand: String?, vehicleCategory: String?): ParcelQuoteResult {
         delay(300); val q = v64.quote(pickup, dropoff, insured, declaredNgwee); val sms = demoSms(pickupSms, smsCouponCode)
-        return q.copy(totalNgwee = q.totalNgwee + sms.first - sms.second, pickupSmsFeeNgwee = sms.first, smsCouponDiscountNgwee = sms.second, smsCouponProblem = sms.third)
+        // Demo transport modes: each priced from the motorbike fee (bicycle cheapest; vans and trucks for cargo).
+        val cargo = weightBand != null && weightBand in CARGO_BANDS
+        val modes = if (cargo) listOf("pickup" to 3.0, "van" to 3.5, "small_truck" to 5.0, "medium_truck" to 7.0, "heavy_truck" to 9.0)
+            else listOf("bicycle" to 0.7, "motorbike" to 1.0, "car" to 1.8, "suv" to 2.1)
+        val labels = mapOf("bicycle" to "Bicycle", "motorbike" to "Motorbike", "car" to "Car / sedan", "suv" to "SUV / crossover", "pickup" to "Pickup truck",
+            "van" to "Light van", "small_truck" to "Truck", "medium_truck" to "Large truck", "heavy_truck" to "Heavy truck")
+        val opts = modes.map { (id, f) -> val d = (q.deliveryNgwee * f).toLong() / 50 * 50; VehicleOption(id, labels[id] ?: id, d, q.totalNgwee - q.deliveryNgwee + d) }
+        val chosen = opts.firstOrNull { it.id == vehicleCategory } ?: opts.first { it.id != "bicycle" }
+        val total = q.totalNgwee - q.deliveryNgwee + chosen.deliveryNgwee
+        return q.copy(deliveryNgwee = chosen.deliveryNgwee, totalNgwee = total + sms.first - sms.second, pickupSmsFeeNgwee = sms.first, smsCouponDiscountNgwee = sms.second,
+            smsCouponProblem = sms.third, vehicleCategory = chosen.id, vehicleLabel = chosen.label, vehicleOptions = opts, size = if (cargo) "cargo" else "small")
     }
     /** Demo pickup SMS: K1.50; coupon SMS-DEMO22 is valid (fee, discount, coupon problem). */
     private fun demoSms(on: Boolean, code: String?): Triple<Long, Long, String?> {

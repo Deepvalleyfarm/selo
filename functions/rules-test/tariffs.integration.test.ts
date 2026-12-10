@@ -128,7 +128,7 @@ describe("checkout with published tariffs", () => {
     await db.doc(`orders/${orderId}`).set({ state: "BROADCASTING" }, { merge: true });
     const e = await errOf(call(E.rider_acceptOrder, as(moto, { orderId }, "RIDER")));
     expect(e?.code).toBe("failed-precondition");
-    expect(e?.message).toMatch(/Delivery van/);
+    expect(e?.message).toMatch(/Light van/);
     await call(E.rider_acceptOrder, as(vanRider, { orderId }, "RIDER"));
     expect((await db.doc(`orders/${orderId}`).get()).get("riderUid")).toBe(vanRider);
   });
@@ -164,17 +164,28 @@ describe("checkout with published tariffs", () => {
     const heavy = await call(P.parcel_quote, as(buyer, { pickup: stop(PICK, "Cairo Road"), dropoff: stop(DROP, "Woodlands"), weightBand: bands.at(-1) }));
     expect(heavy.deliveryFeeNgwee).toBeGreaterThan(light.deliveryFeeNgwee);
   });
-  it("parcels: any sender can choose a bigger vehicle (car, SUV, van…); only riders with it are offered the job", async () => {
+  it("parcels: small parcel by bicycle (cheapest), motorbike, car or SUV; cargo by pickup, light van or trucks", async () => {
     const stop = (g: { lat: number; lng: number }, a: string) => ({ ...g, address: a, neighbourhood: a });
     const base = { pickup: stop(PICK, "Cairo Road"), dropoff: stop(DROP, "Woodlands") };
-    const q = await call(P.parcel_quote, as(buyer, base));
+    const q = await call(P.parcel_quote, as(buyer, { ...base, weightBand: "Under 1 kg" }));
+    expect(q.size).toBe("small");
     expect(q.vehicleCategory).toBe("motorbike");
-    expect(q.vehicleOptions.map((o: any) => o.categoryId)).toEqual(expect.arrayContaining(["motorbike", "van"]));
-    const van = await call(P.parcel_quote, as(buyer, { ...base, vehicleCategory: "van" }));
+    expect(q.vehicleOptions.map((o: any) => o.categoryId)).toEqual(["bicycle", "motorbike", "car", "suv"]);
+    const fee = (id: string) => q.vehicleOptions.find((o: any) => o.categoryId === id).deliveryNgwee;
+    expect(fee("bicycle")).toBeLessThan(fee("motorbike"));
+    expect(fee("motorbike")).toBeLessThan(fee("car"));
+    // a van for a small parcel isn't offered; cargo lists the cargo vehicles
+    expect((await errOf(call(P.parcel_create, as(buyer, { ...base, weightBand: "Under 1 kg", description: "Box", category: "Other",
+      receiver: { name: "Mwila", msisdn: "0977000111" }, walletMsisdn: "0977000222", vehicleCategory: "van" }))))?.code).toBe("invalid-argument");
+    const cargo = await call(P.parcel_quote, as(buyer, { ...base, weightBand: "30–100 kg" }));
+    expect(cargo.size).toBe("cargo");
+    expect(cargo.vehicleOptions.map((o: any) => o.categoryId)).toEqual(["pickup", "van", "small_truck", "medium_truck", "heavy_truck"]);
+    expect((await errOf(call(P.parcel_quote, as(buyer, { ...base, weightBand: "3–8 t" }))))).toBeNull();
+    const van = await call(P.parcel_quote, as(buyer, { ...base, weightBand: "30–100 kg", vehicleCategory: "van" }));
     expect(van.vehicleCategory).toBe("van");
-    expect(van.deliveryFeeNgwee).toBe(q.vehicleOptions.find((o: any) => o.categoryId === "van").deliveryNgwee);
-    expect(van.deliveryFeeNgwee).toBeGreaterThan(q.deliveryFeeNgwee);
-    const create = (extra: Record<string, unknown>) => call(P.parcel_create, as(buyer, { ...base, weightBand: "Under 1 kg", description: "Box of shoes", category: "Other",
+    expect(van.deliveryFeeNgwee).toBe(cargo.vehicleOptions.find((o: any) => o.categoryId === "van").deliveryNgwee);
+    expect(van.deliveryFeeNgwee).toBeGreaterThan(cargo.deliveryFeeNgwee);
+    const create = (extra: Record<string, unknown>) => call(P.parcel_create, as(buyer, { ...base, weightBand: "30–100 kg", description: "Box of shoes", category: "Other",
       receiver: { name: "Mwila", msisdn: "0977000111" }, walletMsisdn: "0977000222", ...extra }));
     expect((await errOf(create({ vehicleCategory: "spaceship" })))?.code).toBe("invalid-argument");
     expect((await errOf(create({ vehicleCategory: "van", expectedDeliveryNgwee: van.deliveryFeeNgwee + 100 })))?.code).toBe("aborted");

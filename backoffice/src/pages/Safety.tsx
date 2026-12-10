@@ -10,7 +10,7 @@ import { Drawer, Kpi, Page, Panel, Pill, StatePill, Table, useAction } from "../
  * need a reason, go on the incident's timeline and into the audit log.
  * Also: Guardian settings (switch, SMS caps, retention, emergency numbers) and passenger trips.
  */
-type Tab = "incidents" | "trips" | "settings";
+type Tab = "incidents" | "trips" | "areas" | "settings";
 const KIND: Record<string, string> = { sos: "SOS", silent_sos: "Silent SOS", distress_pin: "Distress PIN", share: "Shared location", trip_sos: "Trip SOS", journey_check: "Trip check-in" };
 const LEVEL_TONE: Record<number, "grey" | "warn" | "red" | "info"> = { 1: "info", 2: "warn", 3: "red", 4: "red" };
 const maps = (lat: number, lng: number) => `https://maps.google.com/?q=${Number(lat).toFixed(6)},${Number(lng).toFixed(6)}`;
@@ -19,11 +19,12 @@ export default function Safety() {
   const [tab, setTab] = useState<Tab>("incidents");
   return <Page title="Safety Command Centre" sub="Guardian incidents from every role · call the person first, then their contacts · escalate with a reason">
     <div className="tabs">
-      {(["incidents", "trips", "settings"] as Tab[]).map((t) => <button key={t} className={`tab ${tab === t ? "on" : ""}`} onClick={() => setTab(t)}>
-        {t === "incidents" ? "Incidents" : t === "trips" ? "Rides" : "Guardian settings"}</button>)}
+      {(["incidents", "trips", "areas", "settings"] as Tab[]).map((t) => <button key={t} className={`tab ${tab === t ? "on" : ""}`} onClick={() => setTab(t)}>
+        {t === "incidents" ? "Incidents" : t === "trips" ? "Rides" : t === "areas" ? "Ride locations & demand" : "Guardian & ride settings"}</button>)}
     </div>
     {tab === "incidents" && <Incidents />}
     {tab === "trips" && <Trips />}
+    {tab === "areas" && <RideAreas />}
     {tab === "settings" && <Settings />}
   </Page>;
 }
@@ -215,26 +216,28 @@ function Settings() {
 
 const RIDE_TIERS = [
   { id: "bike", label: "Bike", seats: 1, vehicle: "Motorbike" },
-  { id: "saloon", label: "Saloon car", seats: 4, vehicle: "Car" },
-  { id: "suv", label: "SUV", seats: 6, vehicle: "SUV" },
-  { id: "minivan", label: "Minivan", seats: 14, vehicle: "Van" },
+  { id: "ordinary", label: "Ordinary", seats: 4, vehicle: "Car, SUV or van · Ordinary class or above" },
+  { id: "comfort", label: "Comfort", seats: 6, vehicle: "Car, SUV or van · Comfort class or above" },
+  { id: "luxury", label: "Luxury", seats: 4, vehicle: "Car or SUV · Luxury class" },
 ];
-/** Example Zambia starting prices (kwacha) to edit before switching on: a bike is cheapest, then saloon, then SUV. */
+/** Example Zambia starting prices (kwacha) to edit before switching on: Bike < Ordinary < Comfort < Luxury. */
 const SUGGESTED_ZM = [
   { id: "bike", label: "Bike", seats: 1, baseFee: 10, perKm: 4, minFee: 15, platformPct: 8, active: true },
-  { id: "saloon", label: "Saloon car", seats: 4, baseFee: 20, perKm: 7, minFee: 30, platformPct: 8, active: true },
-  { id: "suv", label: "SUV", seats: 6, baseFee: 30, perKm: 10, minFee: 45, platformPct: 8, active: true },
+  { id: "ordinary", label: "Ordinary", seats: 4, baseFee: 20, perKm: 7, minFee: 30, platformPct: 8, active: true },
+  { id: "comfort", label: "Comfort", seats: 6, baseFee: 30, perKm: 10, minFee: 45, platformPct: 8, active: true },
+  { id: "luxury", label: "Luxury", seats: 4, baseFee: 50, perKm: 14, minFee: 80, platformPct: 10, active: true },
 ];
+const LEGACY: Record<string, string> = { saloon: "ordinary", suv: "comfort" };
 const COUNTRIES = ["ZM", "ZW", "MW", "TZ", "KE"];
 
 function TripSettings({ cfg: initial, sa, onSaved }: { cfg: any; sa: boolean; onSaved: () => void }) {
-  const [cfg, setCfg] = useState<any>({ ...initial, rides: initial.rides ?? {} });
+  const [cfg, setCfg] = useState<any>({ ...initial, rides: initial.rides ?? {}, areas: initial.areas ?? {} });
   const [cc, setCc] = useState("ZM");
   const [confirm, setConfirm] = useState("");
   const { busy, run, Msg } = useAction();
   const list: any[] = cfg.rides?.[cc] ?? [];
   const setList = (l: any[]) => setCfg({ ...cfg, rides: { ...cfg.rides, [cc]: l } });
-  const row = (id: string) => list.find((r) => r.id === id);
+  const row = (id: string) => list.find((r) => (LEGACY[r.id] ?? r.id) === id);
   const upd = (id: string, patch: any) => {
     const t = RIDE_TIERS.find((x) => x.id === id)!;
     const cur = row(id) ?? { id, label: t.label, seats: t.seats, baseFee: 0, perKm: 0, minFee: 0, platformPct: 8, active: true };
@@ -246,9 +249,10 @@ function TripSettings({ cfg: initial, sa, onSaved }: { cfg: any; sa: boolean; on
   return <Panel title="Rides (people only)" right={<Pill tone={cfg.enabled ? "ok" : "grey"}>{cfg.enabled ? "On" : "Off"}</Pill>}>
     <Msg />
     <p><small>Rides carry people, never goods (goods go by Parcels, priced from the vehicle tariff). Each ride type has its own price,
-      paid by the passenger for the transport they choose. A Bike must cost less than a Saloon car, and a Saloon car less than an SUV, at every distance;
-      the server refuses prices that break this. Turning rides on is a production change and a financial feature: type TURN ON.</small></p>
-    <label><input type="checkbox" checked={cfg.enabled} disabled={!sa} onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })} /> Rides on</label>
+      paid by the passenger for the transport they choose. Bike &lt; Ordinary &lt; Comfort &lt; Luxury at every distance;
+      the server refuses prices that break this. Drivers serve their approved class and the classes below it. Turning rides on is a production change and a financial feature: type TURN ON.</small></p>
+    <label><input type="checkbox" checked={cfg.enabled} disabled={!sa} onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })} /> Rides on (master switch)</label>
+    <p><small>Countries below are the default for the whole country. Switch individual provinces, cities and zones (territories) on or off under <b>Ride locations</b>; the most specific switch wins.</small></p>
     <div>{COUNTRIES.map((c) => <label key={c} style={{ marginRight: 12 }}><input type="checkbox" checked={cfg.countries?.[c] === true} disabled={!sa}
       onChange={(e) => setCfg({ ...cfg, countries: { ...cfg.countries, [c]: e.target.checked } })} /> {c}</label>)}</div>
     <div className="row" style={{ gap: 8, marginTop: 8 }}>
@@ -276,4 +280,90 @@ function TripSettings({ cfg: initial, sa, onSaved }: { cfg: any; sa: boolean; on
       <input placeholder="Type TURN ON when switching rides on" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
       <button className="btn" disabled={busy} onClick={async () => { const { categories, ...set } = cfg; if (await run("admin_trip_config", { set, confirm }, "Ride settings saved.")) { setConfirm(""); onSaved(); } }}>Save ride settings</button></>}
   </Panel>;
+}
+
+/**
+ * Book a Ride by location: switch rides on or off per country, province, city or zone (territory). The most specific
+ * explicit switch wins; "Default" means the area follows its parent. Users see Book a Ride only when the place they
+ * registered is on; anywhere off, the app says it's unavailable and offers "Tell us you want rides here" (demand below).
+ */
+function RideAreas() {
+  const { admin } = useSession();
+  const sa = admin?.role === "super_admin";
+  const [cfg, setCfg] = useState<any>(null);
+  const [tree, setTree] = useState<any>(null);
+  const [demand, setDemand] = useState<any>(null);
+  const [q, setQ] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const { busy, run, Msg } = useAction();
+  const load = () => {
+    callAdmin("admin_trip_config", {}).then((r) => setCfg(r.config ?? null)).catch(() => setCfg(null));
+    callAdmin("admin_ride_areas", {}).then(setTree).catch(() => setTree({ provinces: [], cities: [], zones: [] }));
+    callAdmin("admin_ride_demand", {}).then(setDemand).catch(() => setDemand({ rows: [], totalUsers: 0 }));
+  };
+  useEffect(load, []);
+  const areas: Record<string, boolean> = cfg?.areas ?? {};
+  const setArea = (k: string, v: "on" | "off" | "default") => {
+    const next = { ...areas }; if (v === "default") delete next[k]; else next[k] = v === "on";
+    setCfg({ ...cfg, areas: next });
+  };
+  const effective = (chain: string[]) => {
+    if (!cfg?.enabled) return false;
+    for (const k of chain) if (typeof areas[k] === "boolean") return areas[k];
+    const cc = chain.find((k) => k.startsWith("country:"))?.slice(8);
+    return !!cc && cfg.countries?.[cc] === true;
+  };
+  const rows = (() => {
+    if (!tree) return [];
+    const prov = new Map<string, any>(tree.provinces.map((p: any) => [p.key, p]));
+    const city = new Map<string, any>(tree.cities.map((c: any) => [c.key, c]));
+    const chainOf = (k: string): string[] => {
+      const z = tree.zones.find((x: any) => x.key === k);
+      const c = city.get(z ? z.parent : k), p = prov.get(c?.parent);
+      return [k, z?.parent, c?.parent, `country:${p?.countryCode ?? "ZM"}`].filter((x, i, a): x is string => !!x && a.indexOf(x) === i);
+    };
+    const all = [
+      ...["ZM", "ZW", "MW", "TZ", "KE"].map((cc) => ({ key: `country:${cc}`, name: cc, kind: "Country", depth: 0, chain: [`country:${cc}`] })),
+      ...tree.provinces.map((p: any) => ({ key: p.key, name: p.name, kind: "Province", depth: 1, chain: [p.key, `country:${p.countryCode ?? "ZM"}`] })),
+      ...tree.cities.map((c: any) => ({ key: c.key, name: c.name, kind: "City", depth: 2, chain: chainOf(c.key) })),
+      ...tree.zones.map((z: any) => ({ key: z.key, name: `${z.name} · ${city.get(z.parent)?.name ?? ""}`, kind: "Zone / territory", depth: 3, chain: chainOf(z.key) })),
+    ];
+    const f = q.trim().toLowerCase();
+    return all.filter((r) => !f || r.name.toLowerCase().includes(f) || typeof areas[r.key] === "boolean").slice(0, 400);
+  })();
+  if (!cfg) return <Panel title="Ride locations"><p>Loading…</p></Panel>;
+  const sel = (k: string) => (typeof areas[k] === "boolean" ? (areas[k] ? "on" : "off") : "default");
+  return <>
+    <Msg />
+    <Panel title="Where Book a Ride is on" right={<Pill tone={cfg.enabled ? "ok" : "grey"}>{cfg.enabled ? "Master switch on" : "Master switch off"}</Pill>}>
+      <p><small>On: users registered here see Book a Ride and can book from here. Off: hidden for users registered here; anyone here sees
+        "not available here" and can register demand. Default: follows the area above it (zone → city → province → country).
+        Switching any area on is a production change: type TURN ON. Ride prices for the area's country must be set first.</small></p>
+      <input placeholder="Search provinces, cities, zones…" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 320 }} />
+      <div className="tablewrap"><table className="tbl"><thead><tr><th>Area</th><th>Level</th><th>Switch</th><th>Result</th></tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.key}>
+          <td style={{ paddingLeft: 8 + r.depth * 14 }}>{r.name}</td><td>{r.kind}</td>
+          <td><select value={sel(r.key)} disabled={!sa} onChange={(e) => setArea(r.key, e.target.value as any)}>
+            <option value="default">Default</option><option value="on">On</option><option value="off">Off</option></select></td>
+          <td><Pill tone={effective(r.chain) ? "ok" : "grey"}>{effective(r.chain) ? "Available" : "Not available"}</Pill></td>
+        </tr>)}</tbody></table></div>
+      {sa && <div className="row" style={{ gap: 8, marginTop: 8 }}>
+        <input placeholder="Type TURN ON when switching an area on" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+        <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_trip_config", { set: { areas }, confirm }, "Ride locations saved.")) { setConfirm(""); load(); } }}>Save locations</button>
+      </div>}
+    </Panel>
+    <Panel title="Demand for rides where they're off" right={<Pill tone="info">{demand?.totalUsers ?? 0} people asked</Pill>}>
+      <p><small>From "Tell us you want rides here" in the app. One count per person per area (repeat taps within a day aren't counted).
+        Use it to decide where to switch rides on next.</small></p>
+      <Table rows={(demand?.rows ?? []).map((x: any) => ({ ...x, id: x.areaKey }))} empty="No requests yet." cols={[
+        { h: "Area", r: (x: any) => x.label ?? x.areaKey },
+        { h: "Country", r: (x: any) => x.countryCode },
+        { h: "People", r: (x: any) => x.uniqueUsers },
+        { h: "Requests", r: (x: any) => x.requests },
+        { h: "By role", r: (x: any) => Object.entries(x.byRole ?? {}).map(([k, v]) => `${k.toLowerCase()} ${v}`).join(", ") },
+        { h: "Last", r: (x: any) => (x.lastAtMs ? when(x.lastAtMs) : "—") },
+        { h: "Rides now", r: (x: any) => <Pill tone={x.onNow ? "ok" : "grey"}>{x.onNow ? "On" : "Off"}</Pill> },
+      ]} />
+    </Panel>
+  </>;
 }

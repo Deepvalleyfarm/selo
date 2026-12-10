@@ -35,6 +35,7 @@ fun AgentHomeScreen(onLogout: () -> Unit, onAddListing: () -> Unit) {
             var walletKey by remember { mutableIntStateOf(0) }
             val wallet by selo.Nachipa01.ui.payments.rememberWalletStatus(walletKey)
             if (withdrawing) wallet?.let { w -> selo.Nachipa01.ui.payments.WithdrawSheet(w, null) { withdrawing = false; walletKey++ } }
+            selo.Nachipa01.ui.components.HomeServiceTiles()
             WalletCard("Selo Ledger", "Your commission balance", wallet?.availableNgwee ?: 0, listOf(
                 QuickAction(Icons.Outlined.Payments, if (wallet?.active != null) "In progress" else "Withdraw") {
                     val b = wallet?.block; if (b == null && wallet != null) withdrawing = true else app.fail(b ?: "Checking your balance…") },
