@@ -226,7 +226,9 @@ describe("wallet, redemption and reversals", () => {
   });
   it("18/19. there is no way to withdraw or transfer credits", async () => {
     const fns = Object.keys(await import("../src/growth"));
-    expect(fns.filter((f) => /withdraw|transfer|cashout|payout/i.test(f))).toEqual([]);
+    // Territory Partner referral commissions are a separate, cash-paid category (tp.* buckets), never marketplace credits.
+    const tpCash = ["growth_tpPayoutRequest", "admin_tpPayout_decide"];
+    expect(fns.filter((f) => /withdraw|transfer|cashout|payout/i.test(f) && !tpCash.includes(f))).toEqual([]);
   });
   it("21. a campaign stops at its budget and each member claims it once", async () => {
     const cid = (await admin(AD.admin_growthCampaignSave, { reason: "Test campaign", campaign: { name: "Bring 1 active buyer", roles: ["BUYER"], metric: "revenue_clients",

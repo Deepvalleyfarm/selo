@@ -35,7 +35,7 @@ import selo.Nachipa01.ui.theme.Selo
  * My Growth Network — role-aware, the same for buyers, sellers, agents, riders and restaurant owners. Everything shown
  * comes from the server (growth_* callables); the app never calculates or stores rewards.
  */
-private val TABS = listOf("Overview", "Invite & Share", "My Network", "Direct", "Indirect", "Earnings", "Rewards Wallet", "Redeem", "Benefits", "History", "Analytics", "Rules")
+private val TABS = listOf("Overview", "Invite & Share", "My Network", "Direct", "Indirect", "Earnings", "Rewards Wallet", "Redeem", "Benefits", "History", "Analytics", "Rules", "Refer a Partner")
 
 @Suppress("UNCHECKED_CAST") private fun Any?.m(): Map<String, Any?> = (this as? Map<String, Any?>) ?: emptyMap()
 @Suppress("UNCHECKED_CAST") private fun Any?.l(): List<Map<String, Any?>> = (this as? List<Map<String, Any?>>) ?: emptyList()
@@ -84,9 +84,10 @@ fun GrowthScreen(onBack: () -> Unit) {
                     8 -> BenefitsTab()
                     9 -> HistoryTab()
                     10 -> AnalyticsTab()
-                    else -> RulesTab(data) { reload++ }
+                    11 -> RulesTab(data) { reload++ }
+                    else -> TpReferralTab()
                 }
-                Text("Rewards are SeloNaChipa credits — they can't be withdrawn, transferred or cashed out. Nothing here guarantees earnings.", color = Selo.Mute, fontSize = 11.sp)
+                if (tab != 12) Text("Rewards are SeloNaChipa credits — they can't be withdrawn, transferred or cashed out. Nothing here guarantees earnings.", color = Selo.Mute, fontSize = 11.sp)
             }
         }
     }
@@ -143,6 +144,7 @@ fun GrowthScreen(onBack: () -> Unit) {
         PrimaryButton("Invite people", Modifier.weight(1f)) { go(1) }
         OutlineButton("Use rewards", Modifier.weight(1f)) { go(7) }
     }
+    OutlineButton("Refer a Territory Partner") { go(12) }
     OutlineButton("Refresh") { refresh() }
 }
 
@@ -401,4 +403,99 @@ fun GrowthScreen(onBack: () -> Unit) {
         }
     }
     msg?.let { Text(it, fontSize = 13.sp) }
+}
+
+/* ------------------------------------------------------------ refer a Territory Partner */
+
+private fun money(minor: Any?, cur: String) = if (cur == "ZMW") k(minor) else "$cur %,.2f".format(minor.n() / 100.0)
+private fun moneyMap(m: Any?) = m.m().entries.filter { it.value.n() != 0L }.joinToString(" · ") { money(it.value, it.key) }.ifEmpty { "K0.00" }
+private val TP_STAGE = mapOf("REGISTERED" to "Registered", "ONBOARDING" to "Application started", "UNDER_REVIEW" to "Under verification", "APPROVED" to "Approved",
+    "ACTIVATED" to "Activated", "PAYING" to "Paying", "REJECTED" to "Not approved", "NOT_ELIGIBLE" to "Not eligible", "EXPIRED" to "Window ended")
+private val TP_STATUS = mapOf("AWAITING_ACTIVATION" to "Waiting for activation", "PENDING" to "Pending", "HELD_REVIEW" to "In review", "APPROVED" to "Approved", "PAYABLE" to "Payable",
+    "REQUESTED" to "Payout in progress", "PAID" to "Paid", "WITHHELD" to "Withheld", "DISPUTED" to "Disputed", "REVERSED" to "Reversed", "PARTIALLY_REVERSED" to "Partly reversed",
+    "EXPIRED" to "Expired", "NOT_ELIGIBLE" to "Not eligible")
+
+/** Members refer new Territory Partners; commission is cash, paid to mobile money, separate from Growth credits. All figures come from growth_tpReferral. */
+@Composable private fun TpReferralTab() {
+    val app = LocalAppState.current; val ctx = LocalContext.current; val clip = LocalClipboardManager.current; val scope = rememberCoroutineScope()
+    var d by remember { mutableStateOf<Map<String, Any?>?>(null) }; var err by remember { mutableStateOf<String?>(null) }
+    var reload by remember { mutableIntStateOf(0) }; var accept by remember { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }; var msg by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(reload) { runCatching { app.backend.growth("growth_tpReferral").m() }.onSuccess { d = it; err = null }.onFailure { err = it.message ?: "Couldn't load partner referrals." } }
+    val x = d ?: run { if (err != null) Note(err!!, Selo.RedTint) else CircularProgressIndicator(color = Selo.Red); return }
+    val p = x["programme"].m(); val me = x["me"].m(); val share = x["share"].m(); val s = x["stats"].m()
+    SeloCard {
+        Text("Refer a Territory Partner", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Selo.Red)
+        Text("Know a business that could run SeloNaChipa in a town or district? Introduce them. If they're approved, activate and pay their platform fee, you earn " +
+            "${p["ratePct"].s()}% of the fee SeloNaChipa receives for ${p["windowMonths"].n()} months, up to ${moneyMap(p["capByCurrency"])} per partner.", fontSize = 13.sp)
+        Text("Paid in cash to your mobile money wallet after a ${p["holdDays"].n()}-day holding period. Registrations and approvals alone don't earn anything.", color = Selo.Mute, fontSize = 12.sp)
+    }
+    if (p["enabled"] != true) Note("Partner referrals aren't switched on yet. You can share your link now; referrals are recorded, and commission starts once the programme opens.", Selo.AmberTint)
+    me["problem"]?.let { Note("Your account can't earn partner referral commission right now (${it.s().replace('_', ' ')}). Contact support if you think this is wrong.", Selo.RedTint) }
+    if (me["accepted"] != true) {
+        SeloCard {
+            Section("Partner referral terms")
+            x["terms"].l().forEach { t -> Text(t["heading"].s(), fontWeight = FontWeight.Bold, fontSize = 13.sp); Text(t["body"].s(), fontSize = 12.sp) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(accept, { accept = it }); Text("I've read and accept the partner referral terms", fontSize = 13.sp) }
+            PrimaryButton("Get my partner referral link", enabled = accept && !busy, loading = busy, whyDisabled = "Tick the box to accept the terms first.") {
+                busy = true; scope.launch { runCatching { app.backend.growth("growth_tpAcceptTerms", mapOf("accept" to true, "termsVersion" to p["termsVersion"])) }
+                    .onSuccess { reload++ }.onFailure { msg = it.message }; busy = false }
+            }
+        }
+    } else if (share.isNotEmpty()) {
+        SeloCard {
+            Text("Your partner referral code", color = Selo.Mute, fontSize = 12.sp)
+            Text(share["code"].s(), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 26.sp, letterSpacing = 3.sp, color = Selo.Red)
+            Text(share["link"].s(), fontSize = 12.sp, color = Selo.Mute)
+            Text("They should open this link, or enter your code in the application form, when they apply. Only the first code recorded counts.", color = Selo.Mute, fontSize = 12.sp)
+        }
+        val text = "Run SeloNaChipa in your area as a Territory Partner. Apply here: ${share["link"].s()} (my referral code: ${share["code"].s()})"
+        PrimaryButton("Share on WhatsApp") { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/?text=" + Uri.encode(text)))) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlineButton("Share…", Modifier.weight(1f)) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share your partner referral link")) }
+            OutlineButton("Copy link", Modifier.weight(1f)) { clip.setText(AnnotatedString(share["link"].s())); android.widget.Toast.makeText(ctx, "Link copied", android.widget.Toast.LENGTH_SHORT).show() }
+        }
+    }
+    Section("Your partner referrals")
+    Grid(listOf(
+        Triple("Referred", "${s["referred"].n()}", "${s["underVerification"].n()} under verification"),
+        Triple("Approved", "${s["approved"].n()}", "${s["activated"].n()} activated"),
+        Triple("Paying partners", "${s["paying"].n()}", "fees ${moneyMap(s["feesCollected"])}"),
+    ))
+    val wallets = x["wallet"].m().ifEmpty { mapOf("ZMW" to emptyMap<String, Any?>()) }
+    wallets.forEach { (cur, b0) ->
+        val b = b0.m()
+        Grid(listOf(
+            Triple("Pending", money(b["pendingMinor"], cur), b["withheldMinor"].n().takeIf { it > 0 }?.let { "${money(it, cur)} withheld" }),
+            Triple("Payable", money(b["payableMinor"], cur), b["requestedMinor"].n().takeIf { it > 0 }?.let { "${money(it, cur)} being paid" }),
+            Triple("Paid", money(b["paidMinor"], cur), null),
+            Triple("Reversed", money(b["reversedMinor"], cur), b["debtMinor"].n().takeIf { it > 0 }?.let { "${money(it, cur)} to recover from future commission" }),
+        ))
+        if (b["payableMinor"].n() > 0) PrimaryButton("Withdraw ${money(b["payableMinor"], cur)} to ${me["payoutWallet"].s()}", enabled = !busy, loading = busy) {
+            busy = true; msg = null
+            scope.launch { runCatching { app.backend.growth("growth_tpPayoutRequest", mapOf("currency" to cur)).m() }
+                .onSuccess { msg = "Payout of ${money(it["netMinor"], cur)} requested. Finance approves it, then it goes to your wallet."; reload++ }.onFailure { msg = it.message }; busy = false }
+        }
+    }
+    msg?.let { Text(it, fontSize = 13.sp) }
+    val refs = x["referrals"].l()
+    if (refs.isEmpty()) Text("No partner referrals yet.", color = Selo.Mute, fontSize = 13.sp)
+    refs.forEach { r ->
+        SeloCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(r["partner"].s(), fontWeight = FontWeight.Bold)
+                    Text("${(r["territories"] as? List<*>)?.joinToString(", ") ?: ""} · registered ${day(r["registeredAtMs"])}", color = Selo.Mute, fontSize = 12.sp)
+                }
+                Text(TP_STAGE[r["stage"].s()] ?: r["stage"].s(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (r["eligible"] == true) Selo.Green else Selo.Mute)
+            }
+            Text("Fees paid ${moneyMap(r["feesPaid"])} · your commission ${moneyMap(r["commission"])}" + (r["windowEndsMs"]?.let { " · earning until ${day(it)}" } ?: ""), fontSize = 12.sp)
+            r["note"]?.let { Text(it.s(), color = Selo.Mute, fontSize = 12.sp) }
+            r["commissions"].l().forEach { c ->
+                Text("• ${money(c["amountMinor"], c["currency"].s())} — ${TP_STATUS[c["status"].s()] ?: c["status"].s()}" +
+                    (if (c["status"] == "PENDING" || c["status"] == "APPROVED") c["payableAtMs"]?.let { ", payable from ${day(it)}" } ?: "" else "") +
+                    (c["reason"]?.let { " (${it.s()})" } ?: ""), fontSize = 12.sp)
+            }
+        }
+    }
+    Text("Partner referral commission is separate from Growth Rewards credits. You're responsible for declaring it as income. Nothing here guarantees earnings.", color = Selo.Mute, fontSize = 11.sp)
 }

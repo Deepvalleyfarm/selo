@@ -57,7 +57,22 @@ async function upload(kind: string, file: File) {
   return path;
 }
 
+/** A Territory Partner referral link (?tpref=CODE) survives sign-in: kept for this browser until the application is sent. */
+function referralFromLink(): { code: string; source: string } {
+  let code = "";
+  try { code = new URLSearchParams(location.search).get("tpref")?.trim().toUpperCase() ?? ""; } catch { /* no URL */ }
+  if (code) {
+    try { if (localStorage.getItem("tpref") !== code) { localStorage.setItem("tpref", code); call("tp_linkVisit", { code }).catch(() => undefined); } } catch { call("tp_linkVisit", { code }).catch(() => undefined); }
+    return { code, source: "link" };
+  }
+  try { code = localStorage.getItem("tpref") ?? ""; } catch { /* private mode */ }
+  return { code, source: code ? "link" : "" };
+}
+referralFromLink();
+
 function Apply({ onDone }: { onDone: () => void }) {
+  const [refd] = useState(referralFromLink);
+  const [referral, setReferral] = useState(refd.code);
   const [ts, setTs] = useState<any[] | null>(null);
   const [f, setF] = useState<any>({ territoryIds: [], fullName: "", nationalId: "", email: "", legalName: "", registrationNumber: "", tpin: "", address: "", operatingPlan: "", staffCount: "", supportCapacity: "", officeAddress: "" });
   const [kyc, setKyc] = useState<Record<string, string>>({});
@@ -86,10 +101,14 @@ function Apply({ onDone }: { onDone: () => void }) {
     <label>How will you grow SeloNaChipa in this territory? (sellers, riders, marketing, support)<textarea rows={4} value={f.operatingPlan} onChange={set("operatingPlan")} /></label>
     <div className="grid3"><label>Staff<input inputMode="numeric" value={f.staffCount} onChange={(e) => setF({ ...f, staffCount: e.target.value.replace(/\D/g, "") })} /></label>
       <label>Office address<input value={f.officeAddress} onChange={set("officeAddress")} /></label><label>Support you'll offer (hours, channels)<input value={f.supportCapacity} onChange={set("supportCapacity")} /></label></div>
+    <b>Referred by someone?</b>
+    <label>Their SeloNaChipa referral code (optional)<input value={referral} maxLength={20} onChange={(e) => setReferral(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} />
+      <span className="small mute">The person who introduced you may earn a commission from SeloNaChipa if you become an active partner. It doesn't change your fees. Only the first code recorded counts.</span></label>
     <Msg m={m} />
     <div className="row"><button className="btn" onClick={() => run(async () => { await call("partner_applicationSubmit", { territoryIds: f.territoryIds,
+      referralCode: referral || undefined, referralSource: referral ? (referral === refd.code && refd.source ? refd.source : "code") : undefined,
       personal: { fullName: f.fullName, nationalId: f.nationalId, email: f.email }, business: { legalName: f.legalName, registrationNumber: f.registrationNumber, tpin: f.tpin, address: f.address }, kyc,
-      operatingPlan: f.operatingPlan, staffing: { staffCount: Number(f.staffCount || 0), supportCapacity: f.supportCapacity, officeAddress: f.officeAddress } }); onDone(); }, "Application sent.")}>Submit application</button>
+      operatingPlan: f.operatingPlan, staffing: { staffCount: Number(f.staffCount || 0), supportCapacity: f.supportCapacity, officeAddress: f.officeAddress } }); try { localStorage.removeItem("tpref"); } catch { /* private mode */ } onDone(); }, "Application sent.")}>Submit application</button>
       <button className="btn out" onClick={onDone}>Cancel</button></div></div>;
 }
 

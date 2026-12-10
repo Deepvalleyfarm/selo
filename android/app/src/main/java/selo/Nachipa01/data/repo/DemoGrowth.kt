@@ -38,6 +38,22 @@ object DemoGrowth {
             "terms" to listOf(mapOf("heading" to "1. Joining is free", "body" to "No fee, and you never have to buy anything to become a referrer."),
                 mapOf("heading" to "3. What earns rewards", "body" to "Only completed, paid and settled transactions by people in your network — never sign-ups.")))
         "growth_redeemPreview" -> mapOf("availableNgwee" to 3_210, "usableNgwee" to 3_210, "applicableNgwee" to 3_210, "maxPct" to 50, "enabled" to true)
+        "growth_tpReferral" -> mapOf(
+            "programme" to mapOf("enabled" to false, "ratePct" to 10, "windowMonths" to 12, "holdDays" to 30, "capByCurrency" to mapOf("ZMW" to 1_000_000), "termsVersion" to "2026-12-tp-v1",
+                "minPayoutMinor" to mapOf("ZMW" to 5_000)),
+            "me" to mapOf("category" to "BUYER", "accepted" to true, "eligible" to true, "problem" to null, "payoutWallet" to "+260971234567"),
+            "share" to mapOf("code" to "SNMW4K7P", "link" to "https://mabala-f2d65.web.app/business/?tpref=SNMW4K7P#partner"),
+            "wallet" to mapOf("ZMW" to mapOf("pendingMinor" to 100_000, "payableMinor" to 0, "paidMinor" to 0, "reversedMinor" to 0)),
+            "stats" to mapOf("referred" to 2, "underVerification" to 1, "approved" to 1, "activated" to 1, "paying" to 1, "feesCollected" to mapOf("ZMW" to 1_000_000)),
+            "referrals" to listOf(
+                mapOf("partner" to "Mutale B.", "territories" to listOf("Kabwe"), "registeredAtMs" to now - 40 * day, "stage" to "PAYING", "approved" to true, "activated" to true,
+                    "feesPaid" to mapOf("ZMW" to 1_000_000), "commission" to mapOf("ZMW" to 100_000), "windowEndsMs" to now + 330 * day, "eligible" to true,
+                    "commissions" to listOf(mapOf("id" to "c1", "amountMinor" to 100_000, "currency" to "ZMW", "status" to "PENDING", "paidAtMs" to now - 5 * day, "payableAtMs" to now + 25 * day))),
+                mapOf("partner" to "Joseph T.", "territories" to listOf("Kafue"), "registeredAtMs" to now - 6 * day, "stage" to "UNDER_REVIEW", "approved" to false, "activated" to false,
+                    "feesPaid" to emptyMap<String, Any>(), "commission" to emptyMap<String, Any>(), "eligible" to true, "commissions" to emptyList<Any>())),
+            "statusHelp" to mapOf("PENDING" to "Earned from a cleared partner payment. Payable after the holding period if there's no refund or dispute."),
+            "terms" to listOf(mapOf("heading" to "1. What you can earn", "body" to "A share of the platform fee a partner you introduce actually pays, during the earning window, up to a limit."),
+                mapOf("heading" to "2. What doesn't earn", "body" to "Registrations, approvals and activations on their own; deposits, float, taxes and refunds.")))
         else -> mapOf("ok" to true, "message" to "Saved (demo).")
     }
 

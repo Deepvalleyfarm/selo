@@ -469,6 +469,11 @@ export async function onFranchisePayment(reference: string, ok: boolean, paidAtM
     return fully ? "paid" : "part_paid";
   });
   if (res === "paid") await notifyPartner(subId, "Franchise subscription paid", "Thank you. Your SeloNaChipa franchise subscription payment has been received.");
+  // Growth Network: a cleared partner fee may earn the partner's referrer a commission (idempotent by reference; never blocks the payment).
+  if (res === "paid" || res === "part_paid") {
+    try { const { tpOnPayment } = await import("../growth/tpReferral"); await tpOnPayment(reference); }
+    catch (e) { (await import("firebase-functions/v2")).logger.error("tp referral commission failed", reference, String(e)); }
+  }
   return res;
 }
 

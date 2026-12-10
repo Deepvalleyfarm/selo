@@ -3,13 +3,14 @@ import { callAdmin } from "../lib/data";
 import { k, when } from "../lib/format";
 import { useSession } from "../lib/session";
 import { Kpi, Page, Panel, Pill, Table, useAction } from "../lib/ui";
+import GrowthTp from "./GrowthTp";
 
 /**
  * Growth Network Control Centre: programme configuration and emergency switch, network management, review queue,
  * campaigns, fraud and risk, financial control, exportable reports, reconciliation and the audit trail.
  * Rewards are transaction-funded and closed-loop: nothing here can pay cash.
  */
-const TABS = ["Overview", "Configuration", "Network", "Review queue", "Campaigns", "Risk", "Reports", "Reconciliation & audit"] as const;
+const TABS = ["Overview", "Configuration", "Network", "Review queue", "Campaigns", "Risk", "Reports", "Reconciliation & audit", "Partner referrals"] as const;
 type Tab = typeof TABS[number];
 const ROLES = ["BUYER", "SELLER", "RIDER", "RESTAURANT"];
 const CATS = ["product", "restaurant", "delivery", "parcel", "promotion", "subscription"];
@@ -30,6 +31,7 @@ export default function Growth() {
     {tab === "Risk" && <Risk />}
     {tab === "Reports" && <Reports />}
     {tab === "Reconciliation & audit" && <Recon />}
+    {tab === "Partner referrals" && <GrowthTp />}
   </Page>;
 }
 

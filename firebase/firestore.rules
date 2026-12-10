@@ -235,6 +235,13 @@ service cloud.firestore {
     match /growthSignals/{id} { allow read, write: if false; }
     match /growthWallets/{id} { allow read, write: if false; }
     match /growthWalletTx/{id} { allow read, write: if false; }
+    // Growth Network — Territory Partner Acquisition (server-only; read through callables).
+    match /tpConfig/{id=**} { allow read, write: if false; }
+    match /tpReferrals/{id} { allow read, write: if false; }
+    match /tpReferralCorrections/{id} { allow read, write: if false; }
+    match /tpCommissions/{id} { allow read, write: if false; }
+    match /tpPayouts/{id} { allow read, write: if false; }
+    match /tpStats/{id} { allow read, write: if false; }
     match /growthLots/{id} { allow read, write: if false; }
     match /growthCalcs/{id} { allow read, write: if false; }
     match /growthCommissions/{id} { allow read, write: if false; }

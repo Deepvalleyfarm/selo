@@ -140,13 +140,20 @@ export const partner_applicationSubmit = onCall(async (req) => {
   const ref = APPS().doc();
   const until = await reserve(ref.id, uid, territoryIds, settings.reservationDays);
   const now = Date.now();
-  await ref.set({ applicantUid: uid, status: "SUBMITTED", territoryIds, territoryNames: ts.map((t) => t.name), countryCode: ts[0].countryCode, personal, business, kyc,
+  const referralCode = str(d.referralCode, 20);
+  await ref.set({ applicantUid: uid, status: "SUBMITTED", territoryIds, referralCodeEntered: referralCode || null, territoryNames: ts.map((t) => t.name), countryCode: ts[0].countryCode, personal, business, kyc,
     operatingPlan: str(d.operatingPlan, 4000), staffing: { staffCount: Math.max(0, Math.round(Number(d.staffing?.staffCount) || 0)), supportCapacity: str(d.staffing?.supportCapacity, 1000),
       officeAddress: str(d.staffing?.officeAddress, 200) },
     reservation: { expiresMs: until }, checks: { identity: { result: "pending" }, business: { result: "pending" }, suitability: { result: "pending" } }, infoRequests: [],
     history: [{ status: "SUBMITTED", atMs: now, by: uid, note: "Application submitted" }], orgId: null, subscriptionId: null, agreementId: null,
     createdAt: FieldValue.serverTimestamp(), createdAtMs: now, updatedAtMs: now });
-  return { ok: true, applicationId: ref.id, reservedUntilMs: until };
+  // Growth Network: Territory Partner Acquisition referral (first valid referral; a bad code never blocks the application).
+  let referral: string | null = null;
+  if (referralCode) {
+    try { const { tpAttribute } = await import("../growth/tpReferral"); referral = await tpAttribute(uid, referralCode, { applicationId: ref.id, source: d.referralSource === "link" ? "link" : "code",
+      nationalId: personal.nationalId, countryCode: ts[0].countryCode, territoryNames: ts.map((t) => t.name) }); } catch { referral = null; }
+  }
+  return { ok: true, applicationId: ref.id, reservedUntilMs: until, referralRecorded: referral === "ACTIVE" || referral === "exists" };
 });
 
 /** The applicant's own applications, without internal review notes. */
@@ -226,10 +233,14 @@ export const admin_partnerApplication_check = onCall(async (req) => {
   const ref = APPS().doc(str(req.data?.applicationId, 60));
   const app = (await ref.get()).data();
   if (!app || !["SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(app.status)) throw new HttpsError("failed-precondition", "This application isn't under review.");
+  await (await import("../growth/tpReferral")).assertNotReferrer(a.uid, app.applicantUid);
   const reference = `chk_${check}_${Date.now().toString(36)}`;
   await ref.update({ [`checks.${check}`]: { result, note, by: a.email, atMs: Date.now(), reference }, status: app.status === "SUBMITTED" ? "UNDER_REVIEW" : app.status, updatedAtMs: Date.now(),
     history: FieldValue.arrayUnion({ status: app.status === "SUBMITTED" ? "UNDER_REVIEW" : app.status, atMs: Date.now(), by: a.email, note: `${check} check ${result}`, public: false }) });
   await audit(a, "franchise.application_check", `franchiseApplications/${ref.id}`, app.checks?.[check] ?? null, { check, result, note }, ip(req));
+  const checks = { ...(app.checks ?? {}), [check]: { result } };
+  if (["identity", "business", "suitability"].every((c) => checks[c]?.result === "verified"))
+    await (await import("../growth/tpReferral")).tpStageChanged(app.applicantUid, "VERIFIED").catch(() => undefined);
   return { ok: true, reference };
 });
 
@@ -258,6 +269,7 @@ export const admin_partnerApplication_reject = onCall(async (req) => {
   await ref.update({ status: "REJECTED", decisionReason: reason, updatedAtMs: Date.now(), history: FieldValue.arrayUnion({ status: "REJECTED", atMs: Date.now(), by: a.email, note: reason }) });
   await release(ref.id, app.territoryIds);
   await notify(app.applicantUid, "SeloNaChipa partner application", "Your partner application wasn't approved. Open the partner portal for details.", "FRANCHISE").catch(() => undefined);
+  await (await import("../growth/tpReferral")).tpStageChanged(app.applicantUid, "REJECTED").catch(() => undefined);
   await audit(a, "franchise.application_reject", `franchiseApplications/${ref.id}`, { status: app.status }, { status: "REJECTED", reason }, ip(req));
   return { ok: true };
 });
@@ -274,6 +286,7 @@ export const admin_partnerApplication_approve = onCall(async (req) => {
   if (!app || !["SUBMITTED", "UNDER_REVIEW"].includes(app.status)) throw new HttpsError("failed-precondition", "Only an application under review can be approved.");
   const unverified = ["identity", "business", "suitability"].filter((c) => app.checks?.[c]?.result !== "verified");
   if (unverified.length) throw new HttpsError("failed-precondition", `Verify ${unverified.join(", ")} first.`);
+  await (await import("../growth/tpReferral")).assertNotReferrer(a.uid, app.applicantUid);
   const templateId = str(req.data?.templateId, 60);
   const tpl = await usableTemplate(templateId);
   const orgRef = db.collection("orgs").doc();
@@ -293,6 +306,7 @@ export const admin_partnerApplication_approve = onCall(async (req) => {
   await ref.update({ status: "APPROVED_IN_PRINCIPLE", orgId: orgRef.id, subscriptionId: sub.id, agreementId: agr.id, reservation: { expiresMs: until }, updatedAtMs: Date.now(),
     history: FieldValue.arrayUnion({ status: "APPROVED_IN_PRINCIPLE", atMs: Date.now(), by: a.email, note: "Approved in principle: review and accept the agreement, then pay the first invoice." }) });
   await notify(app.applicantUid, "Partner application approved in principle", "Open the partner portal to review your agreement and subscription.", "FRANCHISE").catch(() => undefined);
+  await (await import("../growth/tpReferral")).tpStageChanged(app.applicantUid, "APPROVED", { orgId: orgRef.id, subscriptionId: sub.id }).catch(() => undefined);
   await audit(a, "franchise.application_approve", `franchiseApplications/${ref.id}`, { status: app.status }, { orgId: orgRef.id, subscriptionId: sub.id, agreementId: agr.id, pilot: agr.pilot }, ip(req));
   return { ok: true, orgId: orgRef.id, subscriptionId: sub.id, agreementId: agr.id, pilot: agr.pilot };
 });
@@ -568,6 +582,7 @@ export const admin_partner_activate = onCall(async (req) => {
   if (!agr || agr.status !== "ACCEPTED") throw new HttpsError("failed-precondition", "The partner must accept the agreement before activation.");
   const unverified = ["identity", "business", "suitability"].filter((c) => app.checks?.[c]?.result !== "verified");
   if (unverified.length) throw new HttpsError("failed-precondition", `Verify ${unverified.join(", ")} first.`);
+  await (await import("../growth/tpReferral")).assertNotReferrer(a.uid, app.applicantUid);
   const sub = (await db.doc(`franchiseSubscriptions/${app.subscriptionId}`).get()).data()!;
   const arrangement = str(req.data?.paymentArrangement, 500);
   const paid = sub.paidNgwee >= sub.annualNgwee && sub.annualNgwee > 0;
@@ -588,6 +603,7 @@ export const admin_partner_activate = onCall(async (req) => {
   await ref.update({ status: "ACTIVATED", updatedAtMs: Date.now(), history: FieldValue.arrayUnion({ status: "ACTIVATED", atMs: Date.now(), by: a.email, note: "Partner activated" }) });
   await release(ref.id, app.territoryIds);
   await notify(app.applicantUid, "Welcome, Territory Partner", "Your partner account is active. Sign in to the partner portal.", "FRANCHISE").catch(() => undefined);
+  await (await import("../growth/tpReferral")).tpStageChanged(app.applicantUid, "ACTIVATED", { orgId: app.orgId }).catch(() => undefined);
   await audit(a, "franchise.partner_activate", `orgs/${app.orgId}`, { status: "onboarding" }, { status: "active", paid, arrangement: paid ? null : arrangement }, ip(req));
   return { ok: true, operatingAccessStartsOnPayment: !paid, handedOverBySuccession: viaSuccession };
 });
