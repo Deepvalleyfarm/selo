@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
         Regex("^selo://cars/([A-Za-z0-9_-]+)$").find(l)?.let { return@let if (it.groupValues[1] == "garage") "carGarage" else "car/${it.groupValues[1]}" }
         if (l == "selo://cars") return@let "cars"
         if (l.startsWith("selo://dealer")) return@let "dealerHome"
+        if (l.startsWith("selo://property")) return@let selo.Nachipa01.ui.screens.property.propertyRoute(l)
         if (l == "selo://growth") "growth" else Regex("^selo://code/(parcel|order)/([A-Za-z0-9-]+)").find(l)?.let { "code/${it.groupValues[1]}/${it.groupValues[2]}" } }
 
     /** Session start/end events feed session-time KPIs and the daily-minutes guardrail. */

@@ -129,7 +129,9 @@ private fun MenuScreen(which: String, onBack: () -> Unit, open: (String) -> Unit
         ) + listOfNotNull(if (g?.tripsOn == true) Triple(Icons.Outlined.LocalTaxi, "My rides", go("trips")) else null) + listOf(
             Triple(Icons.Outlined.DirectionsCar, "My cars · purchases, offers & saved", go("carGarage")),
             Triple(Icons.Outlined.Search, "Cars for sale", go("cars")),
-        ) + listOfNotNull(if (app.session.value?.role == selo.Nachipa01.data.model.Role.SELLER) Triple(Icons.Outlined.Sell, "Sell cars · car dealer or private seller", go("sellerType")) else null) + listOf(
+            Triple(Icons.Outlined.HomeWork, "Property · buy or rent", go("property")),
+            Triple(Icons.Outlined.Bookmarks, "My property · deals, offers, viewings", go("propertyMine")),
+        ) + listOfNotNull(if (app.session.value?.role == selo.Nachipa01.data.model.Role.SELLER) Triple(Icons.Outlined.Sell, "Sell cars · car dealer or private seller", go("sellerType")) else null) + listOfNotNull(if (app.session.value?.role == selo.Nachipa01.data.model.Role.SELLER) Triple(Icons.Outlined.HomeWork, "Sell or rent property · real estate", go("propertySeller/home")) else null) + listOf(
             Triple(Icons.Outlined.Receipt, "My receipts", go("receipts")),
             Triple(Icons.Outlined.Groups, "My Growth Network · invite & earn", go("growth")),
         ) + MenuExtras.account)

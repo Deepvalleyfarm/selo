@@ -334,4 +334,16 @@ class ScreensScreenshotTest {
     @Test fun v8_addVehicle() = shot("V8-add-vehicle", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.AddVehicleScreen("new", {}, {}) }
     @Test fun v10_garage() = shot("V10-car-garage", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.CarGarageScreen({}, {}) }
     @Test fun v9_onboard() = shot("V9-dealer-onboard", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.DealerOnboardScreen("DEALERSHIP", {}, {}) }
+    // v7.26: real estate (same seller profile) — swipe feed, detail, offer, deal/escrow, seller verification, dashboard, add property
+    @Test fun re1_feed() = shot("RE1-property-feed", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.property.PropertyFeedScreen({}, {}) }
+    @Test fun re2_detail() = shot("RE2-property-detail", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.property.PropertyDetailScreen("p1", {}, {}) }
+    @Test fun re3_offer() = shot("RE3-make-offer", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.property.PropertyOfferNewScreen("p1", false, {}, {}) }
+    @Test fun re4_deal() = shot("RE4-deal-escrow", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.property.PropertyDealScreen("REDEMO001", {}, {}) }
+    @Test fun re5_search() = shot("RE5-property-search", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.property.PropertySearchScreen({}, {}) }
+    @Test fun re6_mine() = shot("RE6-my-property", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.property.PropertyMineScreen({}, {}) }
+    @Test fun re7_setup() = shot("RE7-seller-verification", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.property.PropertySellerSetupScreen({}, {}) }
+    @Test fun re8_dashboard() = shot("RE8-seller-dashboard", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.property.PropertySellerScreen("home", {}, {}) }
+    @Test fun re9_add() = shot("RE9-add-property", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.property.PropertyEditScreen("new", {}, {}) }
+    @Test fun re10_offerSeller() = shot("RE10-offer-respond", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.property.PropertyOfferScreen("OFDEMO1", {}, {}) }
+    @Test fun re11_sellerType() = shot("RE11-seller-type", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.SellerTypeScreen({}, {}) }
 }

@@ -914,6 +914,16 @@ export const re_review = onCall(async (req) => {
 
 /* ================================================================== views */
 
+/** Rental applications received by the landlord (documents stay private: only a count is sent). */
+export const re_applications = onCall(async (req) => {
+  const { uid } = requireUser(req, "SELLER");
+  let q = R.applications().where("sellerUid", "==", uid);
+  if (req.data?.listingId) q = q.where("listingId", "==", idOf(req.data.listingId, "listing"));
+  const s = await q.orderBy("createdAtMs", "desc").limit(100).get();
+  return { applications: s.docs.map((d) => { const a = d.data(); return { id: d.id, ...a, uid: undefined, docPaths: undefined, docsCount: (a.docPaths ?? []).length,
+    rentText: money(a.rentMinor ?? 0, a.currency) }; }) };
+});
+
 /** Offers for the seller (per listing or all) or the buyer. */
 export const re_offers = onCall(async (req) => {
   const { uid } = requireUser(req);

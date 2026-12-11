@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.HomeWork
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.LocalTaxi
 import androidx.compose.ui.draw.clip
@@ -51,6 +52,8 @@ fun HomeServiceTiles(modifier: Modifier = Modifier) {
     }
     Spacer(Modifier.height(10.dp))
     ServiceTile("Cars for sale", "Verified dealers · negotiate · pay in installments into escrow", Icons.Outlined.DirectionsCar, Modifier.fillMaxWidth()) { app.navRequest.value = "cars" }
+    Spacer(Modifier.height(10.dp))
+    ServiceTile("Property · buy or rent", "Swipe homes, plots and offices · offers · instalments into escrow", Icons.Outlined.HomeWork, Modifier.fillMaxWidth()) { app.navRequest.value = "property" }
     }
 }
 

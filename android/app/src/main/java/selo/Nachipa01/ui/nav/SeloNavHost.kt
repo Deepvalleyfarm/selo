@@ -199,6 +199,25 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("dealerOnboard/{kind}") { e -> selo.Nachipa01.ui.screens.auto.DealerOnboardScreen(e.arguments?.getString("kind") ?: "", back) { r -> nav.navigate(r) { popUpTo("dealerOnboard/{kind}") { inclusive = true } } } }
         composable("dealerHome") { selo.Nachipa01.ui.screens.auto.DealerHomeScreen(back, go) }
         composable("dealerVehicle/{id}") { e -> selo.Nachipa01.ui.screens.auto.AddVehicleScreen(e.arguments?.getString("id") ?: "new", back) { r -> nav.navigate(r) { popUpTo("dealerVehicle/{id}") { inclusive = true } } } }
+        // Real estate: buyers (swipe feed, search, detail, offers, deals, rentals) and the Real Estate seller on the same profile
+        composable("property") { selo.Nachipa01.ui.screens.property.PropertyFeedScreen(back, go) }
+        composable("propertySearch") { selo.Nachipa01.ui.screens.property.PropertySearchScreen(back, go) }
+        composable("property/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertyDetailScreen(e.arguments?.getString("id") ?: "", back, go) }
+        composable("propertyOfferNew/{id}?buy={buy}", arguments = listOf(androidx.navigation.navArgument("buy") { defaultValue = "0" })) { e ->
+            selo.Nachipa01.ui.screens.property.PropertyOfferNewScreen(e.arguments?.getString("id") ?: "", e.arguments?.getString("buy") == "1", back) { r -> nav.navigate(r) { popUpTo("propertyOfferNew/{id}?buy={buy}") { inclusive = true } } } }
+        composable("propertyOffer/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertyOfferScreen(e.arguments?.getString("id") ?: "", back, go) }
+        composable("propertyDeal/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertyDealScreen(e.arguments?.getString("id") ?: "", back, go) }
+        composable("propertyApply/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertyApplyScreen(e.arguments?.getString("id") ?: "", back) { r -> nav.navigate(r) { popUpTo("propertyApply/{id}") { inclusive = true } } } }
+        composable("propertyCompare/{ids}") { e -> selo.Nachipa01.ui.screens.property.PropertyCompareScreen(e.arguments?.getString("ids") ?: "", back, go) }
+        composable("propertyMine") { selo.Nachipa01.ui.screens.property.PropertyMineScreen(back, go) }
+        composable("propertyThread/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertyThreadScreen(e.arguments?.getString("id"), null, back, go) }
+        composable("propertyThreadNew/{listingId}") { e -> selo.Nachipa01.ui.screens.property.PropertyThreadScreen(null, e.arguments?.getString("listingId"), back, go) }
+        composable("propertySellerPublic/{uid}") { e -> selo.Nachipa01.ui.screens.property.PropertySellerPublicScreen(e.arguments?.getString("uid") ?: "", back, go) }
+        composable("propertySetup") { selo.Nachipa01.ui.screens.property.PropertySellerSetupScreen(back, go) }
+        composable("propertySeller/{tab}") { e -> selo.Nachipa01.ui.screens.property.PropertySellerScreen(e.arguments?.getString("tab") ?: "home", back, go) }
+        composable("propertyEdit/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertyEditScreen(e.arguments?.getString("id") ?: "new", back) { r -> nav.navigate(r) { popUpTo("propertyEdit/{id}") { inclusive = true } } } }
+        composable("propertySellerListing/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertySellerListingScreen(e.arguments?.getString("id") ?: "", back, go) }
+        composable("propertyGrowth") { selo.Nachipa01.ui.screens.property.PropertyGrowthScreen(back, go) }
         composable("riderTrips") { selo.Nachipa01.ui.screens.trips.RiderTripsScreen { nav.popBackStack() } }
         composable(R.RIDER) { RiderShell(onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }) }
         composable(R.AGENT) { AgentHomeScreen(onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }, onAddListing = { nav.navigate(R.ADD_LISTING) }) }

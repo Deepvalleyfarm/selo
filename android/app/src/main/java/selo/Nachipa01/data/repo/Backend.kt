@@ -54,6 +54,8 @@ interface Backend {
     suspend fun motion(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoGrowth.motion(name)
     /** Automotive marketplace (auto_* callables): dealers, cars, offers, installments, escrow handover. Demo mode shows samples. */
     suspend fun auto(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoAuto.answer(name, data)
+    /** Real estate (re_* callables). Demo mode answers with sample data; nothing is sent. */
+    suspend fun property(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoProperty.answer(name, data)
     /** A private document (dealer verification → kyc/, dispute evidence → incidents/); returns the storage path. */
     suspend fun uploadPrivate(folder: String, uri: android.net.Uri): String = "demo/$folder/${System.currentTimeMillis()}.jpg"
     /** Countries open for sign-up (public_signupCountries). Zambia only until the server says otherwise. */

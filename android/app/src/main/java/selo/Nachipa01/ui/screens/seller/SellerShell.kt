@@ -360,6 +360,13 @@ private fun SellerSettings(onLogout: () -> Unit, onRestaurant: () -> Unit = {}) 
             Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
         }
     }
+    SeloCard(Modifier.clickable { appNav.navRequest.value = "propertySeller/home" }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.HomeWork, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) { Text("Real estate · my properties", fontWeight = FontWeight.Bold); Sub("Sell or rent land and buildings on this same account: offers, viewings, instalments and escrow") }
+            Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
+        }
+    }
     SeloCard(Modifier.clickable { appNav.navRequest.value = "dealerHome" }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Dashboard, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))

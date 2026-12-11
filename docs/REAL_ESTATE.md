@@ -1,0 +1,146 @@
+# Real Estate Seller (v7.26.0)
+
+Real Estate is an **additional seller category on the existing seller account**. It is not a separate platform. A seller (General, Restaurant, Car dealer or Private car) adds a Real Estate profile on the same login, PIN, Selo Ledger and payout number. Their existing `users.sellerType` is not changed. Buyers browse a full-screen vertical feed (one property per screen, swipe up for the next). Each listing has clear actions: Make offer, Book viewing, Buy now or Apply to rent. Buyers can also search, compare, make offers, reserve and pay in mobile money instalments. Money is held under the country's escrow arrangement.
+
+**Every country starts off.** The switches are turned on in three separate steps. Each needs a draft by one admin and approval by a *different* Super Admin, who must type a confirmation:
+
+1. `TURN ON`: opens listings and discovery in a country.
+2. `ESCROW CONFIRMED`: records the country's authorised escrow partner and arrangement reference. Do this only once the arrangement and the legal requirements are confirmed for that market.
+3. `ENABLE PAYMENTS`: lets the country take property payments. This is impossible until step 2 is done.
+
+Holding money in an ordinary platform wallet is **not** treated as escrow. Until a market's arrangement is confirmed, sellers can list properties, pay listing fees, take viewings, messages and offers, and agree terms. No purchase, deposit or rent money can be collected.
+
+## 1. Audit: what the module reuses
+
+| Existing piece | How Real Estate uses it |
+|---|---|
+| Seller accounts and auth (`users.role = SELLER`, `requireUser`) | `propertySellers/{uid}` sits beside the account. No second login, wallet or seller identity. |
+| Storage paths and rules (from the Mabala repo, unchanged) | Uploads go to `listing-uploads/{uid}/…`. Functions copy them to `listing-media/properties/{id}/` (public photos and video, at most 5 photos). Seller and property documents stay private in `kyc/{uid}/`. Dispute evidence goes in `incidents/{uid}/`. |
+| Lipila collections (`lipila.collect`, `processLipilaEvent`) | Listing, renewal, featured and Verified-tick fees use the reference `SELO-PRF-…`. Purchase, deposit, rent and service payments use `SELO-RE-{txn}-{seq}`. Callbacks go through the same idempotent path; one pending payment per transaction at a time. |
+| Disbursements and refunds (`disburse`) | Refunds, excess payments and deposit returns. |
+| Escrow ledger (`escrow_ledger`, `writeLedger`, `escrow_releases`) | `kind: "property"`. Payments are `HELD`. At settlement they are `RELEASED` in legs (seller proceeds, commission, third-party service) or `REFUNDED`. The release guard makes each settlement happen exactly once. |
+| Selo Ledger (`sellerStats.earningsNgwee`, `ledgers/{uid}/entries`) | The seller's net is credited only at release (sale) or at move-in (rent). The normal withdrawal flow pays it out. |
+| Receipts (`issueReceipt`) | One receipt per confirmed payment, idempotent per reference. |
+| Territory Partner revenue (`platformRevenue` → franchise `processRevenue`) | Stream `property_sales`. The partner share (`share.growthPartnerPct`) is set per country in Real Estate settings. |
+| Growth Network (`accrue`, category `property`) | The buyer's referrer earns `share.buyerReferrerPct` of the commission as credits, under the programme's rules. Credits can't be redeemed against property payments. |
+| Notifications, SMS, audit (`notify`, `audit`) | Every state change and every admin action. |
+| Back office admin roles (`requireAdmin`) | Compliance verifies sellers and reviews documents. Moderators handle listings. Finance decides on escrow and bank payments. Super Admin approves settings. |
+
+## 2. Data model (new collections only; no changes to existing records)
+
+| Collection | Contents |
+|---|---|
+| `propertySellers/{uid}` (+ `private/main`) | Kinds (owner, agent, agency, developer, landlord, property manager), business details, document paths and per-document status, verification status, Verified-tick subscription. The ID number is private (compliance only); an `idHash` is used for duplicate checks. |
+| `properties/{id}` (+ `private/main`) | Listing: category, purpose (SALE or RENT), price, specs, approximate GPS, photos and video, services, offer and buy-now settings, document review. The exact address and owner name are private. The exact address is released to a buyer only after a confirmed viewing or an agreed transaction. |
+| `propertyCharges` | Listing, renewal, featured and Verified-tick fees. |
+| `propertyOffers` | Offers and counter-offers with expiry and history. Accepting one supersedes the others. |
+| `propertyTxns/{id}` (+ `payments`, `timeline`, `agreements`) | Sale or rental transaction, instalment plan, escrow references, commission snapshot, release blockers, decision, settlement. |
+| `propertyDisputes`, `propertyReviews`, `propertyReports` | Problems (which freeze the money), reviews after completion, and buyer reports on listings. |
+| `propertyViewings`, `propertyThreads` | Viewing requests, and in-app messages with an off-platform payment warning. |
+| `rentalApplications` | Tenant applications with recorded consent. |
+| `propertySaves`, `propertyAlerts` | Saved properties and saved searches. |
+| `propertyPayables` | Third-party service amounts owed (for example a valuer or a lawyer), paid by finance. |
+| `reConfig/main` (+ `versions`, `drafts`) | Versioned per-country configuration (maker-checker). |
+
+### Status lifecycles
+
+- **Seller:** DRAFT → PENDING → APPROVED, INFO_REQUIRED or REJECTED. An approved seller can become RESTRICTED, SUSPENDED or EXPIRED, and can be reinstated. Suspension pauses the seller's live listings; reinstatement restores them.
+- **Listing:** DRAFT → PENDING_PAYMENT (listing fee) → PENDING_REVIEW (moderation) → ACTIVE. From ACTIVE it can become PAUSED, UNDER_OFFER, RESERVED, SOLD or RENTED, EXPIRED, SUSPENDED or ARCHIVED.
+- **Sale transaction:** AGREED → RESERVED or PART_PAID → FULLY_PAID → COMPLETION_PENDING (the seller marks it complete) → BUYER_CONFIRMED → RELEASE_ELIGIBLE. It ends as SETTLED, PARTLY_REFUNDED or REFUNDED, or as CANCELLED. A DISPUTED transaction can be entered from any holding state and freezes the money.
+- **Rental transaction:** AGREED → paid → ACTIVE_TENANCY at move-in. The first rent goes to the landlord less commission; the deposit stays held. At the end, the deposit return is proposed and accepted, and the transaction becomes ENDED.
+
+## 3. Key rules
+
+- **Two separate checks.** *Seller verification* confirms identity and business against the country's document registry. *Property document review* is done per listing, and shows buyers "Documents reviewed" with the reviewer's summary and its limits. A review is never a title search, survey or legal opinion. The app shows the two separately.
+- **The default Zambia document registry** is a starting point only. Compliance must confirm each document type, issuer and requirement before the country is opened.
+- **Offers.** An offer below 40% of the asking price is refused. Offers expire after the hours configured for the country. The seller can accept, counter or decline.
+- **Payments.** Payment plans are FULL, TWO (50/50) or FOUR (20/30/30/20), plus custom schedules up to `maxInstalments`. Each payment is at most `maxTxnMinor`; confirm the provider's limit before enabling payments. Large sums can be paid by bank transfer: one finance user records it with the bank reference, and a different finance user confirms it against the statement.
+- **Missed instalments.** After `graceDays`, a missed instalment counts as missed. After `missedToCancel` missed instalments the transaction can be cancelled, and money held is refunded under the agreed terms.
+- **Before any payment**, the buyer must agree to the terms (agreement version 1, recorded with time and party).
+- **Excess and late payments** are never kept. They are marked REFUND_DUE and returned.
+- **Release.** Release happens only after the buyer confirms completion, or after an admin decision. Finance proposes RELEASE, PARTIAL or REFUND, and a *different* finance user confirms by typing the outcome. A hold blocks release. Commission is charged only on what is released.
+- **Country isolation.** Every record carries `countryCode` and `currency`. Fees and limits come from that country's configuration. Reports and totals never mix currencies.
+- **Server-side enforcement.** Access, amounts, state transitions and idempotency are enforced on the server. Firestore rules deny all client writes to the Real Estate collections, and reads are limited to the parties.
+
+## 4. API (callables, region and codebase as existing)
+
+- **Seller:** `re_sellerGet`, `re_sellerSave`, `re_sellerSubmit`, `re_fees`, `re_chargePay`, `re_chargeStatus`, `re_listingSave`, `re_listingSubmit`, `re_listingStatus`, `re_myListings`, `re_aiDescribe`, `re_sellerDashboard`, `re_offers`, `re_offerRespond`, `re_viewings`, `re_viewingRespond`, `re_applications`, `re_applicationRespond`, `re_sellerComplete`, `re_growth`.
+- **Buyer:** `re_locations`, `re_home`, `re_feed`, `re_search`, `re_listing`, `re_compare`, `re_calc`, `re_assistant`, `re_save`, `re_alerts`, `re_alertSave`, `re_report`, `re_sellerPublic`, `re_viewingRequest`, `re_offer`, `re_offerGet`, `re_buyNow`, `re_agree`, `re_pay`, `re_txn`, `re_myDeals`, `re_confirmComplete`, `re_cancel`, `re_dispute`, `re_disputeRespond`, `re_review`, `re_apply`, `re_moveIn`, `re_tenancyEnd`, `re_orderServices`, `re_thread`, `re_threads`, `re_message`.
+- **Back office:** `admin_re_overview`, `admin_re_sellers`, `admin_re_seller`, `admin_re_sellerDecide`, `admin_re_docReviews`, `admin_re_listing`, `admin_re_docReview`, `admin_re_moderation`, `admin_re_moderate`, `admin_re_reportClose`, `admin_re_txns`, `admin_re_txn`, `admin_re_hold`, `admin_re_paymentCheck`, `admin_re_bankRecord`, `admin_re_bankConfirm`, `admin_re_decide`, `admin_re_decideConfirm`, `admin_re_decideCancel`, `admin_re_disputes`, `admin_re_disputeAction`, `admin_re_rentals`, `admin_re_payables`, `admin_re_payablePaid`, `admin_re_config`, `admin_re_configDraft`, `admin_re_configApprove`, `admin_re_configReject`, `admin_re_reconcile`, `admin_re_report`.
+- **Scheduler:** `scheduled_realestate` handles offer expiry, listing expiry, instalment reminders and missed instalments, Verified-tick expiry, and reservation expiry.
+
+## 5. Configuration (Back office → Real Estate Management Centre → Fees & settings)
+
+All values are per country. Defaults (Zambia, in ngwee):
+
+| Setting | Default |
+|---|---|
+| Switches | Everything off |
+| Listing fee | Sale K350 for 90 days; rent K150 for 60 days |
+| Featured | K200 for 14 days |
+| Verified tick | K2,400 per year for individuals; K6,000 per year for companies |
+| Commission | Sale 2%; rental 5% of the first month; services 10% |
+| Territory Partner share of commission | 25% |
+| Buyer's referrer share | 15% (Growth credits) |
+| Payments and offers | Up to K100,000 per payment; up to 12 instalments; 7 grace days; cancel after 2 missed; reservations up to 30 days; offer validity 24, 48 or 72 hours |
+
+Every approved change is a new version that keeps the full before and after configuration. **Rollback:** draft the previous version's values and approve it.
+
+## 6. App (Android 7.26.0)
+
+- **Buyers.** Open Property from Parcels & services or from Account. This shows the vertical feed (Buy or Rent), with a side rail for Save, Share, Message, Video and Details, and action buttons. Also in the app:
+  - plain-language search with filters, a map and compare;
+  - property detail (seller checks and document review shown separately, safety box, report);
+  - offers and counter-offers;
+  - deal page (terms, schedule, payments by purpose, escrow steps, confirm completion, dispute, review);
+  - rental application, move-in and deposit return;
+  - My property (saved items, offers, deals, viewings, messages).
+- **Sellers.** Choose Seller type → Real estate. Setup has three steps (kinds, details and ID with payout number, then documents). The dashboard has six tabs (home, properties, offers, rentals, viewings, ledger). The Add property wizard has four steps (category and specs, location with 5 photos and a video, ownership documents, then publish and pay the fee). There are also listing actions (pause, renew, feature, sold or rented) and the Growth Network page.
+- **Links.** `selo://property/...` opens the right screen.
+
+## 7. Back office: Real Estate Management Centre (`/realestate`)
+
+The centre has these sections:
+
+- **Overview:** KPIs, money by currency, and country switches.
+- **Sellers:** verification with private document links (15 minutes, audited) and per-document status.
+- **Documents:** property document reviews.
+- **Moderation:** pending, flagged and reported listings.
+- **Transactions:** ledger totals, payments (with status checks), bank payments (maker-checker), escrow decisions (maker-checker), holds and timeline.
+- **Disputes, Rentals and Payables.**
+- **Fees & settings:** drafts, approval with typed confirmations, the document registry and version history.
+- **Reports:** CSV reports and reconciliation.
+
+## 8. Tests
+
+- **Unit** (`functions/test/realestate.test.ts`): 36 tests covering configuration defaults and validation, fees, commission bands and the sharing split, instalment plans, offer floors, state transitions, partial outcomes and country isolation.
+- **Emulator lifecycle** (`functions/rules-test/realestate.integration.test.ts`): 17 scenarios. They cover:
+  - configuration maker-checker;
+  - the same account keeping its car-dealer type;
+  - compliance approval;
+  - listing fee and moderation;
+  - feed and search;
+  - viewing that reveals the address;
+  - offers and counters;
+  - paying only after agreeing, with failed and duplicate callbacks, partial and full payment;
+  - completion → maker-checker release → seller net, ledger balance 0, Territory Partner revenue and Growth accrual;
+  - reconciliation;
+  - refund on cancellation;
+  - dispute freeze, late payment becoming REFUND_DUE, and a PARTIAL decision;
+  - rental move-in and deposit return;
+  - expiry by the scheduler.
+- **Regression:** the full emulator suite (516 tests) and the 708 unit tests pass with Real Estate added.
+- **Android:** screenshot tests RE1 to RE11.
+
+## 9. Deployment and rollback
+
+1. Deploy (additive; no existing records are changed):
+   ```bash
+   cd ~/selo && firebase deploy --only functions:selonachipa,firestore:rules,firestore:indexes,hosting:backoffice --project mabala-f2d65
+   ```
+2. Wait for the new indexes to finish building (Firebase console → Firestore → Indexes).
+3. In the back office, compliance confirms the country's document registry and drafts any fee changes. A different Super Admin approves `TURN ON`. Listings and viewings then work, but nothing can be paid into escrow yet.
+4. Only after the authorised escrow partner arrangement and the legal requirements are confirmed for that market: draft the partner name and arrangement reference, and tick the confirmation. A different Super Admin approves by typing `ESCROW CONFIRMED`. Then draft payments on and approve with `ENABLE PAYMENTS`. Start with a low `maxTxnMinor` and a small pilot.
+5. Run Reports → Reconciliation daily during the pilot.
+
+**Rollback.** Turning a country's payments or Real Estate off (draft and approve) stops new activity immediately. Transactions already in progress keep their money in escrow and can still be decided and released by finance. The functions are additive: redeploying the previous release removes the callables without touching other sellers' data.

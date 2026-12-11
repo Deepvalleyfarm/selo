@@ -34,6 +34,7 @@ fun SellerTypeScreen(onBack: () -> Unit, open: (String) -> Unit) {
         RadioCard(cur == "RESTAURANT", "Restaurant", "Menus, kitchen and food orders", icon = Icons.Outlined.Restaurant) { open("restaurantHq") }
         RadioCard(cur == "CAR_DEALER", "Car dealer", "Dealership or car yard · AI adverts, escrow sales", badge = "NEW", icon = Icons.Outlined.DirectionsCar) { open("dealerOnboard/DEALERSHIP") }
         RadioCard(cur == "PRIVATE_CAR", "Private car seller", "Sell your own car safely with escrow", icon = Icons.Outlined.Person) { open("dealerOnboard/PRIVATE") }
+        RadioCard(false, "Real estate", "Sell or rent land and buildings · offers, instalments, protected escrow", badge = "NEW", icon = Icons.Outlined.HomeWork) { open("propertySetup") }
         if (r["dealer"] != null) PrimaryButton("Open my car sales") { open("dealerHome") }
         if (r["countryOpen"] == false) NoteBox("Car sales aren't open in your country yet. You can prepare your profile now; it goes live when we launch.", Tone.WARN)
         Promises(forDealer = true)

@@ -1,0 +1,478 @@
+package selo.Nachipa01.ui.screens.property
+
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import selo.Nachipa01.ui.LocalAppState
+import selo.Nachipa01.ui.components.*
+import selo.Nachipa01.ui.theme.Selo
+
+/* ================================================================== seller verification (same account, one more seller category) */
+
+/**
+ * Real Estate on the existing seller profile: same account, PIN and Selo Ledger; other seller types keep working.
+ * Three steps: what you are, your details, your documents. Seller verification is separate from any property's papers.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PropertySellerSetupScreen(onBack: () -> Unit, open: (String) -> Unit) {
+    val app = LocalAppState.current
+    val scope = rememberCoroutineScope()
+    val act = rememberReAct()
+    var tick by remember { mutableIntStateOf(0) }
+    val (r, err, retry) = rememberRe("re_sellerGet", key = tick)
+    val (loc, _, _) = rememberRe("re_locations", mapOf("countryCode" to app.session.value?.countryCode))
+    var step by remember { mutableIntStateOf(1) }
+    val kinds = remember { mutableStateListOf<String>() }
+    val f = remember { mutableStateMapOf<String, String>() }
+    val docs = remember { mutableStateMapOf<String, String>() }
+    var uploading by remember { mutableStateOf<String?>(null) }
+    var docKey by remember { mutableStateOf("") }
+    LaunchedEffect(r) { r?.get("seller").mp().takeIf { it.isNotEmpty() }?.let { s ->
+        if (kinds.isEmpty()) kinds.addAll(s["kinds"].ls())
+        listOf("legalName", "displayName", "businessName", "registrationNumber", "representativeName", "address", "town", "province", "agencyAffiliation", "licenceNumber", "description", "tpin").forEach { k -> s[k]?.str()?.let { if (f[k] == null) f[k] = it } }
+        s["payoutMsisdn"]?.str()?.let { if (f["payoutMsisdn"] == null) f["payoutMsisdn"] = it }
+        s["docs"].mp().forEach { (k, v) -> docs[k] = v.str() } }
+        if (f["payoutMsisdn"].isNullOrBlank()) app.session.value?.msisdn?.let { f["payoutMsisdn"] = it }
+        if (f["legalName"].isNullOrBlank()) app.session.value?.fullName?.let { f["legalName"] = it } }
+    val pickDoc = rememberPhotoSource("Document") { uri -> val k = docKey; uploading = k
+        scope.launch { runCatching { app.backend.uploadPrivate("kyc", uri) }.onSuccess { docs[k] = it }.onFailure { app.fail(it.message) }; uploading = null } }
+    val company = kinds.any { it in listOf("AGENCY", "DEVELOPER", "MANAGER") } && f["registrationNumber"]?.isNotBlank() == true || r?.get("entity") == "COMPANY"
+    fun save(extra: Map<String, Any?> = emptyMap(), then: () -> Unit) = act.run("re_sellerSave", f.toMap() + mapOf("kinds" to kinds.toList()) + extra) { then() }
+    RePage("Sell or rent property", "Step $step of 3 · same account, same PIN, same Selo Ledger", { if (step > 1) step-- else onBack() }, steps = step to 3) {
+        if (r == null) { ReLoading(err, retry); return@RePage }
+        val s = r["seller"].mp()
+        if (s.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) { StatusChip(s["statusLabel"]?.str() ?: s["status"].str(), when (s["status"]) { "APPROVED" -> Tone.OK; "PENDING" -> Tone.INFO; "REJECTED", "SUSPENDED", "INFO_REQUIRED" -> Tone.WARN; else -> Tone.GREY })
+            Spacer(Modifier.weight(1f)); if (s["status"] == "APPROVED") TextButton({ open("propertySeller/home") }) { Text("Open my properties", color = Selo.Red) } }
+        s["infoRequest"]?.str()?.takeIf { it.isNotBlank() }?.let { NoteBox("SeloNaChipa asks: $it", Tone.WARN) }
+        s["rejectionReason"]?.str()?.takeIf { it.isNotBlank() }?.let { NoteBox("Not approved: $it. Fix it and submit again.", Tone.WARN) }
+        if (r["countryOpen"] == false) NoteBox("Property isn't open in your country yet. You can prepare your profile now.", Tone.INFO)
+        if (r["role"] != null && r["role"] != "SELLER") { NoteBox("Switch to your seller account to sell or rent property.", Tone.WARN); return@RePage }
+        val pending = s["status"] == "PENDING"
+        when (step) {
+            1 -> {
+                H("What describes you?"); Sub("Pick all that apply.")
+                r["kinds"].lm().forEach { k -> val id = k["id"].str()
+                    RadioCard(id in kinds, k["label"].str(), when (id) { "OWNER" -> "You own the land or building"; "AGENT" -> "You sell or let for owners, with their mandate"; "AGENCY" -> "A registered real estate business"
+                        "DEVELOPER" -> "You build and sell or let new developments"; "MANAGER" -> "You manage rentals for owners"; else -> "Valuation, survey, legal, transfer and other services" },
+                        icon = when (id) { "OWNER" -> Icons.Outlined.Home; "AGENT" -> Icons.Outlined.Badge; "AGENCY" -> Icons.Outlined.Business; "DEVELOPER" -> Icons.Outlined.Apartment; "MANAGER" -> Icons.Outlined.ManageAccounts; else -> Icons.Outlined.Handyman }) {
+                        if (!pending) { if (id in kinds) kinds.remove(id) else kinds.add(id) } } }
+                NoteBox(r["note"].str(), Tone.INFO, Icons.Outlined.VerifiedUser)
+                PrimaryButton("Continue", loading = act.busy, enabled = kinds.isNotEmpty() || pending, whyDisabled = "Choose at least one.") { if (pending) step = 2 else save { step = 2 } }
+            }
+            2 -> {
+                @Composable fun F(k: String, l: String, kb: KeyboardType = KeyboardType.Text, multi: Boolean = false) = SeloField(l, f[k] ?: "", { f[k] = it }, keyboard = kb, singleLine = !multi)
+                F("legalName", "Your full legal name")
+                if (!pending) SeloField("National ID or passport number (private)", f["idNumber"] ?: "", { f["idNumber"] = it })
+                Sub("Your ID number is kept privately for verification. Buyers never see it.")
+                if (kinds.any { it in listOf("AGENCY", "DEVELOPER", "MANAGER", "SERVICE") }) {
+                    SectionLabel("Business (if you operate as a company)")
+                    F("businessName", "Business name shown to buyers"); F("registrationNumber", "Company registration number"); F("representativeName", "Authorised representative"); F("tpin", "Tax number (optional)")
+                }
+                if ("AGENT" in kinds) { F("agencyAffiliation", "Agency you work with (or independent)"); F("licenceNumber", "Licence / registration number, if your country requires one") }
+                F("address", "Physical address", multi = true)
+                val provs = loc?.get("provinces").lm().orEmpty()
+                if (provs.isNotEmpty()) {
+                    SectionLabel("Town")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { provs.flatMap { p -> p["towns"].ls() }.distinct().forEach { t -> SeloChip(t, f["town"] == t) { f["town"] = t } } }
+                } else F("town", "Town")
+                F("payoutMsisdn", "Mobile money number for payouts", KeyboardType.Phone)
+                F("description", "About you (optional, shown to buyers)", multi = true)
+                BackNextRow(onBack = { step = 1 }, nextLabel = "Continue", loading = act.busy, onNext = { if (pending) step = 3 else save { step = 3 } })
+            }
+            else -> {
+                H("Verification documents"); Sub("Private: only SeloNaChipa compliance sees them.")
+                val list = r["documents"].lm()
+                list.forEach { d -> val k = d["key"].str()
+                    DocTile("${d["name"]}${if (d["mandatory"] == true) " · required" else " · optional"}${if (uploading == k) " · uploading…" else ""}${d["status"]?.str()?.takeIf { it != "UPLOAD" }?.let { " · ${it.lowercase().replace('_', ' ')}" } ?: ""}",
+                        docs[k] != null, Modifier.fillMaxWidth()) { if (!pending) { docKey = k; pickDoc() } }
+                    d["note"]?.str()?.takeIf { it.isNotBlank() }?.let { Sub(it) } }
+                val vp = r["verifiedPrice"].mp()
+                SeloCard { Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Verified, null, tint = Selo.Teal); Spacer(Modifier.width(8.dp)); Text("SeloNaChipa Verified tick (optional)", fontWeight = FontWeight.Bold) }
+                    Sub("After approval you can add the yearly tick: ${amount(vp["individualMinor"], r["currency"])} individual, ${amount(vp["corporateMinor"], r["currency"])} company. It confirms who you are — never title to a property, and never buys reviews or ranking.") }
+                val missing = list.filter { it["mandatory"] == true && docs[it["key"].str()] == null }
+                if (!pending) PrimaryButton("Submit for verification", loading = act.busy || uploading != null, enabled = missing.isEmpty(), whyDisabled = "Upload: ${missing.joinToString { it["name"].str() }}") {
+                    save(mapOf("docs" to docs.toMap(), "reapply" to (s["status"] in listOf("REJECTED", "INFO_REQUIRED", "EXPIRED")))) {
+                        act.run("re_sellerSubmit", emptyMap(), "Submitted. We'll review your details within 1–2 working days.") { tick++; open("propertySeller/home") } } }
+                else NoteBox("Your application is being reviewed. We'll notify you.", Tone.INFO)
+                if (!pending) OutlineButton("Save and finish later") { save(mapOf("docs" to docs.toMap())) { onBack() } }
+            }
+        }
+    }
+}
+
+/* ================================================================== seller dashboard */
+
+@Composable
+fun PropertySellerScreen(startTab: String, onBack: () -> Unit, open: (String) -> Unit) {
+    val tabs = listOf("home" to "Home", "properties" to "Properties", "offers" to "Offers", "rentals" to "Rentals", "viewings" to "Viewings", "ledger" to "Ledger")
+    var tab by remember { mutableIntStateOf(tabs.indexOfFirst { it.first == startTab }.coerceAtLeast(0)) }
+    var tick by remember { mutableIntStateOf(0) }
+    val (dash, err, retry) = rememberRe("re_sellerDashboard", key = tick)
+    Scaffold(containerColor = Selo.Surface, topBar = {
+        Column { SeloHeader("My properties", dash?.get("badges").mp()["label"]?.str(), onBack = onBack, trailing = { IconButton({ tick++ }) { Icon(Icons.Outlined.Refresh, "Refresh", tint = Color.White) } })
+            ScrollableTabRow(tab, containerColor = Color.White, contentColor = Selo.Red, edgePadding = 8.dp) { tabs.forEachIndexed { i, (_, l) -> Tab(tab == i, { tab = i }, text = { Text(l) }) } } } },
+        floatingActionButton = { if (dash?.get("status") == "APPROVED") ExtendedFloatingActionButton(onClick = { open("propertyEdit/new") }, containerColor = Selo.Red, contentColor = Color.White,
+            icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("Add property", fontWeight = FontWeight.Bold) }) }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (dash == null) { ReLoading(err, retry); return@Column }
+            if (dash["setUp"] != true) { NoteBox("Set up your real estate seller profile first.", Tone.INFO); PrimaryButton("Set up") { open("propertySetup") }; return@Column }
+            if (dash["status"] != "APPROVED") { NoteBox("Your seller profile is ${dash["status"].str().lowercase().replace('_', ' ')}. You can list once it's approved.", Tone.INFO); OutlineButton("View my profile") { open("propertySetup") } }
+            when (tabs[tab].first) {
+                "home" -> SellerHome(dash, open)
+                "properties" -> SellerListings(open)
+                "offers" -> SellerOffers(open)
+                "rentals" -> SellerRentals(open)
+                "viewings" -> SellerViewings()
+                else -> SellerLedger(dash, open)
+            }
+            Spacer(Modifier.height(80.dp))
+        }
+    }
+}
+
+@Composable
+private fun Kpi(label: String, value: Any?, modifier: Modifier) = SeloCard(modifier, padding = 10.dp) { Text(value.str(), fontWeight = FontWeight.ExtraBold, fontSize = 20.sp); Sub(label) }
+
+@Composable
+private fun SellerHome(dash: Map<String, Any?>, open: (String) -> Unit) {
+    val l = dash["ledger"].mp(); val k = dash["kpis"].mp()
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SeloCard(Modifier.weight(1f)) { Sub("Selo Ledger · available"); Text(l["availableText"].str(), fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Selo.Green) }
+        SeloCard(Modifier.weight(1f)) { Sub("Held for your deals (${l["heldCount"].num()})"); Text(l["heldText"].str(), fontWeight = FontWeight.ExtraBold, fontSize = 18.sp) }
+    }
+    Sub("Held money is released to your Selo Ledger only after the buyer confirms completion and SeloNaChipa approves the release.")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Kpi("Live", k["active"], Modifier.weight(1f)); Kpi("Under offer", k["underOffer"], Modifier.weight(1f)); Kpi("Sold", k["sold"], Modifier.weight(1f)); Kpi("Rented", k["rented"], Modifier.weight(1f)) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Kpi("Views", k["views"], Modifier.weight(1f)); Kpi("Saves", k["saves"], Modifier.weight(1f)); Kpi("Enquiries", k["enquiries"], Modifier.weight(1f)); Kpi("Offers", k["openOffers"], Modifier.weight(1f)) }
+    H("Needs your attention")
+    dash["attention"].lm().ifEmpty { null }?.forEach { a -> SeloCard(Modifier.clickable { propertyRoute(a["link"].str())?.let(open) }) {
+        Row(verticalAlignment = Alignment.CenterVertically) { Icon(when (a["kind"]) { "OFFER" -> Icons.Outlined.LocalOffer; "VIEWING" -> Icons.Outlined.Event; "APPLICATION" -> Icons.Outlined.Assignment; "DISPUTE" -> Icons.Outlined.Gavel
+            "PAY" -> Icons.Outlined.Payments; "EXPIRING" -> Icons.Outlined.Timer; else -> Icons.Outlined.TaskAlt }, null, tint = Selo.Red); Spacer(Modifier.width(10.dp)); Text(a["text"].str(), fontSize = 14.sp, modifier = Modifier.weight(1f)); Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute) } } }
+        ?: Sub("Nothing waiting. New offers, viewing requests and applications appear here.")
+    H("Recent transactions")
+    dash["txns"].lm().ifEmpty { null }?.forEach { t -> SeloCard(Modifier.clickable { open("propertyDeal/${t["id"]}") }) {
+        Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(t["title"].str(), fontWeight = FontWeight.Bold); Sub("${t["buyerName"].str()} · ${t["receivedText"]} of ${t["priceText"]}") }
+            StatusChip(TXN_LABEL[t["status"].str()] ?: t["status"].str(), txnTone(t["status"].str())) } } } ?: Sub("No transactions yet.")
+    SeloCard(Modifier.clickable { open("propertyGrowth") }) { Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Groups, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) { Text("Growth Network · property referrals", fontWeight = FontWeight.Bold); Sub("Invite buyers and sellers; earn when a sale settles through SeloNaChipa") }; Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute) } }
+}
+
+@Composable
+private fun SellerListings(open: (String) -> Unit) {
+    val (r, err, retry) = rememberRe("re_myListings")
+    if (r == null) { ReLoading(err, retry); return }
+    val ls = r["listings"].lm()
+    if (ls.isEmpty()) { NoteBox("No properties yet. Tap “Add property” to list land or a building for sale or rent.", Tone.INFO); return }
+    ls.forEach { c -> PropertyCard(c, { open("propertySellerListing/${c["id"]}") }) {
+        Column(horizontalAlignment = Alignment.End) { Text("${c["views"].num()} views", fontSize = 11.sp, color = Selo.Mute); Text("${c["offersCount"].num()} offers", fontSize = 11.sp, color = Selo.Mute) } } }
+}
+
+@Composable
+private fun SellerOffers(open: (String) -> Unit) {
+    val (r, err, retry) = rememberRe("re_offers", mapOf("as" to "SELLER"))
+    if (r == null) { ReLoading(err, retry); return }
+    r["offers"].lm().ifEmpty { null }?.forEach { o -> SeloCard(Modifier.clickable { open("propertyOffer/${o["id"]}") }) {
+        Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(o["listingTitle"].str(), fontWeight = FontWeight.Bold); Sub("${o["buyerName"].str()} · ${o["amountText"]} (${o["belowAskingPct"].num()}% below) · ${o["planText"]}") }
+            if (o["myTurn"] == true) StatusChip("Your turn", Tone.BRAND) else StatusChip(o["status"].str().lowercase(), Tone.GREY) } } } ?: NoteBox("No offers yet.", Tone.INFO)
+}
+
+@Composable
+private fun SellerRentals(open: (String) -> Unit) {
+    val act = rememberReAct()
+    var tick by remember { mutableIntStateOf(0) }
+    val (r, err, retry) = rememberRe("re_applications", key = tick)
+    if (r == null) { ReLoading(err, retry); return }
+    r["applications"].lm().ifEmpty { null }?.forEach { a -> SeloCard {
+        Text(a["listingTitle"].str(), fontWeight = FontWeight.Bold)
+        Sub("${a["name"].str()} · ${a["months"].num()} months from ${dateText(a["moveInMs"])} · ${a["occupants"].num()} people")
+        Sub(listOf(a["employment"].str(), a["incomeBand"].str(), "${a["docsCount"].num()} documents").filter { it.isNotBlank() }.joinToString(" · "))
+        a["note"]?.str()?.takeIf { it.isNotBlank() }?.let { Sub("“$it”") }
+        StatusChip(a["status"].str().lowercase().replace('_', ' '), if (a["status"] == "APPROVED") Tone.OK else Tone.INFO)
+        if (a["status"] in listOf("SUBMITTED", "INFO_REQUESTED")) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PrimaryButton("Approve", Modifier.weight(1f), loading = act.busy) { act.run("re_applicationRespond", mapOf("id" to a["id"], "action" to "approve"), "Approved. The tenant can now pay the move-in amount into escrow.") { tick++ } }
+            OutlineButton("Ask for info", Modifier.weight(1f)) { act.run("re_applicationRespond", mapOf("id" to a["id"], "action" to "request_info", "note" to "Please share a recent payslip or bank statement."), "Asked.") { tick++ } }
+            OutlineButton("Decline", Modifier.weight(1f)) { act.run("re_applicationRespond", mapOf("id" to a["id"], "action" to "decline"), "Declined.") { tick++ } }
+        }
+        a["txnId"]?.str()?.let { t -> TextButton({ open("propertyDeal/$t") }) { Text("Open the lease transaction", color = Selo.Red) } }
+    } } ?: NoteBox("No rental applications yet.", Tone.INFO)
+}
+
+@Composable
+private fun SellerViewings() {
+    val act = rememberReAct()
+    var tick by remember { mutableIntStateOf(0) }
+    val (r, err, retry) = rememberRe("re_viewings", mapOf("as" to "SELLER"), key = tick)
+    if (r == null) { ReLoading(err, retry); return }
+    r["viewings"].lm().ifEmpty { null }?.forEach { v -> SeloCard {
+        Text(v["listingTitle"].str(), fontWeight = FontWeight.Bold); Sub("${v["buyerName"].str()} · ${if (v["type"] == "VIDEO") "video call" else "in person"} · ${v["status"].str().lowercase()}")
+        v["note"]?.str()?.takeIf { it.isNotBlank() }?.let { Sub("“$it”") }
+        if (v["status"] == "REQUESTED") {
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                (v["slots"] as? List<*>)?.mapNotNull { it as? Number }?.forEach { s -> OutlineButton("Confirm ${dateTimeText(s)}") { act.run("re_viewingRespond", mapOf("id" to v["id"], "action" to "confirm", "atMs" to s.toLong()), "Confirmed. The buyer now sees the address.") { tick++ } } } }
+            TextButton({ act.run("re_viewingRespond", mapOf("id" to v["id"], "action" to "decline"), "Declined.") { tick++ } }) { Text("Decline", color = Selo.Mute) }
+        } else if (v["status"] == "CONFIRMED") Sub("Confirmed for ${dateTimeText(v["confirmedAtMs"])}")
+    } } ?: NoteBox("No viewing requests.", Tone.INFO)
+}
+
+@Composable
+private fun SellerLedger(dash: Map<String, Any?>, open: (String) -> Unit) {
+    val l = dash["ledger"].mp()
+    SeloCard { Sub("Available in your Selo Ledger"); Text(l["availableText"].str(), fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, color = Selo.Green)
+        Sub("The same Selo Ledger as all your SeloNaChipa sales: withdraw from your seller home as usual.") }
+    SeloCard { Sub("Held for your active transactions"); Text(l["heldText"].str(), fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
+        Sub("Each property payment is recorded against its transaction. On release you receive the price less only the commission and charges shown in the agreement.") }
+    dash["subscription"].mp().takeIf { it.isNotEmpty() }?.let { s -> SeloCard { SectionLabel("Verified tick"); Sub("${s["status"].str().lowercase()}${s["paidUntilMs"]?.let { " · until ${dateText(it)}" } ?: ""}")
+        VerifiedTickPay() } }
+    H("Transactions"); dash["txns"].lm().forEach { t -> SeloCard(Modifier.clickable { open("propertyDeal/${t["id"]}") }) { Text(t["title"].str(), fontWeight = FontWeight.Bold); Sub("${t["number"]} · ${TXN_LABEL[t["status"].str()] ?: t["status"]} · ${t["receivedText"]} received") } }
+}
+
+@Composable
+private fun VerifiedTickPay() {
+    val act = rememberReAct()
+    var show by remember { mutableStateOf(false) }
+    if (!show) OutlineButton("Buy or renew the tick") { show = true }
+    else MsisdnPay("Pay for the Verified tick", act.busy) { m -> act.run("re_chargePay", mapOf("verified" to true, "msisdn" to m)) { show = false } }
+}
+
+/* ================================================================== growth (property referrals) */
+
+@Composable
+fun PropertyGrowthScreen(onBack: () -> Unit, open: (String) -> Unit) {
+    val app = LocalAppState.current
+    val (r, err, retry) = rememberRe("re_growth", mapOf("countryCode" to app.session.value?.countryCode))
+    RePage("Property referrals", "Growth Network", onBack) {
+        if (r == null) { ReLoading(err, retry); return@RePage }
+        val s = r["share"].mp(); val e = r["example"].mp()
+        SeloCard { SectionLabel("How the sale commission is shared")
+            Text("${s["salePct"]}% commission on a settled sale", fontWeight = FontWeight.Bold)
+            Sub("SeloNaChipa ${s["platformPct"]}% · Territory Partner ${s["growthPartnerPct"]}% · the buyer's referrer ${s["buyerReferrerPct"]}%")
+            Spacer(Modifier.height(6.dp)); Sub("Example: a ${e["price"]} sale → ${e["commission"]} commission: ${e["platform"]} SeloNaChipa, ${e["growthPartner"]} Territory Partner, ${e["buyerReferrer"]} referrer.")
+            Sub("Referral rewards are paid as Growth Network credits, under its programme rules.") }
+        SeloCard { SectionLabel("Rules"); r["rules"].ls().forEach { Sub("• $it") } }
+        r["earnings"].lm().takeIf { it.isNotEmpty() }?.let { es -> H("Your property referral earnings"); es.forEach { x -> SeloCard { Text(x["amountText"]?.str() ?: amount(x["amountNgwee"], null), fontWeight = FontWeight.Bold); Sub("${x["status"].str().lowercase()} · ${dateText(x["createdAtMs"])}") } } }
+        PrimaryButton("Invite people · My Growth Network") { open("growth") }
+    }
+}
+
+/* ================================================================== add / edit a property (3 steps, then publish and pay) */
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit) {
+    val app = LocalAppState.current
+    val scope = rememberCoroutineScope()
+    val act = rememberReAct()
+    var id by remember { mutableStateOf(idArg.takeIf { it != "new" }) }
+    val (loc, locErr, locRetry) = rememberRe("re_locations", mapOf("countryCode" to app.session.value?.countryCode))
+    val (mine, _, _) = rememberRe("re_myListings", key = idArg)
+    var step by remember { mutableIntStateOf(1) }
+    var purpose by remember { mutableStateOf("SALE") }
+    var category by remember { mutableStateOf("RESIDENTIAL") }
+    val f = remember { mutableStateMapOf<String, String>() }        // simple fields
+    val spec = remember { mutableStateMapOf<String, String>() }     // spec values as text
+    val units = remember { mutableStateMapOf<String, String>() }    // area units
+    val facilities = remember { mutableStateListOf<String>() }
+    val photos = remember { mutableStateListOf<String>() }          // storage paths (existing or uploaded)
+    val photoUrls = remember { mutableStateMapOf<String, String>() }
+    var videoPath by remember { mutableStateOf<String?>(null) }
+    val docs = remember { mutableStateMapOf<String, String>() }
+    var acceptOffers by remember { mutableStateOf(true) }; var buyNow by remember { mutableStateOf(true) }; var approximate by remember { mutableStateOf(true) }
+    var uploading by remember { mutableStateOf(false) }
+    var loaded by remember { mutableStateOf(idArg == "new") }
+    LaunchedEffect(mine) { if (loaded) return@LaunchedEffect; val row = mine?.get("listings").lm()?.firstOrNull { it["id"] == idArg } ?: return@LaunchedEffect
+        val raw = row["raw"].mp(); val priv = row["private"].mp()
+        purpose = raw["purpose"].str().ifBlank { "SALE" }; category = raw["category"].str().ifBlank { "RESIDENTIAL" }
+        listOf("title", "description", "town", "suburb", "province", "areaDescription", "interest", "tenure", "developmentName").forEach { k -> raw[k]?.str()?.let { f[k] = it } }
+        priv["exactAddress"]?.str()?.let { f["exactAddress"] = it }; priv["ownerName"]?.str()?.let { f["ownerName"] = it }
+        f["price"] = (raw["priceMinor"].num() / 100).toString()
+        raw["specs"].mp().forEach { (k, v) -> if (v is Map<*, *>) { spec[k] = v["value"].str(); units[k] = v["unit"].str() } else spec[k] = v.str() }
+        facilities.addAll(raw["facilities"].ls())
+        raw["media"].mp()["photos"].lm().forEachIndexed { i, p -> photos.add(p["path"].str()); row["photos"].ls().getOrNull(i)?.let { photoUrls[p["path"].str()] = it } }
+        videoPath = raw["media"].mp()["videoPath"]?.str()
+        priv["docs"].mp().forEach { (k, v) -> docs[k] = v.str() }
+        acceptOffers = raw["acceptOffers"] != false; buyNow = raw["buyNow"] != false; approximate = raw["approximate"] != false
+        raw["rent"].mp().let { rt -> rt["depositMinor"]?.let { f["deposit"] = (it.num() / 100).toString() }; rt["minMonths"]?.let { f["minMonths"] = it.str() }; rt["advanceMonths"]?.let { f["advanceMonths"] = it.str() }; rt["furnishing"]?.str()?.let { f["furnishing"] = it } }
+        loaded = true }
+    val vocab = loc?.get("vocab").mp()
+    val fields = vocab["specFields"].mp()[category].lm()
+    val pickPhotos = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
+        val room = 5 - photos.size
+        if (uris.size > room) app.info("Up to 5 photos per property. Added the first $room.")
+        val take = uris.take(room.coerceAtLeast(0)); if (take.isEmpty()) return@rememberLauncherForActivityResult
+        uploading = true
+        scope.launch { runCatching { app.backend.uploadMedia(take) {} }.onSuccess { ps -> ps.forEachIndexed { i, p -> val clean = p.trimStart('/'); photos.add(clean); photoUrls[clean] = take[i].toString() } }.onFailure { app.fail(it.message) }; uploading = false } }
+    val pickVideo = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        uploading = true
+        scope.launch { runCatching { app.backend.uploadMedia(listOf(uri)) {}.first() }.onSuccess { videoPath = it.trimStart('/') }.onFailure { app.fail(it.message) }; uploading = false } }
+    var docKey by remember { mutableStateOf("") }
+    val pickDoc = rememberPhotoSource("Property document") { uri -> val k = docKey; uploading = true
+        scope.launch { runCatching { app.backend.uploadPrivate("kyc", uri) }.onSuccess { docs[k] = it }.onFailure { app.fail(it.message) }; uploading = false } }
+
+    fun specsOut(): Map<String, Any?> = fields.mapNotNull { fd -> val k = fd["key"].str(); val v = spec[k]?.trim().orEmpty(); if (v.isBlank()) return@mapNotNull null
+        k to when (fd["type"]) { "int" -> v.filter(Char::isDigit).toLongOrNull(); "area" -> v.toDoubleOrNull()?.let { mapOf("value" to it, "unit" to (units[k] ?: if (category in listOf("LAND", "AGRICULTURAL")) vocab["landUnit"].str().ifBlank { "m2" } else vocab["areaUnit"].str().ifBlank { "m2" })) }
+            "bool" -> v == "true"; else -> v } }.filter { it.second != null }.toMap()
+    fun payload(): Map<String, Any?> = buildMap {
+        id?.let { put("id", it) }; put("purpose", purpose); put("category", category); put("specs", specsOut()); put("facilities", facilities.toList())
+        listOf("title", "description", "town", "suburb", "province", "areaDescription", "exactAddress", "ownerName", "developmentName").forEach { k -> f[k]?.let { put(k, it) } }
+        f["interest"]?.takeIf { it.isNotBlank() }?.let { put("interest", it) }; f["tenure"]?.takeIf { it.isNotBlank() }?.let { put("tenure", it) }
+        f["price"]?.toLongOrNull()?.let { put("priceMinor", it * 100) }
+        if (purpose == "RENT") put("rent", mapOf("period" to "MONTH", "depositMinor" to (f["deposit"]?.toLongOrNull() ?: 0) * 100, "minMonths" to (f["minMonths"]?.toIntOrNull() ?: 0), "advanceMonths" to (f["advanceMonths"]?.toIntOrNull() ?: 0), "furnishing" to f["furnishing"]))
+        put("photos", photos.map { mapOf("path" to it) }); if (videoPath != null) put("videoPath", videoPath)
+        put("docs", docs.toMap()); put("acceptOffers", acceptOffers); put("buyNow", buyNow && purpose == "SALE"); put("approximate", approximate)
+    }
+    fun save(then: (Map<String, Any?>) -> Unit) = act.run("re_listingSave", payload()) { r -> id = r["id"]?.str() ?: id; r["problems"].ls().takeIf { it.isNotEmpty() }?.let { app.info(it.first()) }; then(r) }
+
+    RePage(if (idArg == "new") "Add property" else "Edit property", "Step $step of 4", { if (step > 1) step-- else onBack() }, steps = step to 4) {
+        if (loc == null) { ReLoading(locErr, locRetry); return@RePage }
+        if (!loaded) { ReLoading(null) {}; return@RePage }
+        when (step) {
+            1 -> {
+                H("What are you listing?")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { SeloChip("For sale", purpose == "SALE") { purpose = "SALE" }; SeloChip("To rent", purpose == "RENT") { purpose = "RENT" } }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { vocab["categories"].lm().forEach { c -> SeloChip(c["label"].str(), category == c["id"]) { category = c["id"].str() } } }
+                SeloField("Title (e.g. 3 bedroom house in Kabulonga)", f["title"] ?: "", { f["title"] = it })
+                SeloField(if (purpose == "SALE") "Asking price" else "Monthly rent", f["price"] ?: "", { f["price"] = it.filter(Char::isDigit) }, keyboard = KeyboardType.Number)
+                if (purpose == "RENT") {
+                    SeloField("Security deposit", f["deposit"] ?: "", { f["deposit"] = it.filter(Char::isDigit) }, keyboard = KeyboardType.Number)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { SeloField("Minimum months", f["minMonths"] ?: "", { f["minMonths"] = it.filter(Char::isDigit) }, Modifier.weight(1f), keyboard = KeyboardType.Number)
+                        SeloField("Months in advance", f["advanceMonths"] ?: "", { f["advanceMonths"] = it.filter(Char::isDigit) }, Modifier.weight(1f), keyboard = KeyboardType.Number) }
+                }
+                SectionLabel("Details")
+                fields.forEach { fd -> val k = fd["key"].str(); val lab = fd["label"].str() + if (fd["required"] == true) " *" else ""
+                    when (fd["type"]) {
+                        "choice" -> { Sub(lab); Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { fd["options"].ls().forEach { o -> SeloChip(o, spec[k] == o) { spec[k] = o } } } }
+                        "bool" -> CheckRow(spec[k] == "true", { spec[k] = it.toString() }, lab)
+                        "area" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SeloField(lab, spec[k] ?: "", { spec[k] = it.filter { c -> c.isDigit() || c == '.' } }, Modifier.weight(1f), keyboard = KeyboardType.Decimal)
+                            val us = vocab["units"].ls().ifEmpty { listOf("m2", "ha", "acre") }; val cur = units[k] ?: if (category in listOf("LAND", "AGRICULTURAL")) vocab["landUnit"].str().ifBlank { us.first() } else vocab["areaUnit"].str().ifBlank { us.first() }
+                            us.take(4).forEach { u -> SeloChip(if (u == "m2") "m²" else u, cur == u) { units[k] = u } } }
+                        "int" -> SeloField(lab, spec[k] ?: "", { spec[k] = it.filter(Char::isDigit) }, keyboard = KeyboardType.Number)
+                        else -> SeloField(lab, spec[k] ?: "", { spec[k] = it })
+                    } }
+                if (category !in listOf("LAND", "AGRICULTURAL")) { Sub("Facilities"); FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    vocab["facilities"].ls().forEach { x -> SeloChip(x, x in facilities) { if (x in facilities) facilities.remove(x) else facilities.add(x) } } } }
+                PrimaryButton("Continue", loading = act.busy, enabled = !f["title"].isNullOrBlank() && (f["price"]?.toLongOrNull() ?: 0) > 0, whyDisabled = "Add a title and a price.") { save { step = 2 } }
+            }
+            2 -> {
+                H("Where is it?")
+                val provs = loc["provinces"].lm()
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { provs.forEach { p -> SeloChip(p["name"].str(), f["province"] == p["name"]) { f["province"] = p["name"].str() } } }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (provs.firstOrNull { it["name"] == f["province"] } ?: provs.firstOrNull())?.get("towns").ls().forEach { t -> SeloChip(t, f["town"] == t) { f["town"] = t } } }
+                SeloField("Area / neighbourhood (shown to buyers)", f["suburb"] ?: "", { f["suburb"] = it })
+                SeloField("Exact address or plot number (private)", f["exactAddress"] ?: "", { f["exactAddress"] = it }, singleLine = false)
+                CheckRow(approximate, { approximate = it }, "Show only the approximate area on the map until I confirm a viewing")
+                SeloField("Short description of the area (optional)", f["areaDescription"] ?: "", { f["areaDescription"] = it })
+                H("Photos and video")
+                Sub("Up to 5 genuine photos; the first is the cover. Don't edit out defects. One optional walk-around video.")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    photos.forEachIndexed { i, p -> Box { PropertyImage(photoUrls[p], Modifier.size(96.dp), if (i == 0) "COVER" else "${i + 1}")
+                        IconButton({ photos.removeAt(i) }, Modifier.align(Alignment.TopEnd).size(28.dp)) { Icon(Icons.Outlined.Close, "Remove photo", tint = Color.White) } } }
+                    if (photos.size < 5) Box(Modifier.size(96.dp).background(Selo.RedTint, RoundedCornerShape(12.dp)).clickable {
+                        pickPhotos.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Outlined.AddAPhoto, null, tint = Selo.Red); Text("${photos.size}/5", color = Selo.Red, fontSize = 12.sp) } }
+                }
+                OutlineButton(if (videoPath != null) "Walk-around video added ✓ · replace" else "Add a walk-around video (optional)") {
+                    pickVideo.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.VideoOnly)) }
+                SeloField("Description", f["description"] ?: "", { f["description"] = it }, singleLine = false)
+                if (id != null) OutlineButton("Write it for me (AI draft — you check it)") { act.run("re_aiDescribe", mapOf("id" to id)) { r -> f["description"] = r["description"].str(); if (f["title"].isNullOrBlank()) f["title"] = r["headline"].str()
+                    r["missing"].ls().takeIf { it.isNotEmpty() }?.let { app.info("Adding these would help buyers: ${it.joinToString()}") } } }
+                Sub("Be accurate: claims are checked against your details. No “guaranteed title” or “no risk” wording.")
+                BackNextRow(onBack = { step = 1 }, nextLabel = "Continue", loading = act.busy || uploading, nextEnabled = photos.isNotEmpty() && !f["town"].isNullOrBlank(), whyDisabled = "Add at least one photo and choose the town.", onNext = { save { step = 3 } })
+            }
+            3 -> {
+                H("Ownership and documents")
+                Sub("Your interest in the property")
+                vocab["interests"].lm().forEach { x -> RadioCard(f["interest"] == x["id"], x["label"].str()) { f["interest"] = x["id"].str() } }
+                if (f["interest"] != "OWNER") SeloField("Registered owner's name (private)", f["ownerName"] ?: "", { f["ownerName"] = it })
+                if (category !in listOf("LAND", "AGRICULTURAL")) { Sub("Tenure"); Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { vocab["tenures"].ls().forEach { t -> SeloChip(t, f["tenure"] == t) { f["tenure"] = t } } } }
+                SectionLabel("Property documents (private · reviewed separately from your seller verification)")
+                vocab["documents"].lm().forEach { d -> val k = d["key"].str()
+                    DocTile("${d["name"]}${if (d["mandatory"] == true) " · required" else ""}", docs[k] != null, Modifier.fillMaxWidth()) { docKey = k; pickDoc() } }
+                Sub("Buyers see “Documents reviewed” only after SeloNaChipa reviews them. That review isn't a lands-registry search or a legal opinion.")
+                if (purpose == "SALE") { CheckRow(acceptOffers, { acceptOffers = it }, "Accept offers"); CheckRow(buyNow, { buyNow = it }, "Allow Buy now at the asking price") }
+                BackNextRow(onBack = { step = 2 }, nextLabel = "Review and publish", loading = act.busy || uploading, nextEnabled = !f["interest"].isNullOrBlank(), whyDisabled = "Choose your interest in the property.",
+                    onNext = { save { r -> if (r["problems"].ls().isEmpty()) step = 4 } })
+            }
+            else -> PublishStep(id, purpose, category, open)
+        }
+    }
+}
+
+@Composable
+private fun PublishStep(id: String?, purpose: String, category: String, open: (String) -> Unit) {
+    val act = rememberReAct()
+    var featured by remember { mutableStateOf(false) }
+    val (fees, err, retry) = rememberRe("re_fees", mapOf("purpose" to purpose, "category" to category, "featured" to featured), key = featured)
+    var submitted by remember { mutableStateOf(false) }
+    var paid by remember { mutableStateOf<String?>(null) }
+    H("Publish")
+    if (fees == null) { ReLoading(err, retry); return }
+    SeloCard {
+        fees["lines"].lm().forEach { l -> Row(Modifier.padding(vertical = 2.dp)) { Text(l["label"].str(), Modifier.weight(1f)); Text(l["amountText"].str(), fontWeight = FontWeight.Bold) } }
+        HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Selo.Line)
+        Row { Text("Total", Modifier.weight(1f), fontWeight = FontWeight.Bold); Text(fees["totalText"].str(), fontWeight = FontWeight.ExtraBold, color = Selo.Red) }
+        Sub("Live for ${fees["listingDays"].num()} days. A commission is charged only if the property sells or lets through SeloNaChipa, as shown in each agreement.")
+    }
+    CheckRow(featured, { featured = it }, "Feature it for ${fees["featuredDays"].num()} days (shown first in the feed)")
+    NoteBox("After payment a moderator checks the listing (usually within a day) before it goes live.", Tone.INFO)
+    if (paid != null) { NoteBox(paid!!, Tone.OK); PrimaryButton("Go to my properties") { open("propertySeller/properties") }; return }
+    if (id == null) return
+    MsisdnPay("Pay ${fees["totalText"]} and submit", act.busy) { m ->
+        fun pay() = act.run("re_chargePay", mapOf("listingId" to id, "msisdn" to m, "featured" to featured)) { r -> paid = r["message"]?.str() ?: "Approve the payment on your phone. Your listing goes to review once it's confirmed." }
+        if (submitted) pay() else act.run("re_listingSubmit", mapOf("id" to id)) { submitted = true; pay() }
+    }
+}
+
+/* ================================================================== manage one listing */
+
+@Composable
+fun PropertySellerListingScreen(id: String, onBack: () -> Unit, open: (String) -> Unit) {
+    val act = rememberReAct()
+    var tick by remember { mutableIntStateOf(0) }
+    val (r, err, retry) = rememberRe("re_myListings", key = tick)
+    var payFor by remember { mutableStateOf<String?>(null) }
+    RePage("Manage listing", null, onBack) {
+        if (r == null) { ReLoading(err, retry); return@RePage }
+        val c = r["listings"].lm().firstOrNull { it["id"] == id } ?: run { NoteBox("Listing not found.", Tone.WARN); return@RePage }
+        val st = c["status"].str()
+        PropertyCard(c, { open("property/$id") })
+        SeloCard { Row(verticalAlignment = Alignment.CenterVertically) { StatusChip(LISTING_LABEL[st] ?: st, listingTone(st)); Spacer(Modifier.width(8.dp)); c["expiresAtMs"]?.let { Sub("live until ${dateText(it)}") } }
+            Sub("${c["views"].num()} views · ${c["saves"].num()} saves · ${c["enquiries"].num()} enquiries · ${c["offersCount"].num()} offers")
+            Sub("Documents: ${c["docReview"].mp()["label"].str()}")
+            c["raw"].mp()["rejectionReason"]?.str()?.let { NoteBox("Changes needed: $it", Tone.WARN) } }
+        if (st !in listOf("UNDER_OFFER", "RESERVED", "SOLD", "RENTED")) OutlineButton("Edit details, photos and documents") { open("propertyEdit/$id") }
+        if (st in listOf("DRAFT", "PENDING_PAYMENT", "REJECTED")) PrimaryButton("Pay listing fee and submit") { payFor = "fee" }
+        if (st == "ACTIVE") { OutlineButton("Feature it") { payFor = "featured" }; OutlineButton("Pause") { act.run("re_listingStatus", mapOf("id" to id, "action" to "pause"), "Paused.") { tick++ } }
+            OutlineButton(if (c["purpose"] == "RENT") "Mark as rented elsewhere" else "Mark as sold elsewhere") { act.run("re_listingStatus", mapOf("id" to id, "action" to if (c["purpose"] == "RENT") "rented" else "sold"), "Updated.") { tick++ } } }
+        if (st == "PAUSED") OutlineButton("Reactivate") { act.run("re_listingStatus", mapOf("id" to id, "action" to "reactivate"), "Live again.") { tick++ } }
+        if (st in listOf("ACTIVE", "PAUSED", "EXPIRED")) OutlineButton("Renew for another period") { payFor = "renewal" }
+        OutlineButton("Offers on this property") { open("propertySeller/offers") }
+        if (st in listOf("DRAFT", "ACTIVE", "PAUSED", "SOLD", "RENTED", "EXPIRED", "REJECTED", "PENDING_PAYMENT")) TextButton({ act.run("re_listingStatus", mapOf("id" to id, "action" to "archive"), "Archived.") { onBack() } }) { Text("Archive", color = Selo.Mute) }
+        payFor?.let { what -> SeloCard {
+            SectionLabel(when (what) { "featured" -> "Feature this listing"; "renewal" -> "Renew this listing"; else -> "Listing fee" })
+            MsisdnPay("Pay", act.busy) { m ->
+                val data = mapOf("listingId" to id, "msisdn" to m, "featured" to (what == "featured"), "renewal" to (what == "renewal"))
+                if (what == "fee" && st != "PENDING_PAYMENT") act.run("re_listingSubmit", mapOf("id" to id)) { act.run("re_chargePay", data) { payFor = null; tick++ } }
+                else act.run("re_chargePay", data) { payFor = null; tick++ } } } }
+    }
+}
