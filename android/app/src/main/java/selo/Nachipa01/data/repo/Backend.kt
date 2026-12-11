@@ -310,6 +310,10 @@ interface Backend {
     suspend fun rideDemand(lat: Double?, lng: Double?): String = "Thanks. We've noted that you want rides here."
     suspend fun tripRequest(pickup: Place, dropoff: Place, seats: Int, categoryId: String, expectedFareNgwee: Long, walletMsisdn: String, shareWithContacts: Boolean, note: String): String = throw BackendException(TRIPS_OFF)
     suspend fun tripRetryPayment(tripId: String, walletMsisdn: String): Unit = throw BackendException(TRIPS_OFF)
+    /** Rider: per-service approvals, document expiry and reliability; `set` updates operator details or requests services. */
+    suspend fun riderOperatorProfile(set: Map<String, Any?>? = null): OperatorProfile? = null
+    /** Pay at boarding: sends the mobile money prompt once the driver has checked the PIN. */
+    suspend fun tripPay(tripId: String, walletMsisdn: String): Unit = throw BackendException(TRIPS_OFF)
     suspend fun tripGet(tripId: String): TripDetail = throw BackendException(TRIPS_OFF)
     suspend fun tripMine(): List<TripRow> = emptyList()
     suspend fun tripVerifyDriver(tripId: String, code: String): Boolean = throw BackendException(TRIPS_OFF)
@@ -323,7 +327,8 @@ interface Backend {
     suspend fun riderWithdrawTrip(tripId: String, reason: String): Unit = throw BackendException(TRIPS_OFF)
     suspend fun riderTripArrived(tripId: String, lat: Double?, lng: Double?): Unit = throw BackendException(TRIPS_OFF)
     /** A wrong PIN throws with the attempts left. */
-    suspend fun riderTripStart(tripId: String, pin: String): Unit = throw BackendException(TRIPS_OFF)
+    /** Boarding trips: a correct PIN returns "AWAITING_PAYMENT"; once paid, calling again (no PIN) starts: "IN_PROGRESS". */
+    suspend fun riderTripStart(tripId: String, pin: String): String = throw BackendException(TRIPS_OFF)
     /** Returns the new status: COMPLETED or AWAITING_CONFIRMATION. */
     suspend fun riderTripEnd(tripId: String, lat: Double?, lng: Double?): String = throw BackendException(TRIPS_OFF)
 }

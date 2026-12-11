@@ -68,3 +68,40 @@ This audit was written before any mobility code changed. It covers the SeloNaChi
 - **If Bike rides are already priced and on in a country**, they stop finding drivers after this deploy until a Super Admin adds Motorbike to that country's passenger vehicles. This is the PRD's default; check the Mobility Control Centre before deploying.
 - Van riders who carry passengers today are in the same position: Van must be authorised for passengers per country.
 - Van, pickup and truck riders stop receiving parcels below their minimum load (defaults are in §3, editable).
+- Riders from before this change keep the jobs they had: ID-verified riders with no `serviceApprovals` count as approved for what their vehicle and saved `services` allowed. Riders who never saved `services` keep parcels and cargo, but not passengers; they ask for passengers in the app ("Services you offer").
+
+## 6. Completion report (v7.28.0)
+
+**Built (server, commit a6802b0)**
+- Pay at boarding: booking is free. After the PIN check the trip moves to `AWAITING_PAYMENT`, then the passenger pays (`trip_pay`, up to 5 attempts, each `trips/{id}/payments/{ref}`). The Lipila callback moves it to `PAYMENT_CONFIRMED`, and only then can the driver start. The callback is idempotent: duplicate, late or superseded successes are refunded. On timeout the booking is released with no charge.
+- Cancellations: a driver hand-back before payment costs nothing and the trip goes back to dispatch. Between payment and start, the payment is refunded automatically. A passenger cancel refunds whatever is held.
+- Reliability: events (accept, complete, counted and exempt cancels, false arrivals), warning, pause, staff review alert, admin lift with reason. Safety, breakdown, emergency and passenger no-show cancels never count.
+- Operator types and per-service approvals, documents per type (cyclists are never asked for a licence), expiry reminders at 30/7/1 days and on expiry (`scheduled_mobilityExpiry`, new function), and expired documents blocking dispatch.
+- Vehicle matrix: passengers by Car and SUV only by default. Widening needs a Super Admin plus `AUTHORISE`. Parcel min/max kg and dimensions per vehicle are enforced at quote, create, broadcast and accept.
+
+**Built (apps and back office, this commit)**
+- Rider sign-up starts with "What type of service do you want to provide?". The documents asked for follow the type.
+- Rider "Services you offer": status per service, the reason for any pause, "ask to offer", renewed document dates sent for review, the next expiry, and the pause notice. The Rides menu shows only when passengers are approved and allowed.
+- Passenger trip screens: no charge at booking, a "Pay at pickup" card with a countdown, and cancel labels ("no charge" / "full refund").
+- Driver trip screens: Verify PIN → waiting for payment → Start trip, plus a hand-back with a reason.
+- Back office **Mobility Control Centre** (`/mobility`):
+  - driver registry with filters (waiting, paused, expiring);
+  - approve, reject, suspend and reinstate per service, with the missing documents shown;
+  - lift a pause;
+  - country passenger vehicles, car parcels, load limits, reliability thresholds and payment timeout.
+  - Live rides and refunds stay in the Safety Command Centre.
+
+**Tests**
+- 743 unit tests, including 21 mobility tests.
+- Full emulator suite: 43 files, 539 tests, including 14 mobility acceptance tests for PRD §16. They cover pay-at-boarding, timeout, double callbacks, cancellations, reliability, onboarding, the vehicle matrix, load ranges, and malicious calls (paying for someone else's trip, starting without payment, self-approval, config writes by non-super-admins).
+- The back office was checked in demo mode.
+
+**Security notes**
+- Every state change is checked on the server. The app's buttons are convenience only.
+- A rider can't write `serviceApprovals`, `operator` or `reliability`: they go through callables, and the existing user rules block direct writes.
+- Only a Super Admin changes `config/mobility`. Widening needs `AUTHORISE`, and every change is audited.
+- The licence number is stored only in `private/kyc`.
+
+**Not done yet (Phase C/D)**
+- Book for someone else, carpooling (the switch exists and stays off), driver offers, scheduled rides, corporate rides, preferences and multi-stop.
+- Passenger rides stay off until a country has verified drivers, Lipila collections and Guardian on (PRD launch rule).

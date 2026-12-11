@@ -231,9 +231,14 @@ private fun pagesFor(role: Role, bank: List<SecurityQuestion>): List<Page> {
             Page("Agreement & fee", 6, 8, { s -> terms(s, "conduct", "terms") }) { AgentAgreement(it) },
         )
         Role.RIDER -> listOf(
-            Page("You & your NRC", 1, 2, { s -> req(s, "firstName" to "first name", "surname" to "surname") ?: mobileProblem(s) ?: idProblem(s) }) { RiderPersonal(it) },
-            Page("Licence & photo", 3, 4, { s -> docs(s, "licenceFront", "licenceBack", "portrait") }) { RiderLicence(it) },
-            Page("Your vehicle", 5, 5, { s -> req(s, "make" to "make", "model" to "model", "plate" to "number plate") ?: docs(s, "vehicle") }) { RiderVehicle(it) },
+            Page("Your service & NRC", 1, 2, { s -> (if (s["operatorType"].isBlank()) "Choose the type of service you want to provide." else null)
+                ?: req(s, "firstName" to "first name", "surname" to "surname") ?: mobileProblem(s) ?: idProblem(s) }) { OperatorTypePicker(it); RiderPersonal(it) },
+            // Cyclists are never asked for a driving licence: only a profile photo.
+            Page("Licence & photo", 3, 4, { s -> if (isCyclist(s)) docs(s, "portrait") else docs(s, "licenceFront", "licenceBack", "portrait")
+                ?: req(s, "licenceClass" to "licence class") ?: dateProblem(s, "licenceExpiry", "licence expiry date", required = true) }) { RiderLicence(it) },
+            Page("Your vehicle", 5, 5, { s -> if (isCyclist(s)) null else req(s, "make" to "make", "model" to "model", "plate" to "number plate") ?: docs(s, "vehicle", "blueBook")
+                ?: (if (wantsPassengers(s)) docs(s, "insurance") else null) ?: dateProblem(s, "insuranceExpiry", "insurance expiry date", required = wantsPassengers(s))
+                ?: dateProblem(s, "roadworthyExpiry", "roadworthiness expiry date", required = false) }) { RiderVehicle(it) },
             Page("Area & hours", 6, 7, { s -> req(s, "area" to "home area") ?: if (s.hours.none { it.value }) "Choose at least one working day." else null }) { RiderArea(it) },
             Page("Payout wallet", 8, 8, ::validateWallet) { WalletPage(it, "Where should we pay you?") },
             sec(9),
@@ -293,8 +298,18 @@ private fun kycProblem(s: RegState): String? =
 private fun idProblem(s: RegState): String? = Validation.idProblem(s["idType"], s["idNumber"])
     ?: Validation.idPhotos(s["idType"]).firstOrNull { it.first !in s.docs }?.let { "Add a photo of your ${it.second.lowercase()} — take one or choose it from your gallery." }
 
+private fun isCyclist(s: RegState) = s["operatorType"] == "CYCLIST"
+private fun wantsPassengers(s: RegState) = "passenger" in (s.chips["services"] ?: emptySet<String>()) && "passenger" in OPERATOR_SERVICES[s["operatorType"]].orEmpty()
+/** Dates as YYYY-MM-DD (the server checks them too); an expired document can't be submitted. */
+private fun dateProblem(s: RegState, key: String, label: String, required: Boolean): String? {
+    val v = s[key].trim()
+    if (v.isBlank()) return if (required) "Enter the $label (YYYY-MM-DD)." else null
+    val d = runCatching { java.time.LocalDate.parse(v) }.getOrNull() ?: return "Enter the $label as YYYY-MM-DD."
+    return if (d.isBefore(java.time.LocalDate.now())) "The $label has passed. Renew it before you apply." else null
+}
 private fun docLabel(k: String) = mapOf("businessReg" to "certificate of incorporation", "nrcFront" to "NRC (front)", "nrcBack" to "NRC (back)", "portrait" to "face (portrait)",
-    "licenceFront" to "driver's licence (front)", "licenceBack" to "driver's licence (back)", "vehicle" to "vehicle")[k] ?: k
+    "licenceFront" to "driver's licence (front)", "licenceBack" to "driver's licence (back)", "vehicle" to "vehicle", "blueBook" to "vehicle registration (blue book)",
+    "insurance" to "insurance certificate", "roadworthy" to "roadworthiness certificate")[k] ?: k
 
 private val buyerCats = listOf("Fresh produce", "Fast food", "Electronics", "Fashion", "Home", "Beauty", "Hardware", "Baby", "Groceries")
 private val BIG_TICKET = setOf(selo.Nachipa01.domain.RestaurantForm.CAR_DEALER, selo.Nachipa01.domain.RestaurantForm.REAL_ESTATE)
@@ -700,10 +715,50 @@ private fun RiderPersonal(s: RegState) {
     LaunchedEffect(s["firstName"], s["surname"]) { s.set("fullName", listOf(s["firstName"], s["otherName"], s["surname"]).filter { it.isNotBlank() }.joinToString(" ")) }
 }
 
+/** Operator types (functions/src/mobility/model.ts): what each can drive and which services it may ask for. */
+internal val OPERATOR_TYPES = listOf("CYCLIST" to "Cyclist", "MOTORCYCLE" to "Motorcycle", "CAR" to "Car", "VAN" to "Van", "TRUCK" to "Truck")
+internal val OPERATOR_VEHICLES = mapOf("CYCLIST" to listOf("Bicycle", "On foot"), "MOTORCYCLE" to listOf("Motorbike"), "CAR" to listOf("Car", "SUV"),
+    "VAN" to listOf("Van", "Pickup"), "TRUCK" to listOf("Small truck", "Medium truck", "Heavy truck"))
+internal val OPERATOR_SERVICES = mapOf("CYCLIST" to listOf("parcels"), "MOTORCYCLE" to listOf("parcels", "passenger"), "CAR" to listOf("passenger", "parcels"),
+    "VAN" to listOf("parcels", "cargo", "passenger"), "TRUCK" to listOf("cargo", "passenger"))
+private val OPERATOR_HINT = mapOf("CYCLIST" to "Bicycle or on foot · light parcels · no licence needed", "MOTORCYCLE" to "Parcels up to 15 kg",
+    "CAR" to "Passenger rides and parcels", "VAN" to "Parcels from 5 kg and cargo", "TRUCK" to "Cargo from 100 kg")
+private val OPERATOR_ICON = mapOf("CYCLIST" to Icons.Outlined.PedalBike, "MOTORCYCLE" to Icons.Outlined.TwoWheeler, "CAR" to Icons.Outlined.DirectionsCar,
+    "VAN" to Icons.Outlined.AirportShuttle, "TRUCK" to Icons.Outlined.LocalShipping)
+
+/** The first question for a rider: what type of service they'll provide. Everything after adapts to it. */
+@Composable
+private fun OperatorTypePicker(s: RegState) {
+    H("What type of service do you want to provide?", 14)
+    OPERATOR_TYPES.chunked(2).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        row.forEach { (k, label) ->
+            val on = s["operatorType"] == k
+            Column(Modifier.weight(1f).background(if (on) Selo.RedTint else Color.White, RoundedCornerShape(12.dp))
+                .border(1.6.dp, if (on) Selo.Red else Selo.Line, RoundedCornerShape(12.dp)).clickable {
+                    s.set("operatorType", k); s.set("vehicleType", OPERATOR_VEHICLES.getValue(k).first())
+                    s.chips["services"] = OPERATOR_SERVICES.getValue(k).take(1).toSet() }.padding(12.dp)) {
+                Icon(OPERATOR_ICON.getValue(k), null, tint = Selo.Red, modifier = Modifier.size(28.dp))
+                Text(label, fontWeight = FontWeight.ExtraBold, color = if (on) Selo.Red else Selo.Ink)
+                Text(OPERATOR_HINT.getValue(k), fontSize = 11.sp, color = Selo.Mute)
+            }
+        }
+        if (row.size == 1) Spacer(Modifier.weight(1f))
+    } }
+    Spacer(Modifier.height(6.dp))
+}
+
 @Composable
 private fun RiderLicence(s: RegState) {
-    H("Driver's licence", 14)
-    DocGrid(s, listOf("licenceFront" to "Licence front", "licenceBack" to "Licence back"))
+    if (!isCyclist(s)) {
+        H("Driver's licence", 14)
+        DocGrid(s, listOf("licenceFront" to "Licence front", "licenceBack" to "Licence back"))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            F(s, "licenceClass", "Licence class *", m = Modifier.weight(1f), ph = when (s["operatorType"]) { "MOTORCYCLE" -> "A"; "TRUCK" -> "C"; else -> "B" })
+            F(s, "licenceExpiry", "Expiry date *", m = Modifier.weight(1f), ph = "YYYY-MM-DD")
+        }
+        F(s, "licenceNumber", "Licence number", ph = "As printed on the licence")
+        Sub("We remind you before it expires. Requests that need it stop when it has expired.")
+    } else NoteBox("Cyclists don't need a driving licence. We only need your photo and ID.", Tone.OK, Icons.Outlined.CheckCircle)
     H("Profile photo", 14)
     val pick = rememberSelfieCapture { s.docs["portrait"] = it; s.autosave() }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -722,6 +777,27 @@ val RIDER_LARGE_VEHICLES = listOf("Car", "SUV", "Pickup", "Van", "Small truck", 
 
 @Composable
 private fun RiderVehicle(s: RegState) {
+    val type = s["operatorType"]
+    if (type.isNotBlank()) {
+        val list = OPERATOR_VEHICLES.getValue(type)
+        H("Your vehicle", 14)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            list.forEach { v -> SeloChip(v, s["vehicleType"].ifBlank { list.first() } == v) { s.set("vehicleType", v) } }
+        }
+        if (type != "CYCLIST") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { F(s, "make", "Make *", m = Modifier.weight(1f), ph = "Toyota"); F(s, "model", "Model *", m = Modifier.weight(1f), ph = "Corolla") }
+            F(s, "plate", "Number plate *", ph = "ABC 1234 ZM")
+            if (type == "VAN" || type == "TRUCK") F(s, "capacityKg", "Load capacity (kg)", ph = "e.g. 1500")
+            DocGrid(s, listOf("vehicle" to "Vehicle photo *", "blueBook" to "Registration (blue book) *", "insurance" to "Insurance certificate", "roadworthy" to "Roadworthiness"))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                F(s, "insuranceExpiry", "Insurance expiry", m = Modifier.weight(1f), ph = "YYYY-MM-DD")
+                F(s, "roadworthyExpiry", "Roadworthy expiry", m = Modifier.weight(1f), ph = "YYYY-MM-DD")
+            }
+        } else DocGrid(s, listOf("vehicle" to "Bicycle photo (optional)"))
+        RiderServicesPicker(s)
+        NoteBox("Each service is approved separately after our team checks your documents. Changing your vehicle later sends it back for re-verification.")
+        return
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("Motorbike" to "Up to 10 km jobs", "Bicycle" to "Short trips, up to 4 km").forEach { (v, sub) ->
             val on = s["vehicleType"].ifBlank { "Motorbike" } == v
@@ -755,17 +831,24 @@ internal fun riderServicesOf(s: RegState): Map<String, Any?> {
     val v = s["vehicleType"].ifBlank { "Motorbike" }
     val (p, d, c) = riderCan(v)
     val on = s.chips["services"] ?: setOf("parcels")
+    val allowed = OPERATOR_SERVICES[s["operatorType"]]
     val services = mapOf("passenger" to (p && "passenger" in on), "parcels" to (d && "parcels" in on), "cargo" to (c && "cargo" in on))
+        .mapValues { (k, x) -> x && (allowed == null || k in allowed) }
     val cls = s["passengerClass"].ifBlank { if (v == "SUV") "comfort" else "ordinary" }
-    return mapOf("services" to services, "passengerClass" to if (services["passenger"] == true && v != "Motorbike") cls else null)
+    // requestedServices: each one is reviewed and approved on its own (PENDING until then).
+    return mapOf("services" to services, "requestedServices" to services.filterValues { it }.keys.toList(),
+        "passengerClass" to if (services["passenger"] == true && v != "Motorbike") cls else null)
 }
 
 @Composable
 private fun RiderServicesPicker(s: RegState) {
     val v = s["vehicleType"].ifBlank { "Motorbike" }
-    val (p, d, c) = riderCan(v)
+    val (p0, d0, c0) = riderCan(v)
+    val allowed = OPERATOR_SERVICES[s["operatorType"]]
+    val p = p0 && (allowed == null || "passenger" in allowed); val d = d0 && (allowed == null || "parcels" in allowed); val c = c0 && (allowed == null || "cargo" in allowed)
     val on = s.chips["services"] ?: setOf("parcels")
-    H("Services you offer", 14)
+    H("Services you want to offer", 14)
+    if (p && v in setOf("Motorbike", "Van", "Pickup")) Sub("Passenger rides by ${v.lowercase()} need your country to allow them; you can ask now and we'll review it.")
     SeloCard(padding = 6.dp) {
         if (p) SwitchRow("Passenger rides", "passenger" in on, { s.chips["services"] = if (it) on + "passenger" else on - "passenger" },
             sub = if (v == "Motorbike") "Carry one passenger (Bike rides)" else "Carry passengers booked through Book a Ride")

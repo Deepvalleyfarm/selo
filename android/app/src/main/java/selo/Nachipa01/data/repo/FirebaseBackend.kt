@@ -1369,6 +1369,17 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         call("trip_request", mapOf("pickup" to pickup.toTripPlace(), "dropoff" to dropoff.toTripPlace(), "seats" to seats, "categoryId" to categoryId,
             "expectedFareNgwee" to expectedFareNgwee, "walletMsisdn" to walletMsisdn, "shareWithContacts" to shareWithContacts, "note" to note))["tripId"] as String
     override suspend fun tripRetryPayment(tripId: String, walletMsisdn: String) { call("trip_retryPayment", mapOf("tripId" to tripId, "walletMsisdn" to walletMsisdn)) }
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun riderOperatorProfile(set: Map<String, Any?>?): OperatorProfile {
+        val r = call("rider_operatorProfile", if (set != null) mapOf("set" to set) else emptyMap())
+        val o = r["operator"] as? Map<*, *>; val n = r["nextExpiry"] as? Map<*, *>; val rel = r["reliability"] as? Map<*, *>
+        return OperatorProfile(r["operatorType"] as? String, r["operatorLabel"] as? String, r["vehicle"] as? String,
+            (r["services"] as? List<Map<*, *>>).orEmpty().map { ServiceApproval(it["service"] as String, it["label"] as? String ?: "", it["status"] as? String ?: "NOT_REQUESTED",
+                it["reason"] as? String, it["problem"] as? String) },
+            o?.get("licenceClass") as? String, o?.num("licenceExpiryMs")?.toLong(), o?.num("insuranceExpiryMs")?.toLong(), o?.num("roadworthyExpiryMs")?.toLong(),
+            n?.get("doc") as? String, n?.num("days")?.toInt(), r["operatorPending"] != null, rel?.num("score")?.toInt() ?: 80, rel?.num("restrictedUntilMs")?.toLong())
+    }
+    override suspend fun tripPay(tripId: String, walletMsisdn: String) { call("trip_pay", mapOf("tripId" to tripId, "walletMsisdn" to walletMsisdn)) }
     override suspend fun tripGet(tripId: String): TripDetail {
         val r = call("trip_get", mapOf("tripId" to tripId))
         val p = r["passenger"] as? Map<*, *>
@@ -1378,7 +1389,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             (r["dropoff"] as? Map<*, *>)?.toTripPlace() ?: TripPlace("", 0.0, 0.0), r.num("seats")?.toInt() ?: 1, r.num("distanceKm")?.toDouble() ?: 0.0, r.num("etaMin")?.toInt() ?: 0,
             r["vehicleLabel"] as? String ?: "", r["currency"] as? String ?: "ZMW", r.num("fareNgwee")?.toLong(), r.num("driverEarningsNgwee")?.toLong(),
             r["paymentStatus"] as? String, r["paymentFailure"] as? String, p?.get("name") as? String, p?.get("msisdn") as? String, d,
-            r["boardingPin"] as? String, r["shareUrl"] as? String, r["shareWithContacts"] == true, r["overdue"] == true, r["canConfirm"] == true)
+            r["boardingPin"] as? String, r["shareUrl"] as? String, r["shareWithContacts"] == true, r["overdue"] == true, r["canConfirm"] == true,
+            r["payAt"] as? String ?: "REQUEST", r.num("payDueByMs")?.toLong(), r["canPay"] == true, r["paymentConfirmed"] == true, r["walletMsisdn"] as? String, r["canCancel"] == true)
     }
     @Suppress("UNCHECKED_CAST")
     override suspend fun tripMine(): List<TripRow> = (call("trip_mine", emptyMap())["trips"] as? List<Map<*, *>>).orEmpty().map {
@@ -1400,6 +1412,6 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun riderDeclineTrip(tripId: String) { call("rider_declineTrip", mapOf("tripId" to tripId)) }
     override suspend fun riderWithdrawTrip(tripId: String, reason: String) { call("rider_withdrawTrip", mapOf("tripId" to tripId, "reason" to reason)) }
     override suspend fun riderTripArrived(tripId: String, lat: Double?, lng: Double?) { call("rider_tripArrived", mapOf("tripId" to tripId, "lat" to lat, "lng" to lng)) }
-    override suspend fun riderTripStart(tripId: String, pin: String) { call("rider_tripStart", mapOf("tripId" to tripId, "pin" to pin)) }
+    override suspend fun riderTripStart(tripId: String, pin: String) = call("rider_tripStart", mapOf("tripId" to tripId, "pin" to pin))["status"] as? String ?: "IN_PROGRESS"
     override suspend fun riderTripEnd(tripId: String, lat: Double?, lng: Double?) = call("rider_tripEnd", mapOf("tripId" to tripId, "lat" to lat, "lng" to lng))["status"] as? String ?: "COMPLETED"
 }

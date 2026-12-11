@@ -84,6 +84,8 @@ fun MoreMenu(profile: RiderProfile?, open: (String) -> Unit, onLogout: () -> Uni
     val app = LocalAppState.current
     val threads by app.backend.chatThreads().collectAsState(emptyList())
     val notes by app.backend.notifications().collectAsState(emptyList())
+    var op by remember { mutableStateOf<selo.Nachipa01.data.model.OperatorProfile?>(null) }
+    LaunchedEffect(Unit) { op = runCatching { app.backend.riderOperatorProfile() }.getOrNull() }
     Column(Modifier.fillMaxSize()) {
         RiderTitle("More")
         Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -95,7 +97,8 @@ fun MoreMenu(profile: RiderProfile?, open: (String) -> Unit, onLogout: () -> Uni
             Column(Modifier.background(Color.White, RoundedCornerShape(14.dp))) {
                 MenuRow(Icons.Outlined.HealthAndSafety, "Safety Centre · SOS") { open("safety") }
                 if (app.guardian.value?.on == true) MenuRow(Icons.Outlined.ContactPhone, "Guardian · trusted contacts & distress PIN") { app.navRequest.value = "guardian" }
-                if (app.guardian.value?.tripsOn == true) MenuRow(Icons.Outlined.LocalTaxi, "Rides · passenger trips") { app.navRequest.value = "riderTrips" }
+                // Rides only for drivers approved (and allowed in their country) to carry passengers.
+                if (app.guardian.value?.tripsOn == true && op?.can("passenger") == true) MenuRow(Icons.Outlined.LocalTaxi, "Rides · passenger trips") { app.navRequest.value = "riderTrips" }
                 MenuRow(Icons.Outlined.Groups, "My Growth Network · invite & earn") { app.navRequest.value = "growth" }
                 MenuRow(Icons.Outlined.Assessment, "Monthly performance report") { open("report") }
                 MenuRow(Icons.Outlined.Chat, "Messages", threads.sumOf { it.unread }) { open("messages") }
@@ -679,9 +682,14 @@ fun RiderServicesScreen(profile: RiderProfile?, back: () -> Unit) {
     var cls by remember(profile) { mutableStateOf(profile?.passengerClass ?: if (v == "SUV") "comfort" else "ordinary") }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+    var op by remember { mutableStateOf<selo.Nachipa01.data.model.OperatorProfile?>(null) }
+    var opTick by remember { mutableStateOf(0) }
+    LaunchedEffect(opTick) { op = runCatching { app.backend.riderOperatorProfile() }.getOrNull() }
     Column(Modifier.fillMaxSize()) {
         RiderTitle("Services you offer", onBack = back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            op?.let { o -> ServiceApprovalsCard(o) { set -> scope.launch { runCatching { app.backend.riderOperatorProfile(set) }
+                .onSuccess { app.ok("Sent for review"); opTick++ }.onFailure { app.fail(it.message) } } } }
             Text("Your vehicle: $v. You're offered only the jobs you switch on here.", color = Selo.Mute, fontSize = 13.sp)
             SwitchRow("Passenger rides", passenger && canPassenger, { passenger = it }, enabled = canPassenger,
                 sub = if (canPassenger) "Carry people. Needs ID verification." else "Needs a motorbike, car, SUV or van.")
@@ -706,6 +714,57 @@ fun RiderServicesScreen(profile: RiderProfile?, back: () -> Unit) {
                         .onSuccess { app.ok("Services saved"); back() }.onFailure { err = it.message }
                     busy = false
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Each service is approved on its own (mobility): its status, and why it can't take requests right now (expired
+ * document, waiting for review, not allowed in the country, paused after cancellations). Ask for a service, or send
+ * renewed document dates for review.
+ */
+@Composable
+private fun ServiceApprovalsCard(o: selo.Nachipa01.data.model.OperatorProfile, onSet: (Map<String, Any?>) -> Unit) {
+    var renew by remember { mutableStateOf(false) }
+    var lic by remember { mutableStateOf("") }; var ins by remember { mutableStateOf("") }; var rw by remember { mutableStateOf("") }
+    val day = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.UK)
+    Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("${o.operatorLabel ?: "Rider"} · approvals", fontWeight = FontWeight.ExtraBold)
+        o.services.forEach { a ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(a.label, fontWeight = FontWeight.Bold)
+                    (a.problem ?: a.reason)?.let { Text(it, color = Selo.Mute, fontSize = 12.sp) }
+                }
+                val (label, tone) = when (a.status) {
+                    "APPROVED" -> (if (a.problem == null) "Active" else "Paused") to (if (a.problem == null) Tone.OK else Tone.WARN)
+                    "PENDING" -> "Under review" to Tone.INFO; "SUSPENDED" -> "Suspended" to Tone.WARN; "REJECTED" -> "Rejected" to Tone.GREY
+                    else -> "Not requested" to Tone.GREY
+                }
+                StatusChip(label, tone)
+            }
+            if (a.status == "NOT_REQUESTED" || a.status == "REJECTED") TextButton({ onSet(mapOf("requestServices" to listOf(a.service))) }) { Text("Ask to offer ${a.label.lowercase()}", color = Selo.Red) }
+        }
+        if (o.restrictedUntilMs != null && o.restrictedUntilMs > System.currentTimeMillis())
+            NoteBox("New requests are paused until ${java.text.SimpleDateFormat("HH:mm, d MMM", java.util.Locale.UK).format(java.util.Date(o.restrictedUntilMs))} after repeated cancellations.", Tone.WARN)
+        if (o.operatorType != null && o.operatorType != "CYCLIST") {
+            HorizontalDivider(color = Selo.Line)
+            Text("Documents", fontWeight = FontWeight.Bold)
+            o.licenceClass?.let { Text("Licence class $it", fontSize = 13.sp) }
+            listOf("Licence" to o.licenceExpiryMs, "Insurance" to o.insuranceExpiryMs, "Roadworthiness" to o.roadworthyExpiryMs).forEach { (k, t) ->
+                if (t != null) Text("$k expires ${day.format(java.util.Date(t))}", fontSize = 13.sp, color = if (t < System.currentTimeMillis()) Selo.Red else Selo.Ink) }
+            if (o.nextExpiryDays != null && o.nextExpiryDays <= 30) NoteBox(if (o.nextExpiryDays < 0) "Your ${o.nextExpiryDoc} has expired. Send the renewed one." else "Your ${o.nextExpiryDoc} expires in ${o.nextExpiryDays} days.", Tone.WARN)
+            if (o.pendingReview) NoteBox("Renewed details are with our team for review.", Tone.INFO)
+            if (!renew) TextButton({ renew = true }) { Text("I've renewed a document", color = Selo.Red) }
+            else {
+                SeloField("New licence expiry (YYYY-MM-DD)", lic, { lic = it.take(10) })
+                SeloField("New insurance expiry (YYYY-MM-DD)", ins, { ins = it.take(10) })
+                SeloField("New roadworthiness expiry (YYYY-MM-DD)", rw, { rw = it.take(10) })
+                Text("Upload the renewed document photo in Verification documents too; staff check it before the new date counts.", color = Selo.Mute, fontSize = 12.sp)
+                PrimaryButton("Send for review", enabled = listOf(lic, ins, rw).any { it.length == 10 }) {
+                    onSet(mapOf("operator" to buildMap { if (lic.length == 10) put("licenceExpiry", lic); if (ins.length == 10) put("insuranceExpiry", ins); if (rw.length == 10) put("roadworthyExpiry", rw)
+                        o.licenceClass?.let { put("licenceClass", it) } })); renew = false }
             }
         }
     }

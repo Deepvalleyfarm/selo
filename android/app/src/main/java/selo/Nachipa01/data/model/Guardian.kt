@@ -28,6 +28,9 @@ data class TripDetail(
     val vehicleLabel: String, val currency: String, val fareNgwee: Long?, val driverEarningsNgwee: Long?, val paymentStatus: String?, val paymentFailure: String?,
     val passengerName: String?, val passengerMsisdn: String?, val driver: TripDriver?, val boardingPin: String?, val shareUrl: String?,
     val shareWithContacts: Boolean, val overdue: Boolean, val canConfirm: Boolean,
+    /** "BOARDING": the passenger pays once the driver has arrived and checked the PIN (no charge at booking). */
+    val payAt: String = "REQUEST", val payDueByMs: Long? = null, val canPay: Boolean = false, val paymentConfirmed: Boolean = false,
+    val walletMsisdn: String? = null, val canCancel: Boolean = false,
 )
 data class TripRow(val id: String, val asRole: String, val status: String, val pickup: String, val dropoff: String, val vehicleLabel: String,
                    val currency: String, val amountNgwee: Long, val createdAtMs: Long?)
@@ -35,4 +38,15 @@ data class TripOffer(val id: String, val pickup: String, val dropoff: String, va
                      val currency: String, val driverEarningsNgwee: Long)
 data class TripOffers(val offers: List<TripOffer>, val activeTripId: String?)
 
-val ACTIVE_TRIP_STATES = setOf("PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "IN_PROGRESS", "AWAITING_CONFIRMATION")
+/** One service a rider can offer, approved on its own (mobility). problem = why they can't take it right now (null = they can). */
+data class ServiceApproval(val service: String, val label: String, val status: String, val reason: String?, val problem: String?)
+data class OperatorProfile(val operatorType: String?, val operatorLabel: String?, val vehicle: String?, val services: List<ServiceApproval>,
+                           val licenceClass: String?, val licenceExpiryMs: Long?, val insuranceExpiryMs: Long?, val roadworthyExpiryMs: Long?,
+                           val nextExpiryDoc: String?, val nextExpiryDays: Int?, val pendingReview: Boolean, val reliabilityScore: Int, val restrictedUntilMs: Long?) {
+    fun can(service: String) = services.any { it.service == service && it.problem == null }
+}
+
+val ACTIVE_TRIP_STATES = setOf("PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS", "AWAITING_CONFIRMATION")
+/** Why a driver hands a trip back (safety, breakdown, emergency and passenger no-show don't count against them). */
+val DRIVER_CANCEL_REASONS = listOf("PASSENGER_NO_SHOW" to "Passenger didn't come", "SAFETY" to "I don't feel safe", "VEHICLE_BREAKDOWN" to "Vehicle broke down",
+    "EMERGENCY" to "Emergency", "WRONG_PICKUP" to "Wrong pickup point", "TOO_FAR" to "Pickup too far", "PERSONAL" to "Personal reason", "OTHER" to "Other")

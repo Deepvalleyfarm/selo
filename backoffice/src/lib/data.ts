@@ -56,6 +56,37 @@ const growthDemoCfg = { enabled: true, accrualEnabled: true, campaignsEnabled: t
   tiers: [{ name: "Starter", minRevenueClients: 0, minContributionNgwee: 0 }, { name: "Bronze", minRevenueClients: 1, minContributionNgwee: 10000 }, { name: "Silver", minRevenueClients: 5, minContributionNgwee: 100000 },
     { name: "Gold", minRevenueClients: 15, minContributionNgwee: 500000 }, { name: "Platinum", minRevenueClients: 40, minContributionNgwee: 2000000 }, { name: "Enterprise Growth Partner", minRevenueClients: 100, minContributionNgwee: 10000000 }],
   termsVersion: "2026-12-v1", notifySms: false };
+const mobilityDemoCfg: any = { passengerVehicles: {}, carParcels: {}, carpool: {}, requirements: {}, licenceClasses: {}, paymentTimeoutMin: 10,
+  reliability: { windowDays: 7, warnCancels: 2, restrictCancels: 4, restrictHours: 12, reviewCancels: 7, fakeArrivalLimit: 3 },
+  vehicleLimits: { "On foot": { minKg: 0, maxKg: 5, maxLengthCm: 45, maxWidthCm: 35, maxHeightCm: 30 }, Bicycle: { minKg: 0, maxKg: 5, maxLengthCm: 50, maxWidthCm: 40, maxHeightCm: 40 },
+    Motorbike: { minKg: 0, maxKg: 15, maxLengthCm: 60, maxWidthCm: 50, maxHeightCm: 50 }, Car: { minKg: 0, maxKg: 30, maxLengthCm: 100, maxWidthCm: 80, maxHeightCm: 60 },
+    SUV: { minKg: 0, maxKg: 30, maxLengthCm: 120, maxWidthCm: 100, maxHeightCm: 80 }, Pickup: { minKg: 5, maxKg: 1000, maxLengthCm: 180, maxWidthCm: 150, maxHeightCm: 150 },
+    Van: { minKg: 5, maxKg: 1000, maxLengthCm: 300, maxWidthCm: 170, maxHeightCm: 170 }, "Small truck": { minKg: 100, maxKg: 3000, maxLengthCm: 420, maxWidthCm: 200, maxHeightCm: 200 },
+    "Medium truck": { minKg: 500, maxKg: 8000, maxLengthCm: 650, maxWidthCm: 240, maxHeightCm: 250 }, "Heavy truck": { minKg: 1000, maxKg: 8000, maxLengthCm: 1200, maxWidthCm: 250, maxHeightCm: 270 } } };
+const demoDay = 86_400_000;
+const mobilityDemoDrivers: any[] = [
+  { uid: "rid-demo-1", name: "Mwila Banda", msisdn: "+260971000101", countryCode: "ZM", vehicle: "Car", plate: "ABC 1234", operatorType: "CAR", accountStatus: "ACTIVE", kycStatus: "VERIFIED",
+    services: { parcels: { status: "APPROVED", problem: null }, food: { status: "APPROVED", problem: null }, passenger: { status: "PENDING", problem: "Waiting for staff to check your documents." } },
+    operator: { licenceClass: "B", licenceExpiryMs: Date.now() + 400 * demoDay, insuranceExpiryMs: Date.now() + 20 * demoDay }, operatorPending: null,
+    nextExpiry: { doc: "insurance", days: 20 }, reliabilityScore: 92, restrictedUntilMs: null, cancels7d: 0 },
+  { uid: "rid-demo-2", name: "Chanda Phiri", msisdn: "+260971000102", countryCode: "ZM", vehicle: "Bicycle", plate: null, operatorType: "CYCLIST", accountStatus: "ACTIVE", kycStatus: "VERIFIED",
+    services: { parcels: { status: "PENDING", problem: "Waiting for staff to check your documents." }, food: { status: "NOT_REQUESTED", problem: "Ask for this service first." } },
+    operator: null, operatorPending: null, nextExpiry: null, reliabilityScore: 80, restrictedUntilMs: null, cancels7d: 0 },
+  { uid: "rid-demo-3", name: "Joseph Tembo", msisdn: "+260971000103", countryCode: "ZM", vehicle: "Motorbike", plate: "BAZ 77", operatorType: "MOTORCYCLIST", accountStatus: "ACTIVE", kycStatus: "VERIFIED",
+    services: { parcels: { status: "APPROVED", problem: "New requests are paused after repeated cancellations." }, food: { status: "APPROVED", problem: "New requests are paused after repeated cancellations." } },
+    operator: { licenceClass: "A", licenceExpiryMs: Date.now() + 90 * demoDay }, operatorPending: null, nextExpiry: { doc: "licence", days: 90 }, reliabilityScore: 41, restrictedUntilMs: Date.now() + 6 * 3_600_000, cancels7d: 4 },
+];
+const mobilityDemoFns: Record<string, (d: any) => unknown> = {
+  admin_mobility_config: (d) => { if (d?.set) { Object.assign(mobilityDemoCfg, d.set); return { config: mobilityDemoCfg }; }
+    return { config: mobilityDemoCfg, defaults: { passengerVehicles: ["Car", "SUV"], authorisable: ["Car", "SUV", "Motorbike", "Van", "Pickup", "Small truck", "Medium truck", "Heavy truck"] } }; },
+  admin_mobilityDrivers: (d) => { const now = Date.now(); const f = d?.filter ?? "all";
+    return { drivers: mobilityDemoDrivers.filter((x) => f === "pending" ? Object.values(x.services).some((s: any) => s.status === "PENDING") : f === "restricted" ? (x.restrictedUntilMs ?? 0) > now
+      : f === "expiring" ? x.nextExpiry && x.nextExpiry.days <= 30 : true) }; },
+  admin_riderServiceCheck: (d) => ({ files: d.uid === "rid-demo-1" ? ["licenceFront", "licenceBack", "insurance", "vehicle", "blueBook"] : ["selfie"], licenceNumber: null, operator: {}, checks: {} }),
+  admin_riderService: (d) => { const r = mobilityDemoDrivers.find((x) => x.uid === d.uid); const st = { approve: "APPROVED", reinstate: "APPROVED", reject: "REJECTED", suspend: "SUSPENDED" }[d.action as string];
+    if (r && st) r.services[d.service] = { status: st, problem: null, reason: d.reason || null, atMs: Date.now(), by: "demo" }; return { ok: true }; },
+  admin_riderReliability: (d) => { const r = mobilityDemoDrivers.find((x) => x.uid === d.uid); if (r) { r.restrictedUntilMs = null; Object.values(r.services).forEach((s: any) => { s.problem = null; }); } return { ok: true }; },
+};
 const demoFns: Record<string, (d: any) => unknown> = {
   ...liveMapDemoFns,
   ...dashboardDemoFns,
@@ -64,6 +95,7 @@ const demoFns: Record<string, (d: any) => unknown> = {
   ...partnerDemoFns,
   ...successionDemoFns,
   ...countryDemoFns,
+  ...mobilityDemoFns,
   admin_growthConfig: () => ({ config: growthDemoCfg, updatedAt: null }),
   admin_growthOverview: () => ({ config: { enabled: true, accrualEnabled: true, campaignsEnabled: true, level2Enabled: false },
     liabilities: { availableNgwee: 1842050, reservedNgwee: 12000, pendingNgwee: 431200, outstandingNgwee: 2285250, debtNgwee: 3400 },

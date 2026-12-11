@@ -10,7 +10,7 @@ const NAV: [string, [string, string, string, string?, string?][]][] = [
   ["MAIN", [["/", "home", "Overview"], ["/users", "users", "Users"], ["/kyc", "idcard", "KYC queue", "kyc"], ["/restaurants", "box", "Restaurants"], ["/restaurant-ops", "report", "Restaurant operations"], ["/logistics", "box", "Logistics Control Centre"], ["/automotive", "box", "Automotive Control Centre"], ["/realestate", "box", "Real Estate Management Centre"]]],
   ["GLOBAL FRANCHISE CONTROL CENTRE", [["/franchise", "pin", "Franchise overview"], ["/franchise/territories", "pin", "Territories & operators"], ["/franchise/subscriptions", "coins", "Partner subscriptions"],
     ["/franchise/fees", "sliders", "Franchise fee rules"], ["/franchise/countries", "sliders", "Countries & tax", "", "super"], ["/franchise/notification-fees", "coins", "Buyer notification fees"], ["/growth", "users", "Growth Network"]]],
-  ["OPERATIONS", [["/orders", "box", "Orders"], ["/parcels", "box", "Parcels"], ["/delivery-codes", "lock", "Delivery codes"], ["/riders", "bike", "Riders & live map"], ["/demand", "pin", "Demand intelligence"], ["/safety", "heart", "Safety Command Centre", "sos"], ["/zones", "pin", "Zones & cities"]]],
+  ["OPERATIONS", [["/orders", "box", "Orders"], ["/parcels", "box", "Parcels"], ["/delivery-codes", "lock", "Delivery codes"], ["/riders", "bike", "Riders & live map"], ["/demand", "pin", "Demand intelligence"], ["/mobility", "bike", "Mobility Control Centre"], ["/safety", "heart", "Safety Command Centre", "sos"], ["/zones", "pin", "Zones & cities"]]],
   ["MONEY", [["/payouts", "coins", "Escrow & payouts", "payouts"], ["/disputes", "gavel", "Disputes", "disputes"], ["/social-fund", "heart", "Social Fund"], ["/rider-cover", "heart", "Rider cover (insurer)"], ["/sms-coupons", "coins", "SMS coupons"], ["/promotions", "report", "Boosts & revenue"], ["/escrow-ledger", "log", "Escrow ledger"], ["/overrides", "gavel", "Override log"],
     ["/withdrawals", "coins", "Withdrawals", "withdrawals"], ["/transactions", "report", "Transactions (Lipila)", "", "super"]]],
   ["DISCOVERY", [["/engagement", "report", "Engagement & outcomes"], ["/algorithm", "sliders", "Discovery algorithm"], ["/leads", "users", "Buyer leads"]]],
@@ -19,7 +19,7 @@ const NAV: [string, [string, string, string, string?, string?][]][] = [
 ];
 
 /** Pages an area-limited admin can use: each one's endpoints filter by the admin's area. */
-const SCOPED_PAGES = ["/riders", "/demand", "/franchise"];
+const SCOPED_PAGES = ["/riders", "/mobility", "/demand", "/franchise"];
 
 export default function Layout() {
   const { admin, logout } = useSession();
