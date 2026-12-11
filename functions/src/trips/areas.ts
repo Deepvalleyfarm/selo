@@ -78,7 +78,10 @@ export const ride_availability = onCall({ secrets: [...SMS_SECRETS] }, async (re
   const area = a.here ?? a.home;
   const key = area.key;
   const asked = (await db.doc(`rideDemand/${demandId(key, uid)}`).get()).exists;
-  return { visible: a.visible, hereOn: a.hereOn, area: { key, label: area.label, countryCode: area.countryCode }, asked,
+  // Carpooling is offered only where a Super Admin switched it on for the country (and rides are on here).
+  const { loadMobility } = await import("../mobility");
+  const carpool = a.hereOn && (await loadMobility()).carpool[String(area.countryCode ?? u.countryCode ?? "ZM")] === true;
+  return { visible: a.visible, hereOn: a.hereOn, area: { key, label: area.label, countryCode: area.countryCode }, asked, carpool,
     message: a.hereOn ? null : `Book a Ride isn't available in ${area.label} yet, so you can't book a ride here. Tell us you want it and we'll count your request.` };
 });
 

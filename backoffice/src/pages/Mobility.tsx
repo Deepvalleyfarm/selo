@@ -4,11 +4,13 @@ import { when } from "../lib/format";
 import { can, useSession } from "../lib/session";
 import { Drawer, Kpi, Page, Panel, Pill, StatePill, Table, useAction } from "../lib/ui";
 
-type Tab = "drivers" | "rules";
+type Tab = "drivers" | "rules" | "carpools";
+const PREFS: [string, string][] = [["AC", "Air conditioning"], ["LUGGAGE", "Extra luggage space"], ["CHILD_SEAT", "Child seat"], ["ACCESSIBLE", "Wheelchair accessible"], ["PET_FRIENDLY", "Pet friendly"], ["QUIET", "Quiet ride"]];
+const money = (n: number, cur = "ZMW") => `${cur} ${(Number(n ?? 0) / 100).toFixed(2)}`;
 const SERVICE_LABEL: Record<string, string> = { parcels: "Parcels", food: "Food & orders", passenger: "Passenger rides", carpool: "Carpool", freight: "Freight" };
 const TYPE_LABEL: Record<string, string> = { CYCLIST: "Cyclist", WALKER: "On foot", MOTORCYCLIST: "Motorcyclist", CAR: "Car driver", VAN: "Van driver", TRUCK: "Truck driver" };
 const COUNTRIES = ["ZM", "ZW", "MW", "TZ", "KE", "BW", "NA", "MZ"];
-const IL = { display: "inline-flex", alignItems: "center", gap: 6, marginRight: 16, fontWeight: 400 } as const;
+const IL = { display: "inline-flex", flexDirection: "row", alignItems: "center", gap: 6, marginRight: 16, fontWeight: 400 } as const;
 const tone = (s: string, problem?: string | null) => s === "APPROVED" ? (problem ? "warn" : "ok") : s === "PENDING" ? "info" : s === "SUSPENDED" || s === "REJECTED" ? "red" : "grey";
 
 /**
@@ -20,11 +22,12 @@ export default function Mobility() {
   const [tab, setTab] = useState<Tab>("drivers");
   return <Page title="Mobility Control Centre" sub="Drivers and riders · per-service approvals · vehicle permissions · reliability">
     <div className="tabs">
-      {(["drivers", "rules"] as Tab[]).map((t) => <button key={t} className={`tab ${tab === t ? "on" : ""}`} onClick={() => setTab(t)}>
-        {t === "drivers" ? "Drivers & approvals" : "Vehicle & safety rules"}</button>)}
+      {(["drivers", "rules", "carpools"] as Tab[]).map((t) => <button key={t} className={`tab ${tab === t ? "on" : ""}`} onClick={() => setTab(t)}>
+        {t === "drivers" ? "Drivers & approvals" : t === "rules" ? "Rules & booking options" : "Carpools"}</button>)}
     </div>
     {tab === "drivers" && <Drivers />}
     {tab === "rules" && <Rules />}
+    {tab === "carpools" && <Carpools />}
   </Page>;
 }
 
@@ -125,6 +128,8 @@ function Rules() {
   const pv: string[] = cfg.passengerVehicles?.[cc] ?? defs.passengerVehicles;
   const togglePv = (v: string) => set({ passengerVehicles: { ...cfg.passengerVehicles, [cc]: pv.includes(v) ? pv.filter((x) => x !== v) : [...pv, v] } });
   const rel = cfg.reliability;
+  const bk = cfg.booking ?? {}; const setBk = (p: any) => set({ booking: { ...bk, ...p } });
+  const cp = cfg.carpoolRules ?? {}; const setCp = (p: any) => set({ carpoolRules: { ...cp, ...p } });
   const save = async () => { if (await run("admin_mobility_config", { set: cfg, confirm: confirmText }, "Mobility rules saved.")) { setConfirmText(""); load(); } };
   const N = ({ label, v, on }: { label: string; v: number; on: (n: number) => void }) =>
     <label style={{ ...IL, marginBottom: 8 }}>{label} <input type="number" style={{ width: 80 }} value={v} disabled={!sa} onChange={(e) => on(Number(e.target.value))} /></label>;
@@ -136,8 +141,37 @@ function Rules() {
       <div>{defs.authorisable.map((v: string) => <label key={v} style={IL}><input type="checkbox" checked={pv.includes(v)} disabled={!sa} onChange={() => togglePv(v)} /> {v}</label>)}</div>
       <p style={{ marginTop: 10 }}>
         <label style={IL}><input type="checkbox" checked={cfg.carParcels?.[cc] !== false} disabled={!sa} onChange={(e) => set({ carParcels: { ...cfg.carParcels, [cc]: e.target.checked } })} /> Cars and SUVs may take parcels</label>
-        <label style={IL}><input type="checkbox" checked={cfg.carpool?.[cc] === true} disabled={!sa} onChange={(e) => set({ carpool: { ...cfg.carpool, [cc]: e.target.checked } })} /> Carpooling (not built yet; keep off)</label>
+        </p>
+    </Panel>
+    <Panel title={`Booking options in ${cc}`}>
+      <p><small>Each option is off until switched on here, and the app shows only what is on. Driver offers, business rides and carpooling need AUTHORISE.</small></p>
+      <p>
+        <label style={IL}><input type="checkbox" checked={bk.bookForOther?.[cc] !== false} disabled={!sa} onChange={(e) => setBk({ bookForOther: { ...bk.bookForOther, [cc]: e.target.checked } })} /> Book for someone else</label>
+        <label style={IL}><input type="checkbox" checked={bk.scheduled?.[cc] === true} disabled={!sa} onChange={(e) => setBk({ scheduled: { ...bk.scheduled, [cc]: e.target.checked } })} /> Scheduled rides</label>
+        <label style={IL}><input type="checkbox" checked={bk.offers?.[cc] === true} disabled={!sa} onChange={(e) => setBk({ offers: { ...bk.offers, [cc]: e.target.checked } })} /> Driver offers (negotiated fare)</label>
+        <label style={IL}><input type="checkbox" checked={bk.corporate?.[cc] === true} disabled={!sa} onChange={(e) => setBk({ corporate: { ...bk.corporate, [cc]: e.target.checked } })} /> Business rides</label>
+        <label style={IL}><input type="checkbox" checked={cfg.carpool?.[cc] === true} disabled={!sa} onChange={(e) => set({ carpool: { ...cfg.carpool, [cc]: e.target.checked } })} /> Carpooling</label>
       </p>
+      <p><b>Passenger preferences offered in {cc}</b> <small>(only what drivers there can actually provide; drivers tick their vehicle's features in the app)</small></p>
+      <div>{PREFS.map(([id, l]) => { const on: string[] = bk.preferences?.[cc] ?? [];
+        return <label key={id} style={IL}><input type="checkbox" checked={on.includes(id)} disabled={!sa}
+          onChange={() => setBk({ preferences: { ...bk.preferences, [cc]: on.includes(id) ? on.filter((x) => x !== id) : [...on, id] } })} /> {l}</label>; })}</div>
+      <p style={{ marginTop: 10 }}><N label="Stops on the way (all countries)" v={bk.maxStops} on={(n) => setBk({ maxStops: n })} />
+        <N label="Offers from % of fare" v={bk.offerMinPct} on={(n) => setBk({ offerMinPct: n })} />
+        <N label="to %" v={bk.offerMaxPct} on={(n) => setBk({ offerMaxPct: n })} />
+        <N label="Offer open (seconds)" v={bk.offerTtlSec} on={(n) => setBk({ offerTtlSec: n })} /></p>
+      <p><N label="Schedule at least (minutes ahead)" v={bk.scheduleMinLeadMin} on={(n) => setBk({ scheduleMinLeadMin: n })} />
+        <N label="Up to (days ahead)" v={bk.scheduleMaxDays} on={(n) => setBk({ scheduleMaxDays: n })} />
+        <N label="Offer to drivers (minutes before pickup)" v={bk.dispatchLeadMin} on={(n) => setBk({ dispatchLeadMin: n })} /></p>
+      <p><small>Business rides use the corporate accounts in Logistics: members who can book are the authorised bookers; each account sets its own limits and reference rule. Rides are paid by mobile money at pickup; postpaid billing for rides is not enabled.</small></p>
+    </Panel>
+    <Panel title="Carpool rules (all countries)">
+      <p><N label="Max detour (km)" v={cp.maxDetourKm} on={(n) => setCp({ maxDetourKm: n })} />
+        <N label="Max detour (% of route)" v={cp.maxDetourPct} on={(n) => setCp({ maxDetourPct: n })} />
+        <N label="Seat price cap (% of solo fare)" v={cp.maxSeatPct} on={(n) => setCp({ maxSeatPct: n })} />
+        <N label="Seat request held (minutes)" v={cp.holdMin} on={(n) => setCp({ holdMin: n })} />
+        <N label="Search ahead (hours)" v={cp.searchHours} on={(n) => setCp({ searchHours: n })} /></p>
+      <p><small>Seats are held in one transaction, so a journey can't be overbooked. Each passenger pays for their own seat at pickup after the PIN check; each seat's money is held and released separately when that passenger is dropped off.</small></p>
     </Panel>
     <Panel title="Parcel load limits per vehicle">
       <p><small>A vehicle is never offered a parcel outside its range: no 1 kg parcels for trucks, no 50 kg loads for motorbikes.</small></p>
@@ -159,9 +193,57 @@ function Rules() {
       <p><small>Passengers are never charged at booking. They pay once the driver has arrived and the PIN matches; the driver can't start until the payment is confirmed. If they don't pay in time the booking is released with no charge.</small></p>
     </Panel>
     {sa && <Panel title="Save">
-      <p><small>Letting more vehicles carry passengers, or switching carpooling on, is a production change: type AUTHORISE.</small></p>
+      <p><small>Letting more vehicles carry passengers, or switching on carpooling, driver offers or business rides in a country, is a production change: type AUTHORISE.</small></p>
       <div className="row" style={{ gap: 8 }}><input placeholder="AUTHORISE (only when widening)" value={confirmText} onChange={(e) => setConfirmText(e.target.value)} />
         <button className="btn" disabled={busy} onClick={save}>Save rules</button></div>
     </Panel>}
+  </>;
+}
+
+/** Carpool journeys with each passenger's seat and escrow. A seat with a problem is settled on its own (release to the driver or refund). */
+function Carpools() {
+  const { admin } = useSession();
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [sel, setSel] = useState<any>(null);
+  const [reason, setReason] = useState("");
+  const { busy, run, Msg } = useAction();
+  const load = () => { setRows(null); callAdmin("admin_carpools", {}).then((r) => setRows(r.journeys ?? [])).catch(() => setRows([])); };
+  useEffect(load, []);
+  const list = rows ?? [];
+  const seats = list.flatMap((j) => j.seats);
+  const settle = async (seatId: string, action: "release" | "refund") => {
+    if (reason.trim().length < 5) { alert("Write the reason first (kept on the booking and in the audit log)."); return; }
+    if (await run("admin_carpoolSettle", { seatId, action, reason }, action === "release" ? "Released to the driver." : "Refund started.")) { setReason(""); setSel(null); load(); }
+  };
+  return <>
+    <Msg />
+    <div className="kpis">
+      <Kpi label="Journeys" value={list.length} />
+      <Kpi label="Open or on the way" value={list.filter((j) => ["OPEN", "DEPARTED"].includes(j.status)).length} />
+      <Kpi label="Seats with money held" value={seats.filter((s) => s.escrowStatus === "HELD").length} />
+      <Kpi label="Problems reported" value={seats.filter((s) => s.issue).length} tone="wn" />
+    </div>
+    <Panel title="Carpool journeys">
+      {rows === null ? <p>Loading…</p> : <Table rows={list} onRow={setSel} empty="No carpool journeys yet." cols={[
+        { h: "Driver", r: (r) => <><b>{r.driverName}</b><br /><small>{r.plate ?? ""}</small></> },
+        { h: "Route", r: (r) => <>{r.origin} → {r.destination}<br /><small>{when(r.departAtMs)}</small></> },
+        { h: "Seats", r: (r) => `${r.seatsTotal - r.seatsLeft} / ${r.seatsTotal} · ${money(r.pricePerSeatNgwee, r.currency)}` },
+        { h: "Status", r: (r) => <StatePill s={r.status} /> },
+        { h: "Bookings", r: (r) => <>{r.seats.map((s: any) => <span key={s.id} style={{ marginRight: 4 }}><Pill tone={s.issue ? "red" : s.escrowStatus === "HELD" ? "info" : "grey"}>{s.passengerName}: {String(s.status).toLowerCase()}</Pill></span>)}</> },
+      ]} />}
+    </Panel>
+    {sel && <Drawer title={`${sel.origin} → ${sel.destination}`} onClose={() => setSel(null)}>
+      <p>{sel.driverName} · {sel.plate} · leaves {when(sel.departAtMs)} · <StatePill s={sel.status} /></p>
+      <Table rows={sel.seats as any[]} empty="No bookings." cols={[
+        { h: "Passenger", r: (r: any) => <><b>{r.passengerName}</b><br /><small>{r.seats} seat(s) · {money(r.fareNgwee, sel.currency)}</small></> },
+        { h: "Seat", r: (r: any) => <StatePill s={r.status} /> },
+        { h: "Money", r: (r: any) => r.escrowStatus ? <StatePill s={r.escrowStatus} /> : "—" },
+        { h: "Problem", r: (r: any) => r.issue ?? "—" },
+        { h: "", r: (r: any) => r.escrowStatus === "HELD" && can(admin, "operations", "finance") ? <div className="row" style={{ gap: 6 }}>
+          {["BOARDED", "DROP_PENDING", "COMPLETED"].includes(r.status) && <button className="btn ok" disabled={busy} onClick={() => settle(r.id, "release")}>Release</button>}
+          <button className="btn out" disabled={busy} onClick={() => settle(r.id, "refund")}>Refund</button></div> : null },
+      ]} />
+      {can(admin, "operations", "finance") && <textarea rows={2} style={{ width: "100%", marginTop: 8 }} placeholder="Reason for a release or refund (kept on the booking and in the audit log)" value={reason} onChange={(e) => setReason(e.target.value)} />}
+    </Drawer>}
   </>;
 }

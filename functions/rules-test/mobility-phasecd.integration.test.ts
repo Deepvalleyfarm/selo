@@ -217,6 +217,13 @@ describe("preferences and multi-stop (§12.3)", () => {
     expect((await errOf(call(T.rider_acceptTrip, as(car2, { tripId: r.tripId }, "RIDER"))))?.message).toMatch(/air conditioning/);
     await call(T.trip_cancel, as(pax3, { tripId: r.tripId }));
   });
+  it("drivers set their vehicle's features themselves (only known features are kept)", async () => {
+    await call(M.rider_operatorProfile, as(car2, { set: { features: ["AC", "JACUZZI", "QUIET"] } }, "RIDER"));
+    expect((await db.doc(`users/${car2}`).get()).get("vehicleFeatures")).toEqual(["AC"]);
+    const p = await call(M.rider_operatorProfile, as(car2, {}, "RIDER"));
+    expect(p.featureOptions.map((f: any) => f.id)).not.toContain("QUIET");
+    await db.doc(`users/${car2}`).update({ vehicleFeatures: [] });
+  });
   it("a stop on the way is priced into the fare; too many stops are refused", async () => {
     const plain = await call(T.trip_quote, as(pax3, { pickup: PICK, dropoff: DROP }));
     const via = await call(T.trip_quote, as(pax3, { pickup: PICK, dropoff: DROP, stops: [STOP] }));
@@ -241,6 +248,8 @@ describe("business rides (§12.1)", () => {
       forOther: { name: "Visitor One", msisdn: "0977222333" }, ...extra }));
     expect((await errOf(req(booker)))?.message).toMatch(/Business rides aren't available/);
     await setMobility({ booking: { corporate: { ZM: true }, offers: {} } });
+    expect((await call(T.trip_quote, as(booker, { pickup: PICK, dropoff: DROP }))).booking.accounts).toEqual([{ orgId: ORG, name: "Acme Ltd", requireReference: true }]);
+    expect((await call(T.trip_quote, as(pax, { pickup: PICK, dropoff: DROP }))).booking.accounts).toEqual([]);
     expect((await errOf(req(outsider)))?.code).toBe("permission-denied");
     expect((await errOf(req(pax)))?.message).toMatch(/can't do this/);   // finance officer can't book
     expect((await errOf(req(booker, { businessRef: "" })))?.message).toMatch(/reference/);
@@ -362,6 +371,34 @@ describe("carpooling (§6)", () => {
     // a late duplicate success after the refund is not refunded twice
     await T.onCarpoolCollection(ref, true, "Successful");
     expect(calls.filter((c) => c.url.includes("disbursements")).length).toBe(d + 1);
+  });
+  it("the app sees carpooling only where it's on; a reported problem holds that seat's money until staff settle it", async () => {
+    expect((await call(T.ride_availability, as(pax, { lat: PICK.lat, lng: PICK.lng }))).carpool).toBe(true);
+    const j3 = (await call(T.carpool_publish, as(pooler, { origin: ORIGIN, destination: DEST, departAtMs: Date.now() + 3_600_000, seats: 2, pricePerSeatNgwee: maxPrice }, "RIDER"))).journeyId;
+    const who = [[pax, P1, D1], [pax2, P2, D2]] as const;
+    const ids: string[] = [];
+    for (const [u, p, d] of who) ids.push((await call(T.carpool_book, as(u, { journeyId: j3, seats: 1, pickup: p, dropoff: d }))).seatId);
+    for (const [i, [u, p]] of who.entries()) {
+      const id = ids[i];
+      await call(T.carpool_respond, as(pooler, { seatId: id, accept: true }, "RIDER"));
+      await call(T.carpool_arrived, as(pooler, { seatId: id, lat: p.lat, lng: p.lng }, "RIDER"));
+      await call(T.carpool_verifyPin, as(pooler, { seatId: id, pin: (await db.doc(`carpoolSeats/${id}/private/boarding`).get()).get("pin") }, "RIDER"));
+      await T.onCarpoolCollection((await call(T.carpool_pay, as(u, { seatId: id, walletMsisdn: "0971200002" }))).reference, true, "Successful");
+      await call(T.carpool_board, as(pooler, { seatId: id }, "RIDER"));
+    }
+    // both dropped short; one passenger reports a problem → auto-confirm releases only the other
+    for (const id of ids) await call(T.carpool_drop, as(pooler, { seatId: id, lat: ORIGIN.lat, lng: ORIGIN.lng }, "RIDER"));
+    await call(T.carpool_reportIssue, as(pax2, { seatId: ids[1], text: "Dropped far from my stop" }));
+    await T.tripsTick(Date.now() + 3 * 3_600_000);
+    expect((await seat(ids[0])).escrowStatus).toBe("RELEASED");
+    expect((await seat(ids[1])).escrowStatus).toBe("HELD");
+    expect((await errOf(call(T.admin_carpoolSettle, admin("operations", { seatId: ids[1], action: "refund", reason: "" }))))?.message).toMatch(/reason/);
+    expect((await errOf(call(T.admin_carpoolSettle, admin("support", { seatId: ids[1], action: "refund", reason: "Dropped short, refund" }))))?.code).toBe("permission-denied");
+    await call(T.admin_carpoolSettle, admin("operations", { seatId: ids[1], action: "refund", reason: "Dropped short, refund" }));
+    expect((await seat(ids[1])).escrowStatus).toBe("REFUNDED");
+    const list = (await call(T.admin_carpools, admin("operations"))).journeys.find((j: any) => j.id === j3);
+    expect(list.seats.find((x: any) => x.id === ids[1]).issue).toBe("Dropped far from my stop");
+    await call(T.carpool_completeJourney, as(pooler, { journeyId: j3 }, "RIDER"));
   });
   it("other people can't read or act on a booking", async () => {
     const s = (await db.collection("carpoolSeats").where("passengerUid", "==", pax3).limit(1).get()).docs[0].id;

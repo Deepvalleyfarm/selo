@@ -1350,24 +1350,102 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     private fun Map<*, *>.num(k: String) = (this[k] as? Number)
     private fun Map<*, *>.toTripPlace() = TripPlace(this["label"] as? String ?: "", num("lat")?.toDouble() ?: 0.0, num("lng")?.toDouble() ?: 0.0)
     @Suppress("UNCHECKED_CAST")
-    override suspend fun tripQuote(pickup: Place, dropoff: Place, seats: Int): TripQuote {
-        val r = call("trip_quote", mapOf("pickup" to pickup.toTripPlace(), "dropoff" to dropoff.toTripPlace(), "seats" to seats))
+    override suspend fun tripQuote(pickup: Place, dropoff: Place, seats: Int, stops: List<Place>): TripQuote {
+        val r = call("trip_quote", mapOf("pickup" to pickup.toTripPlace(), "dropoff" to dropoff.toTripPlace(), "seats" to seats, "stops" to stops.map { it.toTripPlace() }))
+        val b = r["booking"] as? Map<*, *>
+        val booking = if (b == null) BookingOptions() else BookingOptions(b["offers"] == true, b.num("offerMinPct")?.toInt() ?: 80, b.num("offerMaxPct")?.toInt() ?: 150,
+            b["scheduled"] == true, b.num("scheduleMinLeadMin")?.toInt() ?: 30, b.num("scheduleMaxDays")?.toInt() ?: 7, b["bookForOther"] == true, b.num("maxStops")?.toInt() ?: 0,
+            b["corporate"] == true, b["carpool"] == true,
+            (b["preferences"] as? List<Map<*, *>>).orEmpty().map { RidePreference(it["id"] as String, it["label"] as? String ?: "") },
+            (b["accounts"] as? List<Map<*, *>>).orEmpty().map { RideAccount(it["orgId"] as String, it["name"] as? String ?: "", it["requireReference"] == true) })
         return TripQuote(r.num("distanceKm")?.toDouble() ?: 0.0, r.num("etaMin")?.toInt() ?: 0, r["approximate"] == true, r["currency"] as? String ?: "ZMW",
             (r["options"] as? List<Map<*, *>>).orEmpty().map { TripOption(it["categoryId"] as String, it["label"] as? String ?: "", it.num("seats")?.toInt() ?: 1, it.num("fareNgwee")?.toLong() ?: 0,
-                it["hint"] as? String ?: "", it.num("platformFeeNgwee")?.toLong() ?: 0) })
+                it["hint"] as? String ?: "", it.num("platformFeeNgwee")?.toLong() ?: 0) }, booking)
     }
     override suspend fun rideAvailability(lat: Double?, lng: Double?): RideAvailability {
         val r = call("ride_availability", if (lat != null && lng != null) mapOf("lat" to lat, "lng" to lng) else emptyMap())
         val a = r["area"] as? Map<*, *>
-        return RideAvailability(r["visible"] == true, r["hereOn"] == true, a?.get("label") as? String ?: "this area", r["asked"] == true, r["message"] as? String)
+        return RideAvailability(r["visible"] == true, r["hereOn"] == true, a?.get("label") as? String ?: "this area", r["asked"] == true, r["message"] as? String, r["carpool"] == true)
     }
     override suspend fun rideDemand(lat: Double?, lng: Double?): String {
         val r = call("ride_demand", (if (lat != null && lng != null) mapOf("lat" to lat, "lng" to lng) else emptyMap<String, Any>()) + mapOf("source" to "app"))
         return r["message"] as? String ?: "Thanks. We've noted that you want rides here."
     }
-    override suspend fun tripRequest(pickup: Place, dropoff: Place, seats: Int, categoryId: String, expectedFareNgwee: Long, walletMsisdn: String, shareWithContacts: Boolean, note: String) =
-        call("trip_request", mapOf("pickup" to pickup.toTripPlace(), "dropoff" to dropoff.toTripPlace(), "seats" to seats, "categoryId" to categoryId,
-            "expectedFareNgwee" to expectedFareNgwee, "walletMsisdn" to walletMsisdn, "shareWithContacts" to shareWithContacts, "note" to note))["tripId"] as String
+    override suspend fun tripRequest(pickup: Place, dropoff: Place, seats: Int, categoryId: String, expectedFareNgwee: Long, walletMsisdn: String, shareWithContacts: Boolean, note: String,
+                                     extras: TripExtras): String {
+        val x = mutableMapOf<String, Any?>("pickup" to pickup.toTripPlace(), "dropoff" to dropoff.toTripPlace(), "seats" to seats, "categoryId" to categoryId,
+            "expectedFareNgwee" to expectedFareNgwee, "walletMsisdn" to walletMsisdn.ifBlank { null }, "shareWithContacts" to shareWithContacts, "note" to note, "mode" to extras.mode)
+        if (!extras.forOtherMsisdn.isNullOrBlank()) { x["forOther"] = mapOf("name" to extras.forOtherName, "msisdn" to extras.forOtherMsisdn); x["payer"] = extras.payer }
+        extras.scheduledForMs?.let { x["scheduledForMs"] = it }
+        extras.proposedFareNgwee?.let { x["proposedFareNgwee"] = it }
+        if (extras.preferences.isNotEmpty()) x["preferences"] = extras.preferences
+        if (extras.stops.isNotEmpty()) x["stops"] = extras.stops.map { it.toTripPlace() }
+        extras.orgId?.let { x["orgId"] = it; x["businessRef"] = extras.businessRef ?: "" }
+        return call("trip_request", x)["tripId"] as String
+    }
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun tripOffers(tripId: String): DriverBids {
+        val r = call("trip_offers", mapOf("tripId" to tripId))
+        return DriverBids((r["offers"] as? List<Map<*, *>>).orEmpty().map { DriverBid(it["riderUid"] as String, it["name"] as? String ?: "Driver", it["plate"] as? String, it["vehicle"] as? String,
+            it["photoUrl"] as? String, it.num("reliabilityScore")?.toInt() ?: 80, it.num("completedTrips")?.toInt() ?: 0, it.num("etaMin")?.toInt(), it.num("fareNgwee")?.toLong() ?: 0,
+            it.num("expiresAtMs")?.toLong() ?: 0) }, r.num("standardFareNgwee")?.toLong() ?: 0, r["currency"] as? String ?: "ZMW")
+    }
+    override suspend fun tripChooseOffer(tripId: String, riderUid: String) { call("trip_chooseOffer", mapOf("tripId" to tripId, "riderUid" to riderUid)) }
+    override suspend fun riderTripBid(tripId: String, fareNgwee: Long?) { call("rider_tripBid", mapOf("tripId" to tripId, "fareNgwee" to fareNgwee)) }
+    private fun Map<*, *>.place2() = TripPlace(this["label"] as? String ?: "", num("lat")?.toDouble() ?: 0.0, num("lng")?.toDouble() ?: 0.0)
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun carpoolSearch(pickup: Place, dropoff: Place, seats: Int) =
+        (call("carpool_search", mapOf("pickup" to pickup.toTripPlace(), "dropoff" to dropoff.toTripPlace(), "seats" to seats))["journeys"] as? List<Map<*, *>>).orEmpty().map {
+            CarpoolHit(it["journeyId"] as String, it["driverName"] as? String ?: "Driver", it["vehicle"] as? String, it["plate"] as? String, it["origin"] as? String ?: "",
+                it["destination"] as? String ?: "", it.num("departAtMs")?.toLong() ?: 0, it.num("seatsLeft")?.toInt() ?: 0, it.num("pricePerSeatNgwee")?.toLong() ?: 0,
+                it.num("fareNgwee")?.toLong() ?: 0, it["currency"] as? String ?: "ZMW", it.num("detourKm")?.toDouble() ?: 0.0, it.num("reliabilityScore")?.toInt() ?: 80) }
+    override suspend fun carpoolBook(journeyId: String, seats: Int, pickup: Place, dropoff: Place) =
+        call("carpool_book", mapOf("journeyId" to journeyId, "seats" to seats, "pickup" to pickup.toTripPlace(), "dropoff" to dropoff.toTripPlace()))["seatId"] as String
+    override suspend fun carpoolSeat(seatId: String): CarpoolSeat {
+        val r = call("carpool_get", mapOf("seatId" to seatId))
+        val d = r["driver"] as? Map<*, *> ?: emptyMap<String, Any?>(); val j = r["journey"] as? Map<*, *> ?: emptyMap<String, Any?>()
+        return CarpoolSeat(seatId, r["status"] as? String ?: "", r.num("seats")?.toInt() ?: 1, (r["pickup"] as? Map<*, *>)?.place2() ?: TripPlace("", 0.0, 0.0),
+            (r["dropoff"] as? Map<*, *>)?.place2() ?: TripPlace("", 0.0, 0.0), r.num("fareNgwee")?.toLong() ?: 0, r["currency"] as? String ?: "ZMW", r.num("departAtMs")?.toLong() ?: 0,
+            r.num("holdUntilMs")?.toLong(), r.num("payDueByMs")?.toLong(), r["paymentStatus"] as? String, r["paymentFailure"] as? String, r["escrowStatus"] as? String,
+            r["boardingPin"] as? String, r["canPay"] == true, r["canCancel"] == true, r["canConfirm"] == true,
+            TripDriver(d["name"] as? String ?: "Driver", d["plate"] as? String, d["vehicle"] as? String, null, d["riderCode"] as? String, d["msisdn"] as? String, false,
+                d.num("lat")?.toDouble(), d.num("lng")?.toDouble()), j["origin"] as? String ?: "", j["destination"] as? String ?: "", j["status"] as? String ?: "")
+    }
+    override suspend fun carpoolCancelSeat(seatId: String) { call("carpool_cancelSeat", mapOf("seatId" to seatId)) }
+    override suspend fun carpoolPay(seatId: String, walletMsisdn: String) { call("carpool_pay", mapOf("seatId" to seatId, "walletMsisdn" to walletMsisdn)) }
+    override suspend fun carpoolConfirm(seatId: String) { call("carpool_confirm", mapOf("seatId" to seatId)) }
+    override suspend fun carpoolReportIssue(seatId: String, text: String) { call("carpool_reportIssue", mapOf("seatId" to seatId, "text" to text)) }
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun carpoolMine(): CarpoolMine {
+        val r = call("carpool_mine", emptyMap())
+        return CarpoolMine((r["seats"] as? List<Map<*, *>>).orEmpty().map { CarpoolRow(it["seatId"] as String, it["status"] as? String ?: "", it["pickup"] as? String ?: "",
+                it["dropoff"] as? String ?: "", it.num("departAtMs")?.toLong() ?: 0, it.num("fareNgwee")?.toLong() ?: 0, it["currency"] as? String ?: "ZMW") },
+            (r["journeys"] as? List<Map<*, *>>).orEmpty().map { CarpoolRow(it["journeyId"] as String, it["status"] as? String ?: "", it["origin"] as? String ?: "",
+                it["destination"] as? String ?: "", it.num("departAtMs")?.toLong() ?: 0, it.num("pricePerSeatNgwee")?.toLong() ?: 0, it["currency"] as? String ?: "ZMW",
+                it.num("seatsLeft")?.toInt(), it.num("seatsTotal")?.toInt()) })
+    }
+    override suspend fun carpoolPriceCap(origin: Place, destination: Place): CarpoolPriceCap {
+        val r = call("carpool_priceCap", mapOf("origin" to origin.toTripPlace(), "destination" to destination.toTripPlace()))
+        return CarpoolPriceCap(r.num("distanceKm")?.toDouble() ?: 0.0, r.num("maxPriceNgwee")?.toLong() ?: 0, r["currency"] as? String ?: "ZMW", r.num("maxSeats")?.toInt() ?: 0, r["problem"] as? String)
+    }
+    override suspend fun carpoolPublish(origin: Place, destination: Place, departAtMs: Long, seats: Int, pricePerSeatNgwee: Long) =
+        call("carpool_publish", mapOf("origin" to origin.toTripPlace(), "destination" to destination.toTripPlace(), "departAtMs" to departAtMs, "seats" to seats,
+            "pricePerSeatNgwee" to pricePerSeatNgwee))["journeyId"] as String
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun carpoolJourney(journeyId: String): CarpoolJourney {
+        val r = call("carpool_get", mapOf("journeyId" to journeyId))
+        return CarpoolJourney(journeyId, r["status"] as? String ?: "", (r["origin"] as? Map<*, *>)?.place2() ?: TripPlace("", 0.0, 0.0),
+            (r["destination"] as? Map<*, *>)?.place2() ?: TripPlace("", 0.0, 0.0), r.num("departAtMs")?.toLong() ?: 0, r.num("seatsTotal")?.toInt() ?: 0, r.num("seatsLeft")?.toInt() ?: 0,
+            r.num("pricePerSeatNgwee")?.toLong() ?: 0, r["currency"] as? String ?: "ZMW", r.num("distanceKm")?.toDouble() ?: 0.0,
+            (r["bookings"] as? List<Map<*, *>>).orEmpty().map { CarpoolBooking(it["seatId"] as String, it["status"] as? String ?: "", it.num("seats")?.toInt() ?: 1,
+                it["passengerName"] as? String ?: "Passenger", it["passengerMsisdn"] as? String, (it["pickup"] as? Map<*, *>)?.place2() ?: TripPlace("", 0.0, 0.0),
+                (it["dropoff"] as? Map<*, *>)?.place2() ?: TripPlace("", 0.0, 0.0), it.num("fareNgwee")?.toLong() ?: 0, it.num("driverEarningsNgwee")?.toLong() ?: 0,
+                it.num("holdUntilMs")?.toLong(), it["paid"] == true, it["released"] == true) })
+    }
+    override suspend fun carpoolDriver(action: String, args: Map<String, Any?>): Map<String, Any?> {
+        require(action in setOf("respond", "arrived", "verifyPin", "board", "noShow", "drop", "cancelJourney", "completeJourney"))
+        @Suppress("UNCHECKED_CAST") return call("carpool_$action", args) as Map<String, Any?>
+    }
     override suspend fun tripRetryPayment(tripId: String, walletMsisdn: String) { call("trip_retryPayment", mapOf("tripId" to tripId, "walletMsisdn" to walletMsisdn)) }
     @Suppress("UNCHECKED_CAST")
     override suspend fun riderOperatorProfile(set: Map<String, Any?>?): OperatorProfile {
@@ -1377,7 +1455,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             (r["services"] as? List<Map<*, *>>).orEmpty().map { ServiceApproval(it["service"] as String, it["label"] as? String ?: "", it["status"] as? String ?: "NOT_REQUESTED",
                 it["reason"] as? String, it["problem"] as? String) },
             o?.get("licenceClass") as? String, o?.num("licenceExpiryMs")?.toLong(), o?.num("insuranceExpiryMs")?.toLong(), o?.num("roadworthyExpiryMs")?.toLong(),
-            n?.get("doc") as? String, n?.num("days")?.toInt(), r["operatorPending"] != null, rel?.num("score")?.toInt() ?: 80, rel?.num("restrictedUntilMs")?.toLong())
+            n?.get("doc") as? String, n?.num("days")?.toInt(), r["operatorPending"] != null, rel?.num("score")?.toInt() ?: 80, rel?.num("restrictedUntilMs")?.toLong(),
+            (r["vehicleFeatures"] as? List<*>).orEmpty().mapNotNull { it as? String },
+            (r["featureOptions"] as? List<Map<*, *>>).orEmpty().map { RidePreference(it["id"] as String, it["label"] as? String ?: "") })
     }
     override suspend fun tripPay(tripId: String, walletMsisdn: String) { call("trip_pay", mapOf("tripId" to tripId, "walletMsisdn" to walletMsisdn)) }
     override suspend fun tripGet(tripId: String): TripDetail {
@@ -1390,12 +1470,17 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             r["vehicleLabel"] as? String ?: "", r["currency"] as? String ?: "ZMW", r.num("fareNgwee")?.toLong(), r.num("driverEarningsNgwee")?.toLong(),
             r["paymentStatus"] as? String, r["paymentFailure"] as? String, p?.get("name") as? String, p?.get("msisdn") as? String, d,
             r["boardingPin"] as? String, r["shareUrl"] as? String, r["shareWithContacts"] == true, r["overdue"] == true, r["canConfirm"] == true,
-            r["payAt"] as? String ?: "REQUEST", r.num("payDueByMs")?.toLong(), r["canPay"] == true, r["paymentConfirmed"] == true, r["walletMsisdn"] as? String, r["canCancel"] == true)
+            r["payAt"] as? String ?: "REQUEST", r.num("payDueByMs")?.toLong(), r["canPay"] == true, r["paymentConfirmed"] == true, r["walletMsisdn"] as? String, r["canCancel"] == true,
+            r["mode"] as? String ?: "AUTO", r.num("standardFareNgwee")?.toLong(), r.num("proposedFareNgwee")?.toLong(), r["travellerName"] as? String,
+            (r["bookedFor"] as? Map<*, *>)?.get("msisdn") as? String, r["payer"] as? String ?: "BOOKER", r.num("scheduledForMs")?.toLong(),
+            (r["stops"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.toTripPlace() }, (r["preferences"] as? List<*>).orEmpty().mapNotNull { it as? String },
+            r["orgName"] as? String, r["businessRef"] as? String)
     }
     @Suppress("UNCHECKED_CAST")
     override suspend fun tripMine(): List<TripRow> = (call("trip_mine", emptyMap())["trips"] as? List<Map<*, *>>).orEmpty().map {
         TripRow(it["id"] as String, it["as"] as? String ?: "passenger", it["status"] as? String ?: "", it["pickup"] as? String ?: "", it["dropoff"] as? String ?: "",
-            it["vehicleLabel"] as? String ?: "", it["currency"] as? String ?: "ZMW", it.num("amountNgwee")?.toLong() ?: 0, it.num("createdAtMs")?.toLong()) }
+            it["vehicleLabel"] as? String ?: "", it["currency"] as? String ?: "ZMW", it.num("amountNgwee")?.toLong() ?: 0, it.num("createdAtMs")?.toLong(),
+            it.num("scheduledForMs")?.toLong(), it["travellerName"] as? String, it["orgName"] as? String) }
     override suspend fun tripVerifyDriver(tripId: String, code: String) = call("trip_verifyDriver", mapOf("tripId" to tripId, "code" to code))["match"] == true
     override suspend fun tripCancel(tripId: String, reason: String) { call("trip_cancel", mapOf("tripId" to tripId, "reason" to reason)) }
     override suspend fun tripConfirmArrival(tripId: String) { call("trip_confirmArrival", mapOf("tripId" to tripId)) }
@@ -1406,7 +1491,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val r = call("rider_tripOffers", emptyMap())
         return TripOffers((r["offers"] as? List<Map<*, *>>).orEmpty().map { TripOffer(it["id"] as String, it["pickup"] as? String ?: "", it["dropoff"] as? String ?: "",
             it.num("distanceKm")?.toDouble() ?: 0.0, it.num("seats")?.toInt() ?: 1, it["vehicleLabel"] as? String ?: "", it["currency"] as? String ?: "ZMW",
-            it.num("driverEarningsNgwee")?.toLong() ?: 0) }, r["activeTripId"] as? String)
+            it.num("driverEarningsNgwee")?.toLong() ?: 0, it["mode"] as? String ?: "AUTO", it.num("standardFareNgwee")?.toLong(), it.num("proposedFareNgwee")?.toLong(),
+            it.num("myOfferNgwee")?.toLong(), (it["stops"] as? List<*>).orEmpty().mapNotNull { s -> s as? String }, (it["preferences"] as? List<*>).orEmpty().mapNotNull { s -> s as? String },
+            it.num("scheduledForMs")?.toLong()) }, r["activeTripId"] as? String)
     }
     override suspend fun riderAcceptTrip(tripId: String) { call("rider_acceptTrip", mapOf("tripId" to tripId)) }
     override suspend fun riderDeclineTrip(tripId: String) { call("rider_declineTrip", mapOf("tripId" to tripId)) }

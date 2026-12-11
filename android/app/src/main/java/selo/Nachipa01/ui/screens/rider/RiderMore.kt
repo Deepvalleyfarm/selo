@@ -99,6 +99,8 @@ fun MoreMenu(profile: RiderProfile?, open: (String) -> Unit, onLogout: () -> Uni
                 if (app.guardian.value?.on == true) MenuRow(Icons.Outlined.ContactPhone, "Guardian · trusted contacts & distress PIN") { app.navRequest.value = "guardian" }
                 // Rides only for drivers approved (and allowed in their country) to carry passengers.
                 if (app.guardian.value?.tripsOn == true && op?.can("passenger") == true) MenuRow(Icons.Outlined.LocalTaxi, "Rides · passenger trips") { app.navRequest.value = "riderTrips" }
+                if (app.guardian.value?.tripsOn == true && op?.services?.any { it.service == "carpool" && it.status != "NOT_REQUESTED" } == true)
+                    MenuRow(Icons.Outlined.Groups, "Carpool · share your journey") { app.navRequest.value = "riderCarpool" }
                 MenuRow(Icons.Outlined.Groups, "My Growth Network · invite & earn") { app.navRequest.value = "growth" }
                 MenuRow(Icons.Outlined.Assessment, "Monthly performance report") { open("report") }
                 MenuRow(Icons.Outlined.Chat, "Messages", threads.sumOf { it.unread }) { open("messages") }
@@ -688,7 +690,8 @@ fun RiderServicesScreen(profile: RiderProfile?, back: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         RiderTitle("Services you offer", onBack = back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            op?.let { o -> ServiceApprovalsCard(o) { set -> scope.launch { runCatching { app.backend.riderOperatorProfile(set) }
+            op?.let { o -> ServiceApprovalsCard(o, onFeatures = { f -> scope.launch { runCatching { app.backend.riderOperatorProfile(mapOf("features" to f)) }
+                .onSuccess { app.ok("Vehicle features saved"); opTick++ }.onFailure { app.fail(it.message) } } }) { set -> scope.launch { runCatching { app.backend.riderOperatorProfile(set) }
                 .onSuccess { app.ok("Sent for review"); opTick++ }.onFailure { app.fail(it.message) } } } }
             Text("Your vehicle: $v. You're offered only the jobs you switch on here.", color = Selo.Mute, fontSize = 13.sp)
             SwitchRow("Passenger rides", passenger && canPassenger, { passenger = it }, enabled = canPassenger,
@@ -724,8 +727,9 @@ fun RiderServicesScreen(profile: RiderProfile?, back: () -> Unit) {
  * document, waiting for review, not allowed in the country, paused after cancellations). Ask for a service, or send
  * renewed document dates for review.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ServiceApprovalsCard(o: selo.Nachipa01.data.model.OperatorProfile, onSet: (Map<String, Any?>) -> Unit) {
+private fun ServiceApprovalsCard(o: selo.Nachipa01.data.model.OperatorProfile, onFeatures: (List<String>) -> Unit = {}, onSet: (Map<String, Any?>) -> Unit) {
     var renew by remember { mutableStateOf(false) }
     var lic by remember { mutableStateOf("") }; var ins by remember { mutableStateOf("") }; var rw by remember { mutableStateOf("") }
     val day = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.UK)
@@ -745,6 +749,15 @@ private fun ServiceApprovalsCard(o: selo.Nachipa01.data.model.OperatorProfile, o
                 StatusChip(label, tone)
             }
             if (a.status == "NOT_REQUESTED" || a.status == "REJECTED") TextButton({ onSet(mapOf("requestServices" to listOf(a.service))) }) { Text("Ask to offer ${a.label.lowercase()}", color = Selo.Red) }
+        }
+        if (o.featureOptions.isNotEmpty() && o.services.any { it.service == "passenger" && it.status == "APPROVED" }) {
+            HorizontalDivider(color = Selo.Line)
+            Text("Vehicle features", fontWeight = FontWeight.Bold)
+            Text("Passengers who ask for a feature are matched only with drivers who have it. Tick only what your vehicle really has.", color = Selo.Mute, fontSize = 12.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                o.featureOptions.forEach { f -> val on = f.id in o.vehicleFeatures
+                    SeloChip(f.label, on) { onFeatures(if (on) o.vehicleFeatures - f.id else o.vehicleFeatures + f.id) } }
+            }
         }
         if (o.restrictedUntilMs != null && o.restrictedUntilMs > System.currentTimeMillis())
             NoteBox("New requests are paused until ${java.text.SimpleDateFormat("HH:mm, d MMM", java.util.Locale.UK).format(java.util.Date(o.restrictedUntilMs))} after repeated cancellations.", Tone.WARN)

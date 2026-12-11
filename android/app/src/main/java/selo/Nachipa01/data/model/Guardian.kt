@@ -18,8 +18,8 @@ val GUARDIAN_RELATIONS = listOf("parent", "partner", "sibling", "child", "relati
 /** Passenger trips (built on the vehicle tariff, dispatch and escrow engine). */
 data class TripOption(val categoryId: String, val label: String, val seats: Int, val fareNgwee: Long, val hint: String = "", val platformFeeNgwee: Long = 0)
 /** Book a Ride where you are: visible = on where you registered; hereOn = on at this point. asked = you already told us you want it here. */
-data class RideAvailability(val visible: Boolean, val hereOn: Boolean, val areaLabel: String, val asked: Boolean, val message: String?)
-data class TripQuote(val distanceKm: Double, val etaMin: Int, val approximate: Boolean, val currency: String, val options: List<TripOption>)
+data class RideAvailability(val visible: Boolean, val hereOn: Boolean, val areaLabel: String, val asked: Boolean, val message: String?, val carpool: Boolean = false)
+data class TripQuote(val distanceKm: Double, val etaMin: Int, val approximate: Boolean, val currency: String, val options: List<TripOption>, val booking: BookingOptions = BookingOptions())
 data class TripPlace(val label: String, val lat: Double, val lng: Double)
 data class TripDriver(val name: String, val plate: String?, val vehicle: String?, val photoUrl: String?, val riderCode: String?, val msisdn: String?,
                       val verifiedByPassenger: Boolean, val lat: Double?, val lng: Double?)
@@ -31,22 +31,29 @@ data class TripDetail(
     /** "BOARDING": the passenger pays once the driver has arrived and checked the PIN (no charge at booking). */
     val payAt: String = "REQUEST", val payDueByMs: Long? = null, val canPay: Boolean = false, val paymentConfirmed: Boolean = false,
     val walletMsisdn: String? = null, val canCancel: Boolean = false,
+    /** Phase C/D: OFFERS = drivers make offers and the passenger chooses; travellerName = booked for someone else; payer BOOKER | PASSENGER. */
+    val mode: String = "AUTO", val standardFareNgwee: Long? = null, val proposedFareNgwee: Long? = null, val travellerName: String? = null,
+    val travellerMsisdn: String? = null, val payer: String = "BOOKER", val scheduledForMs: Long? = null, val stops: List<TripPlace> = emptyList(),
+    val preferences: List<String> = emptyList(), val orgName: String? = null, val businessRef: String? = null,
 )
 data class TripRow(val id: String, val asRole: String, val status: String, val pickup: String, val dropoff: String, val vehicleLabel: String,
-                   val currency: String, val amountNgwee: Long, val createdAtMs: Long?)
+                   val currency: String, val amountNgwee: Long, val createdAtMs: Long?, val scheduledForMs: Long? = null, val travellerName: String? = null, val orgName: String? = null)
 data class TripOffer(val id: String, val pickup: String, val dropoff: String, val distanceKm: Double, val seats: Int, val vehicleLabel: String,
-                     val currency: String, val driverEarningsNgwee: Long)
+                     val currency: String, val driverEarningsNgwee: Long, val mode: String = "AUTO", val standardFareNgwee: Long? = null,
+                     val proposedFareNgwee: Long? = null, val myOfferNgwee: Long? = null, val stops: List<String> = emptyList(), val preferences: List<String> = emptyList(),
+                     val scheduledForMs: Long? = null)
 data class TripOffers(val offers: List<TripOffer>, val activeTripId: String?)
 
 /** One service a rider can offer, approved on its own (mobility). problem = why they can't take it right now (null = they can). */
 data class ServiceApproval(val service: String, val label: String, val status: String, val reason: String?, val problem: String?)
 data class OperatorProfile(val operatorType: String?, val operatorLabel: String?, val vehicle: String?, val services: List<ServiceApproval>,
                            val licenceClass: String?, val licenceExpiryMs: Long?, val insuranceExpiryMs: Long?, val roadworthyExpiryMs: Long?,
-                           val nextExpiryDoc: String?, val nextExpiryDays: Int?, val pendingReview: Boolean, val reliabilityScore: Int, val restrictedUntilMs: Long?) {
+                           val nextExpiryDoc: String?, val nextExpiryDays: Int?, val pendingReview: Boolean, val reliabilityScore: Int, val restrictedUntilMs: Long?,
+                           val vehicleFeatures: List<String> = emptyList(), val featureOptions: List<RidePreference> = emptyList()) {
     fun can(service: String) = services.any { it.service == service && it.problem == null }
 }
 
-val ACTIVE_TRIP_STATES = setOf("PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS", "AWAITING_CONFIRMATION")
+val ACTIVE_TRIP_STATES = setOf("SCHEDULED", "PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS", "AWAITING_CONFIRMATION")
 /** Why a driver hands a trip back (safety, breakdown, emergency and passenger no-show don't count against them). */
 val DRIVER_CANCEL_REASONS = listOf("PASSENGER_NO_SHOW" to "Passenger didn't come", "SAFETY" to "I don't feel safe", "VEHICLE_BREAKDOWN" to "Vehicle broke down",
     "EMERGENCY" to "Emergency", "WRONG_PICKUP" to "Wrong pickup point", "TOO_FAR" to "Pickup too far", "PERSONAL" to "Personal reason", "OTHER" to "Other")

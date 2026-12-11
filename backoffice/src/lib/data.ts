@@ -57,6 +57,9 @@ const growthDemoCfg = { enabled: true, accrualEnabled: true, campaignsEnabled: t
     { name: "Gold", minRevenueClients: 15, minContributionNgwee: 500000 }, { name: "Platinum", minRevenueClients: 40, minContributionNgwee: 2000000 }, { name: "Enterprise Growth Partner", minRevenueClients: 100, minContributionNgwee: 10000000 }],
   termsVersion: "2026-12-v1", notifySms: false };
 const mobilityDemoCfg: any = { passengerVehicles: {}, carParcels: {}, carpool: {}, requirements: {}, licenceClasses: {}, paymentTimeoutMin: 10,
+  booking: { offers: {}, offerMinPct: 80, offerMaxPct: 150, offerTtlSec: 180, scheduled: {}, scheduleMinLeadMin: 30, scheduleMaxDays: 7, dispatchLeadMin: 15, bookForOther: {}, maxStops: 2,
+    preferences: { ZM: ["AC", "QUIET"] }, corporate: {} },
+  carpoolRules: { maxDetourKm: 3, maxDetourPct: 25, maxSeatPct: 60, holdMin: 10, searchHours: 24 },
   reliability: { windowDays: 7, warnCancels: 2, restrictCancels: 4, restrictHours: 12, reviewCancels: 7, fakeArrivalLimit: 3 },
   vehicleLimits: { "On foot": { minKg: 0, maxKg: 5, maxLengthCm: 45, maxWidthCm: 35, maxHeightCm: 30 }, Bicycle: { minKg: 0, maxKg: 5, maxLengthCm: 50, maxWidthCm: 40, maxHeightCm: 40 },
     Motorbike: { minKg: 0, maxKg: 15, maxLengthCm: 60, maxWidthCm: 50, maxHeightCm: 50 }, Car: { minKg: 0, maxKg: 30, maxLengthCm: 100, maxWidthCm: 80, maxHeightCm: 60 },
@@ -85,6 +88,11 @@ const mobilityDemoFns: Record<string, (d: any) => unknown> = {
   admin_riderServiceCheck: (d) => ({ files: d.uid === "rid-demo-1" ? ["licenceFront", "licenceBack", "insurance", "vehicle", "blueBook"] : ["selfie"], licenceNumber: null, operator: {}, checks: {} }),
   admin_riderService: (d) => { const r = mobilityDemoDrivers.find((x) => x.uid === d.uid); const st = { approve: "APPROVED", reinstate: "APPROVED", reject: "REJECTED", suspend: "SUSPENDED" }[d.action as string];
     if (r && st) r.services[d.service] = { status: st, problem: null, reason: d.reason || null, atMs: Date.now(), by: "demo" }; return { ok: true }; },
+  admin_carpools: () => ({ journeys: [{ id: "cpj-demo-1", status: "DEPARTED", driverName: "Mwila Banda", plate: "ABC 1234", origin: "Town centre", destination: "East Park Mall",
+    departAtMs: Date.now() - 20 * 60_000, seatsTotal: 3, seatsLeft: 1, pricePerSeatNgwee: 2500, currency: "ZMW",
+    seats: [{ id: "cps-demo-1", status: "COMPLETED", passengerName: "Grace M.", seats: 1, fareNgwee: 2500, escrowStatus: "RELEASED", issue: null },
+      { id: "cps-demo-2", status: "DROP_PENDING", passengerName: "Peter K.", seats: 1, fareNgwee: 2500, escrowStatus: "HELD", issue: "Dropped 2 km short" }] }] }),
+  admin_carpoolSettle: () => ({ ok: true }),
   admin_riderReliability: (d) => { const r = mobilityDemoDrivers.find((x) => x.uid === d.uid); if (r) { r.restrictedUntilMs = null; Object.values(r.services).forEach((s: any) => { s.problem = null; }); } return { ok: true }; },
 };
 const demoFns: Record<string, (d: any) => unknown> = {

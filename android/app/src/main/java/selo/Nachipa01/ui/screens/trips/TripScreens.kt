@@ -29,6 +29,7 @@ import selo.Nachipa01.ui.screens.safety.EmergencyNumbersRow
 import selo.Nachipa01.ui.theme.Selo
 
 internal fun tripStatusLabel(s: String) = when (s) {
+    "SCHEDULED" -> "Scheduled"
     "PENDING_PAYMENT" -> "Waiting for payment"
     "SEARCHING" -> "Finding a driver"
     "DRIVER_ASSIGNED" -> "Driver on the way"
@@ -52,11 +53,14 @@ fun TripsHome(onBack: () -> Unit, onBook: () -> Unit, onOpen: (String) -> Unit) 
     val app = LocalAppState.current
     var rows by remember { mutableStateOf<List<TripRow>?>(null) }
     LaunchedEffect(Unit) { rows = runCatching { app.backend.tripMine() }.getOrElse { app.fail(it.message); emptyList() } }
+    var carpool by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { carpool = runCatching { app.backend.rideAvailability(null, null).carpool }.getOrDefault(false) }
     Column(Modifier.fillMaxSize().background(Selo.Surface)) {
         SeloHeader("Ride", "Bike, Ordinary, Comfort or Luxury, for yourself or others", onBack = onBack)
         Column(Modifier.verticalScrollable().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (app.guardian.value?.tripsOn != true) NoteBox(TRIPS_OFF_TEXT, Tone.WARN, Icons.Outlined.Info)
             else PrimaryButton("Book a trip", onClick = onBook)
+            if (carpool) OutlineButton("Carpool · share a ride going your way") { app.navRequest.value = "carpool" }
             OutlineButton("Sending goods? Use Parcels") { app.navRequest.value = "parcel" }
             NoteBox("Nothing is charged when you book. You pay by mobile money once your driver has arrived and checked your boarding PIN; the money is held safely and only goes to the driver after the trip. " +
                 "Check the driver's ID before you get in: scan the QR code on their SeloNaChipa ID, then give them your boarding PIN.", Tone.INFO, Icons.Outlined.VerifiedUser)
@@ -68,7 +72,8 @@ fun TripsHome(onBack: () -> Unit, onBook: () -> Unit, onOpen: (String) -> Unit) 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("${r.pickup} → ${r.dropoff}", fontWeight = FontWeight.Bold, maxLines = 2)
-                            Text("${r.vehicleLabel} · ${Fees.withCode(r.amountNgwee, r.currency)}", color = Selo.Mute, fontSize = 12.sp)
+                            Text(listOfNotNull(r.vehicleLabel, Fees.withCode(r.amountNgwee, r.currency), r.scheduledForMs?.let { whenText(it) },
+                                r.travellerName?.let { "for $it" }, r.orgName).joinToString(" · "), color = Selo.Mute, fontSize = 12.sp)
                         }
                         StatusChip(tripStatusLabel(r.status), tripTone(r.status))
                     }
@@ -97,6 +102,20 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit) {
     var note by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+    // Phase C/D options (each shown only where the country has it on).
+    var opts by remember { mutableStateOf(BookingOptions()) }
+    var stops by remember { mutableStateOf<List<Place?>>(emptyList()) }
+    var forOther by remember { mutableStateOf(false) }
+    var otherName by remember { mutableStateOf("") }
+    var otherPhone by remember { mutableStateOf("") }
+    var payer by remember { mutableStateOf("BOOKER") }
+    var later by remember { mutableStateOf(false) }
+    var atMs by remember { mutableStateOf<Long?>(null) }
+    var offersMode by remember { mutableStateOf(false) }
+    var proposed by remember { mutableStateOf("") }
+    var prefs by remember { mutableStateOf(setOf<String>()) }
+    var account by remember { mutableStateOf<RideAccount?>(null) }
+    var bizRef by remember { mutableStateOf("") }
     val g = app.guardian.value
     val verified = g?.contacts?.count { it.verified } ?: 0
     // Book a Ride can be on in some places and off in others: check the pickup point before pricing.
@@ -110,11 +129,13 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit) {
     }
     LaunchedEffect(pickup) { thanks = null; avail = pickup?.let { p -> runCatching { app.backend.rideAvailability(p.lat, p.lng) }.getOrNull() } }
     val unavailable = avail?.hereOn == false
-    LaunchedEffect(pickup, dropoff, seats, unavailable) {
+    val setStops = stops.filterNotNull()
+    LaunchedEffect(pickup, dropoff, seats, unavailable, setStops) {
         quote = null; choice = null; err = null
         // Prices load as soon as both points are set, so the fare for each car type shows before confirming.
         if (pickup != null && dropoff != null && !unavailable) { busy = true
-            runCatching { app.backend.tripQuote(pickup!!, dropoff!!, seats) }.onSuccess { quote = it; choice = it.options.firstOrNull { o -> o.categoryId != "bike" } ?: it.options.firstOrNull() }
+            runCatching { app.backend.tripQuote(pickup!!, dropoff!!, seats, setStops) }.onSuccess { quote = it; opts = it.booking
+                choice = it.options.firstOrNull { o -> o.categoryId != "bike" } ?: it.options.firstOrNull() }
                 .onFailure { err = it.message }
             busy = false }
     }
@@ -148,6 +169,12 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit) {
                 return@Column
             }
             AddressField("Where to?", dropoff, { dropoff = it }, cityId = pickup?.cityId, showSaved = true)
+            // Multi-stop: stops on the way, in order (the fare covers the whole route).
+            stops.forEachIndexed { i, st -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { AddressField("Stop ${i + 1} on the way", st, { v -> stops = stops.toMutableList().also { l -> l[i] = v } }, cityId = pickup?.cityId, showSaved = true) }
+                IconButton({ stops = stops.filterIndexed { j, _ -> j != i } }) { Icon(Icons.Outlined.Close, "Remove stop", tint = Selo.Mute) }
+            } }
+            if (opts.maxStops > stops.size && dropoff != null) TextButton({ stops = stops + listOf(null) }) { Text("+ Add a stop on the way", color = Selo.Red) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Passengers", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 IconButton({ if (seats > 1) seats-- }) { Icon(Icons.Outlined.RemoveCircleOutline, "Fewer", tint = Selo.Red) }
@@ -166,24 +193,47 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit) {
                     listOf(o.hint, "up to ${o.seats} passenger${if (o.seats == 1) "" else "s"}").filter { it.isNotBlank() }.joinToString(" · "),
                     icon = rideIcon(o.categoryId)) { choice = o } }
                 choice?.let { c -> SeloCard {
-                    KvRow("Car type", c.label); KvRow("Distance", "${q.distanceKm} km")
-                    KvRow("Fare", Fees.withCode(c.fareNgwee, q.currency))
+                    KvRow("Car type", c.label); KvRow("Distance", "${q.distanceKm} km" + if (setStops.isNotEmpty()) " · ${setStops.size} stop${if (setStops.size == 1) "" else "s"}" else "")
+                    KvRow(if (offersMode) "Standard fare" else "Fare", Fees.withCode(c.fareNgwee, q.currency))
                     HorizontalDivider(color = Selo.Line, modifier = Modifier.padding(vertical = 6.dp))
-                    KvRow("Total to pay", Fees.withCode(c.fareNgwee, q.currency), strong = true, valueColor = Selo.Red)
-                    Text("Fixed before you book. You pay when your driver arrives; it's held safely until the trip ends.", color = Selo.Mute, fontSize = 12.sp)
+                    if (offersMode) KvRow("You pay", "the offer you choose", strong = true, valueColor = Selo.Red)
+                    else KvRow("Total to pay", Fees.withCode(c.fareNgwee, q.currency), strong = true, valueColor = Selo.Red)
+                    Text(if (offersMode) "Drivers offer between ${Fees.withCode(c.fareNgwee * opts.offerMinPct / 100, q.currency)} and ${Fees.withCode(c.fareNgwee * opts.offerMaxPct / 100, q.currency)}. You choose; that fare is fixed."
+                        else "Fixed before you book. You pay when your driver arrives; it's held safely until the trip ends.", color = Selo.Mute, fontSize = 12.sp)
                 } }
-                SectionLabel("Mobile money to pay with at pickup")
-                (listOf(own) + wallets).filter { it.isNotBlank() }.distinct().forEach { w -> RadioCard(wallet == w, w, if (w == own) "My number" else null) { wallet = w } }
+                BookingOptionsCard(opts, q.currency, choice?.fareNgwee ?: 0,
+                    forOther, { forOther = it }, otherName, { otherName = it }, otherPhone, { otherPhone = it }, payer, { payer = it },
+                    later, { later = it }, atMs, { atMs = it }, offersMode, { offersMode = it }, proposed, { proposed = it },
+                    prefs, { prefs = it }, account, { account = it }, bizRef, { bizRef = it })
+                val travellerPays = forOther && payer == "PASSENGER"
+                if (travellerPays) NoteBox("${otherName.ifBlank { "The passenger" }} pays on their own phone at pickup. We text them the boarding PIN, the driver's details and the payment prompt.", Tone.INFO, Icons.Outlined.PhoneAndroid)
+                else {
+                    SectionLabel("Mobile money to pay with at pickup")
+                    (listOf(own) + wallets).filter { it.isNotBlank() }.distinct().forEach { w -> RadioCard(wallet == w, w, if (w == own) "My number" else null) { wallet = w } }
+                }
                 if (g?.on == true) CheckRow(share && verified > 0, { share = it }, if (verified > 0) "Text my $verified trusted contact${if (verified == 1) "" else "s"} a live trip link when the trip starts"
                     else "Add trusted contacts in Guardian to share trips with them automatically")
                 SeloField("Note for the driver (optional)", note, { note = it.take(200) }, placeholder = "e.g. gate colour, which entrance")
-                PrimaryButton("Request ride · ${choice?.let { Fees.withCode(it.fareNgwee, q.currency) } ?: ""}", enabled = choice != null, loading = busy) {
+                val missing = when {
+                    forOther && (otherName.isBlank() || otherPhone.length < 9) -> "Add the passenger's name and phone number."
+                    later && atMs == null -> "Choose when you want to be picked up."
+                    stops.any { it == null } -> "Set each stop, or remove it."
+                    account?.requireReference == true && bizRef.isBlank() -> "Add the booking reference for ${account?.name}."
+                    else -> null
+                }
+                val label = when { later -> "Schedule ride"; offersMode -> "Ask drivers for offers"; else -> "Request ride · ${choice?.let { Fees.withCode(it.fareNgwee, q.currency) } ?: ""}" }
+                PrimaryButton(label, enabled = choice != null && missing == null, loading = busy, whyDisabled = missing) {
                     val c = choice ?: return@PrimaryButton
                     busy = true; err = null
-                    scope.launch { runCatching { app.backend.tripRequest(pickup!!, dropoff!!, seats, c.categoryId, c.fareNgwee, wallet, share && verified > 0, note) }
+                    val extras = TripExtras(forOtherName = otherName.trim().takeIf { forOther }, forOtherMsisdn = otherPhone.trim().takeIf { forOther }, payer = if (forOther) payer else "BOOKER",
+                        scheduledForMs = atMs.takeIf { later }, mode = if (offersMode && !later) "OFFERS" else "AUTO",
+                        proposedFareNgwee = proposed.toDoubleOrNull()?.let { Math.round(it * 100) }.takeIf { offersMode && !later }, preferences = prefs.toList(), stops = setStops,
+                        orgId = account?.orgId, businessRef = bizRef.trim().takeIf { account != null })
+                    scope.launch { runCatching { app.backend.tripRequest(pickup!!, dropoff!!, seats, c.categoryId, c.fareNgwee, if (travellerPays) "" else wallet, share && verified > 0, note, extras) }
                         .onSuccess { onBooked(it) }.onFailure { err = it.message; if (it.message?.contains("fare is now") == true) quote = null }; busy = false }
                 }
-                Sub("Nothing is charged now. When your driver has arrived and checked your PIN, you approve the payment on your phone, then the trip starts.")
+                Sub(if (later) "Nothing is charged now. We look for a driver shortly before the pickup time; you can cancel free until a driver is on the way."
+                    else "Nothing is charged now. When your driver has arrived and checked the PIN, the payment is approved on the phone, then the trip starts.")
             }
             ErrorText(err)
         }
@@ -208,7 +258,7 @@ fun TripScreen(tripId: String, onBack: () -> Unit) {
         while (true) {
             runCatching { app.backend.tripGet(tripId) }.onSuccess { t = it }.onFailure { if (t == null) app.fail(it.message) }
             if (t?.status !in ACTIVE_TRIP_STATES) break
-            delay(6_000)
+            delay(if (t?.status == "SCHEDULED") 30_000 else 6_000)
         }
     }
     fun verify(code: String) = scope.launch {
@@ -228,7 +278,12 @@ fun TripScreen(tripId: String, onBack: () -> Unit) {
         Column(Modifier.verticalScrollable().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SeloCard {
                 KvRow("From", x.pickup.label); KvRow("To", x.dropoff.label)
+                x.stops.forEachIndexed { i, st -> KvRow("Stop ${i + 1}", st.label) }
                 KvRow("Vehicle", "${x.vehicleLabel} · ${x.seats} passenger${if (x.seats == 1) "" else "s"}")
+                x.travellerName?.let { KvRow("Passenger", it + if (x.payer == "PASSENGER") " (pays at pickup)" else "") }
+                x.scheduledForMs?.let { KvRow("Pickup time", whenText(it)) }
+                if (x.preferences.isNotEmpty()) KvRow("Preferences", x.preferences.joinToString(", ") { it.lowercase().replace('_', ' ') })
+                x.orgName?.let { KvRow("Business", it + (x.businessRef?.takeIf { r -> r.isNotBlank() }?.let { r -> " · $r" } ?: "")) }
                 x.fareNgwee?.let { KvRow(if (x.payAt == "BOARDING" && !x.paymentConfirmed && x.status !in setOf("IN_PROGRESS", "AWAITING_CONFIRMATION", "COMPLETED")) "Fare (pay at pickup)" else "Fare (held in escrow)",
                     Fees.withCode(it, x.currency), strong = true) }
             }
@@ -238,9 +293,15 @@ fun TripScreen(tripId: String, onBack: () -> Unit) {
                     PrimaryButton("Send a new payment prompt") { scope.launch { app.attempt("Prompt sent. Approve it on your phone.") {
                         app.backend.tripRetryPayment(tripId, app.session.value?.msisdn ?: "") }; tick++ } }
                 } else NoteBox("Approve the mobile money prompt on your phone. We start finding a driver as soon as it's paid.", Tone.INFO, Icons.Outlined.PhoneAndroid)
-                "SEARCHING" -> NoteBox("Finding a nearby verified driver…" + if (x.payAt == "BOARDING") " Nothing is charged yet." else "", Tone.INFO, Icons.Outlined.Search)
+                "SCHEDULED" -> NoteBox("Scheduled for ${x.scheduledForMs?.let { whenText(it) } ?: "later"}. We start looking for a driver shortly before then and tell you who's coming. Nothing is charged yet.",
+                    Tone.INFO, Icons.Outlined.Schedule)
+                "SEARCHING" -> if (x.mode == "OFFERS") DriverOffersCard(tripId) { tick++ }
+                    else NoteBox("Finding a nearby verified driver…" + if (x.payAt == "BOARDING") " Nothing is charged yet." else "", Tone.INFO, Icons.Outlined.Search)
                 "NO_DRIVER" -> NoteBox(if (x.payAt == "BOARDING") "No driver was free. You weren't charged." else "No driver was free. Your fare is being refunded to your mobile money.", Tone.GREY)
-                "AWAITING_PAYMENT" -> PayAtPickupCard(x) { tick++ }
+                "AWAITING_PAYMENT" -> {
+                    if (x.payer == "PASSENGER" && x.travellerName != null) NoteBox("${x.travellerName} has been sent the payment prompt on their phone. You can pay instead below.", Tone.INFO, Icons.Outlined.PhoneAndroid)
+                    PayAtPickupCard(x) { tick++ }
+                }
                 "PAYMENT_CONFIRMED" -> NoteBox("Paid · ${x.fareNgwee?.let { Fees.withCode(it, x.currency) } ?: ""} is held safely until you arrive. Your driver can start the trip now.", Tone.OK, Icons.Outlined.CheckCircle)
             }
             x.driver?.let { d -> if (x.status in DRIVER_LIVE) SeloCard {
@@ -254,6 +315,11 @@ fun TripScreen(tripId: String, onBack: () -> Unit) {
                     d.msisdn?.let { m -> IconButton({ ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$m"))) }) { Icon(Icons.Outlined.Call, "Call driver", tint = Selo.Red) } }
                 }
                 d.plate?.let { Text("Check the number plate is $it before you get in.", fontSize = 12.sp, color = Selo.Mute) }
+            } }
+            if (x.status == "SCHEDULED") x.boardingPin?.let { pin -> SeloCard {
+                Text("${x.travellerName ?: "Passenger"}'s boarding PIN", color = Selo.Mute, fontSize = 12.sp)
+                Text(pin, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 8.sp, color = Selo.Ink)
+                Sub("We've texted it to them. They give it to the driver once they're in the right car.")
             } }
             if (x.status in setOf("DRIVER_ASSIGNED", "DRIVER_ARRIVED")) {
                 if (x.driver?.verifiedByPassenger != true && verified != true) SeloCard {
@@ -423,16 +489,36 @@ fun RiderTripsScreen(onBack: () -> Unit) {
                 else if (list.isEmpty()) NoteBox("No passenger trips offered right now. Stay online: we offer trips to the nearest free, ID-verified drivers.", Tone.INFO)
                 list.forEach { o -> SeloCard {
                     Text("${o.pickup} → ${o.dropoff}", fontWeight = FontWeight.Bold)
-                    Text("${o.distanceKm} km · ${o.seats} passenger${if (o.seats == 1) "" else "s"} · ${o.vehicleLabel}", color = Selo.Mute, fontSize = 12.sp)
-                    Text("You earn ${Fees.withCode(o.driverEarningsNgwee, o.currency)}", fontWeight = FontWeight.ExtraBold, color = Selo.GreenDark)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlineButton("Decline", Modifier.weight(1f)) { act(null) { app.backend.riderDeclineTrip(o.id) } }
-                        PrimaryButton("Accept", Modifier.weight(1f), loading = busy) { act("Trip accepted · go to pickup") { app.backend.riderAcceptTrip(o.id) } }
+                    Text(listOfNotNull("${o.distanceKm} km", "${o.seats} passenger${if (o.seats == 1) "" else "s"}", o.vehicleLabel,
+                        o.stops.takeIf { it.isNotEmpty() }?.let { "via ${it.joinToString(", ")}" }, o.scheduledForMs?.let { "pickup ${whenText(it)}" }).joinToString(" · "), color = Selo.Mute, fontSize = 12.sp)
+                    if (o.preferences.isNotEmpty()) Text("Asked for: ${o.preferences.joinToString(", ") { it.lowercase().replace('_', ' ') }}", fontSize = 12.sp)
+                    if (o.mode == "OFFERS") RiderBidBox(o, busy) { fare -> act("Offer sent · the passenger chooses") { app.backend.riderTripBid(o.id, fare) } }
+                    else {
+                        Text("You earn ${Fees.withCode(o.driverEarningsNgwee, o.currency)}", fontWeight = FontWeight.ExtraBold, color = Selo.GreenDark)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlineButton("Decline", Modifier.weight(1f)) { act(null) { app.backend.riderDeclineTrip(o.id) } }
+                            PrimaryButton("Accept", Modifier.weight(1f), loading = busy) { act("Trip accepted · go to pickup") { app.backend.riderAcceptTrip(o.id) } }
+                        }
                     }
                 } }
             }
         }
     }
+}
+
+/** Offers mode (driver): offer at the passenger's price or name another within the limits; the passenger chooses. */
+@Composable
+private fun RiderBidBox(o: TripOffer, busy: Boolean, onBid: (Long?) -> Unit) {
+    var amount by remember(o.id) { mutableStateOf("") }
+    val base = o.proposedFareNgwee ?: o.standardFareNgwee ?: 0
+    Text("Passenger ${if (o.proposedFareNgwee != null) "offers" else "standard fare"} ${Fees.withCode(base, o.currency)}", fontWeight = FontWeight.ExtraBold, color = Selo.GreenDark)
+    o.myOfferNgwee?.let { NoteBox("You offered ${Fees.withCode(it, o.currency)}. The passenger is choosing.", Tone.OK, Icons.Outlined.CheckCircle) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        SeloField("Your price (${o.currency})", amount, { amount = it.filter { c -> c.isDigit() || c == '.' }.take(8) }, Modifier.weight(1f))
+        PrimaryButton(if (amount.isBlank()) "Offer ${Fees.withCode(base, o.currency)}" else "Offer", Modifier.weight(1f), loading = busy) {
+            onBid(amount.toDoubleOrNull()?.let { Math.round(it * 100) }) }
+    }
+    Text("The platform fee and Social Fund come off the fare you agree, as on any ride.", color = Selo.Mute, fontSize = 12.sp)
 }
 
 /** Why the driver hands a trip back. Safety, breakdown, emergency and no-show don't count against them. */

@@ -303,12 +303,32 @@ interface Backend {
     suspend fun guardianPing(lat: Double, lng: Double, accuracy: Float?) {}
 
     // ------------------------------------------------ Passenger trips (off by default)
-    suspend fun tripQuote(pickup: Place, dropoff: Place, seats: Int): TripQuote = throw BackendException(TRIPS_OFF)
+    suspend fun tripQuote(pickup: Place, dropoff: Place, seats: Int, stops: List<Place> = emptyList()): TripQuote = throw BackendException(TRIPS_OFF)
     /** Is Book a Ride on at this point (null = where I registered)? */
     suspend fun rideAvailability(lat: Double?, lng: Double?): RideAvailability = RideAvailability(false, false, "your area", false, TRIPS_OFF)
     /** "Tell us you want rides here": records demand for this area; returns the thank-you message. */
     suspend fun rideDemand(lat: Double?, lng: Double?): String = "Thanks. We've noted that you want rides here."
-    suspend fun tripRequest(pickup: Place, dropoff: Place, seats: Int, categoryId: String, expectedFareNgwee: Long, walletMsisdn: String, shareWithContacts: Boolean, note: String): String = throw BackendException(TRIPS_OFF)
+    suspend fun tripRequest(pickup: Place, dropoff: Place, seats: Int, categoryId: String, expectedFareNgwee: Long, walletMsisdn: String, shareWithContacts: Boolean, note: String,
+                            extras: TripExtras = TripExtras()): String = throw BackendException(TRIPS_OFF)
+    /** Offers mode: the drivers' live offers on my ride, cheapest first; choosing one assigns that driver at that fare. */
+    suspend fun tripOffers(tripId: String): DriverBids = DriverBids(emptyList(), 0, "ZMW")
+    suspend fun tripChooseOffer(tripId: String, riderUid: String): Unit = throw BackendException(TRIPS_OFF)
+    /** Driver: make an offer on a ride in offers mode (null fare = at the passenger's proposed or standard fare). */
+    suspend fun riderTripBid(tripId: String, fareNgwee: Long?): Unit = throw BackendException(TRIPS_OFF)
+    // ------------------------------------------------ Carpooling (off by default)
+    suspend fun carpoolSearch(pickup: Place, dropoff: Place, seats: Int): List<CarpoolHit> = throw BackendException(CARPOOL_OFF)
+    suspend fun carpoolBook(journeyId: String, seats: Int, pickup: Place, dropoff: Place): String = throw BackendException(CARPOOL_OFF)
+    suspend fun carpoolSeat(seatId: String): CarpoolSeat = throw BackendException(CARPOOL_OFF)
+    suspend fun carpoolCancelSeat(seatId: String): Unit = throw BackendException(CARPOOL_OFF)
+    suspend fun carpoolPay(seatId: String, walletMsisdn: String): Unit = throw BackendException(CARPOOL_OFF)
+    suspend fun carpoolConfirm(seatId: String): Unit = throw BackendException(CARPOOL_OFF)
+    suspend fun carpoolReportIssue(seatId: String, text: String): Unit = throw BackendException(CARPOOL_OFF)
+    suspend fun carpoolMine(): CarpoolMine = CarpoolMine(emptyList(), emptyList())
+    suspend fun carpoolPriceCap(origin: Place, destination: Place): CarpoolPriceCap = throw BackendException(CARPOOL_OFF)
+    suspend fun carpoolPublish(origin: Place, destination: Place, departAtMs: Long, seats: Int, pricePerSeatNgwee: Long): String = throw BackendException(CARPOOL_OFF)
+    suspend fun carpoolJourney(journeyId: String): CarpoolJourney = throw BackendException(CARPOOL_OFF)
+    /** Driver actions on one booking: respond (accept/decline), arrived, PIN, board, no-show, drop. */
+    suspend fun carpoolDriver(action: String, args: Map<String, Any?>): Map<String, Any?> = throw BackendException(CARPOOL_OFF)
     suspend fun tripRetryPayment(tripId: String, walletMsisdn: String): Unit = throw BackendException(TRIPS_OFF)
     /** Rider: per-service approvals, document expiry and reliability; `set` updates operator details or requests services. */
     suspend fun riderOperatorProfile(set: Map<String, Any?>? = null): OperatorProfile? = null
@@ -335,6 +355,7 @@ interface Backend {
 
 const val GUARDIAN_OFF = "Guardian isn't switched on in your country yet."
 const val TRIPS_OFF = "Passenger trips aren't available in your area yet."
+const val CARPOOL_OFF = "Carpooling isn't available in your area yet."
 
 /** Everything the AI pre-fill + review screen sends when posting (PRD v6.1 §4.1). */
 data class PublishRequest(

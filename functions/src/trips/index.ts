@@ -126,6 +126,16 @@ async function stopsOf(v: unknown, cc: string, b: Md.BookingRules): Promise<Plac
   return out;
 }
 
+/** Business accounts this person may book rides on: active corporate memberships that can book, where the account has business rides on. */
+async function rideAccounts(uid: string) {
+  const { lgCan } = await import("../logistics/model");
+  const ms = (await db.collection("orgMembers").where("uid", "==", uid).where("status", "==", "active").limit(20).get()).docs.map((d) => d.data())
+    .filter((m) => m.kind === "corporate" && lgCan(m as any, "shipments.book"));
+  const orgs = ms.length ? await db.getAll(...ms.map((m) => db.doc(`orgs/${m.orgId}`))) : [];
+  return orgs.filter((o) => o.exists && o.get("status") === "active" && o.get("kind") === "corporate" && Md.cleanOrgMobility(o.get("mobility")).enabled)
+    .map((o) => ({ orgId: o.id, name: String(o.get("tradingName") ?? o.get("legalName") ?? ""), requireReference: Md.cleanOrgMobility(o.get("mobility")).requireReference }));
+}
+
 /** What the booking screen may offer in this country (only options that are switched on). */
 function bookingOptions(mob: Awaited<ReturnType<typeof loadMobility>>, cc: string) {
   const b = mob.booking;
@@ -160,7 +170,8 @@ export const trip_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, as
   const seats = Math.min(14, Math.max(1, Math.round(Number(req.data?.seats) || 1)));
   const mob = await loadMobility();
   const q = await quoteFor(cc, c, await place(req.data?.pickup, "pickup", cc), await place(req.data?.dropoff, "destination", cc), seats, await stopsOf(req.data?.stops, cc, mob.booking));
-  return { distanceKm: q.distanceKm, etaMin: q.etaMin, approximate: q.approximate, currency: q.currency, booking: bookingOptions(mob, cc),
+  const booking = { ...bookingOptions(mob, cc), accounts: Md.corporateOn(mob.booking, cc) ? await rideAccounts(uid) : [] };
+  return { distanceKm: q.distanceKm, etaMin: q.etaMin, approximate: q.approximate, currency: q.currency, booking,
     options: q.options.map((o) => ({ categoryId: o.categoryId, label: o.label, hint: o.hint, seats: o.seats, fareNgwee: o.fareNgwee,
       platformFeeNgwee: o.platformFeeNgwee, driverEarningsNgwee: o.driverEarningsNgwee })) };
 });

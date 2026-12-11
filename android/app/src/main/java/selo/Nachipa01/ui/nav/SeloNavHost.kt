@@ -183,6 +183,9 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("trips") { selo.Nachipa01.ui.screens.trips.TripsHome(onBack = { nav.popBackStack() }, onBook = { nav.navigate("tripBook") }, onOpen = { nav.navigate("trip/$it") }) }
         composable("tripBook") { selo.Nachipa01.ui.screens.trips.TripBookScreen(onBack = { nav.popBackStack() }, onBooked = { id -> nav.navigate("trip/$id") { popUpTo("trips") } }) }
         composable("trip/{id}") { e -> selo.Nachipa01.ui.screens.trips.TripScreen(e.arguments?.getString("id") ?: "") { nav.popBackStack() } }
+        composable("carpool") { selo.Nachipa01.ui.screens.trips.CarpoolHome(onBack = { nav.popBackStack() }, onOpen = { nav.navigate("carpool/$it") }) }
+        composable("carpool/{id}") { e -> selo.Nachipa01.ui.screens.trips.CarpoolSeatScreen(e.arguments?.getString("id") ?: "") { nav.popBackStack() } }
+        composable("riderCarpool") { selo.Nachipa01.ui.screens.trips.RiderCarpoolScreen { nav.popBackStack() } }
         // Automotive marketplace & car dealer module
         val go: (String) -> Unit = { r -> nav.navigate(r) }
         val back: () -> Unit = { nav.popBackStack() }

@@ -102,6 +102,74 @@ This audit was written before any mobility code changed. It covers the SeloNaChi
 - Only a Super Admin changes `config/mobility`. Widening needs `AUTHORISE`, and every change is audited.
 - The licence number is stored only in `private/kyc`.
 
-**Not done yet (Phase C/D)**
+**Not done in 7.28.0** (built in Phase C/D, §7)
 - Book for someone else, carpooling (the switch exists and stays off), driver offers, scheduled rides, corporate rides, preferences and multi-stop.
 - Passenger rides stay off until a country has verified drivers, Lipila collections and Guardian on (PRD launch rule).
+
+## 7. Phase C/D completion report (v7.29.0)
+
+Everything extends the existing trip engine, escrow ledger, Lipila routing, dispatch and Guardian. Each option is **off per country** until a Super Admin switches it on in the Mobility Control Centre (Rules & booking options). Driver offers, business rides and carpooling also need `AUTHORISE`. "Book for someone else" is on unless switched off, but it only works where passenger rides are on.
+
+**Phase C**
+- **Book for someone else.** The booker gives the traveller's name and number and chooses who pays.
+  - The traveller is texted the boarding PIN and trip link, then the driver, car and plate.
+  - The driver sees the traveller's name.
+  - If the traveller pays, the payment prompt goes to their phone automatically once the driver checks the PIN.
+  - One active ride per traveller number.
+- **Scheduled rides.** Status `SCHEDULED`: 30 minutes to 7 days ahead, and no drivers are offered it.
+  - At about 45 minutes before pickup, eligible online drivers in the city get a heads-up.
+  - At 15 minutes before pickup it moves to `SEARCHING` and normal dispatch runs. The search timeout runs from the pickup time.
+  - It is free to cancel and doesn't block booking a ride now.
+- **Driver offers / negotiated fare.**
+  - The passenger can propose a fare.
+  - Notified drivers offer within 80–150% of the platform fare; offers expire after 180 s.
+  - The passenger chooses, and the driver is re-checked in a transaction.
+  - Fees are recomputed on the agreed fare (platform % and Social Fund unchanged). That agreed fare is what Lipila collects at boarding.
+  - Accept is refused in offers mode. Expired offers, drivers who weren't offered the ride and declined drivers are refused. Auto-assign stays the default.
+- **Carpooling** (`carpoolJourneys`, `carpoolSeats`).
+  - **Publishing:** a driver approved for the carpool service publishes a journey: 15 minutes to 7 days ahead, seats up to the vehicle's capacity, one open journey at a time.
+  - **Price per seat:** capped at 60% of the Ordinary solo fare for the route.
+  - **Search:** passengers search by pickup and drop-off. A journey fits only if the order is right and the detour is within min(3 km, 25%).
+  - **Seat holds:** a booking holds seats in one transaction, so a journey can't be overbooked (tested with simultaneous bookings). The driver has 10 minutes to accept; otherwise the hold expires and the seats are freed.
+  - **Each seat:** driver arrives (geofence) → PIN → that passenger pays (`SELO-COL-CPL-…`) → held in escrow per seat → boarded (needs `PAID` + `HELD`) → dropped.
+  - **Release:** that seat's money is released at drop-off. If the drop is away from the destination, it waits for the passenger's confirmation or auto-confirms; a reported problem holds it for staff.
+  - **Refunds:** stale or duplicate payments are refunded, never double-refunded. A cancelled journey refunds every paid seat.
+  - **Staff:** they settle a seat on its own (release or refund, with a reason, audited).
+
+**Phase D**
+- **Business rides.** These use the existing corporate accounts (Logistics).
+  - Authorised bookers are members with `shipments.book`.
+  - The account sets per-trip and monthly limits and whether a booking reference is required (`org_mobilitySettings`).
+  - Monthly spend counts paid rides and comes off when a ride is refunded.
+  - Finance gets `org_rideStatement`.
+  - Rides are paid by mobile money at pickup. **Postpaid billing for rides is not enabled.**
+- **Preferences.** Air conditioning, luggage, child seat, wheelchair accessible, pet friendly and quiet ride.
+  - Each country lists only the preferences it offers; anything not offered is refused.
+  - Drivers tick their vehicle's real features in the app.
+  - Only drivers with every requested feature are offered or can accept the ride.
+  - Women-preferred matching is **not** offered: there is no driver gender data, and it needs legal review first.
+- **Multi-stop.** Up to 2 stops in the same city. The fare covers pickup → stops → destination, with 3 minutes added per stop.
+- **Smarter matching.** Dispatch adds a bonus from the driver's reliability score (−6 to +6) to the existing distance, rating and load score.
+
+**Apps (7.29.0)**
+- **Passenger booking.** Shows only the options that are on: who's travelling and who pays, now or later (day and time), fixed fare or driver offers (optional own price), preferences, stops, and bill to personal or a business account with its reference.
+- **Live trip.** Scheduled state, traveller, stops, preferences, business, the offers list with Choose, and a note when the traveller is paying.
+- **Driver.** Make an offer (at the passenger's price or another), and vehicle features in "Services you offer".
+- **Carpool.**
+  - Passenger: search, book, and a seat screen (PIN, pay at pickup, cancel, confirm, report).
+  - Driver: publish within the cap, then manage seat by seat (accept/decline, arrived, PIN, no-show, on board, drop, finish, cancel).
+  - Carpool shows only where it is on.
+- **Back office.**
+  - Rules & booking options: per-country switches, preferences, offer, schedule and stop limits, and carpool rules.
+  - A Carpools tab with per-seat escrow and release or refund.
+
+**Tests**
+- 758 unit tests, including 15 for the Phase C/D rules.
+- Full emulator suite: 44 files, 557 tests. `mobility-phasecd.integration.test.ts` has 18 end-to-end scenarios on the real callables covering each feature above, its off switch, the AUTHORISE requirement and malicious calls.
+- Android compiled and the APK was built; the screens have **not** been exercised on a device against the emulator.
+- The back office was checked in demo mode only.
+
+**Deploy**
+- New functions: `trip_offers`, `trip_chooseOffer`, `rider_tripBid`, `org_mobilitySettings`, `org_rideStatement`, `carpool_*` (18), `admin_carpools` and `admin_carpoolSettle`.
+- Also new: Firestore rules for the carpool collections and `orgRideSpend`, and 12 indexes.
+- Launch order (PRD): carpooling only after passenger rides are proven in that country.
