@@ -1,3 +1,4 @@
+import { serviceProblem, type MobilityConfig } from "../mobility/model";
 /**
  * Passenger trips: pure rules (unit-tested in test/trips.test.ts).
  *
@@ -11,24 +12,61 @@
  * past its estimate.
  */
 
-export const TRIP_STATES = ["PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "IN_PROGRESS", "AWAITING_CONFIRMATION", "COMPLETED",
-  "CANCELLED", "NO_DRIVER"] as const;
+export const TRIP_STATES = ["PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS",
+  "AWAITING_CONFIRMATION", "COMPLETED", "CANCELLED", "NO_DRIVER"] as const;
 export type TripState = (typeof TRIP_STATES)[number];
-export const ACTIVE_TRIP: TripState[] = ["PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "IN_PROGRESS", "AWAITING_CONFIRMATION"];
+export const ACTIVE_TRIP: TripState[] = ["PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS", "AWAITING_CONFIRMATION"];
+
+/**
+ * Two payment flows share one state machine:
+ *  - "BOARDING" (every trip booked from this version on, PRD §3.2): nothing is charged until the driver has arrived and
+ *    the passenger's PIN is verified. SEARCHING → DRIVER_ASSIGNED → DRIVER_ARRIVED → (PIN) AWAITING_PAYMENT →
+ *    (mobile money confirmed into escrow) PAYMENT_CONFIRMED → (driver starts) IN_PROGRESS.
+ *  - "REQUEST" (trips booked before it): paid at request, PENDING_PAYMENT → SEARCHING → … → DRIVER_ARRIVED → (PIN) IN_PROGRESS.
+ */
+export type PayAt = "BOARDING" | "REQUEST";
+export const payAtOf = (t: { payAt?: string | null } | null | undefined): PayAt => (t?.payAt === "BOARDING" ? "BOARDING" : "REQUEST");
 
 const MOVES: Record<TripState, TripState[]> = {
   PENDING_PAYMENT: ["SEARCHING", "CANCELLED"],
   SEARCHING: ["DRIVER_ASSIGNED", "CANCELLED", "NO_DRIVER"],
   // A driver who withdraws sends the trip back to SEARCHING.
   DRIVER_ASSIGNED: ["DRIVER_ARRIVED", "SEARCHING", "CANCELLED"],
-  DRIVER_ARRIVED: ["IN_PROGRESS", "SEARCHING", "CANCELLED"],
+  DRIVER_ARRIVED: ["IN_PROGRESS", "AWAITING_PAYMENT", "SEARCHING", "CANCELLED"],
+  // Payment not completed in time, or the driver leaves: back to searching or cancelled, never started.
+  AWAITING_PAYMENT: ["PAYMENT_CONFIRMED", "SEARCHING", "CANCELLED"],
+  // Paid but not started: only the driver's Start (or a refund on cancel / driver withdrawal).
+  PAYMENT_CONFIRMED: ["IN_PROGRESS", "SEARCHING", "CANCELLED"],
   IN_PROGRESS: ["COMPLETED", "AWAITING_CONFIRMATION"],
   AWAITING_CONFIRMATION: ["COMPLETED"],
   COMPLETED: [], CANCELLED: [], NO_DRIVER: [],
 };
-export const canMoveTrip = (from: TripState, to: TripState) => MOVES[from]?.includes(to) ?? false;
-/** Money was taken for these states: leaving them other than by completing means a refund. */
+const BOARDING_ONLY: TripState[] = ["AWAITING_PAYMENT", "PAYMENT_CONFIRMED"];
+/** Is the move allowed for this trip's payment flow? A pay-at-boarding trip can only start from PAYMENT_CONFIRMED. */
+export function canMoveTrip(from: TripState, to: TripState, payAt: PayAt = "REQUEST"): boolean {
+  if (!MOVES[from]?.includes(to)) return false;
+  if (payAt === "BOARDING") {
+    if (from === "PENDING_PAYMENT") return false;
+    if (to === "IN_PROGRESS" && from !== "PAYMENT_CONFIRMED") return false;
+  } else if (BOARDING_ONLY.includes(from) || BOARDING_ONLY.includes(to)) return false;
+  return true;
+}
+/** Legacy (pay-at-request) trips: money was taken in these states, so leaving them other than by completing means a refund. */
 export const PAID_STATES: TripState[] = ["SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED"];
+/** Is the passenger's money held for this trip right now (either flow)? */
+export const moneyHeld = (t: { paymentStatus?: string | null; escrowStatus?: string | null }) => t.paymentStatus === "PAID" && t.escrowStatus === "HELD";
+/** States the passenger may cancel in without any charge (a payment already held is refunded). */
+export const CANCELLABLE: TripState[] = ["PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED"];
+/** States where the assigned driver may withdraw (the trip goes back to searching; a payment already held is refunded). */
+export const WITHDRAWABLE: TripState[] = ["DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED"];
+/** May the passenger pay now? Only once the PIN is verified, and not while a collection is in flight (unless it's stale). */
+export function payProblem(t: { status?: string; payAt?: string | null; paymentStatus?: string | null; payRequestedAtMs?: number | null }, nowMs: number, staleMs = 120_000): string | null {
+  if (payAtOf(t) !== "BOARDING") return "This trip was paid when it was booked.";
+  if (t.status === "PAYMENT_CONFIRMED") return "This trip is already paid.";
+  if (t.status !== "AWAITING_PAYMENT") return "You pay once your driver has arrived and your PIN is checked.";
+  if (t.paymentStatus === "PENDING" && nowMs - Number(t.payRequestedAtMs ?? 0) < staleMs) return "Your payment is being processed. Approve it on your phone.";
+  return null;
+}
 
 /**
  * Rides are for people only, priced from their own list (not the goods / parcel vehicle tariff).
@@ -189,10 +227,14 @@ export function passengerOptions(rides: RideType[], km: number, socialFundPct: n
     .map((r) => ({ categoryId: r.id, label: r.label, hint: RIDE_TIER_HINT[r.id], seats: r.seats, ...tripFare(r, km, socialFundPct) }));
 }
 
+/** Ride types whose vehicles are authorised to carry passengers in the country (a Bike ride needs Motorbike authorised). */
+export const authorisedRides = (rides: RideType[], vehicles: string[]) => rides.filter((r) => RIDE_TIER_VEHICLES[r.id].some((v) => vehicles.includes(v)));
+
 /** A driver can take a passenger trip: verified account and ID, a vehicle in the category, nothing else on board. */
 export function driverProblem(r: { accountStatus?: string; kycStatus?: string; vehicle?: string | null; countryCode?: string | null; passengerClass?: string | null;
   services?: { passenger?: boolean } | null } | undefined,
-  trip: { countryCode: string; passengerUid: string; categoryVehicles: string[]; categoryId?: string | null }, uid: string, activeJobs: number): string | null {
+  trip: { countryCode: string; passengerUid: string; categoryVehicles: string[]; categoryId?: string | null }, uid: string, activeJobs: number,
+  mob?: { cfg: MobilityConfig; nowMs: number }): string | null {
   if (!r || r.accountStatus !== "ACTIVE") return "Your account isn't active.";
   if (r.kycStatus !== "VERIFIED") return "Only ID-verified drivers can carry passengers.";
   if (uid === trip.passengerUid) return "You can't drive your own trip.";
@@ -205,6 +247,9 @@ export function driverProblem(r: { accountStatus?: string; kycStatus?: string; v
     }
   } else if (!trip.categoryVehicles.includes(String(r.vehicle ?? ""))) return `This trip needs a ${trip.categoryVehicles.join(" / ")}; your vehicle is ${r.vehicle ?? "not set"}.`;
   if (activeJobs > 0) return "Finish your current deliveries or trip before taking a passenger.";
+  // Mobility rules: the vehicle must be authorised for passengers in the country, passenger rides approved for this
+  // driver (independently of parcels), licence / insurance not expired, and no reliability restriction.
+  if (mob) return serviceProblem(r as any, "passenger", mob.cfg, mob.nowMs);
   return null;
 }
 

@@ -75,9 +75,6 @@ function nearestNb(at: LL) { return nearestNeighbourhood(at)?.name ?? cityOf(at)
 
 /* ------------------------------------------------------------------ quote (§4 step 3) */
 
-/** Riders choose their services at onboarding; riders from before that (no services saved) keep every job they had. */
-const servesParcel = (u: Record<string, any> | undefined, band: unknown) =>
-  !u?.services || (isCargoBand(band) ? u.services.cargo === true : u.services.parcels !== false);
 const cargoMax = (cfg: PlatformConfig) => Math.max(0, Number((cfg as any).parcelCargoMaxKg ?? 8000));
 const weightProblem = (cfg: PlatformConfig) => cargoMax(cfg) > 30
   ? `Choose a weight: small parcels up to ${Math.max(5, cfg.parcelMaxWeightKg)} kg, or cargo up to ${cargoMax(cfg) >= 1000 ? `${cargoMax(cfg) / 1000} t` : `${cargoMax(cfg)} kg`}.`
@@ -105,10 +102,15 @@ async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg0: P
   if (size === "cargo" && (!t || T.sizeOf(t.category) !== "cargo"))
     throw new HttpsError("failed-precondition", "Cargo delivery by van or truck isn't priced here yet. Choose a small parcel (up to 30 kg) or try again later.");
   const pcfg = t ? T.parcelConfigFor(cfg, t.set, t.category, t.surcharges) : cfg;
-  const vehicleOptions = t ? t.eligible.map((c) => { const q = quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, T.parcelConfigFor(cfg, t.set, c, t.surcharges), weightBand);
+  // Mobility load ranges: a category is offered only if one of its vehicles takes this weight (no truck for a 1 kg parcel).
+  const mob = await (await import("./mobility")).loadMobility();
+  const Mo = await import("./mobility/model");
+  const takes = (c: { vehicles?: string[] }) => Mo.categoryTakes(mob, c.vehicles ?? [], weightBand);
+  const choiceBad = !!t && !!choice && t.category.id === choice && !takes(t.category);
+  const vehicleOptions = t ? t.eligible.filter(takes).map((c) => { const q = quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, T.parcelConfigFor(cfg, t.set, c, t.surcharges), weightBand);
     return { categoryId: c.id, label: c.label, deliveryNgwee: q.deliveryNgwee, totalNgwee: q.totalNgwee, size: T.sizeOf(c), maxKg: c.maxKg }; }) : [];
   return { ...quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, pcfg, weightBand), approximate: r.approximate,
-    vehicleOptions, vehicleCategory: t?.category.id ?? null, vehicleLabel: t?.category.label ?? null, vehicleChoiceInvalid: !!t?.invalidChoice, size,
+    vehicleOptions, vehicleCategory: t?.category.id ?? null, vehicleLabel: t?.category.label ?? null, vehicleChoiceInvalid: !!t?.invalidChoice || choiceBad, size,
     surchargeLines: t?.surcharges ?? [],
     cityId: local ? pickup.cityId! : cityOf(pickup)!.id, cityName: local ? pickup.cityName! : cityOf(pickup)!.name,
     pcfg, tariff: t ? T.snapshotOf(t.set, t.category, t.surcharges) : null, countryCode: ctx?.countryCode ?? "ZM", currency: ctx?.currency ?? "ZMW" };
@@ -194,6 +196,11 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
   const declared = d.insured ? Math.max(0, Math.round(Number(d.declaredValueNgwee) || 0)) : 0;
   const q = await quote(pickup, dropoff, declared, cfg, d.weightBand, ctx, d.vehicleCategory);
   vehicleGuard(q, d);
+  // Optional dimensions (cm): dispatch then only offers it to vehicles it fits in.
+  const MoM = await import("./mobility/model");
+  const dims = MoM.cleanDims(d.dims);
+  if (dims && !MoM.categoryTakes(await (await import("./mobility")).loadMobility(), Object.keys(MoM.DEFAULT_VEHICLE_LIMITS), d.weightBand, dims))
+    throw new HttpsError("invalid-argument", "That parcel is too big for our vehicles. Check the size.");
   const scheduledFor = d.scheduledFor ? Number(d.scheduledFor) : null;
   if (scheduledFor && (scheduledFor < Date.now() + 30 * 60_000 || scheduledFor > Date.now() + 7 * 86_400_000))
     throw new HttpsError("invalid-argument", "Schedule between 30 minutes and 7 days from now.");
@@ -218,7 +225,7 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
     if (sms.optIn && sms.feeNgwee > 0) (await import("./franchise/buyerFees")).recordNotificationChargeInTx(tx, "pickup_sms", id, { payerUid: uid, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, kind: "parcel" });
     tx.create(ref(id), {
       senderUid: uid, senderRole: role, senderName: s.fullName ?? "", senderMsisdn: s.msisdn ?? null, cityId: q.cityId, cityName: q.cityName, countryCode: ctx.countryCode, currency: ctx.currency,
-      pickup, dropoff, weightBand: d.weightBand, description, category, handlingNotes: String(d.handlingNotes ?? "").slice(0, 200),
+      pickup, dropoff, weightBand: d.weightBand, dims, description, category, handlingNotes: String(d.handlingNotes ?? "").slice(0, 200),
       receiver: { name: receiverName, msisdn: receiverMsisdn, uid: receiverIdx.get("uid") ?? null }, deliveryInstructions: String(d.deliveryInstructions ?? "").slice(0, 300),
       distanceKm: q.distanceKm, distanceApproximate: q.approximate, etaMin: q.etaMin, declaredValueNgwee: declared, creditAppliedNgwee: credit, growthCreditNgwee: growthCredit,
       pickupSms: sms.optIn ? { optIn: true, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, couponCode, status: "PENDING" } : { optIn: false, feeNgwee: 0, discountNgwee: 0, couponCode: null, status: null },
@@ -454,6 +461,9 @@ export async function broadcastParcel(id: string) {
   const pcc = String(p.countryCode ?? "ZM");
   const tset = activeSet(pcc === "ZM" ? cfg as any : ((await localContext(pcc))?.tariffs ?? {}));
   const users = ids.length ? await db.getAll(...ids.map((u) => db.doc(`users/${u}`))) : [];
+  const Mo = await import("./mobility/model");
+  const mob = await (await import("./mobility")).loadMobility();
+  const now = Date.now();
   const widen = (p.broadcastRound ?? 0) >= 2; // after the neighbourhood waves, any rider in the city may see it
   const riders = ids.filter((_, i) => {
     const a = areas[i]?.data();
@@ -462,7 +472,8 @@ export async function broadcastParcel(id: string) {
     if (!widen && !a.wholeCity && !(a.neighbourhoods ?? []).includes(p.pickup.neighbourhood)) return false;
     if (heavy && !vehicleCanCarry(users[i]?.get("vehicle"), p.weightBand)) return false;
     if (!riderEligible(tset, users[i]?.get("vehicle"), p.fees?.tariff?.categoryId)) return false; // vehicle tariff the sender paid for
-    if (!servesParcel(users[i]?.data(), p.weightBand)) return false; // services the rider signed up for (parcels / cargo)
+    // Mobility rules: the vehicle's load range (no 1 kg parcel to a truck), dimensions, the parcels / cargo service approved, no restriction.
+    if (Mo.parcelJobProblem(users[i]?.data() as any, { weightBand: p.weightBand, dims: p.dims ?? null, cargo: isCargoBand(p.weightBand) }, mob, now)) return false;
     if (!fleetAllows(users[i]?.data(), p)) return false;
     if (ids[i] === p.senderUid) return false; // never offer riders their own parcel
     return withinWorkingHours(zones[i]?.get("workingHours"));
@@ -535,6 +546,8 @@ export const rider_acceptParcel = onCall(async (req) => {
   const tariffs = await import("./tariffs");
   const riderCc = String(rider.countryCode ?? "ZM");
   const riderSet = tariffs.activeSet(riderCc === "ZM" ? cfg as any : ((await localContext(riderCc))?.tariffs ?? {}));
+  const Mo = await import("./mobility/model");
+  const mob = await (await import("./mobility")).loadMobility();
   const p = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref(id));
     const p = snap.data();
@@ -544,8 +557,8 @@ export const rider_acceptParcel = onCall(async (req) => {
     if (!fleetAllows(rider, p)) throw new HttpsError("failed-precondition", "This job isn't available to your fleet.");
     if (!vehicleCanCarry(rider.vehicle, p.weightBand ?? "Under 1 kg") && bandMaxKg(p.weightBand ?? "") > 5)
       throw new HttpsError("failed-precondition", `This parcel is ${p.weightBand}; your vehicle (${rider.vehicle ?? "not set"}) can't carry it.`);
-    if (!servesParcel(rider, p.weightBand)) throw new HttpsError("failed-precondition", isCargoBand(p.weightBand)
-      ? "This is a cargo job. Turn on Cargo in Services you offer to take it." : "Turn on Parcels in Services you offer to take parcel jobs.");
+    const job = Mo.parcelJobProblem(rider as any, { weightBand: p.weightBand, dims: p.dims ?? null, cargo: isCargoBand(p.weightBand) }, mob, Date.now());
+    if (job) throw new HttpsError("failed-precondition", job);
     if (!tariffs.riderEligible(riderSet, rider.vehicle, p.fees?.tariff?.categoryId))
       throw new HttpsError("failed-precondition", `This delivery was booked for a ${p.fees?.tariff?.label ?? "larger vehicle"}; your vehicle (${rider.vehicle ?? "not set"}) isn't in that category.`);
     if (area?.cityId && area.cityId !== p.cityId) throw new HttpsError("failed-precondition", INTERCITY_MESSAGE);

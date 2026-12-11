@@ -6,11 +6,16 @@
  *  - silent SOS and the distress PIN: nothing on the device, incident on the board, not closable from the phone;
  *  - Command Centre: actions need reasons, scoped admins see only their area, phone reveal audited;
  *  - retention purges location only after counsel's decision is recorded;
- *  - passenger trip: quote, request, payment → searching, verified driver accepts, boarding PIN, end at destination
- *    → fare released once; cancellation refunds; drivers can't read the PIN; overdue trip → check-in.
+ *  - passenger trip: quote, request (nothing charged) → searching, verified driver accepts, boarding PIN → passenger
+ *    pays → payment confirmed → start, end at destination → fare released once; cancelling unpaid charges nothing;
+ *    drivers can't read the PIN; overdue trip → check-in.
  */
 process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || "demo-selo";
 process.env.SELO_SMS_SINK = "1";
+process.env.LIPILA_BASE_URL = "https://lipila.test";
+process.env.LIPILA_API_KEY = "test-key";
+process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook";
+process.env.LIPILA_WEBHOOK_SECRET = "whsec-test";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import bcrypt from "bcryptjs";
 
@@ -65,7 +70,7 @@ beforeAll(async () => {
   await db.doc(`users/${buyer}/private/security`).set({ pinHash: await bcrypt.hash("482915", 4), failedPinAttempts: 0 });
   await db.doc(`msisdnIndex/${BUYER_MSISDN}`).set({ uid: buyer, role: "BUYER" });
   await db.doc(`users/${rider}`).set({ role: "RIDER", fullName: "Rider Ray", msisdn: phone(5), accountStatus: "ACTIVE", countryCode: "ZM", emergencyContact: { name: "Old Contact", phone: phone(6) } });
-  await db.doc(`users/${driver}`).set({ role: "RIDER", fullName: "Chanda Driver", msisdn: phone(7), accountStatus: "ACTIVE", kycStatus: "VERIFIED", vehicle: "Car", countryCode: "ZM",
+  await db.doc(`users/${driver}`).set({ role: "RIDER", fullName: "Chanda Driver", msisdn: phone(7), accountStatus: "ACTIVE", kycStatus: "VERIFIED", vehicle: "Car", countryCode: "ZM", services: { passenger: true, parcels: true },
     vehicleDetails: { plate: "BAZ 1234", make: "Toyota", model: "Corolla" } });
   await db.doc(`users/${other}`).set({ role: "RIDER", fullName: "Unverified", msisdn: phone(8), accountStatus: "ACTIVE", kycStatus: "PENDING", vehicle: "Car", countryCode: "ZM" });
   for (const u of [driver, other]) {
@@ -273,10 +278,10 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
   });
   it("quote lists the published passenger categories; request holds the price the passenger saw", async () => {
     const q = await call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }));
-    expect(q.options.map((o: any) => o.categoryId)).toEqual(["bike", "ordinary", "comfort"]);
-    // priced by the transport chosen: bike < Ordinary < Comfort
-    const [bike, saloon, suv] = q.options.map((o: any) => o.fareNgwee);
-    expect(bike).toBeLessThan(saloon); expect(saloon).toBeLessThan(suv);
+    // Bike rides need motorcycles authorised for passengers in the country (Mobility Control Centre); off by default.
+    expect(q.options.map((o: any) => o.categoryId)).toEqual(["ordinary", "comfort"]);
+    const [saloon, suv] = q.options.map((o: any) => o.fareNgwee);
+    expect(saloon).toBeLessThan(suv);
     const car = q.options.find((o: any) => o.categoryId === "ordinary");
     expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee + 1 }))))?.code).toBe("aborted");
     const r = await call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee, shareWithContacts: true }));
@@ -284,20 +289,16 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
     expect(r.fareNgwee).toBe(car.fareNgwee);
     expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", walletMsisdn: "0971200002" }))))?.message).toMatch(/already have a trip/);
   });
-  it("payment confirmed → escrow HELD and offered to verified car drivers only", async () => {
+  it("booking charges nothing; the trip is offered to verified car drivers only", async () => {
     const t = (await db.doc(`trips/${tripId}`).get()).data()!;
+    expect(t).toMatchObject({ status: "SEARCHING", payAt: "BOARDING", paymentStatus: "NOT_DUE" });
+    expect(t.lipilaRef).toBeUndefined();
     for (const u of [driver, other]) await db.doc(`riderAreas/${u}`).set({ cityId: t.cityId, cityName: t.cityName, wholeCity: true, neighbourhoods: [] });
-    await T.onTripCollection(t.lipilaRef, true, "Successful");
+    await T.offerTrip(tripId);
     const after = (await db.doc(`trips/${tripId}`).get()).data()!;
-    expect(after.status).toBe("SEARCHING");
     expect(after.notifiedRiders).toContain(driver);
     expect(after.notifiedRiders).not.toContain(other); // not ID-verified
-    expect(after.escrowStatus).toBe("HELD");
-    const held = await db.collection("escrow_ledger").where("orderId", "==", tripId).where("type", "==", "HELD").get();
-    expect(held.docs[0].get("amountNgwee")).toBe(t.fees.fareNgwee);
-    // duplicate callback: no second hold
-    await T.onTripCollection(t.lipilaRef, true, "Successful");
-    expect((await db.collection("escrow_ledger").where("orderId", "==", tripId).where("type", "==", "HELD").get()).size).toBe(1);
+    expect((await db.collection("escrow_ledger").where("orderId", "==", tripId).get()).size).toBe(0);
   });
   it("unverified drivers are refused; a verified car driver accepts", async () => {
     expect((await errOf(call(T.rider_acceptTrip, as(other, { tripId }, "RIDER"))))?.message).toMatch(/ID-verified/);
@@ -322,13 +323,23 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
     expect((await db.collection("opsAlerts").where("tripId", "==", tripId).where("type", "==", "TRIP_DRIVER_MISMATCH").get()).size).toBe(1);
     expect((await call(T.trip_verifyDriver, as(buyer, { tripId, code: `https://x/v/${t.driver.riderCode}` }))).match).toBe(true);
   });
-  it("arrival needs the driver at the pickup; the trip starts only with the passenger's boarding PIN", async () => {
+  it("arrival needs the driver at the pickup; the PIN, then the passenger's payment, then the start", async () => {
     expect((await errOf(call(T.rider_tripArrived, as(driver, { tripId, lat: -15.5, lng: 28.5 }, "RIDER"))))?.message).toMatch(/not at the pickup/);
     await call(T.rider_tripArrived, as(driver, { tripId, lat: PICK.lat, lng: PICK.lng }, "RIDER"));
     expect((await errOf(call(T.rider_tripStart, as(driver, { tripId, pin: "0000" === (await call(T.trip_get, as(buyer, { tripId }))).boardingPin ? "1111" : "0000" }, "RIDER"))))?.message).toMatch(/doesn't match/);
     const pin = (await call(T.trip_get, as(buyer, { tripId }))).boardingPin;
+    expect((await call(T.rider_tripStart, as(driver, { tripId, pin }, "RIDER"))).status).toBe("AWAITING_PAYMENT");
+    // no start without a confirmed payment
+    expect((await errOf(call(T.rider_tripStart, as(driver, { tripId }, "RIDER"))))?.message).toMatch(/Waiting for the passenger's payment/);
+    expect((await call(T.trip_get, as(buyer, { tripId }))).canPay).toBe(true);
+    const { reference } = await call(T.trip_pay, as(buyer, { tripId, walletMsisdn: "0971200002" }));
+    await T.onTripCollection(reference, true, "Successful");
+    const t = (await db.doc(`trips/${tripId}`).get()).data()!;
+    expect(t).toMatchObject({ status: "PAYMENT_CONFIRMED", escrowStatus: "HELD", paidRef: reference });
+    await T.onTripCollection(reference, true, "Successful"); // duplicate callback: one hold
+    expect((await db.collection("escrow_ledger").where("orderId", "==", tripId).where("type", "==", "HELD").get()).size).toBe(1);
     const before = sink.length;
-    await call(T.rider_tripStart, as(driver, { tripId, pin }, "RIDER"));
+    await call(T.rider_tripStart, as(driver, { tripId }, "RIDER"));
     expect((await db.doc(`trips/${tripId}`).get()).get("status")).toBe("IN_PROGRESS");
     // shared with the passenger's verified contacts, once each
     const shared = sink.slice(before).filter((s) => s.eventType === "TRIP_SHARE");
@@ -363,16 +374,13 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
     expect((await db.doc(`riderWallets/${driver}`).get()).get("availableNgwee")).toBe(t.fees.driverEarningsNgwee);
     expect((await db.doc(`riderPresence/${driver}`).get()).get("activeCount")).toBe(0);
   });
-  it("cancelling before the start refunds in full", async () => {
-    const r = await call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "bike", walletMsisdn: "0971200002" }));
-    const t = (await db.doc(`trips/${r.tripId}`).get()).data()!;
-    await T.onTripCollection(t.lipilaRef, true, "Successful");
+  it("cancelling before paying charges and refunds nothing", async () => {
+    const r = await call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "ordinary" }));
     await call(T.trip_cancel, as(buyer, { tripId: r.tripId }));
     const after = (await db.doc(`trips/${r.tripId}`).get()).data()!;
     expect(after.status).toBe("CANCELLED");
-    expect(after.escrowStatus).toBe("REFUNDED");
-    expect((await db.collection("escrow_ledger").where("orderId", "==", r.tripId).where("type", "==", "REFUNDED").get()).docs[0].get("amountNgwee")).toBe(t.fees.fareNgwee);
-    expect((await db.doc(`payouts/SELO-REF-TRIP-${r.tripId}`).get()).get("leg")).toBe("trip_refund");
+    expect(after.escrowStatus ?? null).toBeNull();
+    expect((await db.collection("escrow_ledger").where("orderId", "==", r.tripId).get()).size).toBe(0);
   });
   it("location switch: off where the user is → unavailable, demand recorded once per user, reported to admins", async () => {
     // Switch rides off for Zambia as an area (country on, area off: the area switch wins).

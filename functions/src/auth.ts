@@ -1,4 +1,5 @@
 import { cleanServices, PASSENGER_CLASSES } from "./trips/model";
+import { operatorSignup } from "./mobility";
 import { logger } from "firebase-functions/v2";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
@@ -130,6 +131,8 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
   const uid = randomUUID();
   const profile = p.profile;
   const referralCode = randomBytes(4).toString("hex").toUpperCase();
+  // Riders: operator type, the services they asked for (each PENDING until staff approve it) and declared licence / document details.
+  const { _licenceNumber: licenceNumber = null, ...operatorFields } = p.role === "RIDER" ? operatorSignup(profile, profile.vehicleType ?? null, Date.now()) as any : {} as any;
   await db.runTransaction(async (tx) => {
     const idx = db.doc(`msisdnIndex/${p.msisdn}`), idRef = db.doc(`idIndex/${p.id.key}`), otp = db.doc(`otp/${p.msisdn}`);
     const [idxSnap, idSnap] = await Promise.all([tx.get(idx), tx.get(idRef)]);
@@ -139,7 +142,8 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
     tx.create(idx, { uid, role: p.role, createdAt: FieldValue.serverTimestamp() });
     tx.create(idRef, { uid, idType: p.id.idType, createdAt: FieldValue.serverTimestamp() });
     tx.create(db.doc(`users/${uid}/private/kyc`), { idType: p.id.idType, idNumber: p.id.idNumber, tpin: profile.tpin && !tpinProblem(profile.tpin) ? String(profile.tpin).trim() : null,
-      corporate: p.corporate ? { regNumber: p.id.idNumber, regAddress: String(profile.regAddress ?? "").trim().slice(0, 200) } : null, createdAt: FieldValue.serverTimestamp() });
+      corporate: p.corporate ? { regNumber: p.id.idNumber, regAddress: String(profile.regAddress ?? "").trim().slice(0, 200) } : null,
+      ...(licenceNumber ? { licenceNumber } : {}), createdAt: FieldValue.serverTimestamp() });
     tx.create(db.doc(`users/${uid}`), {
       role: p.role, msisdn: p.msisdn, msisdnVerified: p.msisdnVerified, countryCode: p.countryCode ?? "ZM", currency: p.currency ?? "ZMW", fullName: p.fullName, firstName: p.corporate ? p.fullName : String(profile.firstName ?? p.fullName.split(" ")[0] ?? ""),
       accountStatus: p.accountStatus, kycStatus: p.role === "BUYER" ? "NOT_REQUIRED" : "SUBMITTED",
@@ -150,7 +154,7 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
         placeId: typeof profile.placeId === "string" ? profile.placeId : null, source: "registration", updatedAt: FieldValue.serverTimestamp() } : null,
       categories: profile.categories ?? [], vehicle: profile.vehicleType ?? null,
       vehicleDetails: p.role === "RIDER" ? { make: profile.make ?? null, model: profile.model ?? null, plate: profile.plate ?? null } : null,
-      ...(p.role === "RIDER" ? riderServices(profile) : {}),
+      ...(p.role === "RIDER" ? { ...riderServices(profile), ...operatorFields } : {}),
       hub: profile.hub ?? null, workingDays: profile.workingDays ?? null, businessType: profile.businessType ?? null,
       // What the seller chose at sign-up (Restaurant, Retail, Car dealer or Real estate). It doesn't change the seller type:
       // car dealers and real estate sellers continue into their own setup (dealer verification, property seller verification).

@@ -179,7 +179,9 @@ describe("checkout with published tariffs", () => {
       receiver: { name: "Mwila", msisdn: "0977000111" }, walletMsisdn: "0977000222", vehicleCategory: "van" }))))?.code).toBe("invalid-argument");
     const cargo = await call(P.parcel_quote, as(buyer, { ...base, weightBand: "30–100 kg" }));
     expect(cargo.size).toBe("cargo");
-    expect(cargo.vehicleOptions.map((o: any) => o.categoryId)).toEqual(["pickup", "van", "small_truck", "medium_truck", "heavy_truck"]);
+    // Mobility load ranges: trucks start at 100 kg (small), 500 kg (medium) and 1 t (heavy), so a 30–100 kg load goes by pickup or van.
+    expect(cargo.vehicleOptions.map((o: any) => o.categoryId)).toEqual(["pickup", "van"]);
+    expect((await call(P.parcel_quote, as(buyer, { ...base, weightBand: "1–3 t" }))).vehicleOptions.map((o: any) => o.categoryId)).toEqual(["small_truck", "medium_truck", "heavy_truck"]);
     expect((await errOf(call(P.parcel_quote, as(buyer, { ...base, weightBand: "3–8 t" }))))).toBeNull();
     const van = await call(P.parcel_quote, as(buyer, { ...base, weightBand: "30–100 kg", vehicleCategory: "van" }));
     expect(van.vehicleCategory).toBe("van");

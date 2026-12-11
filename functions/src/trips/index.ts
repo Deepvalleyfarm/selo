@@ -25,9 +25,12 @@ import { cityOf } from "../parcel-rules";
 import { formatMoney } from "../country/commerce";
 import { audit, notify, requireAdmin, requireUser, str } from "../util";
 import {
-  ACTIVE_TRIP, BOARDING_PIN_ATTEMPTS, PAID_STATES, canMoveTrip, countriesWithRidesOn, driverProblem, endOutcome, mergeTrips, metres, overdueAfterMin, passengerOptions, tripsProblems,
+  ACTIVE_TRIP, BOARDING_PIN_ATTEMPTS, CANCELLABLE, PAID_STATES, WITHDRAWABLE, authorisedRides, canMoveTrip, countriesWithRidesOn, driverProblem, endOutcome, mergeTrips, metres,
+  moneyHeld, overdueAfterMin, passengerOptions, payAtOf, payProblem, tripsProblems,
   type RideType, type TripState, type TripsConfig,
 } from "./model";
+import { loadMobility, recordReliability } from "../mobility";
+import { cleanReason, EXEMPT_REASONS, passengerVehiclesFor } from "../mobility/model";
 
 import { rideAccess } from "./areas";
 export { ride_availability, ride_demand, admin_ride_demand, admin_ride_areas } from "./areas";
@@ -56,8 +59,13 @@ async function ridesFor(c: TripsConfig, cc: string): Promise<{ cats: RideType[];
   return { cats: c.rides[cc] ?? [], socialFundPct: Number((cfg as any).socialFundPct ?? 5), currency };
 }
 
-function move(tx: Transaction, id: string, from: TripState, to: TripState, extra: Record<string, unknown> = {}, event?: string, by = "system") {
-  if (!canMoveTrip(from, to)) throw new HttpsError("failed-precondition", `This trip can't go from ${from} to ${to}.`);
+/**
+ * Move a trip along its state machine. `t` is the trip as read in this transaction: its payment flow (payAt) decides
+ * the allowed moves (pay at boarding: no start without a confirmed payment; legacy trips: paid at booking).
+ */
+function move(tx: Transaction, id: string, t: { status: TripState; payAt?: string | null }, to: TripState, extra: Record<string, unknown> = {}, event?: string, by = "system") {
+  const from = t.status;
+  if (!canMoveTrip(from, to, payAtOf(t))) throw new HttpsError("failed-precondition", `This trip can't go from ${from} to ${to}.`);
   tx.update(tref(id), { status: to, [`timeline.${to}`]: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(), ...extra });
   tx.set(db.collection(`trips/${id}/timeline`).doc(), { event: event ?? to, from, to, by, at: FieldValue.serverTimestamp() });
 }
@@ -92,6 +100,8 @@ async function place(v: any, field: string, cc: string): Promise<Place> {
 async function quoteFor(cc: string, c: TripsConfig, pickup: Place, dropoff: Place, seats: number) {
   if (pickup.cityId !== dropoff.cityId) throw new HttpsError("failed-precondition", `Trips are within one city for now. Choose a destination in ${pickup.cityName}.`);
   const t = await ridesFor(c, cc);
+  // Only ride types with a vehicle authorised to carry passengers in this country (Car and SUV unless a Super Admin adds more).
+  t.cats = authorisedRides(t.cats, passengerVehiclesFor(await loadMobility(), cc));
   if (!t.cats.some((x) => x.active)) throw new HttpsError("failed-precondition", "Ride prices haven't been set yet.");
   const r = await routeDistance(pickup, dropoff);
   const options = passengerOptions(t.cats, r.distanceKm, t.socialFundPct, seats);
@@ -111,12 +121,17 @@ export const trip_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, as
       platformFeeNgwee: o.platformFeeNgwee, driverEarningsNgwee: o.driverEarningsNgwee })) };
 });
 
+/**
+ * Book a ride. Nothing is charged now: the passenger pays once the driver has arrived and the boarding PIN is
+ * checked (trip_pay), and the driver can't start before the payment is confirmed. A wallet given here is only
+ * remembered as the suggested number for that payment.
+ */
 export const trip_request = onCall(PAY, async (req) => {
   const { uid, role } = requireUser(req);
   const d = req.data ?? {};
   const { u, cc, c } = await passengerCtx(uid, d.pickup);
-  const wallet = await (await import("../country/local")).msisdnIn(d.walletMsisdn, cc);
-  if (!wallet) throw new HttpsError("invalid-argument", "Choose a mobile money number to pay with.");
+  const wallet = d.walletMsisdn ? await (await import("../country/local")).msisdnIn(d.walletMsisdn, cc) : null;
+  if (d.walletMsisdn && !wallet) throw new HttpsError("invalid-argument", "That isn't a mobile money number we can use.");
   const active = await db.collection("trips").where("passengerUid", "==", uid).where("status", "in", ACTIVE_TRIP).limit(1).get();
   if (!active.empty) throw new HttpsError("failed-precondition", "You already have a trip in progress.");
   const seats = Math.min(14, Math.max(1, Math.round(Number(d.seats) || 1)));
@@ -137,16 +152,18 @@ export const trip_request = onCall(PAY, async (req) => {
       categoryId: cat.id, vehicleLabel: cat.label, categoryVehicles: cat.vehicles,
       fees: { fareNgwee: opt.fareNgwee, platformFeeNgwee: opt.platformFeeNgwee, socialFundNgwee: opt.socialFundNgwee, driverEarningsNgwee: opt.driverEarningsNgwee,
         tariff: { categoryId: cat.id, label: cat.label, baseFee: cat.baseFee, perKm: cat.perKm, minFee: cat.minFee, platformPct: cat.platformPct } },
-      status: "PENDING_PAYMENT", paymentStatus: "PENDING", walletMsisdn: wallet, riderUid: null, riderName: null, plate: null, notifiedRiders: [], declinedBy: [],
+      status: "SEARCHING", payAt: "BOARDING", paymentStatus: "NOT_DUE", escrowStatus: null, walletMsisdn: wallet, payAttempts: 0, payRef: null,
+      riderUid: null, riderName: null, plate: null, notifiedRiders: [], declinedBy: [], searchingSinceMs: Date.now(),
       shareToken: randomBytes(16).toString("base64url"), shareWithContacts: d.shareWithContacts === true, note: String(d.note ?? "").slice(0, 200),
-      timeline: { PENDING_PAYMENT: FieldValue.serverTimestamp() }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      timeline: { SEARCHING: FieldValue.serverTimestamp() }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
     });
     // The boarding PIN is the passenger's only (rules: never readable by the driver).
     tx.set(db.doc(`trips/${id}/private/boarding`), { passengerUid: uid, pin: boardingPin, attempts: 0 });
     tx.set(db.collection(`trips/${id}/timeline`).doc(), { event: "REQUESTED", by: uid, at: FieldValue.serverTimestamp() });
   });
-  await collect(id, opt.fareNgwee, wallet, 0, q.currency);
-  return { tripId: id, fareNgwee: opt.fareNgwee, currency: q.currency };
+  await notify(uid, "Finding your driver", `Nothing is charged now. You pay ${formatMoney(opt.fareNgwee, q.currency)} when your driver has arrived and checked your PIN.`, "TRIP_SEARCHING", `selo://trips/${id}`);
+  await offerTrip(id);
+  return { tripId: id, fareNgwee: opt.fareNgwee, currency: q.currency, payAt: "BOARDING" };
 });
 
 async function collect(id: string, amount: number, msisdn: string, attempt: number, currency: string) {
@@ -170,9 +187,106 @@ export const trip_retryPayment = onCall(PAY, async (req) => {
   return { ok: true };
 });
 
-/** Lipila webhook for SELO-COL-TRIP-…: escrow HELD, then offer the trip to drivers. */
+/**
+ * Pay at boarding: the passenger approves the mobile money prompt once the driver has arrived and checked the PIN.
+ * One payment in flight at a time; each attempt has its own reference (SELO-COL-TRIP-{id}-P{n}) and record.
+ */
+export const trip_pay = onCall(PAY, async (req) => {
+  const { uid } = requireUser(req);
+  const id = str(req.data?.tripId, "trip");
+  const t0 = (await tref(id).get()).data();
+  if (!t0 || t0.passengerUid !== uid) throw new HttpsError("not-found", "Trip not found.");
+  const wallet = await (await import("../country/local")).msisdnIn(req.data?.walletMsisdn ?? t0.walletMsisdn, t0.countryCode);
+  if (!wallet) throw new HttpsError("invalid-argument", "Enter the mobile money number to pay with.");
+  const reference = await db.runTransaction(async (tx) => {
+    const t = (await tx.get(tref(id))).data()!;
+    const p = payProblem(t, Date.now());
+    if (p) throw new HttpsError("failed-precondition", p);
+    const n = Number(t.payAttempts ?? 0) + 1;
+    if (n > 5) throw new HttpsError("resource-exhausted", "Too many payment attempts. Cancel the trip and book again, or contact support.");
+    const ref = `SELO-COL-TRIP-${id}-P${n}`;
+    tx.update(tref(id), { payAttempts: n, payRef: ref, paymentStatus: "PENDING", paymentFailure: null, payRequestedAtMs: Date.now(), walletMsisdn: wallet, [`attemptWallets.${ref}`]: wallet });
+    tx.create(db.doc(`trips/${id}/payments/${ref}`), { ref, amountNgwee: t.fees.fareNgwee, currency: t.currency, msisdn: wallet, status: "PENDING", passengerUid: uid, createdAt: FieldValue.serverTimestamp() });
+    return ref;
+  });
+  const r = await lipila.collect(reference, t0.fees.fareNgwee, wallet, `SeloNaChipa trip ${id}`, t0.currency).catch(() => ({ ok: false, status: 0 }));
+  if (!r.ok) {
+    const failure = `${operatorLabel(wallet)} couldn't start the payment. Try again or use another number.`;
+    await db.runTransaction(async (tx) => {
+      const t = (await tx.get(tref(id))).data();
+      if (t?.payRef === reference && t.paymentStatus === "PENDING") tx.update(tref(id), { paymentStatus: "FAILED", paymentFailure: failure });
+      tx.update(db.doc(`trips/${id}/payments/${reference}`), { status: "FAILED", failure });
+    });
+    throw new HttpsError("unavailable", failure);
+  }
+  return { ok: true, reference };
+});
+
+/** Give back one payment attempt, exactly once (guarded on its own record), e.g. a late or duplicate approval. */
+async function refundPayment(id: string, reference: string, reason: string, by: string, leg = "trip_refund") {
+  const pref = db.doc(`trips/${id}/payments/${reference}`);
+  const res = await db.runTransaction(async (tx) => {
+    const [ps, ts] = await Promise.all([tx.get(pref), tx.get(tref(id))]);
+    const pay = ps.data(), t = ts.data();
+    if (!t || !pay || pay.status !== "SUCCEEDED" || pay.refundedAt) return null;
+    tx.update(pref, { refundedAt: FieldValue.serverTimestamp(), refundReason: reason, status: "REFUNDED" });
+    if (pay.held) writeLedger(tx, { kind: "trip", orderId: id, type: "REFUNDED", leg: "refund", party: "payer", partyUid: t.passengerUid, amountNgwee: pay.amountNgwee, by, note: reason, ref: reference } as any);
+    return { t, pay };
+  });
+  if (!res) return false;
+  await disburse(`SELO-REF-${reference}`, leg, res.t.passengerUid, res.pay.amountNgwee, res.pay.msisdn ?? res.t.walletMsisdn, undefined, { currency: res.t.currency, tripId: id });
+  await notify(res.t.passengerUid, "Payment refunded", `${formatMoney(res.pay.amountNgwee, res.t.currency)} is on its way back to your mobile money. ${reason}`, "TRIP_REFUND", `selo://trips/${id}`);
+  return true;
+}
+
+/** Lipila webhook for pay-at-boarding references (SELO-COL-TRIP-{id}-P{n}). Idempotent per reference. */
+async function onBoardingCollection(id: string, reference: string, ok: boolean, status: string, message?: string) {
+  const pref = db.doc(`trips/${id}/payments/${reference}`);
+  if (!ok) {
+    const t = await db.runTransaction(async (tx): Promise<Record<string, any> | null> => {
+      const [ts, ps] = await Promise.all([tx.get(tref(id)), tx.get(pref)]);
+      const t = ts.data();
+      if (!t || !ps.exists || ps.get("status") !== "PENDING") return null;
+      const reason = collectionFailureReason(status, message, ps.get("msisdn"));
+      tx.update(pref, { status: "FAILED", failure: reason, at: FieldValue.serverTimestamp() });
+      if (t.payRef !== reference || t.status !== "AWAITING_PAYMENT") return null;
+      tx.update(tref(id), { paymentStatus: "FAILED", paymentFailure: reason });
+      return { ...(t as Record<string, any>), reason };
+    });
+    if (t) {
+      await notify(t.passengerUid, "Payment didn't go through", `${t.reason} Try again or use another number.`, "PAYMENT_FAILED", `selo://trips/${id}`);
+      if (t.riderUid) await notify(t.riderUid, "Passenger's payment failed", "Don't start yet: the passenger is trying again.", "TRIP_PAYMENT", `selo://rider/trips/${id}`);
+    }
+    return;
+  }
+  const out = await db.runTransaction(async (tx) => {
+    const [ts, ps] = await Promise.all([tx.get(tref(id)), tx.get(pref)]);
+    const t = ts.data();
+    if (!t || !ps.exists) return "unknown" as const;
+    const st = ps.get("status");
+    if (st === "SUCCEEDED" || st === "REFUNDED") return "seen" as const;   // the same callback again: nothing to do
+    const current = t.status === "AWAITING_PAYMENT" && t.payRef === reference;
+    tx.update(pref, { status: "SUCCEEDED", held: current, paidAt: FieldValue.serverTimestamp() });
+    if (!current) return "refund" as const;                              // late (timed out, cancelled, driver changed) or superseded
+    move(tx, id, t as any, "PAYMENT_CONFIRMED", { paymentStatus: "PAID", paidRef: reference, paidAt: FieldValue.serverTimestamp(), escrowStatus: "HELD", paymentFailure: null },
+      "PAYMENT_CONFIRMED");
+    writeLedger(tx, { kind: "trip", orderId: id, type: "HELD", leg: "trip_fare", party: "escrow", amountNgwee: t.fees.fareNgwee, ref: reference });
+    return "held" as const;
+  });
+  if (out === "refund") { await refundPayment(id, reference, "This payment arrived after the booking had changed.", "system", "duplicate_refund"); return; }
+  if (out !== "held") return;
+  const t = (await tref(id).get()).data()!;
+  await (await import("../payments/receipts")).issueReceipt({ reference, kind: "trip", refId: id, payerUid: t.passengerUid, payerName: t.passengerName ?? "", payerMsisdn: t.passengerMsisdn ?? "",
+    onBehalfOf: { type: "rider", name: "your SeloNaChipa driver" }, lines: [{ label: `${t.vehicleLabel} trip ${t.pickup.label} → ${t.dropoff.label} (${t.distanceKm} km)`, amountNgwee: t.fees.fareNgwee, onBehalfOf: "the driver" }],
+    totalNgwee: t.fees.fareNgwee, walletMsisdn: t.attemptWallets?.[reference] ?? t.walletMsisdn ?? "", currency: t.currency }).catch(() => undefined);
+  await notify(t.passengerUid, "Payment confirmed", `${formatMoney(t.fees.fareNgwee, t.currency)} is held safely until your trip ends.`, "TRIP_PAID", `selo://trips/${id}`);
+  if (t.riderUid) await notify(t.riderUid, "Payment confirmed", "The passenger has paid. You can start the trip.", "TRIP_PAYMENT", `selo://rider/trips/${id}`);
+}
+
+/** Lipila webhook for SELO-COL-TRIP-…: escrow HELD. Legacy trips (paid at booking) then go to drivers. */
 export async function onTripCollection(reference: string, ok: boolean, status: string, message?: string) {
-  const id = reference.replace(/^SELO-COL-TRIP-/, "").replace(/-R\d+$/, "");
+  const id = reference.replace(/^SELO-COL-TRIP-/, "").replace(/-[RP]\d+$/, "");
+  if (/-P\d+$/.test(reference)) return onBoardingCollection(id, reference, ok, status, message);
   const t = (await tref(id).get()).data();
   if (!t) return;
   if (!ok) {
@@ -186,7 +300,7 @@ export async function onTripCollection(reference: string, ok: boolean, status: s
   const fresh = await db.runTransaction(async (tx) => {
     const cur = (await tx.get(tref(id))).data();
     if (cur?.status !== "PENDING_PAYMENT") return false;
-    move(tx, id, "PENDING_PAYMENT", "SEARCHING", { paymentStatus: "PAID", paidRef: reference, paidAt: FieldValue.serverTimestamp(), escrowStatus: "HELD" }, "PAYMENT_CONFIRMED");
+    move(tx, id, cur as any, "SEARCHING", { paymentStatus: "PAID", paidRef: reference, paidAt: FieldValue.serverTimestamp(), escrowStatus: "HELD" }, "PAYMENT_CONFIRMED");
     writeLedger(tx, { kind: "trip", orderId: id, type: "HELD", leg: "trip_fare", party: "escrow", amountNgwee: t.fees.fareNgwee, ref: reference });
     return true;
   });
@@ -206,13 +320,14 @@ export async function offerTrip(id: string) {
   const t = (await tref(id).get()).data();
   if (!t || t.status !== "SEARCHING") return;
   const cfg = await loadConfig();
+  const mob = { cfg: await loadMobility(), nowMs: Date.now() };
   const online = await db.collection("riderPresence").where("isOnline", "==", true).limit(300).get();
   const ids = online.docs.filter((r) => (r.get("activeCount") ?? 0) === 0).map((r) => r.id).filter((u) => u !== t.passengerUid && !(t.declinedBy ?? []).includes(u));
   const [areas, users] = ids.length ? await Promise.all([db.getAll(...ids.map((u) => db.doc(`riderAreas/${u}`))), db.getAll(...ids.map((u) => db.doc(`users/${u}`)))]) : [[], []];
   const eligible = ids.filter((u, i) => {
     const a = areas[i]?.data(), r = users[i]?.data();
     if (!a || a.cityId !== t.cityId) return false;
-    return !driverProblem(r as any, { countryCode: t.countryCode, passengerUid: t.passengerUid, categoryVehicles: t.categoryVehicles ?? [], categoryId: t.categoryId ?? null }, u, 0);
+    return !driverProblem(r as any, { countryCode: t.countryCode, passengerUid: t.passengerUid, categoryVehicles: t.categoryVehicles ?? [], categoryId: t.categoryId ?? null }, u, 0, mob);
   });
   const round = t.dispatchRound ?? 0;
   const { fresh } = await offerInWaves(`trips/${id}`, eligible, { pickup: { lat: t.pickup.lat, lng: t.pickup.lng }, dropoff: { lat: t.dropoff.lat, lng: t.dropoff.lng } },
@@ -231,17 +346,22 @@ export const trip_get = onCall(async (req) => {
   const passenger = t.passengerUid === uid, driver = t.riderUid === uid, offered = t.status === "SEARCHING" && (t.notifiedRiders ?? []).includes(uid);
   if (!passenger && !driver && !offered) throw new HttpsError("not-found", "Trip not found.");
   const pin = passenger && ["DRIVER_ASSIGNED", "DRIVER_ARRIVED"].includes(t.status) ? (await db.doc(`trips/${id}/private/boarding`).get()).get("pin") : null;
-  const loc = t.riderUid && ["DRIVER_ASSIGNED", "DRIVER_ARRIVED", "IN_PROGRESS"].includes(t.status) ? (await db.doc(`riderLocations/${t.riderUid}`).get()).data() : null;
+  const LIVE = ["DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS"];
+  const loc = t.riderUid && LIVE.includes(t.status) ? (await db.doc(`riderLocations/${t.riderUid}`).get()).data() : null;
   return {
     id, status: t.status, pickup: t.pickup, dropoff: t.dropoff, seats: t.seats, distanceKm: t.distanceKm, etaMin: t.etaMin, vehicleLabel: t.vehicleLabel, currency: t.currency,
     fareNgwee: passenger ? t.fees.fareNgwee : null, driverEarningsNgwee: driver || offered ? t.fees.driverEarningsNgwee : null,
     paymentStatus: passenger ? t.paymentStatus : null, paymentFailure: passenger ? t.paymentFailure ?? null : null,
-    passenger: driver ? { name: t.passengerName, msisdn: ["DRIVER_ASSIGNED", "DRIVER_ARRIVED", "IN_PROGRESS"].includes(t.status) ? t.passengerMsisdn : null } : null,
+    passenger: driver ? { name: t.passengerName, msisdn: LIVE.includes(t.status) ? t.passengerMsisdn : null } : null,
     driver: t.riderUid ? { name: t.riderName, plate: t.plate, vehicle: t.riderVehicle, photoUrl: t.riderPhotoUrl ?? null, riderCode: t.riderCode ?? null,
-      msisdn: passenger && ["DRIVER_ASSIGNED", "DRIVER_ARRIVED", "IN_PROGRESS"].includes(t.status) ? t.riderMsisdn : null, verifiedByPassenger: !!t.driverVerifiedAt,
+      msisdn: passenger && LIVE.includes(t.status) ? t.riderMsisdn : null, verifiedByPassenger: !!t.driverVerifiedAt,
       lat: loc?.lat ?? null, lng: loc?.lng ?? null } : null,
     boardingPin: pin, shareUrl: passenger ? `${base()}/r/${t.shareToken}` : null, shareWithContacts: t.shareWithContacts === true,
     overdue: t.overdueAt ? true : false, canConfirm: passenger && t.status === "AWAITING_CONFIRMATION",
+    // Pay at boarding: the passenger pays once the PIN is checked; the driver only sees whether it's confirmed.
+    payAt: payAtOf(t), payDueByMs: t.payDueByMs ?? null, walletMsisdn: passenger ? t.walletMsisdn ?? null : null,
+    canPay: passenger && !payProblem(t, Date.now()), paymentConfirmed: moneyHeld(t),
+    canCancel: passenger && CANCELLABLE.includes(t.status),
   };
 });
 
@@ -272,6 +392,11 @@ export const trip_verifyDriver = onCall(async (req) => {
 
 async function refundTrip(id: string, reason: string, by: string) {
   const t = (await tref(id).get()).data();
+  if (t && payAtOf(t) === "BOARDING") {
+    // Pay at boarding: the held payment is refunded on its own record (a trip can be paid again after a new driver).
+    if (t.paidRef && (await refundPayment(id, t.paidRef, reason, by))) await tref(id).update({ escrowStatus: "REFUNDED", refundedAt: FieldValue.serverTimestamp(), refundReason: reason });
+    return;
+  }
   if (!t || t.refundedAt || t.paymentStatus !== "PAID") return;
   await db.runTransaction(async (tx) => {
     const cur = (await tx.get(tref(id))).data();
@@ -295,12 +420,13 @@ export const trip_cancel = onCall(PAY, async (req) => {
   const t = await db.runTransaction(async (tx) => {
     const t = (await tx.get(tref(id))).data();
     if (!t || t.passengerUid !== uid) throw new HttpsError("not-found", "Trip not found.");
-    if (!["PENDING_PAYMENT", ...PAID_STATES].includes(t.status)) throw new HttpsError("failed-precondition", "The trip has started; it can't be cancelled now. Use SOS or Report a problem if you need help.");
-    move(tx, id, t.status, "CANCELLED", { cancelledBy: "passenger", cancelReason: String(req.data?.reason ?? "").slice(0, 200) }, "PASSENGER_CANCELLED", uid);
-    if (t.riderUid) freeDriver(tx, t.riderUid);
+    if (!CANCELLABLE.includes(t.status)) throw new HttpsError("failed-precondition", "The trip has started; it can't be cancelled now. Use SOS or Report a problem if you need help.");
+    move(tx, id, t as any, "CANCELLED", { cancelledBy: "passenger", cancelReason: String(req.data?.reason ?? "").slice(0, 200), payRef: null }, "PASSENGER_CANCELLED", uid);
+    if (t.riderUid) { freeDriver(tx, t.riderUid); tx.set(db.doc(`riderWallets/${t.riderUid}`), { pendingNgwee: FieldValue.increment(-t.fees.driverEarningsNgwee) }, { merge: true }); }
     return t;
   });
-  if (PAID_STATES.includes(t.status)) await refundTrip(id, "You cancelled the trip.", uid);
+  // Money is only held once paid: legacy trips from booking, pay-at-boarding trips from PAYMENT_CONFIRMED. Either way it all comes back.
+  if (payAtOf(t) === "BOARDING" ? moneyHeld(t) : PAID_STATES.includes(t.status)) await refundTrip(id, "You cancelled the trip.", uid);
   if (t.riderUid) await notify(t.riderUid, "Trip cancelled", "The passenger cancelled the trip.", "TRIP_CANCELLED", `selo://rider/trips/${id}`);
   return { ok: true };
 });
@@ -312,14 +438,15 @@ export const rider_acceptTrip = onCall(async (req) => {
   const id = str(req.data?.tripId, "trip");
   const r = (await db.doc(`users/${uid}`).get()).data();
   const busy = (await db.doc(`riderPresence/${uid}`).get()).get("activeCount") ?? 0;
+  const mob = { cfg: await loadMobility(), nowMs: Date.now() };
   let code = r?.riderCode as string | undefined;
   if (!code && r) { code = `SNR-${randomBytes(3).toString("hex").toUpperCase()}`; await db.doc(`riderCodes/${code}`).create({ uid }); await db.doc(`users/${uid}`).update({ riderCode: code }); }
   const t = await db.runTransaction(async (tx) => {
     const t = (await tx.get(tref(id))).data();
     if (!t || t.status !== "SEARCHING" || t.riderUid) throw new HttpsError("already-exists", "Another driver took this trip.");
-    const p = driverProblem(r as any, { countryCode: t.countryCode, passengerUid: t.passengerUid, categoryVehicles: t.categoryVehicles ?? [], categoryId: t.categoryId ?? null }, uid, Number(busy));
+    const p = driverProblem(r as any, { countryCode: t.countryCode, passengerUid: t.passengerUid, categoryVehicles: t.categoryVehicles ?? [], categoryId: t.categoryId ?? null }, uid, Number(busy), mob);
     if (p) throw new HttpsError("failed-precondition", p);
-    move(tx, id, "SEARCHING", "DRIVER_ASSIGNED", { riderUid: uid, riderName: r!.fullName ?? "", riderMsisdn: r!.msisdn ?? null, plate: r!.vehicleDetails?.plate ?? null,
+    move(tx, id, t as any, "DRIVER_ASSIGNED", { riderUid: uid, riderName: r!.fullName ?? "", riderMsisdn: r!.msisdn ?? null, plate: r!.vehicleDetails?.plate ?? null,
       riderVehicle: [r!.vehicle, r!.vehicleDetails?.make, r!.vehicleDetails?.model, r!.vehicleDetails?.colour].filter(Boolean).join(" "), riderPhotoUrl: r!.photoUrl ?? null,
       riderCode: code ?? null, assignedAt: FieldValue.serverTimestamp() }, "DRIVER_ACCEPTED", uid);
     tx.set(db.doc(`riderPresence/${uid}`), { activeCount: FieldValue.increment(1) }, { merge: true });
@@ -327,6 +454,7 @@ export const rider_acceptTrip = onCall(async (req) => {
     return t;
   });
   await notify(t.passengerUid, "Driver on the way", `${r!.fullName} · ${r!.vehicleDetails?.plate ?? "plate pending"}. Check the plate and the driver's ID before you get in.`, "TRIP_DRIVER_ASSIGNED", `selo://trips/${id}`);
+  await recordReliability(uid, { kind: "ACCEPT" }, { tripId: id });
   return { ok: true };
 });
 
@@ -335,7 +463,7 @@ export const rider_tripOffers = onCall(async (req) => {
   const { uid } = requireUser(req, "RIDER");
   const [offered, mine] = await Promise.all([
     db.collection("trips").where("notifiedRiders", "array-contains", uid).where("status", "==", "SEARCHING").limit(10).get(),
-    db.collection("trips").where("riderUid", "==", uid).where("status", "in", ["DRIVER_ASSIGNED", "DRIVER_ARRIVED", "IN_PROGRESS"]).limit(1).get(),
+    db.collection("trips").where("riderUid", "==", uid).where("status", "in", ["DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS"]).limit(1).get(),
   ]);
   const offers = offered.docs.filter((d) => !(d.get("declinedBy") ?? []).includes(uid)).map((d) => ({ id: d.id, pickup: d.get("pickup.label"), dropoff: d.get("dropoff.label"),
     distanceKm: d.get("distanceKm"), seats: d.get("seats"), vehicleLabel: d.get("vehicleLabel"), currency: d.get("currency"), driverEarningsNgwee: d.get("fees.driverEarningsNgwee") }));
@@ -349,24 +477,35 @@ export const rider_declineTrip = onCall(async (req) => {
   return { ok: true };
 });
 
-/** Driver withdraws before the passenger boards: the trip goes back to searching (the passenger keeps their booking). */
-export const rider_withdrawTrip = onCall(async (req) => {
+/**
+ * Driver withdraws before the trip starts: the trip goes back to searching (the passenger keeps their booking, with a
+ * new PIN). Pay at boarding: before payment nothing was charged; after payment the payment is refunded in full and the
+ * passenger pays the next driver at boarding. The reason feeds the driver's reliability record (safety, breakdown,
+ * emergency and passenger no-show don't count against them).
+ */
+export const rider_withdrawTrip = onCall(PAY, async (req) => {
   const { uid } = requireUser(req, "RIDER");
   const id = str(req.data?.tripId, "trip");
+  const reason = cleanReason(req.data?.reason);
   const t = await db.runTransaction(async (tx) => {
     const t = (await tx.get(tref(id))).data();
     if (!t || t.riderUid !== uid) throw new HttpsError("not-found", "Trip not found.");
-    if (!["DRIVER_ASSIGNED", "DRIVER_ARRIVED"].includes(t.status)) throw new HttpsError("failed-precondition", "The trip has started.");
-    move(tx, id, t.status, "SEARCHING", { riderUid: null, riderName: null, riderMsisdn: null, plate: null, riderVehicle: null, riderPhotoUrl: null, riderCode: null,
-      driverVerifiedAt: null, declinedBy: FieldValue.arrayUnion(uid), notifiedRiders: [], dispatchRound: 0 }, "DRIVER_WITHDREW", uid);
+    if (!WITHDRAWABLE.includes(t.status)) throw new HttpsError("failed-precondition", "The trip has started.");
+    const boarding = payAtOf(t) === "BOARDING";
+    move(tx, id, t as any, "SEARCHING", { riderUid: null, riderName: null, riderMsisdn: null, plate: null, riderVehicle: null, riderPhotoUrl: null, riderCode: null,
+      driverVerifiedAt: null, declinedBy: FieldValue.arrayUnion(uid), notifiedRiders: [], dispatchRound: 0, searchingSinceMs: Date.now(), withdrawReason: reason,
+      ...(boarding ? { paymentStatus: "NOT_DUE", payRef: null, payDueByMs: null, paymentFailure: null, escrowStatus: null, paidRef: null, pinVerifiedAt: null } : {}) }, "DRIVER_WITHDREW", uid);
     freeDriver(tx, uid);
     tx.set(db.doc(`riderWallets/${uid}`), { pendingNgwee: FieldValue.increment(-t.fees.driverEarningsNgwee) }, { merge: true });
     tx.set(db.doc(`trips/${id}/private/boarding`), { pin: String(randomInt(0, 10_000)).padStart(4, "0"), attempts: 0 }, { merge: true }); // new driver, new PIN
     return t;
   });
-  await notify(t.passengerUid, "Finding another driver", "Your driver couldn't make it. We're finding you another one.", "TRIP_SEARCHING", `selo://trips/${id}`);
+  const paid = payAtOf(t) === "BOARDING" && moneyHeld(t);
+  if (paid) await refundPayment(id, t.paidRef, "Your driver couldn't take the trip.", uid);
+  await notify(t.passengerUid, "Finding another driver", `Your driver couldn't make it. We're finding you another one.${paid ? " Your payment is being refunded; you pay the new driver when they arrive." : ""}`, "TRIP_SEARCHING", `selo://trips/${id}`);
+  await recordReliability(uid, { kind: "CANCEL", reason, afterPayment: paid }, { tripId: id });
   await offerTrip(id);
-  return { ok: true };
+  return { ok: true, counted: !EXEMPT_REASONS.includes(reason) };
 });
 
 async function driverAt(uid: string, d: any) {
@@ -380,39 +519,70 @@ export const rider_tripArrived = onCall(async (req) => {
   const id = str(req.data?.tripId, "trip");
   const c = await loadTrips();
   const at = await driverAt(uid, req.data);
+  const t0 = (await tref(id).get()).data();
+  if (!t0 || t0.riderUid !== uid) throw new HttpsError("not-found", "Trip not found.");
+  if (!at || metres(at, t0.pickup) > c.arriveRadiusM) {
+    // Marking arrival far from the pickup is recorded (repeated fake arrivals pause new requests).
+    if (at && metres(at, t0.pickup) > Math.max(1000, 4 * c.arriveRadiusM)) {
+      await tref(id).collection("timeline").add({ event: "ARRIVAL_REJECTED", by: uid, distanceM: Math.round(metres(at, t0.pickup)), at: FieldValue.serverTimestamp() });
+      await recordReliability(uid, { kind: "FAKE_ARRIVAL" }, { tripId: id });
+    }
+    throw new HttpsError("failed-precondition", `You're not at the pickup yet (within ${c.arriveRadiusM} m).`);
+  }
   const t = await db.runTransaction(async (tx) => {
     const t = (await tx.get(tref(id))).data();
     if (!t || t.riderUid !== uid) throw new HttpsError("not-found", "Trip not found.");
-    if (!at || metres(at, t.pickup) > c.arriveRadiusM) throw new HttpsError("failed-precondition", `You're not at the pickup yet (within ${c.arriveRadiusM} m).`);
-    move(tx, id, "DRIVER_ASSIGNED", "DRIVER_ARRIVED", { arrivedAt: FieldValue.serverTimestamp() }, "DRIVER_ARRIVED", uid);
+    move(tx, id, t as any, "DRIVER_ARRIVED", { arrivedAt: FieldValue.serverTimestamp() }, "DRIVER_ARRIVED", uid);
     return t;
   });
   await notify(t.passengerUid, "Your driver is here", `${t.riderName} · ${t.plate ?? ""}. Check the plate and ID, then give them your boarding PIN.`, "TRIP_DRIVER_ARRIVED", `selo://trips/${id}`);
   return { ok: true };
 });
 
-/** The passenger tells the driver the 4-digit boarding PIN: the right passenger in the right car. */
+/**
+ * The passenger tells the driver the 4-digit boarding PIN: the right passenger in the right car.
+ * Pay at boarding: a correct PIN moves the trip to AWAITING_PAYMENT and asks the passenger to pay; the driver calls
+ * this again once the payment is confirmed (PAYMENT_CONFIRMED) to start. No confirmed payment, no start.
+ * Legacy trips (paid at booking) start on the PIN as before.
+ */
 export const rider_tripStart = onCall({ secrets: [...SMS_SECRETS, SMS_API_KEY] }, async (req) => {
   const { uid } = requireUser(req, "RIDER");
   const id = str(req.data?.tripId, "trip");
   const pin = String(req.data?.pin ?? "").replace(/\D/g, "");
+  const mob = await loadMobility();
   const res = await db.runTransaction(async (tx) => {
     const [snap, priv] = await Promise.all([tx.get(tref(id)), tx.get(db.doc(`trips/${id}/private/boarding`))]);
     const t = snap.data();
     if (!t || t.riderUid !== uid) throw new HttpsError("not-found", "Trip not found.");
+    const boarding = payAtOf(t) === "BOARDING";
+    if (boarding && t.status === "AWAITING_PAYMENT") throw new HttpsError("failed-precondition", "Waiting for the passenger's payment. Don't start until it's confirmed.");
+    if (boarding && t.status === "PAYMENT_CONFIRMED") {
+      // The backend's own record of the held payment, never the app's word for it.
+      if (!moneyHeld(t) || !t.paidRef) throw new HttpsError("failed-precondition", "The payment isn't confirmed yet.");
+      move(tx, id, t as any, "IN_PROGRESS", { startedAt: FieldValue.serverTimestamp(), startedAtMs: Date.now() }, "TRIP_STARTED", uid);
+      return { ok: true as const, started: true, t };
+    }
     if (t.status !== "DRIVER_ARRIVED") throw new HttpsError("failed-precondition", "Mark that you've arrived first.");
     const attempts = Number(priv.get("attempts") ?? 0) + 1;
     if (attempts > BOARDING_PIN_ATTEMPTS) throw new HttpsError("resource-exhausted", "Too many wrong PINs. Ask the passenger to check the PIN in their app, or contact support.");
     if (priv.get("pin") !== pin) { tx.update(priv.ref, { attempts }); return { ok: false as const, left: BOARDING_PIN_ATTEMPTS - attempts }; }
     tx.update(priv.ref, { attempts, usedAt: FieldValue.serverTimestamp() });
-    move(tx, id, "DRIVER_ARRIVED", "IN_PROGRESS", { startedAt: FieldValue.serverTimestamp(), startedAtMs: Date.now() }, "TRIP_STARTED", uid);
-    return { ok: true as const, t };
+    if (boarding) {
+      move(tx, id, t as any, "AWAITING_PAYMENT", { pinVerifiedAt: FieldValue.serverTimestamp(), paymentStatus: "DUE", payDueByMs: Date.now() + mob.paymentTimeoutMin * 60_000 }, "PIN_VERIFIED", uid);
+      return { ok: true as const, started: false, t };
+    }
+    move(tx, id, t as any, "IN_PROGRESS", { startedAt: FieldValue.serverTimestamp(), startedAtMs: Date.now() }, "TRIP_STARTED", uid);
+    return { ok: true as const, started: true, t };
   });
   if (!res.ok) throw new HttpsError("permission-denied", `That PIN doesn't match. ${res.left} attempt${res.left === 1 ? "" : "s"} left.`);
   const t = res.t;
+  if (!res.started) {
+    await notify(t.passengerUid, "Pay for your trip", `PIN checked. Pay ${formatMoney(t.fees.fareNgwee, t.currency)} now to start your trip; it's held safely until you arrive.`, "TRIP_PAY_NOW", `selo://trips/${id}`);
+    return { ok: true, status: "AWAITING_PAYMENT", payDueInMin: mob.paymentTimeoutMin };
+  }
   await notify(t.passengerUid, "Trip started", `Share your trip link with someone you trust. SOS is on the trip screen if you need help.`, "TRIP_STARTED", `selo://trips/${id}`);
   if (t.shareWithContacts) await shareWithContacts(id, t).catch((e) => logger.warn("trip share sms", id, String(e)));
-  return { ok: true };
+  return { ok: true, status: "IN_PROGRESS" };
 });
 
 /** Opted in at booking: each verified Guardian contact gets the live trip link once (within the Guardian SMS caps). */
@@ -446,10 +616,11 @@ export const rider_tripEnd = onCall(async (req) => {
     if (!t || t.riderUid !== uid) throw new HttpsError("not-found", "Trip not found.");
     if (t.status !== "IN_PROGRESS") throw new HttpsError("failed-precondition", "This trip isn't in progress.");
     const o = endOutcome(c, at, t.dropoff);
-    move(tx, id, "IN_PROGRESS", o, { endedAt: FieldValue.serverTimestamp(), endedAtMs: Date.now(), endLat: at?.lat ?? null, endLng: at?.lng ?? null,
+    move(tx, id, t as any, o, { endedAt: FieldValue.serverTimestamp(), endedAtMs: Date.now(), endLat: at?.lat ?? null, endLng: at?.lng ?? null,
       ...(o === "AWAITING_CONFIRMATION" ? { confirmBy: Timestamp.fromMillis(Date.now() + c.confirmHours * 3_600_000) } : {}) }, o === "COMPLETED" ? "ARRIVED" : "ENDED_AWAY_FROM_DESTINATION", uid);
     return { o, t };
   });
+  await recordReliability(uid, { kind: "COMPLETE" }, { tripId: id });
   if (outcome.o === "COMPLETED") await releaseTrip(id, "destination");
   else await notify(outcome.t.passengerUid, "Did you arrive?", "Your driver ended the trip away from the destination. Confirm you arrived, or report a problem.", "TRIP_CONFIRM", `selo://trips/${id}`);
   return { status: outcome.o };
@@ -463,7 +634,7 @@ export const trip_confirmArrival = onCall(async (req) => {
   if (t.status !== "AWAITING_CONFIRMATION") throw new HttpsError("failed-precondition", "Nothing to confirm.");
   await db.runTransaction(async (tx) => {
     const cur = (await tx.get(tref(id))).data();
-    if (cur?.status === "AWAITING_CONFIRMATION") move(tx, id, "AWAITING_CONFIRMATION", "COMPLETED", { confirmedAt: FieldValue.serverTimestamp() }, "PASSENGER_CONFIRMED", uid);
+    if (cur?.status === "AWAITING_CONFIRMATION") move(tx, id, cur as any, "COMPLETED", { confirmedAt: FieldValue.serverTimestamp() }, "PASSENGER_CONFIRMED", uid);
   });
   await releaseTrip(id, "passenger");
   return { ok: true };
@@ -530,7 +701,8 @@ export const trip_view = onRequest(async (req, res) => {
   const M = await import("../guardian/model"), G = await import("../guardian");
   const emergency = M.numbersLine(M.numbersFor(await G.loadGuardian(), t.countryCode));
   const label: Record<string, string> = { SEARCHING: "Finding a driver", DRIVER_ASSIGNED: "Driver on the way", DRIVER_ARRIVED: "Driver at pickup", IN_PROGRESS: "On the trip",
-    AWAITING_CONFIRMATION: "Trip ended", COMPLETED: "Arrived", CANCELLED: "Cancelled", NO_DRIVER: "No driver found", PENDING_PAYMENT: "Booking" };
+    AWAITING_CONFIRMATION: "Trip ended", COMPLETED: "Arrived", CANCELLED: "Cancelled", NO_DRIVER: "No driver found", PENDING_PAYMENT: "Booking",
+    AWAITING_PAYMENT: "Driver at pickup", PAYMENT_CONFIRMED: "About to start" };
   const pos = live && isLL(live) ? `https://maps.google.com/?q=${Number(live.lat).toFixed(6)},${Number(live.lng).toFixed(6)}` : null;
   res.set("Cache-Control", "no-store").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 ${!ended ? '<meta http-equiv="refresh" content="20">' : ""}<meta name="robots" content="noindex"><title>Trip · SeloNaChipa</title>
@@ -553,9 +725,10 @@ export async function tripsTick(nowMs = Date.now()) {
   const searching = await db.collection("trips").where("status", "==", "SEARCHING").limit(200).get();
   for (const d of searching.docs) {
     const t = d.data();
-    const since = (t.paidAt as Timestamp | undefined)?.toMillis() ?? nowMs;
+    // Searching since: the request (or a driver withdrawing); legacy trips from the payment.
+    const since = Number(t.searchingSinceMs ?? 0) || (t.paidAt as Timestamp | undefined)?.toMillis() || (t.createdAt as Timestamp | undefined)?.toMillis() || nowMs;
     if (nowMs - since >= c.maxSearchMin * 60_000) {
-      const moved = await db.runTransaction(async (tx) => { const cur = (await tx.get(d.ref)).data(); if (cur?.status !== "SEARCHING") return false; move(tx, d.id, "SEARCHING", "NO_DRIVER", {}, "NO_DRIVER"); return true; });
+      const moved = await db.runTransaction(async (tx) => { const cur = (await tx.get(d.ref)).data(); if (cur?.status !== "SEARCHING") return false; move(tx, d.id, cur as any, "NO_DRIVER", {}, "NO_DRIVER"); return true; });
       if (moved) await refundTrip(d.id, "No driver was available.", "system");
       continue;
     }
@@ -566,8 +739,35 @@ export async function tripsTick(nowMs = Date.now()) {
   for (const d of waiting.docs) {
     const t = d.data();
     if (t.releaseHold || (t.confirmBy as Timestamp | undefined)?.toMillis()! > nowMs) continue;
-    await db.runTransaction(async (tx) => { const cur = (await tx.get(d.ref)).data(); if (cur?.status === "AWAITING_CONFIRMATION" && !cur.releaseHold) move(tx, d.id, "AWAITING_CONFIRMATION", "COMPLETED", {}, "AUTO_CONFIRMED"); });
+    await db.runTransaction(async (tx) => { const cur = (await tx.get(d.ref)).data(); if (cur?.status === "AWAITING_CONFIRMATION" && !cur.releaseHold) move(tx, d.id, cur as any, "COMPLETED", {}, "AUTO_CONFIRMED"); });
     await releaseTrip(d.id, "auto_confirm");
+  }
+  // Pay at boarding: no payment within the window → the booking is released, nothing charged, the driver is free.
+  // (A payment still being approved gets a short grace; if it lands afterwards it's refunded automatically.)
+  const unpaid = await db.collection("trips").where("status", "==", "AWAITING_PAYMENT").limit(200).get();
+  for (const d of unpaid.docs) {
+    const t = d.data();
+    if (!t.payDueByMs || t.payDueByMs > nowMs) continue;
+    if (t.paymentStatus === "PENDING" && nowMs - Number(t.payRequestedAtMs ?? 0) < 120_000) continue;
+    const done = await db.runTransaction(async (tx) => {
+      const cur = (await tx.get(d.ref)).data();
+      if (cur?.status !== "AWAITING_PAYMENT" || !cur.payDueByMs || cur.payDueByMs > nowMs) return null;
+      move(tx, d.id, cur as any, "CANCELLED", { cancelledBy: "system", cancelReason: "PAYMENT_TIMEOUT", paymentStatus: "TIMED_OUT", payRef: null }, "PAYMENT_TIMEOUT");
+      if (cur.riderUid) { freeDriver(tx, cur.riderUid); tx.set(db.doc(`riderWallets/${cur.riderUid}`), { pendingNgwee: FieldValue.increment(-cur.fees.driverEarningsNgwee) }, { merge: true }); }
+      return cur;
+    });
+    if (!done) continue;
+    await notify(done.passengerUid, "Booking released", "The payment wasn't completed in time, so the trip was cancelled. Nothing was charged.", "TRIP_CANCELLED", `selo://trips/${d.id}`).catch(() => undefined);
+    if (done.riderUid) await notify(done.riderUid, "Trip cancelled", "The passenger didn't pay in time. You're free for new requests.", "TRIP_CANCELLED", `selo://rider/trips/${d.id}`).catch(() => undefined);
+  }
+  // Paid but never started: flag it for operations once (the driver can still withdraw, which refunds the passenger).
+  const paidIdle = await db.collection("trips").where("status", "==", "PAYMENT_CONFIRMED").limit(200).get();
+  for (const d of paidIdle.docs) {
+    const t = d.data();
+    const paidMs = (t.paidAt as Timestamp | undefined)?.toMillis() ?? nowMs;
+    if (t.notStartedAlertAt || nowMs - paidMs < 15 * 60_000) continue;
+    await d.ref.update({ notStartedAlertAt: FieldValue.serverTimestamp() });
+    await db.collection("opsAlerts").add({ type: "TRIP_PAID_NOT_STARTED", tripId: d.id, riderUid: t.riderUid ?? null, passengerUid: t.passengerUid, createdAt: FieldValue.serverTimestamp() });
   }
   const running = await db.collection("trips").where("status", "==", "IN_PROGRESS").limit(300).get();
   for (const d of running.docs) {
@@ -642,7 +842,7 @@ export const admin_trip_settle = onCall(PAY, async (req) => {
   if (t.escrowStatus !== "HELD") throw new HttpsError("failed-precondition", "This trip's money is already settled.");
   if (action === "release") {
     if (!["IN_PROGRESS", "AWAITING_CONFIRMATION"].includes(t.status)) throw new HttpsError("failed-precondition", "Only a started trip can be released.");
-    await db.runTransaction(async (tx) => { const cur = (await tx.get(tref(id))).data()!; move(tx, id, cur.status, "COMPLETED", { settledBy: a.email, settleReason: reason }, "ADMIN_RELEASED", a.email); });
+    await db.runTransaction(async (tx) => { const cur = (await tx.get(tref(id))).data()!; move(tx, id, cur as any, "COMPLETED", { settledBy: a.email, settleReason: reason }, "ADMIN_RELEASED", a.email); });
     await releaseTrip(id, a.email || a.uid);
   } else {
     await db.runTransaction(async (tx) => {
@@ -650,7 +850,7 @@ export const admin_trip_settle = onCall(PAY, async (req) => {
       if (cur.escrowStatus !== "HELD") throw new HttpsError("failed-precondition", "This trip's money is already settled.");
       // A started trip can't go back: it is closed as completed, with the fare refunded instead of released.
       const to: TripState = cur.status === "IN_PROGRESS" || cur.status === "AWAITING_CONFIRMATION" ? "COMPLETED" : "CANCELLED";
-      move(tx, id, cur.status, to, { settledBy: a.email, settleReason: reason, refundedInstead: true, releaseHold: true, ...(to === "CANCELLED" ? { cancelledBy: "admin" } : {}) }, "ADMIN_REFUND", a.email);
+      move(tx, id, cur as any, to, { settledBy: a.email, settleReason: reason, refundedInstead: true, releaseHold: true, ...(to === "CANCELLED" ? { cancelledBy: "admin" } : {}) }, "ADMIN_REFUND", a.email);
       if (cur.riderUid) { freeDriver(tx, cur.riderUid); tx.set(db.doc(`riderWallets/${cur.riderUid}`), { pendingNgwee: FieldValue.increment(-cur.fees.driverEarningsNgwee) }, { merge: true }); }
     });
     await refundTrip(id, reason, a.email || a.uid);

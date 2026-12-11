@@ -73,6 +73,21 @@ export const rider_updateProfile = onCall(async (req) => {
   }
   if (typeof d.photoPath === "string" && d.photoPath.startsWith(`profiles/${uid}/`)) u.photoPath = d.photoPath;
   if (!Object.keys(u).length) throw new HttpsError("invalid-argument", "Nothing to update.");
+  // Per-service approvals (mobility): a new vehicle sends its services back to review; a service switched on is requested.
+  if (u.vehicle || u.services) {
+    const Mo = await import("./mobility/model");
+    const me = (await db.doc(`users/${uid}`).get()).data() ?? {};
+    const vehicle = String(u.vehicle ?? me.vehicle ?? "");
+    const type = Mo.operatorTypeOf(vehicle);
+    if (type) {
+      let approvals = Mo.approvalsOf(me as any);
+      if (u.vehicle && u.vehicle !== me.vehicle) approvals = Mo.afterVehicleChange(type, approvals, Date.now());
+      const svc = (u.services ?? {}) as Record<string, boolean>;
+      const on = Mo.SERVICES.filter((s) => svc[s] === true);
+      approvals = Mo.requestServices(type, on, approvals, Date.now());
+      u.serviceApprovals = approvals; u.operatorType = type;
+    }
+  }
   await db.doc(`users/${uid}`).update({ ...u, updatedAt: FieldValue.serverTimestamp() });
   return { ok: true };
 });

@@ -26,6 +26,7 @@ export * from "./reports";
 export * from "./safety";
 export * from "./guardian";
 export * from "./trips";
+export * from "./mobility";
 export * from "./auto";
 export * from "./realestate";
 export { market_feed, market_event, market_profile, admin_market_config } from "./discover/market";
