@@ -19,10 +19,12 @@ export type Leg = "delivery_fee" | "sending_fee" | "insurance" | "goods" | "serv
   // Passenger trips: the fare held in escrow, then released as platform_fee / rider_earnings / social_fund
   | "trip_fare"
   // Automotive: installments held for a vehicle sale, then released as seller proceeds / commission / platform fee / third-party services
-  | "vehicle_payment" | "commission" | "third_party_service" | "excess_refund";
+  | "vehicle_payment" | "commission" | "third_party_service" | "excess_refund"
+  // Real Estate: purchase payments, a tenant's refundable security deposit (kept apart from rent) and rent
+  | "property_payment" | "security_deposit" | "rent";
 
 export interface LedgerEntry {
-  kind: OrderKind | "trip" | "vehicle"; orderId: string; type: LedgerType; leg: Leg; amountNgwee: number;
+  kind: OrderKind | "trip" | "vehicle" | "property"; orderId: string; type: LedgerType; leg: Leg; amountNgwee: number;
   party: "escrow" | "rider" | "platform" | "rider_social_fund" | "seller" | "payer" | "courier" | "operator" | "provider";
   partyUid?: string | null; balanceBefore?: number | null; balanceAfter?: number | null;
   override?: boolean; by?: string; ref?: string | null; note?: string | null;

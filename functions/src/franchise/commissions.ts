@@ -128,6 +128,12 @@ const isPt = (p: any): p is Point => p && Number.isFinite(Number(p.lat)) && Numb
 
 /** Where a revenue record happened, and what kind of source it is. */
 async function locate(r: Record<string, any>): Promise<{ sourceKind: string; sourceId: string; point: Point | null; isRestaurant: boolean } | null> {
+  if (r.kind === "property" && r.orderId) {
+    const t = (await db.doc(`propertyTxns/${r.orderId}`).get()).data();
+    const l = t ? (await db.doc(`properties/${t.listingId}/private/main`).get()).data() : null;
+    const g = l?.gps ?? t?.gps ?? null;
+    return { sourceKind: "property", sourceId: String(r.orderId), point: isPt(g) ? { lat: Number(g.lat), lng: Number(g.lng) } : null, isRestaurant: false };
+  }
   if (r.promoId) {
     const p = (await db.doc(`promotions/${r.promoId}`).get()).data() ?? {};
     const u = (await db.doc(`users/${r.sellerUid ?? p.sellerUid}`).get().catch(() => null))?.data() ?? {};
@@ -170,7 +176,10 @@ export async function processRevenue(revenueId: string, r: Record<string, any>, 
   const ts = chain.length ? (await db.collection("territories").where("status", "==", "active").get()).docs.map((d) => ({ id: d.id, ...d.data() }) as any) : [];
   const t = territoryFor(chain, ts);
   const countryCode = t?.countryCode ?? chain.find((k) => k.startsWith("country:"))?.slice(8) ?? "ZM";
-  const sched = t ? await currentSchedule(countryCode, nowMs) : null;
+  const sched0 = t ? await currentSchedule(countryCode, nowMs) : null;
+  // Real Estate: the partner's share of the sale commission was locked on the transaction (no cost deduction: it is net commission).
+  const sched = sched0 && r.source === "property_sales"
+    ? { ...sched0, ratesPct: { ...sched0.ratesPct, property: Math.max(0, Math.min(100, Number(r.partnerSharePct ?? 0))) }, deductibleCostPct: 0 } : sched0;
   const streams = revenueStreams(r, !!where?.isRestaurant);
   const total = Object.values(streams).reduce((a, v) => a + Math.max(0, v ?? 0), 0);
   const op = t ? await operatorOf(t.id, nowMs) : null;
@@ -199,6 +208,10 @@ export async function processRevenue(revenueId: string, r: Record<string, any>, 
 /* ------------------------------------------------------------------ reversals, holds, approvals */
 
 async function sourceState(kind: string, id: string): Promise<"settled" | "disputed" | "reversed" | "open"> {
+  if (kind === "property") {
+    const s = String((await db.doc(`propertyTxns/${id}`).get()).get("status") ?? "");
+    return s === "DISPUTED" ? "disputed" : ["REFUNDED", "CANCELLED"].includes(s) ? "reversed" : ["SETTLED", "PARTLY_REFUNDED"].includes(s) ? "settled" : "open";
+  }
   if (kind === "promotion") { const p = (await db.doc(`promotions/${id}`).get()).data(); return !p ? "open" : ["REFUNDED", "CANCELLED"].includes(String(p.status)) ? "reversed" : "settled"; }
   const d = (await db.doc(`${kind === "parcel" ? "parcels" : "orders"}/${id}`).get()).data();
   const s = String(kind === "parcel" ? d?.status : d?.state);

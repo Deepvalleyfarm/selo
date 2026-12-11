@@ -27,6 +27,7 @@ export * from "./safety";
 export * from "./guardian";
 export * from "./trips";
 export * from "./auto";
+export * from "./realestate";
 export * from "./adgen";
 export * from "./open";
 export { admin_issueSmsCoupon, admin_sendSmsCoupon, coupon_check, scheduled_smsCoupons } from "./pickupSms";

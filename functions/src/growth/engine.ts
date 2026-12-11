@@ -26,7 +26,14 @@ const K = (n: number, cur = "ZMW") => moneyText(n, cur);
 
 export interface Party { actor: Actor; uid: string; role: GrowthRole }
 export interface Source {
-  calcId: string; sourceKind: "order" | "parcel" | "promotion"; sourceId: string; category: Category; parties: Party[];
+  calcId: string; sourceKind: "order" | "parcel" | "promotion" | "property"; sourceId: string; category: Category; parties: Party[];
+  /**
+   * Real Estate sales: the referrer's share is a fixed percentage of SeloNaChipa's commission, set in the Real Estate fees and
+   * locked when the offer was accepted. It replaces the category rate and the pool cap for this one source, and the commission
+   * is already net revenue (no VAT/processing deductions). Programme switches, budgets, per-user caps, qualification, fraud
+   * holds and the self-referral checks all still apply.
+   */
+  ruleOverride?: { l1Pct: number; capNgwee: number } | null;
   revenueNgwee: number; collectedNgwee: number; creditFundedNgwee: number; passThroughNgwee?: number; extraCostNgwee?: number;
   hold?: string | null; grossNgwee?: number;
   /** Currency of every amount (ZMW unless the order or parcel was in another country) and that country. */
@@ -67,10 +74,13 @@ export async function accrue(s: Source, cfg?: GrowthConfig): Promise<{ status: s
     const anc = (profiles[p.uid]?.ancestors ?? []) as string[];
     anc.slice(0, cfg.maxDepth).forEach((uid, i) => members.push({ uid, level: (i + 1) as 1 | 2 | 3, actor: p.actor, actorUid: p.uid }));
   }
+  const ov = s.ruleOverride ?? null;
   const c = contribution({ revenueNgwee: s.revenueNgwee, collectedNgwee: s.collectedNgwee, creditFundedNgwee: s.creditFundedNgwee, passThroughNgwee: s.passThroughNgwee,
-    extraCostNgwee: s.extraCostNgwee }, cfg.costs);
-  const rule = cfg.categories[s.category];
-  const { poolNgwee, allocations } = distribute(c.eligibleNgwee, members, rule, cfg, new Set(uids));
+    extraCostNgwee: s.extraCostNgwee }, ov ? { vatPct: 0, vatInclusive: false, collectionCostPct: 0, variableCostNgwee: 0 } : cfg.costs);
+  const base = cfg.categories[s.category];
+  const rule = ov ? { ...base, l1Pct: ov.l1Pct, l2Pct: 0 } : base;
+  const { poolNgwee, allocations } = distribute(c.eligibleNgwee, members.filter((m) => !ov || m.level === 1), rule,
+    ov ? { ...cfg, allocationCapPct: Math.min(100, ov.l1Pct), maxRewardPerTxNgwee: ov.capNgwee, maxDepth: 1 } : cfg, new Set(uids));
 
   // Participant qualification (e.g. a rider's first 5 deliveries earn nothing for their sponsors).
   const settled: Record<string, number> = {};
@@ -99,7 +109,7 @@ export async function accrue(s: Source, cfg?: GrowthConfig): Promise<{ status: s
 
   // Fee-discount benefit (campaign): part of the merchant's own platform fees comes back as credits.
   const merchant = parties.find((p) => p.actor === "merchant");
-  const fd = merchant && cfg.accrualEnabled && !selfDealing ? await (await import("./campaigns")).activeFeeDiscount(merchant.uid).catch(() => null) : null;
+  const fd = merchant && !ov && cfg.accrualEnabled && !selfDealing ? await (await import("./campaigns")).activeFeeDiscount(merchant.uid).catch(() => null) : null;
   const nowMs = Date.now(), month = monthKey(nowMs);
   const availableAt = Timestamp.fromMillis(nowMs + cfg.settlementDelayHours * 3_600_000);
   return db.runTransaction(async (tx) => {
@@ -404,6 +414,7 @@ export const onGrowthRevenue = onDocumentCreated({ document: "platformRevenue/{i
 
 /** Is the source still settled (not refunded / disputed) at approval time? */
 async function stillSettled(kind: string, id: string) {
+  if (kind === "property") { const t = (await db.doc(`propertyTxns/${id}`).get()).data(); return !!t && ["SETTLED", "PARTLY_REFUNDED"].includes(String(t.status)); }
   if (kind === "promotion") { const p = (await db.doc(`promotions/${id}`).get()).data(); return !!p && !["REFUNDED", "CANCELLED"].includes(String(p.status)); }
   const d = (await db.doc(`${kind === "parcel" ? "parcels" : "orders"}/${id}`).get()).data();
   return !!d && (kind === "parcel" ? d.status : d.state) === "COMPLETED";

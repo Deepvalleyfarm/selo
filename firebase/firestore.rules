@@ -253,6 +253,25 @@ service cloud.firestore {
     match /autoConfig/{id=**} { allow read, write: if false; }
     match /autoStats/{id} { allow read: if admin(); allow write: if false; }
     match /users/{uid}/recentVehicles/{id} { allow read, write: if false; }
+    // Real Estate (same seller account): every read and write goes through callables (private documents, exact
+    // addresses, ID numbers and escrow state never reach a client directly).
+    match /propertySellers/{uid=**} { allow read, write: if false; }
+    match /properties/{id=**} { allow read, write: if false; }
+    match /propertyCharges/{id} { allow read, write: if false; }
+    match /propertyOffers/{id} { allow read, write: if false; }
+    match /propertyTxns/{id=**} { allow read, write: if false; }
+    match /propertyDisputes/{id} { allow read, write: if false; }
+    match /propertyViewings/{id} { allow read, write: if false; }
+    match /propertyThreads/{id=**} { allow read, write: if false; }
+    match /rentalApplications/{id} { allow read, write: if false; }
+    match /propertySaves/{id} { allow read, write: if false; }
+    match /propertyAlerts/{id} { allow read, write: if false; }
+    match /propertyReviews/{id} { allow read, write: if false; }
+    match /propertyPayables/{id} { allow read, write: if false; }
+    match /propertyReports/{id} { allow read, write: if false; }
+    match /reConfig/{id=**} { allow read, write: if false; }
+    match /reStats/{id} { allow read: if admin(); allow write: if false; }
+    match /users/{uid}/recentProperties/{id} { allow read, write: if false; }
     match /tpReferralCorrections/{id} { allow read, write: if false; }
     match /tpCommissions/{id} { allow read, write: if false; }
     match /tpPayouts/{id} { allow read, write: if false; }

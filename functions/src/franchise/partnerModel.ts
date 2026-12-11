@@ -88,12 +88,17 @@ export function renderAgreement(a: { title: string; version: string; legalEntity
 
 /* ------------------------------------------------------------------ commissions (spec §5, tests 59–60, 63) */
 
-export type Stream = "marketplace" | "restaurant" | "delivery" | "parcel" | "courier" | "advertising";
-export const STREAMS: Stream[] = ["marketplace", "restaurant", "delivery", "parcel", "courier", "advertising"];
+export type CoreStream = "marketplace" | "restaurant" | "delivery" | "parcel" | "courier" | "advertising";
+/**
+ * "property" (Real Estate sale commission) is not a schedule stream: its partner share is set per country in the Real Estate
+ * fees (re.share.growth_partner_pct), locked on the sale when the offer was accepted, and passed on the revenue record.
+ */
+export type Stream = CoreStream | "property";
+export const STREAMS: CoreStream[] = ["marketplace", "restaurant", "delivery", "parcel", "courier", "advertising"];
 
 export interface CommissionSchedule {
   id: string; countryCode: string; effectiveFromMs: number; effectiveToMs: number | null; status: "active" | "retired";
-  ratesPct: Record<Stream, number>;           // partner share of qualifying revenue, per stream
+  ratesPct: Record<CoreStream, number> & { property?: number }; // partner share of qualifying revenue, per stream
   deductibleCostPct: number;                  // payment processing and similar, taken off platform revenue first
   parentOverridePct: number;                  // paid to a parent territory's partner from the platform's share, never from the subordinate partner's
   parentOverrideEnabled: boolean;
@@ -139,6 +144,7 @@ export function revenueStreams(r: { source?: string; amountNgwee?: number; break
     case "parcel_fees": return { parcel: amt - Math.round(Number(b.insurance ?? 0)) };
     case "linehaul_margin": return { courier: amt };
     case "boost": case "feed_story": return { advertising: amt };
+    case "property_sales": return { property: amt };
     default: return {};
   }
 }
@@ -156,9 +162,11 @@ export function commissionLines(streams: Partial<Record<Stream, number>>, s: Com
   for (const [stream, rev] of Object.entries(streams) as [Stream, number][]) {
     if (!(rev > 0)) continue;
     const q = Math.max(0, Math.floor(rev * (100 - s.deductibleCostPct) / 100));
-    if (op.orgId && op.hasAccess && s.ratesPct[stream] > 0)
-      out.push({ kind: "territory", stream, orgId: op.orgId, territoryId: op.territoryId, qualifyingNgwee: q, ratePct: s.ratesPct[stream], amountNgwee: Math.floor(q * s.ratesPct[stream] / 100) });
-    if (s.parentOverrideEnabled && s.parentOverridePct > 0 && parent?.orgId && parent.hasAccess && parent.orgId !== op.orgId)
+    const rate = Number(s.ratesPct[stream] ?? 0);
+    if (op.orgId && op.hasAccess && rate > 0)
+      out.push({ kind: "territory", stream, orgId: op.orgId, territoryId: op.territoryId, qualifyingNgwee: q, ratePct: rate, amountNgwee: Math.floor(q * rate / 100) });
+    // Property commission is split exactly as published (platform / partner / buyer's referrer), so no parent override comes out of it.
+    if (stream !== "property" && s.parentOverrideEnabled && s.parentOverridePct > 0 && parent?.orgId && parent.hasAccess && parent.orgId !== op.orgId)
       out.push({ kind: "parent_override", stream, orgId: parent.orgId, territoryId: parent.territoryId, qualifyingNgwee: q, ratePct: s.parentOverridePct, amountNgwee: Math.floor(q * s.parentOverridePct / 100) });
   }
   return out.filter((l) => l.amountNgwee > 0);
