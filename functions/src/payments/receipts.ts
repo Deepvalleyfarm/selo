@@ -12,8 +12,8 @@ import { onCall } from "../activity";
 import { db } from "../config";
 import { operatorLabel } from "../domain";
 
-export type ReceiptKind = "order" | "parcel" | "boost" | "story" | "registration" | "trip";
-export interface ReceiptParty { type: "seller" | "agent" | "rider" | "selonachipa"; name: string; uid?: string | null; via?: string | null }
+export type ReceiptKind = "order" | "parcel" | "boost" | "story" | "registration" | "trip" | "vehicle";
+export interface ReceiptParty { type: "seller" | "agent" | "rider" | "selonachipa" | "dealer"; name: string; uid?: string | null; via?: string | null }
 export interface ReceiptLine { label: string; amountNgwee: number; onBehalfOf?: string }
 export interface ReceiptInput { reference: string; kind: ReceiptKind; refId: string; payerUid: string; payerName: string; payerMsisdn: string;
   onBehalfOf: ReceiptParty; lines: ReceiptLine[]; totalNgwee: number; walletMsisdn: string; /** amounts are minor units of this currency (default ZMW) */ currency?: string }

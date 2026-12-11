@@ -238,6 +238,21 @@ service cloud.firestore {
     // Growth Network — Territory Partner Acquisition (server-only; read through callables).
     match /tpConfig/{id=**} { allow read, write: if false; }
     match /tpReferrals/{id} { allow read, write: if false; }
+    // Automotive marketplace: every read and write goes through callables (owner checks, private fields, escrow rules).
+    match /dealers/{uid} { allow read, write: if false; }
+    match /vehicles/{id=**} { allow read, write: if false; }
+    match /vehicleThreads/{id=**} { allow read, write: if false; }
+    match /vehicleQuotes/{id} { allow read, write: if false; }
+    match /vehicleOrders/{id=**} { allow read, write: if false; }
+    match /vehicleDisputes/{id} { allow read, write: if false; }
+    match /vehicleReviews/{id} { allow read, write: if false; }
+    match /vehicleInspections/{id} { allow read, write: if false; }
+    match /vehicleRequests/{id} { allow read, write: if false; }
+    match /vehicleSaves/{id} { allow read, write: if false; }
+    match /vehicleServicePayables/{id} { allow read, write: if false; }
+    match /autoConfig/{id=**} { allow read, write: if false; }
+    match /autoStats/{id} { allow read: if admin(); allow write: if false; }
+    match /users/{uid}/recentVehicles/{id} { allow read, write: if false; }
     match /tpReferralCorrections/{id} { allow read, write: if false; }
     match /tpCommissions/{id} { allow read, write: if false; }
     match /tpPayouts/{id} { allow read, write: if false; }
