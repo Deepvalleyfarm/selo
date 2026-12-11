@@ -127,6 +127,9 @@ private fun MenuScreen(which: String, onBack: () -> Unit, open: (String) -> Unit
             Triple(Icons.Outlined.Place, "Delivery addresses (${saved.size})") { open("addresses") },
             Triple(Icons.Outlined.LocalShipping, "My parcels & cargo", go("parcel")),
         ) + listOfNotNull(if (g?.tripsOn == true) Triple(Icons.Outlined.LocalTaxi, "My rides", go("trips")) else null) + listOf(
+            Triple(Icons.Outlined.DirectionsCar, "My cars · purchases, offers & saved", go("carGarage")),
+            Triple(Icons.Outlined.Search, "Cars for sale", go("cars")),
+        ) + listOfNotNull(if (app.session.value?.role == selo.Nachipa01.data.model.Role.SELLER) Triple(Icons.Outlined.Sell, "Sell cars · car dealer or private seller", go("sellerType")) else null) + listOf(
             Triple(Icons.Outlined.Receipt, "My receipts", go("receipts")),
             Triple(Icons.Outlined.Groups, "My Growth Network · invite & earn", go("growth")),
         ) + MenuExtras.account)
@@ -139,6 +142,7 @@ private fun MenuScreen(which: String, onBack: () -> Unit, open: (String) -> Unit
             Triple(Icons.Outlined.SupportAgent, "Help centre & FAQ") { open("support") },
             Triple(Icons.Outlined.Edit, "Contact us · new request") { open("support/new") },
             Triple(Icons.Outlined.Forum, "My requests" + (tickets.sumOf { it.unread }.takeIf { it > 0 }?.let { " ($it new)" } ?: "")) { open("support") },
+            Triple(Icons.Outlined.VerifiedUser, "Car Buyer Protection Centre", go("carProtection")),
             Triple(Icons.Outlined.Gavel, "Terms of Use & policies", go("legal/terms")),
         )
     }

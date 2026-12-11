@@ -7,7 +7,7 @@ import { useSession } from "./lib/session";
 import { where } from "firebase/firestore";
 
 const NAV: [string, [string, string, string, string?, string?][]][] = [
-  ["MAIN", [["/", "home", "Overview"], ["/users", "users", "Users"], ["/kyc", "idcard", "KYC queue", "kyc"], ["/restaurants", "box", "Restaurants"], ["/restaurant-ops", "report", "Restaurant operations"], ["/logistics", "box", "Logistics Control Centre"]]],
+  ["MAIN", [["/", "home", "Overview"], ["/users", "users", "Users"], ["/kyc", "idcard", "KYC queue", "kyc"], ["/restaurants", "box", "Restaurants"], ["/restaurant-ops", "report", "Restaurant operations"], ["/logistics", "box", "Logistics Control Centre"], ["/automotive", "box", "Automotive Control Centre"]]],
   ["GLOBAL FRANCHISE CONTROL CENTRE", [["/franchise", "pin", "Franchise overview"], ["/franchise/territories", "pin", "Territories & operators"], ["/franchise/subscriptions", "coins", "Partner subscriptions"],
     ["/franchise/fees", "sliders", "Franchise fee rules"], ["/franchise/countries", "sliders", "Countries & tax", "", "super"], ["/franchise/notification-fees", "coins", "Buyer notification fees"], ["/growth", "users", "Growth Network"]]],
   ["OPERATIONS", [["/orders", "box", "Orders"], ["/parcels", "box", "Parcels"], ["/delivery-codes", "lock", "Delivery codes"], ["/riders", "bike", "Riders & live map"], ["/demand", "pin", "Demand intelligence"], ["/safety", "heart", "Safety Command Centre", "sos"], ["/zones", "pin", "Zones & cities"]]],

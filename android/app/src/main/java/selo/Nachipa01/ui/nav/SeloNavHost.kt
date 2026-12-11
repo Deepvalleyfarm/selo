@@ -182,6 +182,23 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("trips") { selo.Nachipa01.ui.screens.trips.TripsHome(onBack = { nav.popBackStack() }, onBook = { nav.navigate("tripBook") }, onOpen = { nav.navigate("trip/$it") }) }
         composable("tripBook") { selo.Nachipa01.ui.screens.trips.TripBookScreen(onBack = { nav.popBackStack() }, onBooked = { id -> nav.navigate("trip/$id") { popUpTo("trips") } }) }
         composable("trip/{id}") { e -> selo.Nachipa01.ui.screens.trips.TripScreen(e.arguments?.getString("id") ?: "") { nav.popBackStack() } }
+        // Automotive marketplace & car dealer module
+        val go: (String) -> Unit = { r -> nav.navigate(r) }
+        val back: () -> Unit = { nav.popBackStack() }
+        composable("cars") { selo.Nachipa01.ui.screens.auto.CarsScreen(back, go) }
+        composable("car/{id}") { e -> selo.Nachipa01.ui.screens.auto.CarDetailScreen(e.arguments?.getString("id") ?: "", back, go) }
+        composable("carThread/{key}") { e -> selo.Nachipa01.ui.screens.auto.CarThreadScreen(e.arguments?.getString("key") ?: "", back, go) }
+        composable("carQuote/{id}") { e -> selo.Nachipa01.ui.screens.auto.CarQuoteScreen(e.arguments?.getString("id") ?: "", back) { r -> nav.navigate(r) { popUpTo("carQuote/{id}") { inclusive = true } } } }
+        composable("carOrder/{id}") { e -> selo.Nachipa01.ui.screens.auto.CarOrderScreen(e.arguments?.getString("id") ?: "", back, go) }
+        composable("carGarage") { selo.Nachipa01.ui.screens.auto.CarGarageScreen(back, go) }
+        composable("carRequest") { selo.Nachipa01.ui.screens.auto.CarRequestScreen(back, go) }
+        composable("carCompare") { selo.Nachipa01.ui.screens.auto.CarCompareScreen(back, go) }
+        composable("carProtection") { selo.Nachipa01.ui.screens.auto.BuyerProtectionScreen(back) }
+        composable("dealer/{uid}") { e -> selo.Nachipa01.ui.screens.auto.DealerPublicScreen(e.arguments?.getString("uid") ?: "", back, go) }
+        composable("sellerType") { selo.Nachipa01.ui.screens.auto.SellerTypeScreen(back, go) }
+        composable("dealerOnboard/{kind}") { e -> selo.Nachipa01.ui.screens.auto.DealerOnboardScreen(e.arguments?.getString("kind") ?: "", back) { r -> nav.navigate(r) { popUpTo("dealerOnboard/{kind}") { inclusive = true } } } }
+        composable("dealerHome") { selo.Nachipa01.ui.screens.auto.DealerHomeScreen(back, go) }
+        composable("dealerVehicle/{id}") { e -> selo.Nachipa01.ui.screens.auto.AddVehicleScreen(e.arguments?.getString("id") ?: "new", back) { r -> nav.navigate(r) { popUpTo("dealerVehicle/{id}") { inclusive = true } } } }
         composable("riderTrips") { selo.Nachipa01.ui.screens.trips.RiderTripsScreen { nav.popBackStack() } }
         composable(R.RIDER) { RiderShell(onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }) }
         composable(R.AGENT) { AgentHomeScreen(onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }, onAddListing = { nav.navigate(R.ADD_LISTING) }) }

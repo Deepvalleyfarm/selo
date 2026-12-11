@@ -52,6 +52,10 @@ interface Backend {
     suspend fun growth(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoGrowth.answer(name)
     /** Motion Studio (motion_* callables): animated ads from a listing's media. Demo mode shows the catalogue and a sample. */
     suspend fun motion(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoGrowth.motion(name)
+    /** Automotive marketplace (auto_* callables): dealers, cars, offers, installments, escrow handover. Demo mode shows samples. */
+    suspend fun auto(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoAuto.answer(name, data)
+    /** A private document (dealer verification → kyc/, dispute evidence → incidents/); returns the storage path. */
+    suspend fun uploadPrivate(folder: String, uri: android.net.Uri): String = "demo/$folder/${System.currentTimeMillis()}.jpg"
     /** Countries open for sign-up (public_signupCountries). Zambia only until the server says otherwise. */
     suspend fun signupCountries(): List<selo.Nachipa01.domain.DialCountry> = listOf(selo.Nachipa01.domain.Dialing.ZAMBIA)
     fun currentUser(): SessionUser?

@@ -352,6 +352,21 @@ private fun SellerSettings(onLogout: () -> Unit, onRestaurant: () -> Unit = {}) 
             Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
         }
     }
+    val appNav = selo.Nachipa01.ui.LocalAppState.current
+    SeloCard(Modifier.clickable { appNav.navRequest.value = "sellerType" }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.DirectionsCar, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) { Text("Sell cars · seller type", fontWeight = FontWeight.Bold); Sub("Car dealer or private car seller on this same account: AI adverts, offers and escrow sales") }
+            Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
+        }
+    }
+    SeloCard(Modifier.clickable { appNav.navRequest.value = "dealerHome" }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Dashboard, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) { Text("My car sales", fontWeight = FontWeight.Bold); Sub("Listings, orders, enquiries, buyer requests and settlements") }
+            Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
+        }
+    }
     H("Business profile", 16)
     SeloCard {
         Box(Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(Selo.RedDeep, Selo.Red))).clickable { pickCover() }, contentAlignment = Alignment.Center) {

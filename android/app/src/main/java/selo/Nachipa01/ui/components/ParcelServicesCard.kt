@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.LocalTaxi
 import androidx.compose.ui.draw.clip
@@ -43,9 +44,13 @@ fun ParcelServicesCard() {
 fun HomeServiceTiles(modifier: Modifier = Modifier) {
     val app = LocalAppState.current
     val rides = app.guardian.value?.tripsOn == true
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ServiceTile("Send Parcel", "Small parcels or cargo", Icons.Outlined.LocalShipping, Modifier.weight(1f)) { app.navRequest.value = "parcelSend" }
         if (rides) ServiceTile("Book a Ride", "Ordinary, Comfort or Luxury", Icons.Outlined.LocalTaxi, Modifier.weight(1f)) { app.navRequest.value = "tripBook" }
+    }
+    Spacer(Modifier.height(10.dp))
+    ServiceTile("Cars for sale", "Verified dealers · negotiate · pay in installments into escrow", Icons.Outlined.DirectionsCar, Modifier.fillMaxWidth()) { app.navRequest.value = "cars" }
     }
 }
 

@@ -156,7 +156,7 @@ export function facts(v: any) {
 
 export function mediaView(v: any) {
   return {
-    originals: (v.media?.originals ?? []).map((m: any, i: number) => ({ url: publicUrl(m.path), slot: m.slot, label: `${i + 1} · ${PHOTO_LABEL[m.slot] ?? "Photo"}`, kind: "ORIGINAL" })),
+    originals: (v.media?.originals ?? []).map((m: any, i: number) => ({ url: publicUrl(m.path), path: m.path, slot: m.slot, label: `${i + 1} · ${PHOTO_LABEL[m.slot] ?? "Photo"}`, kind: "ORIGINAL" })),
     enhanced: v.ad?.status === "APPROVED" ? (v.media?.enhanced ?? []).filter((m: any) => m?.url).map((m: any) => ({ url: m.url, slot: m.slot, label: "AI-enhanced", kind: "AI_ENHANCED" })) : [],
     creatives: v.ad?.status === "APPROVED" ? v.ad?.creatives ?? null : null,
     video: v.media?.videoPath ? { url: publicUrl(v.media.videoPath), label: "Walkaround video (seller's own)" } : null,

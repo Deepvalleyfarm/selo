@@ -322,4 +322,16 @@ class ScreensScreenshotTest {
     @Test fun k4_sellerTicks() = shot("K4-seller-terms-links") { RegistrationWizard(Role.SELLER, {}, {}, initialPage = 6) }
     @Test fun k5_sellerShop() = shot("K5-seller-shop-location", Role.SELLER, act = { rule.onNode(androidx.compose.ui.test.hasText("Pickup point")).performScrollTo() }) {
         SellerShell(rememberNavController(), "more") {} }
+
+    // v7.25: automotive marketplace & car dealer module
+    @Test fun v1_cars() = shot("V1-cars-marketplace", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.CarsScreen({}, {}) }
+    @Test fun v2_carDetail() = shot("V2-car-detail", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.CarDetailScreen("demo1", {}, {}) }
+    @Test fun v3_quote() = shot("V3-car-quotation", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.CarQuoteScreen("demo1", {}, {}) }
+    @Test fun v4_order() = shot("V4-car-order-buyer", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.CarOrderScreen("demoOrder", {}, {}) }
+    @Test fun v5_protection() = shot("V5-buyer-protection") { selo.Nachipa01.ui.screens.auto.BuyerProtectionScreen {} }
+    @Test fun v6_sellerType() = shot("V6-seller-type", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.SellerTypeScreen({}, {}) }
+    @Test fun v7_dealerHome() = shot("V7-dealer-home", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.DealerHomeScreen({}, {}) }
+    @Test fun v8_addVehicle() = shot("V8-add-vehicle", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.AddVehicleScreen("new", {}, {}) }
+    @Test fun v10_garage() = shot("V10-car-garage", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.CarGarageScreen({}, {}) }
+    @Test fun v9_onboard() = shot("V9-dealer-onboard", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.DealerOnboardScreen("DEALERSHIP", {}, {}) }
 }

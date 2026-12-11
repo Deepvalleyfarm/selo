@@ -116,6 +116,10 @@ class MainActivity : ComponentActivity() {
         if (l.startsWith("selo://seller/orders")) { state.sellerTabRequest.value = "orders"; return@let null }
         if (l.startsWith("selo://rider/demand")) { state.riderScreenRequest.value = "demand"; return@let null }
         if (l.startsWith("selo://rider/zones")) { state.riderScreenRequest.value = "zones"; return@let null }
+        Regex("^selo://cars/(orders|thread)/([A-Za-z0-9_:-]+)").find(l)?.let { return@let (if (it.groupValues[1] == "orders") "carOrder/" else "carThread/") + it.groupValues[2] }
+        Regex("^selo://cars/([A-Za-z0-9_-]+)$").find(l)?.let { return@let if (it.groupValues[1] == "garage") "carGarage" else "car/${it.groupValues[1]}" }
+        if (l == "selo://cars") return@let "cars"
+        if (l.startsWith("selo://dealer")) return@let "dealerHome"
         if (l == "selo://growth") "growth" else Regex("^selo://code/(parcel|order)/([A-Za-z0-9-]+)").find(l)?.let { "code/${it.groupValues[1]}/${it.groupValues[2]}" } }
 
     /** Session start/end events feed session-time KPIs and the daily-minutes guardrail. */

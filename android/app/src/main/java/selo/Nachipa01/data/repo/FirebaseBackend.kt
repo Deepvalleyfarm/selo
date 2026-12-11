@@ -378,6 +378,14 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     /** Growth Network callables (growth_*): the screens read the maps directly; the server does every calculation. */
     override suspend fun growth(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
     override suspend fun motion(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
+    override suspend fun auto(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
+    override suspend fun uploadPrivate(folder: String, uri: Uri): String {
+        val u = uid() ?: throw BackendException("Please log in again.")
+        val root = if (folder == "incidents") "incidents" else "kyc"
+        val ref = storage.reference.child("$root/$u/auto-${UUID.randomUUID()}.jpg")
+        ref.putPhoto(uri)
+        return ref.path.trimStart('/')
+    }
     override suspend fun signupCountries(): List<selo.Nachipa01.domain.DialCountry> =
         ((call("public_signupCountries", emptyMap())["countries"] as? List<*>) ?: emptyList<Any>()).mapNotNull { r ->
             val m = r as? Map<*, *> ?: return@mapNotNull null
