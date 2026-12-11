@@ -3,6 +3,7 @@
  * driver reliability, on the existing rider accounts, KYC documents and dispatch (see mobility/model.ts and
  * docs/MOBILITY_AUDIT.md). Country rules live in config/mobility (Super Admin, audited).
  */
+import * as Md from "../trips/modes";
 import { FieldValue } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -75,6 +76,9 @@ export const rider_operatorProfile = onCall(async (req) => {
         if (licenceNumber) tx.set(db.doc(`users/${uid}/private/kyc`), { licenceNumber }, { merge: true });
         tx.set(db.doc(`kycQueue/${uid}`), { uid, role: "RIDER", status: "PENDING", documentUpdate: true, submittedAt: FieldValue.serverTimestamp() }, { merge: true });
       }
+      // Vehicle features passengers can ask for (air conditioning, child seat, …). Declared by the driver; a passenger
+      // who reports a missing feature raises it with staff like any trip issue.
+      if (Array.isArray(set.features)) u.vehicleFeatures = Md.cleanFeatures(set.features);
       if (Array.isArray(set.requestServices)) {
         const wanted = set.requestServices.filter(isService) as Service[];
         const bad = wanted.find((s) => !TYPE_SERVICES[type].includes(s));
@@ -98,6 +102,7 @@ export const rider_operatorProfile = onCall(async (req) => {
     requirements: type ? Object.fromEntries(DOCS.map((k) => [k, { label: DOC_LABEL[k], need: requirementsFor(type, c, cc)[k], files: DOC_FILES[k] }])) : {},
     licenceClasses: r.vehicle ? licenceClassesFor(c, cc, String(r.vehicle)) : [],
     passengerVehicles: passengerVehiclesFor(c, cc),
+    vehicleFeatures: r.vehicleFeatures ?? [], featureOptions: Md.VEHICLE_FEATURES.map((id) => ({ id, label: Md.PREFERENCE_LABEL[id] })),
     reliability: { score: reliabilityScore(r.reliability), restrictedUntilMs: r.reliability?.restrictedUntilMs ?? null },
   };
 });
@@ -105,7 +110,7 @@ export const rider_operatorProfile = onCall(async (req) => {
 /* ------------------------------------------------------------------ reliability */
 
 /** Record a reliability event and apply its consequences (warning, temporary restriction, review). Never throws. */
-export async function recordReliability(uid: string, e: Omit<ReliabilityEvent, "atMs">, ctx: { tripId?: string; parcelId?: string } = {}) {
+export async function recordReliability(uid: string, e: Omit<ReliabilityEvent, "atMs">, ctx: { tripId?: string; parcelId?: string; carpoolSeatId?: string; carpoolJourneyId?: string } = {}) {
   try {
     const c = await loadMobility();
     const ref = db.doc(`users/${uid}`);
@@ -137,8 +142,11 @@ export const admin_mobility_config = onCall(async (req) => {
   // Authorising more vehicles to carry passengers, or switching carpooling on, is a production change.
   const widened = Object.entries(next.passengerVehicles).flatMap(([cc, list]) => list.filter((v) => !passengerVehiclesFor(before, cc).includes(v)).map((v) => `${v} in ${cc}`));
   const carpoolOn = Object.entries(next.carpool).filter(([cc, on]) => on && before.carpool[cc] !== true).map(([cc]) => cc);
-  if ((widened.length || carpoolOn.length) && String(req.data?.confirm ?? "") !== "AUTHORISE")
-    throw new HttpsError("failed-precondition", `This authorises ${[...widened.map((w) => `passengers by ${w}`), ...carpoolOn.map((cc) => `carpooling in ${cc}`)].join(", ")}. It's a production change: type AUTHORISE to confirm.`);
+  // Negotiated fares and business rides change how money is agreed and limited: switching them on is a production change too.
+  const offersOn = Object.entries(next.booking.offers).filter(([cc, on]) => on && before.booking.offers[cc] !== true).map(([cc]) => `driver offers in ${cc}`);
+  const corpOn = Object.entries(next.booking.corporate).filter(([cc, on]) => on && before.booking.corporate[cc] !== true).map(([cc]) => `business rides in ${cc}`);
+  if ((widened.length || carpoolOn.length || offersOn.length || corpOn.length) && String(req.data?.confirm ?? "") !== "AUTHORISE")
+    throw new HttpsError("failed-precondition", `This authorises ${[...widened.map((w) => `passengers by ${w}`), ...carpoolOn.map((cc) => `carpooling in ${cc}`), ...offersOn, ...corpOn].join(", ")}. It's a production change: type AUTHORISE to confirm.`);
   await db.doc(MOBILITY_REF).set({ ...next, updatedAt: FieldValue.serverTimestamp(), updatedBy: a.email });
   _clearMobilityCache();
   await audit(a, "mobility.config", MOBILITY_REF, before, next);

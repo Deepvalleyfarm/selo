@@ -12,7 +12,7 @@ import { serviceProblem, type MobilityConfig } from "../mobility/model";
  * past its estimate.
  */
 
-export const TRIP_STATES = ["PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS",
+export const TRIP_STATES = ["SCHEDULED", "PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS",
   "AWAITING_CONFIRMATION", "COMPLETED", "CANCELLED", "NO_DRIVER"] as const;
 export type TripState = (typeof TRIP_STATES)[number];
 export const ACTIVE_TRIP: TripState[] = ["PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS", "AWAITING_CONFIRMATION"];
@@ -28,6 +28,8 @@ export type PayAt = "BOARDING" | "REQUEST";
 export const payAtOf = (t: { payAt?: string | null } | null | undefined): PayAt => (t?.payAt === "BOARDING" ? "BOARDING" : "REQUEST");
 
 const MOVES: Record<TripState, TripState[]> = {
+  // Booked for later: drivers are offered it shortly before the pickup time. Cancelling costs nothing.
+  SCHEDULED: ["SEARCHING", "CANCELLED"],
   PENDING_PAYMENT: ["SEARCHING", "CANCELLED"],
   SEARCHING: ["DRIVER_ASSIGNED", "CANCELLED", "NO_DRIVER"],
   // A driver who withdraws sends the trip back to SEARCHING.
@@ -45,6 +47,7 @@ const BOARDING_ONLY: TripState[] = ["AWAITING_PAYMENT", "PAYMENT_CONFIRMED"];
 /** Is the move allowed for this trip's payment flow? A pay-at-boarding trip can only start from PAYMENT_CONFIRMED. */
 export function canMoveTrip(from: TripState, to: TripState, payAt: PayAt = "REQUEST"): boolean {
   if (!MOVES[from]?.includes(to)) return false;
+  if (from === "SCHEDULED" && payAt !== "BOARDING") return false;
   if (payAt === "BOARDING") {
     if (from === "PENDING_PAYMENT") return false;
     if (to === "IN_PROGRESS" && from !== "PAYMENT_CONFIRMED") return false;
@@ -56,7 +59,7 @@ export const PAID_STATES: TripState[] = ["SEARCHING", "DRIVER_ASSIGNED", "DRIVER
 /** Is the passenger's money held for this trip right now (either flow)? */
 export const moneyHeld = (t: { paymentStatus?: string | null; escrowStatus?: string | null }) => t.paymentStatus === "PAID" && t.escrowStatus === "HELD";
 /** States the passenger may cancel in without any charge (a payment already held is refunded). */
-export const CANCELLABLE: TripState[] = ["PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED"];
+export const CANCELLABLE: TripState[] = ["SCHEDULED", "PENDING_PAYMENT", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED"];
 /** States where the assigned driver may withdraw (the trip goes back to searching; a payment already held is refunded). */
 export const WITHDRAWABLE: TripState[] = ["DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED"];
 /** May the passenger pay now? Only once the PIN is verified, and not while a collection is in flight (unless it's stale). */

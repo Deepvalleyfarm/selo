@@ -30,7 +30,8 @@ import {
   type RideType, type TripState, type TripsConfig,
 } from "./model";
 import { loadMobility, recordReliability } from "../mobility";
-import { cleanReason, EXEMPT_REASONS, passengerVehiclesFor } from "../mobility/model";
+import { cleanReason, EXEMPT_REASONS, passengerVehiclesFor, reliabilityScore } from "../mobility/model";
+import * as Md from "./modes";
 
 import { rideAccess } from "./areas";
 export { ride_availability, ride_demand, admin_ride_demand, admin_ride_areas } from "./areas";
@@ -40,7 +41,7 @@ const tref = (id: string) => db.doc(`trips/${id}`);
 const isLL = (v: any) => !!v && Number.isFinite(Number(v.lat)) && Number.isFinite(Number(v.lng)) && Math.abs(Number(v.lat)) <= 90 && Math.abs(Number(v.lng)) <= 180;
 const base = () => { try { return TRACKING_BASE_URL.value().replace(/\/t\/?$/, ""); } catch { return "https://mabala-f2d65.web.app"; } };
 const shortId = () => `TRP-${randomBytes(4).readUInt32BE(0).toString(36).toUpperCase().padStart(7, "0").slice(0, 7)}`;
-const PAY = { secrets: [...SMS_SECRETS, LIPILA_API_KEY, MAPS_API_KEY] };
+const PAY = { secrets: [...SMS_SECRETS, SMS_API_KEY, LIPILA_API_KEY, MAPS_API_KEY] };
 
 let cache: { at: number; c: TripsConfig } | null = null;
 export async function loadTrips(force = false) {
@@ -87,7 +88,7 @@ async function passengerCtx(uid: string, pickup?: unknown) {
 }
 
 interface Place { label: string; lat: number; lng: number; cityId: string | null; cityName: string | null }
-async function place(v: any, field: string, cc: string): Promise<Place> {
+export async function place(v: any, field: string, cc: string): Promise<Place> {
   if (!isLL(v)) throw new HttpsError("invalid-argument", `Choose the ${field} on the map or from the suggestions.`);
   const at = { lat: Number(v.lat), lng: Number(v.lng) };
   let city: { id: string; name: string } | null = null;
@@ -97,16 +98,58 @@ async function place(v: any, field: string, cc: string): Promise<Place> {
   return { label: String(v.label ?? v.address ?? "").slice(0, 120) || `${at.lat.toFixed(5)}, ${at.lng.toFixed(5)}`, ...at, cityId: city.id, cityName: city.name };
 }
 
-async function quoteFor(cc: string, c: TripsConfig, pickup: Place, dropoff: Place, seats: number) {
+async function quoteFor(cc: string, c: TripsConfig, pickup: Place, dropoff: Place, seats: number, stops: Place[] = []) {
   if (pickup.cityId !== dropoff.cityId) throw new HttpsError("failed-precondition", `Trips are within one city for now. Choose a destination in ${pickup.cityName}.`);
+  if (stops.some((x) => x.cityId !== pickup.cityId)) throw new HttpsError("failed-precondition", `Stops must be in ${pickup.cityName} too.`);
   const t = await ridesFor(c, cc);
   // Only ride types with a vehicle authorised to carry passengers in this country (Car and SUV unless a Super Admin adds more).
   t.cats = authorisedRides(t.cats, passengerVehiclesFor(await loadMobility(), cc));
   if (!t.cats.some((x) => x.active)) throw new HttpsError("failed-precondition", "Ride prices haven't been set yet.");
-  const r = await routeDistance(pickup, dropoff);
+  // Multi-stop: the fare is for the whole route, pickup → each stop in order → destination.
+  const pts = [pickup, ...stops, dropoff];
+  const r = { distanceKm: 0, durationMin: 0, approximate: false };
+  for (let i = 1; i < pts.length; i++) {
+    const leg = await routeDistance(pts[i - 1], pts[i]);
+    r.distanceKm += leg.distanceKm; r.durationMin += leg.durationMin + (i < pts.length - 1 ? 3 : 0); r.approximate = r.approximate || leg.approximate;
+  }
   const options = passengerOptions(t.cats, r.distanceKm, t.socialFundPct, seats);
   if (!options.length) throw new HttpsError("failed-precondition", `No vehicle offers ${seats} seat${seats === 1 ? "" : "s"} yet.`);
-  return { distanceKm: Math.round(r.distanceKm * 10) / 10, etaMin: Math.ceil(r.durationMin) + 3, approximate: r.approximate, options, currency: t.currency, cats: t.cats };
+  return { distanceKm: Math.round(r.distanceKm * 10) / 10, etaMin: Math.ceil(r.durationMin) + 3, approximate: r.approximate, options, currency: t.currency, cats: t.cats, socialFundPct: t.socialFundPct };
+}
+
+/** Stops on the way (multi-stop rides), at most the country's limit. */
+async function stopsOf(v: unknown, cc: string, b: Md.BookingRules): Promise<Place[]> {
+  const list = Array.isArray(v) ? v : [];
+  if (list.length > b.maxStops) throw new HttpsError("invalid-argument", b.maxStops ? `Add at most ${b.maxStops} stop${b.maxStops === 1 ? "" : "s"}.` : "Stops aren't available here.");
+  const out: Place[] = [];
+  for (const x of list) out.push(await place(x, "stop", cc));
+  return out;
+}
+
+/** What the booking screen may offer in this country (only options that are switched on). */
+function bookingOptions(mob: Awaited<ReturnType<typeof loadMobility>>, cc: string) {
+  const b = mob.booking;
+  return { offers: Md.offersOn(b, cc), offerMinPct: b.offerMinPct, offerMaxPct: b.offerMaxPct, scheduled: Md.scheduledOn(b, cc), scheduleMinLeadMin: b.scheduleMinLeadMin,
+    scheduleMaxDays: b.scheduleMaxDays, bookForOther: Md.bookForOtherOn(b, cc), maxStops: b.maxStops, corporate: Md.corporateOn(b, cc), carpool: mob.carpool[cc] === true,
+    preferences: Md.preferencesFor(b, cc).map((id) => ({ id, label: Md.PREFERENCE_LABEL[id] })) };
+}
+
+/** A text to the person travelling when someone else booked for them (they may not have the app). Never throws. */
+async function smsTraveller(t: any, id: string, text: string, event: string) {
+  if (!t.bookedFor?.msisdn) return;
+  try { const { sendSms } = await import("../sms"); await sendSms(t.bookedFor.msisdn, text, { eventType: event, referenceId: id }); }
+  catch (e) { logger.warn("trip traveller sms", id, String(e)); }
+}
+
+/** Business rides: the booker's organisation, its ride rules, and this month's spend. */
+async function orgCtx(req: any, orgId: unknown, cc: string, mob: Awaited<ReturnType<typeof loadMobility>>) {
+  if (!Md.corporateOn(mob.booking, cc)) throw new HttpsError("failed-precondition", "Business rides aren't available here yet.");
+  const { requireLogistics } = await import("../logistics/orgs");
+  const { orgId: oid, org } = await requireLogistics(req, orgId, "shipments.book");
+  if (org.kind !== "corporate") throw new HttpsError("failed-precondition", "Business rides are for corporate accounts.");
+  const rules = Md.cleanOrgMobility(org.mobility);
+  const spent = Number((await db.doc(`orgRideSpend/${oid}_${Md.monthKey(Date.now())}`).get()).get("spentNgwee") ?? 0);
+  return { orgId: oid, orgName: String(org.tradingName ?? org.legalName ?? org.name ?? ""), rules, spent };
 }
 
 /* ------------------------------------------------------------------ passenger */
@@ -115,8 +158,9 @@ export const trip_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, as
   const { uid } = requireUser(req);
   const { cc, c } = await passengerCtx(uid, req.data?.pickup);
   const seats = Math.min(14, Math.max(1, Math.round(Number(req.data?.seats) || 1)));
-  const q = await quoteFor(cc, c, await place(req.data?.pickup, "pickup", cc), await place(req.data?.dropoff, "destination", cc), seats);
-  return { distanceKm: q.distanceKm, etaMin: q.etaMin, approximate: q.approximate, currency: q.currency,
+  const mob = await loadMobility();
+  const q = await quoteFor(cc, c, await place(req.data?.pickup, "pickup", cc), await place(req.data?.dropoff, "destination", cc), seats, await stopsOf(req.data?.stops, cc, mob.booking));
+  return { distanceKm: q.distanceKm, etaMin: q.etaMin, approximate: q.approximate, currency: q.currency, booking: bookingOptions(mob, cc),
     options: q.options.map((o) => ({ categoryId: o.categoryId, label: o.label, hint: o.hint, seats: o.seats, fareNgwee: o.fareNgwee,
       platformFeeNgwee: o.platformFeeNgwee, driverEarningsNgwee: o.driverEarningsNgwee })) };
 });
@@ -130,40 +174,91 @@ export const trip_request = onCall(PAY, async (req) => {
   const { uid, role } = requireUser(req);
   const d = req.data ?? {};
   const { u, cc, c } = await passengerCtx(uid, d.pickup);
-  const wallet = d.walletMsisdn ? await (await import("../country/local")).msisdnIn(d.walletMsisdn, cc) : null;
+  const mob = await loadMobility();
+  const b = mob.booking;
+  const now = Date.now();
+  const local = await import("../country/local");
+  const wallet = d.walletMsisdn ? await local.msisdnIn(d.walletMsisdn, cc) : null;
   if (d.walletMsisdn && !wallet) throw new HttpsError("invalid-argument", "That isn't a mobile money number we can use.");
-  const active = await db.collection("trips").where("passengerUid", "==", uid).where("status", "in", ACTIVE_TRIP).limit(1).get();
-  if (!active.empty) throw new HttpsError("failed-precondition", "You already have a trip in progress.");
+  // Book for someone else (PRD §5.3): the traveller's name and number; they get the trip details, the PIN and the link by SMS.
+  let bookedFor: Md.OtherPassenger | null = null;
+  if (d.forOther) {
+    if (!Md.bookForOtherOn(b, cc)) throw new HttpsError("failed-precondition", "Booking for someone else isn't available here.");
+    const p = Md.otherPassengerProblem(d.forOther);
+    if (p) throw new HttpsError("invalid-argument", p);
+    const msisdn = await local.msisdnIn(d.forOther.msisdn, cc);
+    if (!msisdn) throw new HttpsError("invalid-argument", "Enter the passenger's phone number.");
+    bookedFor = { name: String(d.forOther.name).trim().slice(0, 60), msisdn };
+  }
+  const payer: Md.Payer = bookedFor ? Md.cleanPayer(d.payer) : "BOOKER";
+  // One ride of your own at a time; rides for other people (families, businesses) up to five at once.
+  const active = await db.collection("trips").where("passengerUid", "==", uid).where("status", "in", [...ACTIVE_TRIP, "SCHEDULED"]).limit(10).get();
+  if (!bookedFor && active.docs.some((x) => !x.get("bookedFor") && x.get("status") !== "SCHEDULED")) throw new HttpsError("failed-precondition", "You already have a trip in progress.");
+  if (active.size >= 5) throw new HttpsError("resource-exhausted", "You have 5 rides booked. Wait for one to finish or cancel one.");
+  if (bookedFor && active.docs.some((x) => x.get("bookedFor.msisdn") === bookedFor!.msisdn && ACTIVE_TRIP.includes(x.get("status")))) throw new HttpsError("failed-precondition", "That passenger already has a ride booked.");
+  // Scheduled ride: drivers are offered it shortly before the pickup time.
+  const scheduledForMs = d.scheduledForMs != null ? Number(d.scheduledForMs) : null;
+  if (scheduledForMs != null) { const p = Md.scheduleProblem(b, cc, scheduledForMs, now); if (p) throw new HttpsError("invalid-argument", p); }
+  const mode: Md.BookingMode = d.mode === "OFFERS" ? "OFFERS" : "AUTO";
+  if (mode === "OFFERS" && !Md.offersOn(b, cc)) throw new HttpsError("failed-precondition", "Driver offers aren't available here. Book at the standard fare.");
+  if (mode === "OFFERS" && scheduledForMs != null) throw new HttpsError("invalid-argument", "Driver offers are for rides now. Scheduled rides use the standard fare.");
+  const pr = Md.cleanPreferences(d.preferences, Md.preferencesFor(b, cc));
+  if (pr.problem) throw new HttpsError("invalid-argument", pr.problem);
   const seats = Math.min(14, Math.max(1, Math.round(Number(d.seats) || 1)));
   const pickup = await place(d.pickup, "pickup", cc), dropoff = await place(d.dropoff, "destination", cc);
-  const q = await quoteFor(cc, c, pickup, dropoff, seats);
+  const stops = await stopsOf(d.stops, cc, b);
+  const q = await quoteFor(cc, c, pickup, dropoff, seats, stops);
   const opt = q.options.find((o) => o.categoryId === d.categoryId) ?? null;
   if (!opt) throw new HttpsError("invalid-argument", "Choose one of the vehicle options.");
   // The passenger's price must be the one they saw (prices may have been republished since the quote).
   if (Number.isFinite(Number(d.expectedFareNgwee)) && Number(d.expectedFareNgwee) !== opt.fareNgwee)
     throw new HttpsError("aborted", `The fare is now ${formatMoney(opt.fareNgwee, q.currency)}. Check it and confirm again.`);
   const cat = q.cats.find((x) => x.id === opt.categoryId)!;
+  // Negotiation (offers mode only): the passenger may propose a fare within the limits; drivers offer theirs.
+  let proposedFareNgwee: number | null = null;
+  if (mode === "OFFERS" && d.proposedFareNgwee != null) {
+    const p = Md.fareOfferProblem(b, opt.fareNgwee, d.proposedFareNgwee, (n) => formatMoney(n, q.currency));
+    if (p) throw new HttpsError("invalid-argument", p);
+    proposedFareNgwee = Math.round(Number(d.proposedFareNgwee));
+  }
+  const fees = proposedFareNgwee ? Md.splitFare(proposedFareNgwee, cat.platformPct, q.socialFundPct) : { fareNgwee: opt.fareNgwee, platformFeeNgwee: opt.platformFeeNgwee, socialFundNgwee: opt.socialFundNgwee, driverEarningsNgwee: opt.driverEarningsNgwee };
+  // Business ride: an authorised booker of a corporate account, within the account's limits, with its reference.
+  const businessRef = String(d.businessRef ?? "").trim().slice(0, 60);
+  const org = d.orgId ? await orgCtx(req, d.orgId, cc, mob) : null;
+  if (org) { const p = Md.orgSpendProblem(org.rules, Math.round(fees.fareNgwee * (mode === "OFFERS" ? b.offerMaxPct / 100 : 1)), org.spent, businessRef); if (p) throw new HttpsError("failed-precondition", p); }
   const id = shortId();
   const boardingPin = String(randomInt(0, 10_000)).padStart(4, "0");
+  const win = scheduledForMs != null ? Md.scheduleWindow(b, scheduledForMs, c.maxSearchMin) : null;
+  const status: TripState = win ? "SCHEDULED" : "SEARCHING";
   await db.runTransaction(async (tx) => {
     tx.create(tref(id), {
-      passengerUid: uid, passengerRole: role, passengerName: u.fullName ?? "", passengerMsisdn: u.msisdn ?? null, countryCode: cc, currency: q.currency,
-      cityId: pickup.cityId, cityName: pickup.cityName, pickup, dropoff, seats, distanceKm: q.distanceKm, etaMin: q.etaMin, distanceApproximate: q.approximate,
-      categoryId: cat.id, vehicleLabel: cat.label, categoryVehicles: cat.vehicles,
-      fees: { fareNgwee: opt.fareNgwee, platformFeeNgwee: opt.platformFeeNgwee, socialFundNgwee: opt.socialFundNgwee, driverEarningsNgwee: opt.driverEarningsNgwee,
-        tariff: { categoryId: cat.id, label: cat.label, baseFee: cat.baseFee, perKm: cat.perKm, minFee: cat.minFee, platformPct: cat.platformPct } },
-      status: "SEARCHING", payAt: "BOARDING", paymentStatus: "NOT_DUE", escrowStatus: null, walletMsisdn: wallet, payAttempts: 0, payRef: null,
-      riderUid: null, riderName: null, plate: null, notifiedRiders: [], declinedBy: [], searchingSinceMs: Date.now(),
+      passengerUid: uid, passengerRole: role, passengerName: bookedFor?.name ?? u.fullName ?? "", passengerMsisdn: bookedFor?.msisdn ?? u.msisdn ?? null,
+      bookedFor, bookerName: u.fullName ?? "", bookerMsisdn: u.msisdn ?? null, payer, countryCode: cc, currency: q.currency,
+      cityId: pickup.cityId, cityName: pickup.cityName, pickup, dropoff, stops, seats, distanceKm: q.distanceKm, etaMin: q.etaMin, distanceApproximate: q.approximate,
+      categoryId: cat.id, vehicleLabel: cat.label, categoryVehicles: cat.vehicles, preferences: pr.prefs,
+      fees: { ...fees, tariff: { categoryId: cat.id, label: cat.label, baseFee: cat.baseFee, perKm: cat.perKm, minFee: cat.minFee, platformPct: cat.platformPct } },
+      platformFareNgwee: opt.fareNgwee, socialFundPct: q.socialFundPct, mode, proposedFareNgwee,
+      orgId: org?.orgId ?? null, orgName: org?.orgName ?? null, businessRef: org ? businessRef : null,
+      scheduledForMs: scheduledForMs ?? null, dispatchAtMs: win?.dispatchAtMs ?? null, preAlertAtMs: win?.preAlertAtMs ?? null,
+      searchUntilMs: win ? win.searchUntilMs : now + c.maxSearchMin * 60_000,
+      status, payAt: "BOARDING", paymentStatus: "NOT_DUE", escrowStatus: null, walletMsisdn: wallet ?? (payer === "PASSENGER" ? bookedFor?.msisdn ?? null : null), payAttempts: 0, payRef: null,
+      riderUid: null, riderName: null, plate: null, notifiedRiders: [], declinedBy: [], searchingSinceMs: win ? null : now,
       shareToken: randomBytes(16).toString("base64url"), shareWithContacts: d.shareWithContacts === true, note: String(d.note ?? "").slice(0, 200),
-      timeline: { SEARCHING: FieldValue.serverTimestamp() }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      timeline: { [status]: FieldValue.serverTimestamp() }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
     });
     // The boarding PIN is the passenger's only (rules: never readable by the driver).
     tx.set(db.doc(`trips/${id}/private/boarding`), { passengerUid: uid, pin: boardingPin, attempts: 0 });
-    tx.set(db.collection(`trips/${id}/timeline`).doc(), { event: "REQUESTED", by: uid, at: FieldValue.serverTimestamp() });
+    tx.set(db.collection(`trips/${id}/timeline`).doc(), { event: win ? "SCHEDULED" : "REQUESTED", by: uid, at: FieldValue.serverTimestamp() });
   });
-  await notify(uid, "Finding your driver", `Nothing is charged now. You pay ${formatMoney(opt.fareNgwee, q.currency)} when your driver has arrived and checked your PIN.`, "TRIP_SEARCHING", `selo://trips/${id}`);
-  await offerTrip(id);
-  return { tripId: id, fareNgwee: opt.fareNgwee, currency: q.currency, payAt: "BOARDING" };
+  const when = win ? new Date(scheduledForMs!).toLocaleString("en-GB", { timeZone: "Africa/Lusaka", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : null;
+  const price = mode === "OFFERS" ? "the fare you accept" : formatMoney(fees.fareNgwee, q.currency);
+  await notify(uid, win ? "Ride scheduled" : mode === "OFFERS" ? "Waiting for driver offers" : "Finding your driver",
+    `${win ? `Pickup ${when}. ` : ""}Nothing is charged now. ${payer === "PASSENGER" ? "The passenger pays" : "You pay"} ${price} when the driver has arrived and checked the PIN.`, win ? "TRIP_SCHEDULED" : "TRIP_SEARCHING", `selo://trips/${id}`);
+  if (bookedFor) await smsTraveller({ bookedFor }, id, `SeloNaChipa: ${u.fullName || "Someone"} booked you a ride${win ? ` for ${when}` : ""} from ${pickup.label} to ${dropoff.label}. `
+    + `Your boarding PIN is ${boardingPin}: give it to the driver only after checking the plate we send you. ${payer === "PASSENGER" ? `You'll get a mobile money prompt to pay ${price} at pickup.` : "The ride is paid by the booker."} Trip: ${base()}/r/`
+    + `${(await tref(id).get()).get("shareToken")}`, "TRIP_BOOKED_FOR_YOU");
+  if (!win) await offerTrip(id);
+  return { tripId: id, fareNgwee: fees.fareNgwee, currency: q.currency, payAt: "BOARDING", status, mode };
 });
 
 async function collect(id: string, amount: number, msisdn: string, attempt: number, currency: string) {
@@ -196,8 +291,24 @@ export const trip_pay = onCall(PAY, async (req) => {
   const id = str(req.data?.tripId, "trip");
   const t0 = (await tref(id).get()).data();
   if (!t0 || t0.passengerUid !== uid) throw new HttpsError("not-found", "Trip not found.");
-  const wallet = await (await import("../country/local")).msisdnIn(req.data?.walletMsisdn ?? t0.walletMsisdn, t0.countryCode);
+  return startPayment(id, t0, req.data?.walletMsisdn ?? t0.walletMsisdn, uid);
+});
+
+/**
+ * Ask for the fare by mobile money (one attempt, its own record). The booker taps Pay; when someone else was booked for
+ * and pays themselves, it is started automatically on their number once the PIN is checked.
+ */
+async function startPayment(id: string, t0: any, walletRaw: unknown, uid: string) {
+  const wallet = await (await import("../country/local")).msisdnIn(walletRaw, t0.countryCode);
   if (!wallet) throw new HttpsError("invalid-argument", "Enter the mobile money number to pay with.");
+  if (t0.orgId) {
+    // Business ride: the account's monthly limit is checked again now that the fare is final.
+    const mob = await loadMobility();
+    const o = (await db.doc(`orgs/${t0.orgId}`).get()).data();
+    const spent = Number((await db.doc(`orgRideSpend/${t0.orgId}_${Md.monthKey(Date.now())}`).get()).get("spentNgwee") ?? 0);
+    const p = !Md.corporateOn(mob.booking, t0.countryCode) ? "Business rides aren't available here now." : Md.orgSpendProblem(Md.cleanOrgMobility(o?.mobility), t0.fees.fareNgwee, spent, String(t0.businessRef ?? "x"));
+    if (p) throw new HttpsError("failed-precondition", `${p} Cancel the ride (nothing is charged) or ask your account admin.`);
+  }
   const reference = await db.runTransaction(async (tx) => {
     const t = (await tx.get(tref(id))).data()!;
     const p = payProblem(t, Date.now());
@@ -206,7 +317,7 @@ export const trip_pay = onCall(PAY, async (req) => {
     if (n > 5) throw new HttpsError("resource-exhausted", "Too many payment attempts. Cancel the trip and book again, or contact support.");
     const ref = `SELO-COL-TRIP-${id}-P${n}`;
     tx.update(tref(id), { payAttempts: n, payRef: ref, paymentStatus: "PENDING", paymentFailure: null, payRequestedAtMs: Date.now(), walletMsisdn: wallet, [`attemptWallets.${ref}`]: wallet });
-    tx.create(db.doc(`trips/${id}/payments/${ref}`), { ref, amountNgwee: t.fees.fareNgwee, currency: t.currency, msisdn: wallet, status: "PENDING", passengerUid: uid, createdAt: FieldValue.serverTimestamp() });
+    tx.create(db.doc(`trips/${id}/payments/${ref}`), { ref, amountNgwee: t.fees.fareNgwee, currency: t.currency, msisdn: wallet, status: "PENDING", passengerUid: t.passengerUid, startedBy: uid, createdAt: FieldValue.serverTimestamp() });
     return ref;
   });
   const r = await lipila.collect(reference, t0.fees.fareNgwee, wallet, `SeloNaChipa trip ${id}`, t0.currency).catch(() => ({ ok: false, status: 0 }));
@@ -220,7 +331,7 @@ export const trip_pay = onCall(PAY, async (req) => {
     throw new HttpsError("unavailable", failure);
   }
   return { ok: true, reference };
-});
+}
 
 /** Give back one payment attempt, exactly once (guarded on its own record), e.g. a late or duplicate approval. */
 async function refundPayment(id: string, reference: string, reason: string, by: string, leg = "trip_refund") {
@@ -231,6 +342,7 @@ async function refundPayment(id: string, reference: string, reason: string, by: 
     if (!t || !pay || pay.status !== "SUCCEEDED" || pay.refundedAt) return null;
     tx.update(pref, { refundedAt: FieldValue.serverTimestamp(), refundReason: reason, status: "REFUNDED" });
     if (pay.held) writeLedger(tx, { kind: "trip", orderId: id, type: "REFUNDED", leg: "refund", party: "payer", partyUid: t.passengerUid, amountNgwee: pay.amountNgwee, by, note: reason, ref: reference } as any);
+    if (pay.held && t.orgId && pay.spendMonth) tx.set(db.doc(`orgRideSpend/${t.orgId}_${pay.spendMonth}`), { spentNgwee: FieldValue.increment(-pay.amountNgwee), rides: FieldValue.increment(-1) }, { merge: true });
     return { t, pay };
   });
   if (!res) return false;
@@ -266,8 +378,11 @@ async function onBoardingCollection(id: string, reference: string, ok: boolean, 
     const st = ps.get("status");
     if (st === "SUCCEEDED" || st === "REFUNDED") return "seen" as const;   // the same callback again: nothing to do
     const current = t.status === "AWAITING_PAYMENT" && t.payRef === reference;
-    tx.update(pref, { status: "SUCCEEDED", held: current, paidAt: FieldValue.serverTimestamp() });
-    if (!current) return "refund" as const;                              // late (timed out, cancelled, driver changed) or superseded
+    const spendMonth = current && t.orgId ? Md.monthKey(Date.now()) : null;
+    tx.update(pref, { status: "SUCCEEDED", held: current, paidAt: FieldValue.serverTimestamp(), spendMonth });
+    if (!current) return "refund" as const;
+    // Business ride: counted against the organisation's monthly limit (given back if refunded).
+    if (spendMonth) tx.set(db.doc(`orgRideSpend/${t.orgId}_${spendMonth}`), { orgId: t.orgId, month: spendMonth, spentNgwee: FieldValue.increment(t.fees.fareNgwee), rides: FieldValue.increment(1) }, { merge: true });                              // late (timed out, cancelled, driver changed) or superseded
     move(tx, id, t as any, "PAYMENT_CONFIRMED", { paymentStatus: "PAID", paidRef: reference, paidAt: FieldValue.serverTimestamp(), escrowStatus: "HELD", paymentFailure: null },
       "PAYMENT_CONFIRMED");
     writeLedger(tx, { kind: "trip", orderId: id, type: "HELD", leg: "trip_fare", party: "escrow", amountNgwee: t.fees.fareNgwee, ref: reference });
@@ -279,7 +394,7 @@ async function onBoardingCollection(id: string, reference: string, ok: boolean, 
   await (await import("../payments/receipts")).issueReceipt({ reference, kind: "trip", refId: id, payerUid: t.passengerUid, payerName: t.passengerName ?? "", payerMsisdn: t.passengerMsisdn ?? "",
     onBehalfOf: { type: "rider", name: "your SeloNaChipa driver" }, lines: [{ label: `${t.vehicleLabel} trip ${t.pickup.label} → ${t.dropoff.label} (${t.distanceKm} km)`, amountNgwee: t.fees.fareNgwee, onBehalfOf: "the driver" }],
     totalNgwee: t.fees.fareNgwee, walletMsisdn: t.attemptWallets?.[reference] ?? t.walletMsisdn ?? "", currency: t.currency }).catch(() => undefined);
-  await notify(t.passengerUid, "Payment confirmed", `${formatMoney(t.fees.fareNgwee, t.currency)} is held safely until your trip ends.`, "TRIP_PAID", `selo://trips/${id}`);
+  await notify(t.passengerUid, "Payment confirmed", `${formatMoney(t.fees.fareNgwee, t.currency)} is held safely until ${t.bookedFor ? "the" : "your"} trip ends.`, "TRIP_PAID", `selo://trips/${id}`);
   if (t.riderUid) await notify(t.riderUid, "Payment confirmed", "The passenger has paid. You can start the trip.", "TRIP_PAYMENT", `selo://rider/trips/${id}`);
 }
 
@@ -315,6 +430,36 @@ export async function onTripCollection(reference: string, ok: boolean, status: s
   await offerTrip(id);
 }
 
+/** Can this driver take this trip: the passenger rules plus the vehicle features the passenger asked for. */
+function tripDriverProblem(r: any, t: any, uid: string, busy: number, mob: { cfg: Awaited<ReturnType<typeof loadMobility>>; nowMs: number }): string | null {
+  const p = driverProblem(r, { countryCode: t.countryCode, passengerUid: t.passengerUid, categoryVehicles: t.categoryVehicles ?? [], categoryId: t.categoryId ?? null }, uid, busy, mob);
+  if (p) return p;
+  const miss = Md.featuresMissing(t.preferences, r?.vehicleFeatures);
+  return miss.length ? `The passenger asked for: ${miss.map((x) => Md.PREFERENCE_LABEL[x].toLowerCase()).join(", ")}.` : null;
+}
+
+/** Assign the driver (accept, or the passenger choosing an offer). Inside the caller's transaction. */
+function assignDriver(tx: Transaction, id: string, t: any, uid: string, r: any, code: string | undefined, extra: Record<string, unknown> = {}, driverEarningsNgwee = t.fees.driverEarningsNgwee, event = "DRIVER_ACCEPTED") {
+  move(tx, id, t, "DRIVER_ASSIGNED", { riderUid: uid, riderName: r.fullName ?? "", riderMsisdn: r.msisdn ?? null, plate: r.vehicleDetails?.plate ?? null,
+    riderVehicle: [r.vehicle, r.vehicleDetails?.make, r.vehicleDetails?.model, r.vehicleDetails?.colour].filter(Boolean).join(" "), riderPhotoUrl: r.photoUrl ?? null,
+    riderCode: code ?? null, assignedAt: FieldValue.serverTimestamp(), ...extra }, event, uid);
+  tx.set(db.doc(`riderPresence/${uid}`), { activeCount: FieldValue.increment(1) }, { merge: true });
+  tx.set(db.doc(`riderWallets/${uid}`), { activeCount: FieldValue.increment(1), pendingNgwee: FieldValue.increment(driverEarningsNgwee) }, { merge: true });
+}
+
+async function riderCodeOf(uid: string, r: any) {
+  let code = r?.riderCode as string | undefined;
+  if (!code && r) { code = `SNR-${randomBytes(3).toString("hex").toUpperCase()}`; await db.doc(`riderCodes/${code}`).create({ uid }); await db.doc(`users/${uid}`).update({ riderCode: code }); }
+  return code;
+}
+
+/** After a driver is assigned: tell the booker and (booked for someone else) the traveller by SMS. */
+async function announceDriver(id: string, t: any, r: any, uid: string) {
+  await notify(t.passengerUid, "Driver on the way", `${r.fullName} · ${r.vehicleDetails?.plate ?? "plate pending"}. Check the plate and the driver's ID before ${t.bookedFor ? "the passenger gets" : "you get"} in.`, "TRIP_DRIVER_ASSIGNED", `selo://trips/${id}`);
+  await smsTraveller(t, id, `SeloNaChipa: your driver is ${r.fullName ?? ""}, ${[r.vehicleDetails?.colour, r.vehicleDetails?.make, r.vehicleDetails?.model].filter(Boolean).join(" ")} plate ${r.vehicleDetails?.plate ?? "-"}. Only get in if the plate matches, then give your PIN.`, "TRIP_DRIVER_FOR_YOU");
+  await recordReliability(uid, { kind: "ACCEPT" }, { tripId: id });
+}
+
 /** Offer the trip to verified drivers in the city with a vehicle in the booked category, best-scoring first. */
 export async function offerTrip(id: string) {
   const t = (await tref(id).get()).data();
@@ -327,13 +472,17 @@ export async function offerTrip(id: string) {
   const eligible = ids.filter((u, i) => {
     const a = areas[i]?.data(), r = users[i]?.data();
     if (!a || a.cityId !== t.cityId) return false;
-    return !driverProblem(r as any, { countryCode: t.countryCode, passengerUid: t.passengerUid, categoryVehicles: t.categoryVehicles ?? [], categoryId: t.categoryId ?? null }, u, 0, mob);
+    return !tripDriverProblem(r, t, u, 0, mob);
   });
+  // Reliable drivers rank a little higher (new drivers neutral): PRD §12.2.
+  const bonus = Object.fromEntries(ids.map((u, i) => [u, Md.reliabilityBonus(reliabilityScore(users[i]?.get("reliability")))]));
   const round = t.dispatchRound ?? 0;
   const { fresh } = await offerInWaves(`trips/${id}`, eligible, { pickup: { lat: t.pickup.lat, lng: t.pickup.lng }, dropoff: { lat: t.dropoff.lat, lng: t.dropoff.lng } },
-    cfg.maxConcurrentDeliveries, round, t.notifiedRiders ?? []);
+    cfg.maxConcurrentDeliveries, round, t.notifiedRiders ?? [], bonus);
   const earn = formatMoney(t.fees.driverEarningsNgwee, t.currency);
-  await Promise.all(fresh.map((r) => notify(r, "New passenger trip", `Your earnings: ${earn} · ${t.pickup.label} → ${t.dropoff.label} · ${t.distanceKm} km`, "NEW_TRIP", `selo://rider/trips/${id}`)));
+  const stops = (t.stops ?? []).length ? ` · ${(t.stops ?? []).length} stop${t.stops.length === 1 ? "" : "s"}` : "";
+  await Promise.all(fresh.map((r) => notify(r, t.mode === "OFFERS" ? "Passenger wants offers" : "New passenger trip",
+    `${t.mode === "OFFERS" ? `Make an offer (standard fare ${formatMoney(t.platformFareNgwee ?? t.fees.fareNgwee, t.currency)})` : `Your earnings: ${earn}`} · ${t.pickup.label} → ${t.dropoff.label} · ${t.distanceKm} km${stops}`, "NEW_TRIP", `selo://rider/trips/${id}`)));
   if (!eligible.length) await tref(id).update({ noDriversAt: FieldValue.serverTimestamp() });
 }
 
@@ -345,7 +494,7 @@ export const trip_get = onCall(async (req) => {
   if (!t) throw new HttpsError("not-found", "Trip not found.");
   const passenger = t.passengerUid === uid, driver = t.riderUid === uid, offered = t.status === "SEARCHING" && (t.notifiedRiders ?? []).includes(uid);
   if (!passenger && !driver && !offered) throw new HttpsError("not-found", "Trip not found.");
-  const pin = passenger && ["DRIVER_ASSIGNED", "DRIVER_ARRIVED"].includes(t.status) ? (await db.doc(`trips/${id}/private/boarding`).get()).get("pin") : null;
+  const pin = passenger && ["SCHEDULED", "SEARCHING", "DRIVER_ASSIGNED", "DRIVER_ARRIVED"].includes(t.status) && (t.bookedFor || t.status !== "SCHEDULED") ? (await db.doc(`trips/${id}/private/boarding`).get()).get("pin") : null;
   const LIVE = ["DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS"];
   const loc = t.riderUid && LIVE.includes(t.status) ? (await db.doc(`riderLocations/${t.riderUid}`).get()).data() : null;
   return {
@@ -362,6 +511,11 @@ export const trip_get = onCall(async (req) => {
     payAt: payAtOf(t), payDueByMs: t.payDueByMs ?? null, walletMsisdn: passenger ? t.walletMsisdn ?? null : null,
     canPay: passenger && !payProblem(t, Date.now()), paymentConfirmed: moneyHeld(t),
     canCancel: passenger && CANCELLABLE.includes(t.status),
+    // Phase C/D
+    mode: t.mode ?? "AUTO", standardFareNgwee: t.platformFareNgwee ?? t.fees.fareNgwee, proposedFareNgwee: t.proposedFareNgwee ?? null,
+    bookedFor: passenger ? t.bookedFor ?? null : null, travellerName: t.bookedFor ? t.bookedFor.name : null, payer: t.payer ?? "BOOKER",
+    scheduledForMs: t.scheduledForMs ?? null, stops: t.stops ?? [], preferences: t.preferences ?? [],
+    orgName: passenger ? t.orgName ?? null : null, businessRef: passenger ? t.businessRef ?? null : null,
   };
 });
 
@@ -370,7 +524,8 @@ export const trip_mine = onCall(async (req) => {
   const [p, r] = await Promise.all([db.collection("trips").where("passengerUid", "==", uid).orderBy("createdAt", "desc").limit(20).get(),
     db.collection("trips").where("riderUid", "==", uid).orderBy("createdAt", "desc").limit(20).get()]);
   const row = (d: FirebaseFirestore.QueryDocumentSnapshot, as: string) => ({ id: d.id, as, status: d.get("status"), pickup: d.get("pickup.label"), dropoff: d.get("dropoff.label"),
-    vehicleLabel: d.get("vehicleLabel"), currency: d.get("currency"), amountNgwee: as === "passenger" ? d.get("fees.fareNgwee") : d.get("fees.driverEarningsNgwee"), createdAtMs: d.get("createdAt")?.toMillis?.() ?? null });
+    vehicleLabel: d.get("vehicleLabel"), currency: d.get("currency"), amountNgwee: as === "passenger" ? d.get("fees.fareNgwee") : d.get("fees.driverEarningsNgwee"), createdAtMs: d.get("createdAt")?.toMillis?.() ?? null,
+    scheduledForMs: d.get("scheduledForMs") ?? null, travellerName: d.get("bookedFor.name") ?? null, orgName: as === "passenger" ? d.get("orgName") ?? null : null });
   return { trips: [...p.docs.map((d) => row(d, "passenger")), ...r.docs.map((d) => row(d, "driver"))].sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0)) };
 });
 
@@ -433,29 +588,90 @@ export const trip_cancel = onCall(PAY, async (req) => {
 
 /* ------------------------------------------------------------------ driver */
 
-export const rider_acceptTrip = onCall(async (req) => {
+export const rider_acceptTrip = onCall(PAY, async (req) => {
   const { uid } = requireUser(req, "RIDER");
   const id = str(req.data?.tripId, "trip");
   const r = (await db.doc(`users/${uid}`).get()).data();
   const busy = (await db.doc(`riderPresence/${uid}`).get()).get("activeCount") ?? 0;
   const mob = { cfg: await loadMobility(), nowMs: Date.now() };
-  let code = r?.riderCode as string | undefined;
-  if (!code && r) { code = `SNR-${randomBytes(3).toString("hex").toUpperCase()}`; await db.doc(`riderCodes/${code}`).create({ uid }); await db.doc(`users/${uid}`).update({ riderCode: code }); }
+  const code = await riderCodeOf(uid, r);
   const t = await db.runTransaction(async (tx) => {
     const t = (await tx.get(tref(id))).data();
     if (!t || t.status !== "SEARCHING" || t.riderUid) throw new HttpsError("already-exists", "Another driver took this trip.");
-    const p = driverProblem(r as any, { countryCode: t.countryCode, passengerUid: t.passengerUid, categoryVehicles: t.categoryVehicles ?? [], categoryId: t.categoryId ?? null }, uid, Number(busy), mob);
+    // Offers mode: the passenger chooses, so drivers make an offer (at the passenger's price or their own) instead.
+    if (t.mode === "OFFERS") throw new HttpsError("failed-precondition", "The passenger is choosing from offers. Make an offer instead.");
+    const p = tripDriverProblem(r, t, uid, Number(busy), mob);
     if (p) throw new HttpsError("failed-precondition", p);
-    move(tx, id, t as any, "DRIVER_ASSIGNED", { riderUid: uid, riderName: r!.fullName ?? "", riderMsisdn: r!.msisdn ?? null, plate: r!.vehicleDetails?.plate ?? null,
-      riderVehicle: [r!.vehicle, r!.vehicleDetails?.make, r!.vehicleDetails?.model, r!.vehicleDetails?.colour].filter(Boolean).join(" "), riderPhotoUrl: r!.photoUrl ?? null,
-      riderCode: code ?? null, assignedAt: FieldValue.serverTimestamp() }, "DRIVER_ACCEPTED", uid);
-    tx.set(db.doc(`riderPresence/${uid}`), { activeCount: FieldValue.increment(1) }, { merge: true });
-    tx.set(db.doc(`riderWallets/${uid}`), { activeCount: FieldValue.increment(1), pendingNgwee: FieldValue.increment(t.fees.driverEarningsNgwee) }, { merge: true });
+    assignDriver(tx, id, t, uid, r, code);
     return t;
   });
-  await notify(t.passengerUid, "Driver on the way", `${r!.fullName} · ${r!.vehicleDetails?.plate ?? "plate pending"}. Check the plate and the driver's ID before you get in.`, "TRIP_DRIVER_ASSIGNED", `selo://trips/${id}`);
-  await recordReliability(uid, { kind: "ACCEPT" }, { tripId: id });
+  await announceDriver(id, t, r, uid);
   return { ok: true };
+});
+
+/**
+ * Offers mode: a driver offers a fare (within the limits around the platform fare). The offer stands for a few
+ * minutes; the passenger sees the offers with each driver's vehicle and reliability and picks one.
+ */
+export const rider_tripBid = onCall(async (req) => {
+  const { uid } = requireUser(req, "RIDER");
+  const id = str(req.data?.tripId, "trip");
+  const [ts, us, ps, ls] = await Promise.all([tref(id).get(), db.doc(`users/${uid}`).get(), db.doc(`riderPresence/${uid}`).get(), db.doc(`riderLocations/${uid}`).get()]);
+  const t = ts.data(), r = us.data();
+  if (!t || t.status !== "SEARCHING" || t.mode !== "OFFERS" || !(t.notifiedRiders ?? []).includes(uid) || (t.declinedBy ?? []).includes(uid)) throw new HttpsError("failed-precondition", "This trip isn't taking offers from you now.");
+  const mob = await loadMobility();
+  const p = tripDriverProblem(r, t, uid, Number(ps.get("activeCount") ?? 0), { cfg: mob, nowMs: Date.now() });
+  if (p) throw new HttpsError("failed-precondition", p);
+  const fare = Math.round(Number(req.data?.fareNgwee ?? t.proposedFareNgwee ?? t.platformFareNgwee));
+  const bad = Md.fareOfferProblem(mob.booking, t.platformFareNgwee, fare, (n) => formatMoney(n, t.currency));
+  if (bad) throw new HttpsError("invalid-argument", bad);
+  const loc = ls.data();
+  const etaMin = loc && isLL(loc) ? Math.max(1, Math.round((metres(loc as any, t.pickup) / 1000 / 22) * 60)) : null;
+  const split = Md.splitFare(fare, t.fees.tariff.platformPct, Number(t.socialFundPct ?? 5));
+  await db.doc(`trips/${id}/bids/${uid}`).set({ riderUid: uid, fareNgwee: fare, driverEarningsNgwee: split.driverEarningsNgwee, name: r?.fullName ?? "", plate: r?.vehicleDetails?.plate ?? null,
+    vehicle: [r?.vehicle, r?.vehicleDetails?.make, r?.vehicleDetails?.model, r?.vehicleDetails?.colour].filter(Boolean).join(" "), photoUrl: r?.photoUrl ?? null,
+    reliabilityScore: reliabilityScore(r?.reliability), completedTrips: Number((await db.doc(`riderWallets/${uid}`).get()).get("completedTrips") ?? 0), etaMin,
+    atPassengerPrice: t.proposedFareNgwee != null && fare === t.proposedFareNgwee, expiresAtMs: Date.now() + mob.booking.offerTtlSec * 1000, at: FieldValue.serverTimestamp() });
+  await notify(t.passengerUid, "New driver offer", `${r?.fullName ?? "A driver"} offers ${formatMoney(fare, t.currency)}${etaMin ? ` · ${etaMin} min away` : ""}.`, "TRIP_OFFER", `selo://trips/${id}`);
+  return { ok: true, earningsNgwee: split.driverEarningsNgwee, expiresInSec: mob.booking.offerTtlSec };
+});
+
+/** The passenger's live offers (not expired), cheapest first. */
+export const trip_offers = onCall(async (req) => {
+  const { uid } = requireUser(req);
+  const id = str(req.data?.tripId, "trip");
+  const t = (await tref(id).get()).data();
+  if (!t || t.passengerUid !== uid) throw new HttpsError("not-found", "Trip not found.");
+  const now = Date.now();
+  const bids = t.mode === "OFFERS" && t.status === "SEARCHING" ? (await db.collection(`trips/${id}/bids`).get()).docs.map((d) => d.data()).filter((x) => x.expiresAtMs > now) : [];
+  return { offers: bids.sort((a, b) => a.fareNgwee - b.fareNgwee).map((x) => ({ riderUid: x.riderUid, fareNgwee: x.fareNgwee, name: x.name, plate: x.plate, vehicle: x.vehicle, photoUrl: x.photoUrl,
+    reliabilityScore: x.reliabilityScore, completedTrips: x.completedTrips, etaMin: x.etaMin, expiresAtMs: x.expiresAtMs })), standardFareNgwee: t.platformFareNgwee ?? t.fees.fareNgwee, currency: t.currency };
+});
+
+/** The passenger picks an offer: that driver is assigned at that fare (checked again, in one transaction). */
+export const trip_chooseOffer = onCall(async (req) => {
+  const { uid } = requireUser(req);
+  const id = str(req.data?.tripId, "trip");
+  const driver = str(req.data?.riderUid, "driver");
+  const mob = { cfg: await loadMobility(), nowMs: Date.now() };
+  const r = (await db.doc(`users/${driver}`).get()).data();
+  const code = await riderCodeOf(driver, r);
+  const t = await db.runTransaction(async (tx) => {
+    const [ts, bs, ps] = await Promise.all([tx.get(tref(id)), tx.get(db.doc(`trips/${id}/bids/${driver}`)), tx.get(db.doc(`riderPresence/${driver}`))]);
+    const t = ts.data(), bid = bs.data();
+    if (!t || t.passengerUid !== uid) throw new HttpsError("not-found", "Trip not found.");
+    if (t.status !== "SEARCHING" || t.mode !== "OFFERS" || t.riderUid) throw new HttpsError("failed-precondition", "This trip isn't taking offers now.");
+    if ((t.declinedBy ?? []).includes(driver)) throw new HttpsError("failed-precondition", "That driver can't take the trip now. Choose another offer.");
+    if (!bid || bid.expiresAtMs <= Date.now()) throw new HttpsError("failed-precondition", "That offer has expired. Choose another one.");
+    const p = tripDriverProblem(r, t, driver, Number(ps.get("activeCount") ?? 0), mob);
+    if (p) throw new HttpsError("failed-precondition", "That driver can't take the trip now. Choose another offer.");
+    const split = Md.splitFare(bid.fareNgwee, t.fees.tariff.platformPct, Number(t.socialFundPct ?? 5));
+    assignDriver(tx, id, t, driver, r, code, { fees: { ...t.fees, ...split }, agreedFareNgwee: bid.fareNgwee, chosenOfferAt: FieldValue.serverTimestamp() }, split.driverEarningsNgwee, "OFFER_CHOSEN");
+    return { ...(t as Record<string, any>), fees: { ...t.fees, ...split } } as Record<string, any>;
+  });
+  await notify(driver, "Your offer was accepted", `Go to ${t.pickup.label}. Fare ${formatMoney(t.fees.fareNgwee, t.currency)}, paid when the passenger boards.`, "TRIP_OFFER_ACCEPTED", `selo://rider/trips/${id}`);
+  await announceDriver(id, t, r, driver);
+  return { ok: true, fareNgwee: t.fees.fareNgwee };
 });
 
 /** Trips offered to this driver right now (searching, not declined), plus the driver's own active trip. */
@@ -465,8 +681,13 @@ export const rider_tripOffers = onCall(async (req) => {
     db.collection("trips").where("notifiedRiders", "array-contains", uid).where("status", "==", "SEARCHING").limit(10).get(),
     db.collection("trips").where("riderUid", "==", uid).where("status", "in", ["DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS"]).limit(1).get(),
   ]);
-  const offers = offered.docs.filter((d) => !(d.get("declinedBy") ?? []).includes(uid)).map((d) => ({ id: d.id, pickup: d.get("pickup.label"), dropoff: d.get("dropoff.label"),
-    distanceKm: d.get("distanceKm"), seats: d.get("seats"), vehicleLabel: d.get("vehicleLabel"), currency: d.get("currency"), driverEarningsNgwee: d.get("fees.driverEarningsNgwee") }));
+  const docs = offered.docs.filter((d) => !(d.get("declinedBy") ?? []).includes(uid));
+  const bids = docs.length ? await db.getAll(...docs.map((d) => db.doc(`trips/${d.id}/bids/${uid}`))) : [];
+  const offers = docs.map((d, i) => ({ id: d.id, pickup: d.get("pickup.label"), dropoff: d.get("dropoff.label"),
+    distanceKm: d.get("distanceKm"), seats: d.get("seats"), vehicleLabel: d.get("vehicleLabel"), currency: d.get("currency"), driverEarningsNgwee: d.get("fees.driverEarningsNgwee"),
+    mode: d.get("mode") ?? "AUTO", standardFareNgwee: d.get("platformFareNgwee") ?? d.get("fees.fareNgwee"), proposedFareNgwee: d.get("proposedFareNgwee") ?? null,
+    myOfferNgwee: bids[i]?.exists && bids[i].get("expiresAtMs") > Date.now() ? bids[i].get("fareNgwee") : null,
+    stops: (d.get("stops") ?? []).map((x: any) => x.label), preferences: d.get("preferences") ?? [], scheduledForMs: d.get("scheduledForMs") ?? null }));
   return { offers, activeTripId: mine.empty ? null : mine.docs[0].id };
 });
 
@@ -545,7 +766,7 @@ export const rider_tripArrived = onCall(async (req) => {
  * this again once the payment is confirmed (PAYMENT_CONFIRMED) to start. No confirmed payment, no start.
  * Legacy trips (paid at booking) start on the PIN as before.
  */
-export const rider_tripStart = onCall({ secrets: [...SMS_SECRETS, SMS_API_KEY] }, async (req) => {
+export const rider_tripStart = onCall(PAY, async (req) => {
   const { uid } = requireUser(req, "RIDER");
   const id = str(req.data?.tripId, "trip");
   const pin = String(req.data?.pin ?? "").replace(/\D/g, "");
@@ -577,7 +798,12 @@ export const rider_tripStart = onCall({ secrets: [...SMS_SECRETS, SMS_API_KEY] }
   if (!res.ok) throw new HttpsError("permission-denied", `That PIN doesn't match. ${res.left} attempt${res.left === 1 ? "" : "s"} left.`);
   const t = res.t;
   if (!res.started) {
-    await notify(t.passengerUid, "Pay for your trip", `PIN checked. Pay ${formatMoney(t.fees.fareNgwee, t.currency)} now to start your trip; it's held safely until you arrive.`, "TRIP_PAY_NOW", `selo://trips/${id}`);
+    if (t.bookedFor && t.payer === "PASSENGER") {
+      // The traveller pays: the prompt goes straight to their phone (the booker can also pay from the app).
+      const sent = await startPayment(id, t, t.walletMsisdn ?? t.bookedFor.msisdn, uid).then(() => true).catch(() => false);
+      await smsTraveller(t, id, `SeloNaChipa: PIN checked. ${sent ? `Approve the ${formatMoney(t.fees.fareNgwee, t.currency)} mobile money prompt on your phone` : `Pay ${formatMoney(t.fees.fareNgwee, t.currency)}: ask the person who booked to send the payment`} to start the trip.`, "TRIP_PAY_NOW");
+      await notify(t.passengerUid, "Passenger is paying", `PIN checked. ${t.bookedFor.name} ${sent ? "has a payment prompt" : "couldn't get a payment prompt"}; you can also pay from the trip screen.`, "TRIP_PAY_NOW", `selo://trips/${id}`);
+    } else await notify(t.passengerUid, "Pay for your trip", `PIN checked. Pay ${formatMoney(t.fees.fareNgwee, t.currency)} now to start ${t.bookedFor ? "the" : "your"} trip; it's held safely until arrival.`, "TRIP_PAY_NOW", `selo://trips/${id}`);
     return { ok: true, status: "AWAITING_PAYMENT", payDueInMin: mob.paymentTimeoutMin };
   }
   await notify(t.passengerUid, "Trip started", `Share your trip link with someone you trust. SOS is on the trip screen if you need help.`, "TRIP_STARTED", `selo://trips/${id}`);
@@ -722,12 +948,32 @@ export const scheduled_trips = onSchedule({ schedule: "every 1 minutes", secrets
 
 export async function tripsTick(nowMs = Date.now()) {
   const c = await loadTrips(true);
+  // Scheduled rides: a heads-up to nearby drivers about 30 min before dispatch (so someone is close), then offered
+  // to drivers shortly before the pickup time. Nothing is charged until boarding, as for any ride.
+  const scheduled = await db.collection("trips").where("status", "==", "SCHEDULED").where("dispatchAtMs", "<=", nowMs + 45 * 60_000).limit(200).get();
+  for (const d of scheduled.docs) {
+    const t = d.data();
+    if (t.dispatchAtMs <= nowMs) {
+      const moved = await db.runTransaction(async (tx) => {
+        const cur = (await tx.get(d.ref)).data();
+        if (cur?.status !== "SCHEDULED") return false;
+        move(tx, d.id, cur as any, "SEARCHING", { searchingSinceMs: nowMs }, "SCHEDULED_DISPATCH");
+        return true;
+      });
+      if (moved) { await notify(t.passengerUid, "Finding your driver", `Your ${t.bookedFor ? `ride for ${t.bookedFor.name}` : "scheduled ride"} is being offered to drivers now.`, "TRIP_SEARCHING", `selo://trips/${d.id}`).catch(() => undefined); await offerTrip(d.id); }
+    } else if (!t.preAlertedAt && t.preAlertAtMs <= nowMs) {
+      await d.ref.update({ preAlertedAt: FieldValue.serverTimestamp() });
+      await preAlertDrivers(d.id, t).catch((e) => logger.warn("trip pre-alert", d.id, String(e)));
+    }
+  }
   const searching = await db.collection("trips").where("status", "==", "SEARCHING").limit(200).get();
   for (const d of searching.docs) {
     const t = d.data();
     // Searching since: the request (or a driver withdrawing); legacy trips from the payment.
     const since = Number(t.searchingSinceMs ?? 0) || (t.paidAt as Timestamp | undefined)?.toMillis() || (t.createdAt as Timestamp | undefined)?.toMillis() || nowMs;
-    if (nowMs - since >= c.maxSearchMin * 60_000) {
+    // A scheduled ride keeps searching until a little after its pickup time; others for the usual search time.
+    const until = t.scheduledForMs ? Math.max(Number(t.searchUntilMs ?? 0), since + c.maxSearchMin * 60_000) : since + c.maxSearchMin * 60_000;
+    if (nowMs >= until) {
       const moved = await db.runTransaction(async (tx) => { const cur = (await tx.get(d.ref)).data(); if (cur?.status !== "SEARCHING") return false; move(tx, d.id, cur as any, "NO_DRIVER", {}, "NO_DRIVER"); return true; });
       if (moved) await refundTrip(d.id, "No driver was available.", "system");
       continue;
@@ -776,7 +1022,24 @@ export async function tripsTick(nowMs = Date.now()) {
     if (nowMs - t.startedAtMs < overdueAfterMin(c, Number(t.etaMin ?? 20)) * 60_000) continue;
     await d.ref.update({ overdueAt: FieldValue.serverTimestamp() });
     await journeyCheckIn(d.id, t).catch((e) => logger.warn("trip check-in", d.id, String(e)));
-  }
+  }  // Carpool seat holds, payment windows, drop-off confirmations and stale journeys.
+  await (await import("./carpool")).carpoolTick(nowMs).catch((e) => logger.warn("carpool tick", String(e)));
+}
+
+/**
+ * Predictive positioning for a scheduled ride: online drivers in the city who could take it get one heads-up with the
+ * pickup area and time, so a driver is nearby when it is offered. They don't commit to anything.
+ */
+async function preAlertDrivers(id: string, t: any) {
+  const mob = { cfg: await loadMobility(), nowMs: Date.now() };
+  const online = await db.collection("riderPresence").where("isOnline", "==", true).limit(300).get();
+  const ids = online.docs.map((r) => r.id).filter((u) => u !== t.passengerUid);
+  if (!ids.length) return;
+  const [areas, users] = await Promise.all([db.getAll(...ids.map((u) => db.doc(`riderAreas/${u}`))), db.getAll(...ids.map((u) => db.doc(`users/${u}`)))]);
+  const ok = ids.filter((u, i) => areas[i]?.get("cityId") === t.cityId && !tripDriverProblem(users[i]?.data(), t, u, 0, mob)).slice(0, 15);
+  const at = new Date(t.scheduledForMs).toLocaleTimeString("en-GB", { timeZone: "Africa/Lusaka", hour: "2-digit", minute: "2-digit" });
+  await Promise.all(ok.map((u) => notify(u, "Scheduled ride coming up", `A ${t.vehicleLabel} ride from ${t.pickup.label} at ${at}. It's offered to drivers nearby about ${mob.cfg.booking.dispatchLeadMin} minutes before.`, "TRIP_PREALERT", "selo://rider/trips")));
+  await tref(id).update({ preAlerted: ok.length });
 }
 
 /** A trip running far past its estimate: ask the passenger, and put a level-1 check-in on the Command Centre board. */
@@ -887,3 +1150,6 @@ export const admin_trip_config = onCall(async (req) => {
   await audit(a, "trips.config", TRIPS_REF, before, next);
   return { config: next };
 });
+export { org_mobilitySettings, org_rideStatement } from "./business";
+export { carpool_publish, carpool_priceCap, carpool_search, carpool_book, carpool_respond, carpool_cancelSeat, carpool_arrived, carpool_verifyPin, carpool_pay, carpool_board,
+  carpool_noShow, carpool_drop, carpool_confirm, carpool_reportIssue, carpool_cancelJourney, carpool_completeJourney, carpool_get, carpool_mine, admin_carpools, admin_carpoolSettle, onCarpoolCollection } from "./carpool";

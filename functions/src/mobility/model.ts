@@ -15,6 +15,7 @@
 
 /* ------------------------------------------------------------------ operator types */
 
+import { DEFAULT_BOOKING, DEFAULT_CARPOOL, mergeBooking, mergeCarpool, type BookingRules, type CarpoolRules } from "../trips/modes";
 export const OPERATOR_TYPES = ["CYCLIST", "MOTORCYCLE", "CAR", "VAN", "TRUCK"] as const;
 export type OperatorType = (typeof OPERATOR_TYPES)[number];
 export const OPERATOR_LABEL: Record<OperatorType, string> = {
@@ -246,13 +247,17 @@ export interface MobilityConfig {
   reliability: ReliabilityConfig;
   /** Minutes the passenger has to pay once the PIN is verified before the booking is released (no charge). */
   paymentTimeoutMin: number;
+  /** Phase C/D booking options: offers, scheduled rides, book for others, stops, preferences, business rides. */
+  booking: BookingRules;
+  /** Carpool matching and pricing rules (carpooling itself is switched on per country in `carpool`). */
+  carpoolRules: CarpoolRules;
 }
 export const DEFAULT_PASSENGER_VEHICLES = ["Car", "SUV"];
 /** Vehicles that can ever be authorised to carry passengers (bicycles and on-foot couriers never). */
 export const AUTHORISABLE_PASSENGER_VEHICLES = ["Car", "SUV", "Motorbike", "Van", "Pickup", "Small truck", "Medium truck", "Heavy truck"];
 export const DEFAULT_MOBILITY: MobilityConfig = {
   passengerVehicles: {}, carParcels: {}, carpool: {}, vehicleLimits: DEFAULT_VEHICLE_LIMITS, requirements: {}, licenceClasses: {},
-  reliability: DEFAULT_RELIABILITY, paymentTimeoutMin: 10,
+  reliability: DEFAULT_RELIABILITY, paymentTimeoutMin: 10, booking: DEFAULT_BOOKING, carpoolRules: DEFAULT_CARPOOL,
 };
 
 const num = (x: unknown, lo: number, hi: number, d: number) => { const n = Number(x); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -293,6 +298,7 @@ export function mergeMobility(raw: any): MobilityConfig {
       restrictCancels: num(rel.restrictCancels, 1, 50, DEFAULT_RELIABILITY.restrictCancels), restrictHours: num(rel.restrictHours, 1, 720, DEFAULT_RELIABILITY.restrictHours),
       reviewCancels: num(rel.reviewCancels, 1, 100, DEFAULT_RELIABILITY.reviewCancels), fakeArrivalLimit: num(rel.fakeArrivalLimit, 1, 20, DEFAULT_RELIABILITY.fakeArrivalLimit) },
     paymentTimeoutMin: num(r.paymentTimeoutMin, 3, 30, DEFAULT_MOBILITY.paymentTimeoutMin),
+    booking: mergeBooking(r.booking), carpoolRules: mergeCarpool(r.carpoolRules),
   };
 }
 export const passengerVehiclesFor = (c: MobilityConfig, cc: string) => c.passengerVehicles[cc] ?? DEFAULT_PASSENGER_VEHICLES;

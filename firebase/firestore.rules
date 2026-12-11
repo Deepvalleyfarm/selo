@@ -63,6 +63,11 @@ service cloud.firestore {
       allow read: if (signedIn() && (resource.data.passengerUid == request.auth.uid || resource.data.riderUid == request.auth.uid)) || admin();
       allow write: if false;
     }
+    // Carpooling: the driver reads their journey, each passenger only their own booking (PINs, payments and other
+    // passengers' bookings stay server-only). Everything is written by the callables.
+    match /carpoolJourneys/{id} { allow read: if (signedIn() && resource.data.driverUid == request.auth.uid) || admin(); allow write: if false; }
+    match /carpoolSeats/{id} { allow read: if (signedIn() && (resource.data.passengerUid == request.auth.uid || resource.data.driverUid == request.auth.uid)) || admin(); allow write: if false; }
+    match /orgRideSpend/{id} { allow read: if admin(); allow write: if false; }
     match /performanceReports/{id} { allow read: if signedIn() && (resource.data.uid == request.auth.uid || admin()); allow write: if false; }
     match /listings/{id} {
       allow read: if resource.data.status == 'live' || (signedIn() && (resource.data.sellerUid == request.auth.uid || resource.data.agentUid == request.auth.uid)) || admin();

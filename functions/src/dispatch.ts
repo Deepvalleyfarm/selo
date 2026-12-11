@@ -103,8 +103,11 @@ export async function loadCandidates(uids: string[], maxConcurrent: number): Pro
  * Ranks the eligible riders, offers the job to the next wave and records why (top 10 scores) for the back office.
  * Riders from earlier waves keep the offer. Returns the riders newly notified.
  */
-export async function offerInWaves(docPath: string, eligible: string[], job: DispatchJob, maxConcurrent: number, round: number, already: string[] = []) {
-  const ranked = rankCandidates(await loadCandidates(eligible, maxConcurrent), job);
+export async function offerInWaves(docPath: string, eligible: string[], job: DispatchJob, maxConcurrent: number, round: number, already: string[] = [], bonus: Record<string, number> = {}) {
+  // Optional per-rider bonus (passenger trips: driver reliability), added to the score before ranking.
+  const ranked = rankCandidates(await loadCandidates(eligible, maxConcurrent), job)
+    .map((s) => (bonus[s.uid] ? { ...s, score: Math.round((s.score + bonus[s.uid]) * 10) / 10 } : s))
+    .sort((a, b) => b.score - a.score || (a.etaPickupMin ?? 999) - (b.etaPickupMin ?? 999));
   const wave = pickWave(ranked, round);
   const fresh = wave.filter((u) => !already.includes(u));
   // broadcastAt marks the first offer (refund timers run from it); waveAt marks this wave.

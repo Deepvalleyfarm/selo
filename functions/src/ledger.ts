@@ -24,7 +24,7 @@ export type Leg = "delivery_fee" | "sending_fee" | "insurance" | "goods" | "serv
   | "property_payment" | "security_deposit" | "rent";
 
 export interface LedgerEntry {
-  kind: OrderKind | "trip" | "vehicle" | "property"; orderId: string; type: LedgerType; leg: Leg; amountNgwee: number;
+  kind: OrderKind | "trip" | "carpool" | "vehicle" | "property"; orderId: string; type: LedgerType; leg: Leg; amountNgwee: number;
   party: "escrow" | "rider" | "platform" | "rider_social_fund" | "seller" | "payer" | "courier" | "operator" | "provider";
   partyUid?: string | null; balanceBefore?: number | null; balanceAfter?: number | null;
   override?: boolean; by?: string; ref?: string | null; note?: string | null;
