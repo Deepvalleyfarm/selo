@@ -9,7 +9,21 @@ import java.text.Normalizer
 object RestaurantForm {
     const val RESTAURANT = "Restaurant / Fast food"
     const val RETAIL = "Retail / General merchandise"
-    val BUSINESS_CATEGORIES = listOf(RESTAURANT, RETAIL)
+    const val CAR_DEALER = "Car dealer / Vehicles"
+    const val REAL_ESTATE = "Real estate / Property"
+    val BUSINESS_CATEGORIES = listOf(RESTAURANT, RETAIL, CAR_DEALER, REAL_ESTATE)
+    /** Category chips on the "Location & categories" step, per business. */
+    fun categoriesFor(business: String): List<String> = when (business) {
+        CAR_DEALER -> listOf("Cars", "SUVs", "Pickups & 4x4", "Vans & buses", "Trucks", "Motorbikes", "Imported cars", "Spare parts")
+        REAL_ESTATE -> listOf("Houses", "Apartments & flats", "Land & plots", "Farms", "Offices & shops", "Warehouses", "Rentals", "New developments")
+        else -> listOf("Fresh produce", "Groceries", "Fast food", "Electronics", "Fashion", "Hardware", "Beauty", "Home")
+    }
+    /** Where a new seller continues after sign-up (null: straight to their seller home). */
+    fun nextAfterSignup(business: String, carKind: String): String? = when (business) {
+        CAR_DEALER -> "dealerOnboard/${if (carKind == "PRIVATE") "PRIVATE" else "DEALERSHIP"}"
+        REAL_ESTATE -> "propertySetup"
+        else -> null
+    }
 
     val CATEGORIES = listOf("Fast food", "Chicken", "Pizza", "Burgers", "Cafe", "Bakery", "Traditional", "Grill", "Seafood", "Desserts", "Takeaway", "Other")
     val DAYS = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")

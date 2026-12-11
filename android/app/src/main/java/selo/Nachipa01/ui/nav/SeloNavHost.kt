@@ -126,6 +126,7 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
                 signedIn(u); nav.navigate(if (u.role == Role.BUYER) R.REG_DONE else portalFor(u)) { popUpTo(R.WELCOME) }
                 // A new restaurant seller continues straight into the restaurant details, pre-filled from sign-up.
                 if (app.restaurantPrefill.value != null) nav.navigate(R.RESTAURANT)
+                app.nextAfterSignup.value?.let { r -> app.nextAfterSignup.value = null; nav.navigate(r) }
             })
         }
         composable(R.REG_DONE) { AccountCreatedScreen(onStart = { app.session.value?.let { nav.goHome(it) } }) }
@@ -200,6 +201,8 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("dealerHome") { selo.Nachipa01.ui.screens.auto.DealerHomeScreen(back, go) }
         composable("dealerVehicle/{id}") { e -> selo.Nachipa01.ui.screens.auto.AddVehicleScreen(e.arguments?.getString("id") ?: "new", back) { r -> nav.navigate(r) { popUpTo("dealerVehicle/{id}") { inclusive = true } } } }
         // Real estate: buyers (swipe feed, search, detail, offers, deals, rentals) and the Real Estate seller on the same profile
+        composable("market") { selo.Nachipa01.ui.screens.market.MarketFeedScreen(open = go, onBack = back) }
+        composable("market/{segment}") { e -> selo.Nachipa01.ui.screens.market.MarketFeedScreen(open = go, onBack = back, startSegment = e.arguments?.getString("segment") ?: "ALL") }
         composable("property") { selo.Nachipa01.ui.screens.property.PropertyFeedScreen(back, go) }
         composable("propertySearch") { selo.Nachipa01.ui.screens.property.PropertySearchScreen(back, go) }
         composable("property/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertyDetailScreen(e.arguments?.getString("id") ?: "", back, go) }

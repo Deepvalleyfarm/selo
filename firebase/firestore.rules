@@ -270,6 +270,7 @@ service cloud.firestore {
     match /propertyPayables/{id} { allow read, write: if false; }
     match /propertyReports/{id} { allow read, write: if false; }
     match /reConfig/{id=**} { allow read, write: if false; }
+    match /discoverConfig/{id=**} { allow read, write: if false; }
     match /reStats/{id} { allow read: if admin(); allow write: if false; }
     match /users/{uid}/recentProperties/{id} { allow read, write: if false; }
     match /tpReferralCorrections/{id} { allow read, write: if false; }

@@ -28,6 +28,7 @@ export * from "./guardian";
 export * from "./trips";
 export * from "./auto";
 export * from "./realestate";
+export { market_feed, market_event, market_profile, admin_market_config } from "./discover/market";
 export * from "./adgen";
 export * from "./open";
 export { admin_issueSmsCoupon, admin_sendSmsCoupon, coupon_check, scheduled_smsCoupons } from "./pickupSms";

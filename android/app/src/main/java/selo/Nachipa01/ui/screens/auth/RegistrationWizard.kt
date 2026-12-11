@@ -145,6 +145,8 @@ fun RegistrationWizard(role: Role, onExit: () -> Unit, onRegistered: (SessionUse
                         ownership = if (corporate(state)) "corporate" else "independent", brandName = state["storeName"], registeredName = state["storeName"],
                         pacraNumber = state["regNumber"], tpin = state["tpin"], contactPhone = msisdn, address = state["address"].ifBlank { state["area"] },
                         city = state["district"], lat = state["lat"].toDoubleOrNull(), lng = state["lng"].toDoubleOrNull(), branchName = state["area"])
+                // Car dealers and real estate sellers continue straight into their own setup.
+                if (role == Role.SELLER) app.nextAfterSignup.value = selo.Nachipa01.domain.RestaurantForm.nextAfterSignup(state["businessCategory"], state["carKind"])
                 onRegistered(it)
             }.onFailure { e ->
                 when (e) {
@@ -208,10 +210,13 @@ private fun pagesFor(role: Role, bank: List<SecurityQuestion>): List<Page> {
             Page("Review & terms", 5, 6, { s -> terms(s, "terms", "privacy") }) { BuyerReview(it) },
         )
         Role.SELLER -> listOf(
-            Page("Your business", 1, 1, { s -> (if (s["businessCategory"].isBlank()) "Choose Restaurant / Fast food or Retail." else null) ?: (if (corporate(s)) corporateProblem(s) else req(s, "storeName" to "shop or trading name", "fullName" to "your full name")) ?: mobileProblem(s)
+            Page("Your business", 1, 1, { s -> (if (s["businessCategory"].isBlank()) "Choose what you sell: Restaurant, Retail, Car dealer or Real estate." else null) ?: (if (corporate(s)) corporateProblem(s) else req(s, "storeName" to "shop or trading name", "fullName" to "your full name")) ?: mobileProblem(s)
                 ?: if ("shopBanner" !in s.docs) "Add your shop banner — take a photo or choose one from your gallery." else null }) { BusinessPage(it, false) },
             Page("Location & categories", 2, 3, { s -> (if (s["lat"].isBlank()) "Set your store location on the map." else null) ?: if ((s.chips["categories"] ?: emptySet()).isEmpty()) "Pick at least one category." else null }) {
-                AddressPage(it, "What do you sell?", sellerCats, "Pickup landmark for riders") },
+                AddressPage(it, when (it["businessCategory"]) { selo.Nachipa01.domain.RestaurantForm.CAR_DEALER -> "What vehicles do you sell?"
+                    selo.Nachipa01.domain.RestaurantForm.REAL_ESTATE -> "What property do you sell or rent?"; else -> "What do you sell?" },
+                    selo.Nachipa01.domain.RestaurantForm.categoriesFor(it["businessCategory"]),
+                    if (it["businessCategory"] in BIG_TICKET) "Nearest landmark (for buyers' visits)" else "Pickup landmark for riders") },
             Page("Verification (KYC)", 4, 4, ::kycProblem) { KycPage(it) },
             Page("Payout wallet", 5, 5, ::validateWallet) { WalletPage(it, "Where should we pay you?") },
             sec(6),
@@ -292,7 +297,7 @@ private fun docLabel(k: String) = mapOf("businessReg" to "certificate of incorpo
     "licenceFront" to "driver's licence (front)", "licenceBack" to "driver's licence (back)", "vehicle" to "vehicle")[k] ?: k
 
 private val buyerCats = listOf("Fresh produce", "Fast food", "Electronics", "Fashion", "Home", "Beauty", "Hardware", "Baby", "Groceries")
-private val sellerCats = listOf("Fresh produce", "Groceries", "Fast food", "Electronics", "Fashion", "Hardware", "Beauty", "Home")
+private val BIG_TICKET = setOf(selo.Nachipa01.domain.RestaurantForm.CAR_DEALER, selo.Nachipa01.domain.RestaurantForm.REAL_ESTATE)
 
 /* ================================================================= pages */
 
@@ -329,7 +334,9 @@ private fun AddressPage(s: RegState, catTitle: String, cats: List<String>, landm
             selo.Nachipa01.domain.Cities.cityOf(lat, s["lng"].toDoubleOrNull() ?: 0.0)?.id, s["district"], s["area"], true, false, null, s["placeId"].ifBlank { null })
     }
     // Search (Places API New, Zambia only), "Use my location" or "Pick on map"; geocoded once and saved with the account.
-    selo.Nachipa01.ui.components.AddressCard(if (s.role == Role.SELLER) "Store location *" else if (s.role == Role.AGENT) "Your location *" else "Delivery address *",
+    selo.Nachipa01.ui.components.AddressCard(if (s.role == Role.SELLER && s["businessCategory"] == selo.Nachipa01.domain.RestaurantForm.CAR_DEALER) "Showroom, yard or office location *"
+        else if (s.role == Role.SELLER && s["businessCategory"] == selo.Nachipa01.domain.RestaurantForm.REAL_ESTATE) "Office or business location *"
+        else if (s.role == Role.SELLER) "Store location *" else if (s.role == Role.AGENT) "Your location *" else "Delivery address *",
         place, { p -> run {
             s.set("lat", p.lat.toString()); s.set("lng", p.lng.toString()); s.set("address", p.address); s.set("addressLabel", p.label)
             s.set("placeId", p.placeId ?: ""); s.set("placeRef", p.id); s.set("area", p.neighbourhood ?: p.label); s.set("district", p.cityName ?: s["district"])
@@ -397,16 +404,33 @@ private fun BuyerReview(s: RegState) {
     NoteBox("Payments are protected by Selo Escrow: sellers are paid only after a rider collects your order.")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BusinessPage(s: RegState, agent: Boolean) {
     if (!agent) {
         // Business classification: restaurants get the restaurant onboarding (headquarters, branches) after sign-up.
         Text("What do you sell? *", fontSize = 12.sp, color = Selo.Mute, fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            selo.Nachipa01.domain.RestaurantForm.BUSINESS_CATEGORIES.forEach { t -> SeloChip(t, s["businessCategory"] == t) { s.set("businessCategory", t) } }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            selo.Nachipa01.domain.RestaurantForm.BUSINESS_CATEGORIES.forEach { t -> SeloChip(t, s["businessCategory"] == t) {
+                if (s["businessCategory"] != t) s.chips["categories"] = emptySet()   // categories differ per business
+                s.set("businessCategory", t) } }
         }
-        if (s["businessCategory"] == selo.Nachipa01.domain.RestaurantForm.RESTAURANT)
-            Sub("After your account is created we'll ask a few restaurant details: brand, branches, hours and your headquarters address.")
+        when (s["businessCategory"]) {
+            selo.Nachipa01.domain.RestaurantForm.RESTAURANT ->
+                Sub("After your account is created we'll ask a few restaurant details: brand, branches, hours and your headquarters address.")
+            selo.Nachipa01.domain.RestaurantForm.CAR_DEALER -> {
+                Text("How do you sell cars?", fontSize = 12.sp, color = Selo.Mute, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("DEALERSHIP" to "Dealership or car yard", "PRIVATE" to "Private seller (my own car)").forEach { (k, l) ->
+                        SeloChip(l, s["carKind"].ifBlank { "DEALERSHIP" } == k) { s.set("carKind", k) } }
+                }
+                NoteBox("After your account is created you'll set up your dealer profile (business details and documents for verification) and add your first car. " +
+                    "Buyers pay into Selo Escrow and the money is released after they accept the car.", Tone.INFO)
+            }
+            selo.Nachipa01.domain.RestaurantForm.REAL_ESTATE ->
+                NoteBox("After your account is created you'll set up your Real Estate profile: owner, agent, agency, developer or landlord, with documents for verification. " +
+                    "Each property's papers are reviewed separately when you list it. Land, houses, flats, offices and rentals are all welcome.", Tone.INFO)
+        }
     }
     Text("Business type", fontSize = 12.sp, color = Selo.Mute, fontWeight = FontWeight.Bold)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -428,7 +452,9 @@ private fun BusinessPage(s: RegState, agent: Boolean) {
             s.docs["shopBanner"]?.let { coil3.compose.AsyncImage(it, "Shop banner", Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
             if ("shopBanner" !in s.docs) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Outlined.AddPhotoAlternate, null, tint = Selo.Red); Text("Shop banner *", fontWeight = FontWeight.Bold, color = Selo.Red)
-                Text("Wide photo of your shop or products · camera or gallery", fontSize = 11.sp, color = Selo.Mute) }
+                Text(when (s["businessCategory"]) { selo.Nachipa01.domain.RestaurantForm.CAR_DEALER -> "Wide photo of your showroom, yard or cars"
+                    selo.Nachipa01.domain.RestaurantForm.REAL_ESTATE -> "Wide photo of your office or one of your properties"; else -> "Wide photo of your shop or products" } + " · camera or gallery",
+                    fontSize = 11.sp, color = Selo.Mute) }
         }
     }
     if (corporate(s)) {
@@ -607,7 +633,7 @@ private fun WalletPage(s: RegState, title: String) {
 private fun SellerReview(s: RegState) {
     ReferralField(s)
     val cfg by LocalAppState.current.config.collectAsState()
-    ReviewCard(listOf("Store" to s["storeName"], "Type" to (if (corporate(s)) "Corporate · reg. ${s["regNumber"]} · TPIN ${s["tpin"]}" else "Individual"), "Location" to s["area"],
+    ReviewCard(listOf("Store" to s["storeName"], "Sells" to s["businessCategory"].substringBefore(" /").ifBlank { "—" }, "Type" to (if (corporate(s)) "Corporate · reg. ${s["regNumber"]} · TPIN ${s["tpin"]}" else "Individual"), "Location" to s["area"],
         "Documents" to (if (corporate(s)) "Certificate of incorporation" else "${s["idType"].ifBlank { "NRC" }}, portrait"),
         "Payout" to "${s.walletNetwork} · ${Payout.display(s["wallet"])} · ${s.walletHolder ?: ""}", "Security" to "3 questions · PIN set"))
     selo.Nachipa01.ui.screens.account.LegalLinks(listOf(selo.Nachipa01.ui.screens.account.LegalDoc.TERMS, selo.Nachipa01.ui.screens.account.LegalDoc.SELLER, selo.Nachipa01.ui.screens.account.LegalDoc.PRIVACY))

@@ -132,6 +132,8 @@ The centre has these sections:
 - **Regression:** the full emulator suite (516 tests) and the 708 unit tests pass with Real Estate added.
 - **Android:** screenshot tests RE1 to RE11.
 
+See also [MARKET_FEED.md](MARKET_FEED.md) for the combined Cars & Property feed.
+
 ## 9. Deployment and rollback
 
 1. Deploy (additive; no existing records are changed):

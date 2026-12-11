@@ -128,6 +128,7 @@ private fun MenuScreen(which: String, onBack: () -> Unit, open: (String) -> Unit
             Triple(Icons.Outlined.LocalShipping, "My parcels & cargo", go("parcel")),
         ) + listOfNotNull(if (g?.tripsOn == true) Triple(Icons.Outlined.LocalTaxi, "My rides", go("trips")) else null) + listOf(
             Triple(Icons.Outlined.DirectionsCar, "My cars · purchases, offers & saved", go("carGarage")),
+            Triple(Icons.Outlined.PlayCircle, "Cars & Property feed", go("market")),
             Triple(Icons.Outlined.Search, "Cars for sale", go("cars")),
             Triple(Icons.Outlined.HomeWork, "Property · buy or rent", go("property")),
             Triple(Icons.Outlined.Bookmarks, "My property · deals, offers, viewings", go("propertyMine")),

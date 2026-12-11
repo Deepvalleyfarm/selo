@@ -47,7 +47,13 @@ fun BuyerShell(nav: NavHostController, initialTab: String = "discover", onLogout
     Scaffold(bottomBar = { SeloBottomBar(buyerTabs, cartItem, tab, centerBadge = LocalAppState.current.cartCount) { tab = it } }, containerColor = Selo.Surface) { pad ->
         Box(Modifier.padding(bottom = pad.calculateBottomPadding())) {
             when (tab) {
-                "discover" -> selo.Nachipa01.ui.screens.discover.DiscoverScreen(onBuy = { nav.navigate("checkout/${it.id}") })
+                // Discover has two full-screen feeds: Shop (products) and Cars & Property (cars, homes, land, rentals).
+                "discover" -> Box(Modifier.fillMaxSize()) {
+                    var mode by rememberSaveable { mutableStateOf("shop") }
+                    if (mode == "shop") selo.Nachipa01.ui.screens.discover.DiscoverScreen(onBuy = { nav.navigate("checkout/${it.id}") })
+                    else selo.Nachipa01.ui.screens.market.MarketFeedScreen(open = { r -> nav.navigate(r) }, topInset = 40.dp)
+                    FeedModeSwitch(mode) { mode = it }
+                }
                 "home" -> BuyerHome(onParcel = { nav.navigate("parcel") }, onCategory = { c -> tab = if (c == "cart") "cart" else "search" }, onOrders = { tab = "orders" }, onOpen = open,
                     onShops = { nav.navigate("shops") })
                 "search" -> selo.Nachipa01.ui.screens.discover.SearchScreen(onOpen = open)
@@ -58,6 +64,17 @@ fun BuyerShell(nav: NavHostController, initialTab: String = "discover", onLogout
         }
     }
 }
+
+/** Shop | Cars & Property, centred over the feed. In Shop it sits below the feed's own top row (mute + category chip). */
+@Composable
+private fun BoxScope.FeedModeSwitch(mode: String, onChange: (String) -> Unit) =
+    Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = if (mode == "shop") 50.dp else 4.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = .35f)).padding(3.dp)) {
+        listOf("shop" to "Shop", "market" to "Cars & Property").forEach { (k, l) ->
+            Text(l, color = Color.White, fontWeight = if (mode == k) FontWeight.ExtraBold else FontWeight.Medium, fontSize = 14.sp,
+                modifier = Modifier.clip(RoundedCornerShape(15.dp)).background(if (mode == k) Selo.Red else Color.Transparent)
+                    .clickable(onClickLabel = "Show $l") { onChange(k) }.padding(horizontal = 14.dp, vertical = 6.dp))
+        }
+    }
 
 @Composable
 private fun BuyerHome(onParcel: () -> Unit, onCategory: (String) -> Unit, onOrders: () -> Unit, onOpen: (Listing) -> Unit, onShops: () -> Unit = {}) {

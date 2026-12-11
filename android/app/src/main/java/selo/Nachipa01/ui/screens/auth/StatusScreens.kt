@@ -82,6 +82,11 @@ fun PendingScreen(onLogout: () -> Unit, onDraftListing: () -> Unit, onUploadDocs
             }
             OutlineButton("Upload or replace my ID documents", sub = "If you were asked for documents, or an upload didn't finish at sign-up", onClick = onUploadDocs)
             if (!isRider) PrimaryButton("Start a draft listing", onClick = onDraftListing)
+            // Car dealers and real estate sellers can finish their own setup while the account is reviewed.
+            if (user?.role == Role.SELLER) {
+                OutlineButton("Car dealer setup", sub = "Dealer profile and documents · add cars while we review") { app.navRequest.value = "sellerType" }
+                OutlineButton("Real estate setup", sub = "Seller profile and documents · add land, homes or rentals") { app.navRequest.value = "propertySetup" }
+            }
             LockedNote(if (isRider) "Jobs, Route and Earnings stay hidden until you are approved." else "Publishing, orders and payouts unlock after approval.")
             OutlineButton("Log out") { scope.launch { app.backend.logout(); onLogout() } }
         }

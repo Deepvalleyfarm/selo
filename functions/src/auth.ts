@@ -42,6 +42,9 @@ async function token(uid: string, role: AppRole, sid?: string) {
  */
 const toMillis = (v: any): number => v?.toMillis ? v.toMillis() : typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) || 0 : v instanceof Date ? v.getTime() : 0;
 
+const BUSINESS: Record<string, string> = { "Restaurant / Fast food": "RESTAURANT", "Retail / General merchandise": "RETAIL", "Car dealer / Vehicles": "CAR_DEALER", "Real estate / Property": "REAL_ESTATE" };
+export const businessCategoryOf = (v: unknown) => BUSINESS[String(v ?? "")] ?? null;
+
 export async function ensureAuthUser(uid: string, role: AppRole, displayName?: string | null, enable = false) {
   const auth = getAuth();
   const u = await auth.getUser(uid).catch((e) => { if (e?.code === "auth/user-not-found") return null; throw e; });
@@ -149,6 +152,9 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
       vehicleDetails: p.role === "RIDER" ? { make: profile.make ?? null, model: profile.model ?? null, plate: profile.plate ?? null } : null,
       ...(p.role === "RIDER" ? riderServices(profile) : {}),
       hub: profile.hub ?? null, workingDays: profile.workingDays ?? null, businessType: profile.businessType ?? null,
+      // What the seller chose at sign-up (Restaurant, Retail, Car dealer or Real estate). It doesn't change the seller type:
+      // car dealers and real estate sellers continue into their own setup (dealer verification, property seller verification).
+      businessCategory: p.role === "SELLER" ? businessCategoryOf(profile.businessCategory) : null,
       accountType: p.corporate ? "CORPORATE" : "INDIVIDUAL", registeredAddress: p.corporate ? String(profile.regAddress ?? "").trim().slice(0, 200) : null,
       corporate: p.corporate ? { regNumber: p.id.idNumber, tpin: String(profile.tpin ?? "").trim() } : null,
       payoutWallet: p.payoutWallet, payoutWalletNetwork: profile.walletNetwork ?? null, referralCode, referredBy: null,

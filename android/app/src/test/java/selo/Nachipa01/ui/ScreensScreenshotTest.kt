@@ -346,4 +346,7 @@ class ScreensScreenshotTest {
     @Test fun re9_add() = shot("RE9-add-property", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.property.PropertyEditScreen("new", {}, {}) }
     @Test fun re10_offerSeller() = shot("RE10-offer-respond", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.property.PropertyOfferScreen("OFDEMO1", {}, {}) }
     @Test fun re11_sellerType() = shot("RE11-seller-type", Role.SELLER, advance = 1_500) { selo.Nachipa01.ui.screens.auto.SellerTypeScreen({}, {}) }
+    @Test fun mk1_marketFeed() = shot("MK1-cars-property-feed", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.market.MarketFeedScreen(open = {}) }
+    @Test fun mk2_marketLand() = shot("MK2-feed-land", Role.BUYER, advance = 1_500) { selo.Nachipa01.ui.screens.market.MarketFeedScreen(open = {}, startSegment = "LAND") }
+    @Test fun mk3_discoverSwitch() = shot("MK3-discover-switch", Role.BUYER, advance = 1_500) { BuyerShell(rememberNavController(), "discover") {} }
 }

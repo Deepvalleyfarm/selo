@@ -180,14 +180,14 @@ private fun FeedProperty(c: Map<String, Any?>, saved: Boolean, onOpen: () -> Uni
 }
 
 @Composable
-private fun RailButton(icon: ImageVector, label: String, onClick: () -> Unit) = Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = label, onClick = onClick).padding(4.dp),
+internal fun RailButton(icon: ImageVector, label: String, onClick: () -> Unit) = Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = label, onClick = onClick).padding(4.dp),
     horizontalAlignment = Alignment.CenterHorizontally) {
     Box(Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(alpha = .35f)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(24.dp)) }
     Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
 }
 
 @Composable
-private fun Badge2(icon: ImageVector, label: String) = Row(Modifier.background(Color.White.copy(alpha = .18f), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+internal fun Badge2(icon: ImageVector, label: String) = Row(Modifier.background(Color.White.copy(alpha = .18f), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
     Icon(icon, null, tint = Color.White, modifier = Modifier.size(13.dp)); Spacer(Modifier.width(3.dp)); Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
 }
 

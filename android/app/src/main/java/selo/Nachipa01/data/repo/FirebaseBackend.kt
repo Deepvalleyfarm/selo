@@ -380,6 +380,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun motion(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
     override suspend fun auto(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
     override suspend fun property(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
+    override suspend fun market(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
     override suspend fun uploadPrivate(folder: String, uri: Uri): String {
         val u = uid() ?: throw BackendException("Please log in again.")
         val root = if (folder == "incidents") "incidents" else "kyc"
