@@ -40,6 +40,9 @@ The server stores this choice as `users/{uid}.businessCategory`. `sellerType` is
 
 **What the feed includes:** only listings from countries where car sales (Automotive) or Real Estate are switched on. A buyer never sees their own listings, and their views don't count toward them. The feed only shows Buy now when payments are on for that module and country. Real Estate payments stay off until escrow is confirmed for the country.
 
+## Back office
+**Discovery algorithm → Cars & Property feed** tab. Analysts and operations admins can view the 12 ranking settings, each with its default and allowed range. A Super Admin can edit and save them or reset them to the defaults. Out-of-range values are blocked in the form and clamped by the server. Every save is audited as `market_feed_weights_changed`.
+
 ## Tests
 - `functions/test/marketRank.test.ts`: 14 unit tests.
 - `functions/rules-test/market.integration.test.ts`: 9 emulator tests.

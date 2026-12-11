@@ -107,6 +107,10 @@ const demoFns: Record<string, (d: any) => unknown> = {
     if (d.changes.enabled === false) throw new Error("Turning guardrails off needs a CEO-level override.");
     if (Number(d.changes.sessionCapMinutes ?? 0) > 145) throw new Error("A cap above 145 minutes needs a CEO-level override.");
     demoAudit("guardrails.update", "platformConfig/guardrails", cur, d.changes); demoPatch("platformConfig", "guardrails", { ...d.changes, updatedBy: "you (demo)", updatedAt: new Date() }); },
+  admin_market_config: (d: any) => { const defaults = { affinity: 0.45, quality: 0.2, engagement: 0.15, freshness: 0.12, featured: 0.06, explore: 0.08, seenPenalty: 0.6,
+      freshnessDays: 14, halfLifeDays: 30, sameSegmentRun: 2, sellerGap: 3, exploreEvery: 5 };
+    if (d.weights === undefined) return { weights: { ...defaults, ...demoMarketWeights }, defaults };
+    Object.assign(demoMarketWeights, d.weights); demoAudit("market_feed_weights_changed", "discoverConfig/market", null, d.weights); return { weights: { ...defaults, ...demoMarketWeights } }; },
   admin_rollbackAlgorithm: (d) => { const old = demo.algorithmState.find((r) => r.id === d.versionId)!; const cur = demo.algorithmState.find((r) => r.id === "current")!;
     const version = (cur.version as number) + 1; demo.algorithmState = [{ ...cur, ...old, id: "current", version, reason: `rollback to ${d.versionId}` },
       { id: `v${String(version).padStart(6, "0")}`, version, reason: `rollback to ${d.versionId}`, createdBy: "you (demo)", createdAt: new Date(), changes: [{ rule: "rollback", detail: `replayed ${d.versionId}` }] },
@@ -163,6 +167,7 @@ const demoFns: Record<string, (d: any) => unknown> = {
 };
 
 const demoBroadcasts: any[] = [];
+const demoMarketWeights: Record<string, number> = {};
 
 export async function callAdmin<T = any>(name: string, data: Record<string, unknown>): Promise<T> {
   if (isDemo) { await new Promise((r) => setTimeout(r, 350)); return (demoFns[name]?.(data) ?? { ok: true }) as T; } // demo stand-ins may throw like the real API
