@@ -147,7 +147,7 @@ const featureName = (p: Record<string, any> | null | undefined) =>
  * as the zone boundary. Unmatched features only go to the report: nothing new is inserted.
  * OSM place nodes (points) can't be boundaries; when they match a zone they are reported as centroid hints.
  */
-export async function importBoundaries(db: Firestore, fc: any, opts: { cityId?: string; source?: BoundarySource; dryRun?: boolean; by?: string } = {}): Promise<ImportReport> {
+export async function importBoundaries(db: Firestore, fc: any, opts: { cityId?: string; source?: BoundarySource; dryRun?: boolean; by?: string; inArea?: (p: { lat: number; lng: number }) => boolean; areaName?: string } = {}): Promise<ImportReport> {
   const rep: ImportReport = { features: 0, matched: [], unmatched: [], rejected: [], duplicates: [], centroidHints: [], dryRun: !!opts.dryRun };
   if (!fc || fc.type !== "FeatureCollection" || !Array.isArray(fc.features)) throw new Error("Expected a GeoJSON FeatureCollection.");
   const cityId = opts.cityId ?? "lusaka";
@@ -169,7 +169,7 @@ export async function importBoundaries(db: Firestore, fc: any, opts: { cityId?: 
       if (Number.isFinite(at.lat) && Number.isFinite(at.lng)) rep.centroidHints.push({ zone: z.id, feature: name, ...at, offsetM: Math.round(haversineM(at, zc)) });
       continue;
     }
-    const v = validateGeometry(g);
+    const v = opts.inArea ? validateGeometry(g, opts.inArea, opts.areaName) : validateGeometry(g);
     if (!v.ok) { rep.rejected.push({ feature: name, zone: z.id, reason: v.reason }); continue; }
     const off = haversineM(v.centroid, zc);
     if (off > 10_000) { rep.rejected.push({ feature: name, zone: z.id, reason: `polygon is ${(off / 1000).toFixed(1)} km from the zone (a different place with the same name?)` }); continue; }

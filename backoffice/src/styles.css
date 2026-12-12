@@ -223,3 +223,13 @@ fieldset.box { border: 1px solid var(--line, #ddd); border-radius: 8px; padding:
 .grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 8px 0; }
 .grid4 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .btn.red { background: #B42318; border-color: #B42318; color: #fff; }
+/* Zones & cities: country picker tiles and suggestion chips */
+.picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+button.k.pick { text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 4px; font: inherit; color: inherit; }
+button.k.pick small { color: var(--mute); }
+button.k.pick em { font-style: normal; font-size: 12px; color: var(--mute); }
+button.k.pick .pill { align-self: flex-start; }
+button.k.pick.on { border-color: var(--side); box-shadow: 0 0 0 2px var(--side) inset; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.chip:hover { border-color: var(--side); }

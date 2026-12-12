@@ -20,6 +20,7 @@ import { clusterPoints, defaultRadiusM, geohash, inBbox, inZambia, parseBbox, PI
 import { countrySnapshot, sweepRiderLocations } from "./ingest";
 import { importBoundaries, seedGeoHierarchy } from "./seed";
 import { bumpGeoVersion, geoData } from "./store";
+import { findPlace, HOME, nearCity, syncCityActive } from "./countries";
 
 const MAP_ROLES = ["operations", "dispatcher"] as const;
 const ip = (r: { rawRequest: { ip?: string } }) => r.rawRequest.ip;
@@ -175,7 +176,12 @@ export const admin_geoImportBoundaries = onCall({ timeoutSeconds: 300, memory: "
   let fc = req.data?.geojson;
   if (typeof fc === "string") { try { fc = JSON.parse(fc); } catch { throw new HttpsError("invalid-argument", "That file isn't valid GeoJSON."); } }
   const source = ["osm", "official", "manual"].includes(req.data?.source) ? req.data.source : "osm";
-  const rep = await importBoundaries(db, fc, { cityId: String(req.data?.cityId ?? "lusaka"), source, dryRun: req.data?.dryRun === true, by: a.uid })
+  const cityId = String(req.data?.cityId ?? "lusaka");
+  const geo = await geoData();
+  const city = geo.cities.find((c) => c.id === cityId);
+  const cc = city ? geo.provinces.find((p) => p.id === city.provinceId)?.countryCode ?? HOME : HOME;
+  const area = city && cc !== HOME ? { inArea: (p: { lat: number; lng: number }) => nearCity(p, city), areaName: `${city.name}'s area` } : {};
+  const rep = await importBoundaries(db, fc, { cityId, source, dryRun: req.data?.dryRun === true, by: a.uid, ...area })
     .catch((e) => { throw new HttpsError("invalid-argument", String(e?.message ?? e)); });
   if (!rep.dryRun) { await bumpGeoVersion(); await audit(a, "geo.import_boundaries", "zones", null, { matched: rep.matched.length, source }, ip(req)); }
   return rep;
@@ -192,8 +198,21 @@ export const admin_geoSaveZone = onCall(async (req) => {
   if (name.length < 2) throw new HttpsError("invalid-argument", "Enter the zone name.");
   const slug = slugify(d.slug || name);
   const type: ZoneType = ZONE_TYPES.includes(d.type) ? d.type : "suburb";
-  const lat = Number(d.lat), lng = Number(d.lng);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !inZambia({ lat, lng })) throw new HttpsError("invalid-argument", "The centre must be a point in Zambia.");
+  const city = cities.find((c) => c.id === cityId)!;
+  const cc = (await db.doc(`geoProvinces/${city.provinceId}`).get()).get("countryCode") ?? HOME;
+  const home = cc === HOME;
+  const here = (p: { lat: number; lng: number }) => home ? inZambia(p) : nearCity(p, city);
+  let lat = Number(d.lat), lng = Number(d.lng), found = false;
+  const typed = d.lat !== undefined && d.lat !== null && d.lat !== "" && d.lng !== undefined && d.lng !== null && d.lng !== "";
+  if (!typed) {
+    // No centre typed: look the zone up by name in its city (Maps), and accept it only if it lands in that city's area.
+    const countryName = home ? "Zambia" : (await db.doc(`countries/${cc}`).get()).get("name") ?? cc;
+    const p = await findPlace(`${name}, ${city.name}, ${countryName}`, cc);
+    if (!p || !nearCity(p, city)) throw new HttpsError("failed-precondition", `Couldn't find ${name} in ${city.name} on the map. Enter its centre (latitude and longitude).`);
+    lat = +p.lat.toFixed(6); lng = +p.lng.toFixed(6); found = true;
+  }
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !here({ lat, lng }))
+    throw new HttpsError("invalid-argument", home ? "The centre must be a point in Zambia." : `The centre must be in or near ${city.name}.`);
   const radiusM = Math.round(Number(d.radiusM) || defaultRadiusM(type));
   if (radiusM < 200 || radiusM > 20_000) throw new HttpsError("invalid-argument", "Radius must be between 200 m and 20 km.");
   const id = d.id ? String(d.id) : (zones.some((z) => z.id === slug) ? `${cityId}-${slug}` : slug);
@@ -201,24 +220,24 @@ export const admin_geoSaveZone = onCall(async (req) => {
   let boundary: Record<string, unknown> = {};
   if (d.boundaryGeojson === null) boundary = { boundaryGeojson: null, boundarySource: "centroid_radius" };
   else if (d.boundaryGeojson) {
-    const v = validateGeometry(typeof d.boundaryGeojson === "string" ? JSON.parse(d.boundaryGeojson) : d.boundaryGeojson);
+    const v = validateGeometry(typeof d.boundaryGeojson === "string" ? JSON.parse(d.boundaryGeojson) : d.boundaryGeojson, here, home ? "Zambia" : `${city.name}'s area`);
     if (!v.ok) throw new HttpsError("invalid-argument", `Boundary rejected: ${v.reason}.`);
     boundary = { boundaryGeojson: JSON.stringify(v.geometry), boundarySource: "manual", areaM2: Math.round(v.areaM2) };
   }
-  const city = cities.find((c) => c.id === cityId)!;
   const centroid = { lat, lng };
   const before = zones.find((z) => z.id === id) ?? null;
   await db.doc(`zones/${id}`).set({ cityId, provinceId: city.provinceId, name, slug, type, centroid, centre: centroid, radiusM, radiusKm: radiusM / 1000, geohash: geohash(centroid, 7),
-    isActive: d.isActive !== false,
+    isActive: d.isActive !== false, ...(found ? { centreApproximate: true } : typed ? { centreApproximate: false } : {}),
     // Optional fields change only when sent, so a quick edit (or an activate/deactivate) keeps the rest.
     ...("deliveryFeeTier" in d ? { deliveryFeeTier: d.deliveryFeeTier ? String(d.deliveryFeeTier).slice(0, 4) : null } : {}),
     ...("etaMinutes" in d ? { etaMinutes: Number.isFinite(Number(d.etaMinutes)) && d.etaMinutes !== null && d.etaMinutes !== "" ? Number(d.etaMinutes) : null } : {}),
     ...("riderHubId" in d ? { riderHubId: d.riderHubId ? String(d.riderHubId) : null } : {}), city: city.name, province: city.provinceId,
     ...(before ? {} : { createdAt: FieldValue.serverTimestamp(), boundarySource: "centroid_radius", boundaryGeojson: null }), ...boundary,
     updatedAt: FieldValue.serverTimestamp(), updatedBy: a.uid }, { merge: true });
+  await syncCityActive(cityId);
   await bumpGeoVersion();
   await audit(a, before ? "zone.update" : "zone.create", `zones/${id}`, before ? { name: before.name, radiusM: before.radiusM, isActive: before.isActive } : null, { name, radiusM, isActive: d.isActive !== false }, ip(req));
-  return { id };
+  return { id, centroid, found };
 });
 
 /** Every minute: riders silent for 120 s turn grey on the map; the Country summary channel is refreshed. */

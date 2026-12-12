@@ -1,0 +1,637 @@
+{
+ "version": 1,
+ "note": "Main cities per launch country, for the Zones & cities set-up. Reference data only: centres are approximate (city centre points, ±2 km) and radii are rough service areas, to be refined by importing boundaries. Zambia's main cities come from cities.json. Adding a city here opens nothing: a country opens only through its operating status.",
+ "countries": {
+  "MW": [
+   {
+    "name": "Lilongwe",
+    "region": "Central",
+    "lat": -13.9626,
+    "lng": 33.7741,
+    "radiusKm": 15
+   },
+   {
+    "name": "Blantyre",
+    "region": "Southern",
+    "lat": -15.7861,
+    "lng": 35.0058,
+    "radiusKm": 14
+   },
+   {
+    "name": "Mzuzu",
+    "region": "Northern",
+    "lat": -11.4656,
+    "lng": 34.0207,
+    "radiusKm": 9
+   },
+   {
+    "name": "Zomba",
+    "region": "Southern",
+    "lat": -15.3833,
+    "lng": 35.3333,
+    "radiusKm": 8
+   },
+   {
+    "name": "Kasungu",
+    "region": "Central",
+    "lat": -13.0333,
+    "lng": 33.4833,
+    "radiusKm": 6
+   },
+   {
+    "name": "Mangochi",
+    "region": "Southern",
+    "lat": -14.4782,
+    "lng": 35.2645,
+    "radiusKm": 6
+   }
+  ],
+  "BW": [
+   {
+    "name": "Gaborone",
+    "region": "South-East",
+    "lat": -24.6282,
+    "lng": 25.9231,
+    "radiusKm": 14
+   },
+   {
+    "name": "Francistown",
+    "region": "North-East",
+    "lat": -21.17,
+    "lng": 27.5078,
+    "radiusKm": 10
+   },
+   {
+    "name": "Maun",
+    "region": "North-West",
+    "lat": -19.9833,
+    "lng": 23.4167,
+    "radiusKm": 8
+   },
+   {
+    "name": "Molepolole",
+    "region": "Kweneng",
+    "lat": -24.4067,
+    "lng": 25.4951,
+    "radiusKm": 7
+   },
+   {
+    "name": "Serowe",
+    "region": "Central",
+    "lat": -22.3875,
+    "lng": 26.7108,
+    "radiusKm": 7
+   },
+   {
+    "name": "Palapye",
+    "region": "Central",
+    "lat": -22.55,
+    "lng": 27.1333,
+    "radiusKm": 6
+   },
+   {
+    "name": "Kasane",
+    "region": "Chobe",
+    "lat": -17.8167,
+    "lng": 25.15,
+    "radiusKm": 6
+   }
+  ],
+  "ZW": [
+   {
+    "name": "Harare",
+    "region": "Harare",
+    "lat": -17.8292,
+    "lng": 31.0522,
+    "radiusKm": 18
+   },
+   {
+    "name": "Bulawayo",
+    "region": "Bulawayo",
+    "lat": -20.15,
+    "lng": 28.5833,
+    "radiusKm": 14
+   },
+   {
+    "name": "Chitungwiza",
+    "region": "Harare",
+    "lat": -18.0127,
+    "lng": 31.0756,
+    "radiusKm": 8
+   },
+   {
+    "name": "Mutare",
+    "region": "Manicaland",
+    "lat": -18.9707,
+    "lng": 32.6709,
+    "radiusKm": 9
+   },
+   {
+    "name": "Gweru",
+    "region": "Midlands",
+    "lat": -19.45,
+    "lng": 29.8167,
+    "radiusKm": 9
+   },
+   {
+    "name": "Kwekwe",
+    "region": "Midlands",
+    "lat": -18.9281,
+    "lng": 29.8149,
+    "radiusKm": 7
+   },
+   {
+    "name": "Masvingo",
+    "region": "Masvingo",
+    "lat": -20.0744,
+    "lng": 30.8328,
+    "radiusKm": 7
+   },
+   {
+    "name": "Victoria Falls",
+    "region": "Matabeleland North",
+    "lat": -17.9318,
+    "lng": 25.8307,
+    "radiusKm": 6
+   }
+  ],
+  "NA": [
+   {
+    "name": "Windhoek",
+    "region": "Khomas",
+    "lat": -22.5609,
+    "lng": 17.0658,
+    "radiusKm": 14
+   },
+   {
+    "name": "Walvis Bay",
+    "region": "Erongo",
+    "lat": -22.9576,
+    "lng": 14.5053,
+    "radiusKm": 8
+   },
+   {
+    "name": "Swakopmund",
+    "region": "Erongo",
+    "lat": -22.6784,
+    "lng": 14.5266,
+    "radiusKm": 7
+   },
+   {
+    "name": "Oshakati",
+    "region": "Oshana",
+    "lat": -17.7883,
+    "lng": 15.7044,
+    "radiusKm": 7
+   },
+   {
+    "name": "Ondangwa",
+    "region": "Oshana",
+    "lat": -17.9167,
+    "lng": 15.95,
+    "radiusKm": 6
+   },
+   {
+    "name": "Rundu",
+    "region": "Kavango East",
+    "lat": -17.9333,
+    "lng": 19.7667,
+    "radiusKm": 7
+   },
+   {
+    "name": "Katima Mulilo",
+    "region": "Zambezi",
+    "lat": -17.5,
+    "lng": 24.2667,
+    "radiusKm": 6
+   }
+  ],
+  "MZ": [
+   {
+    "name": "Maputo",
+    "region": "Maputo City",
+    "lat": -25.9692,
+    "lng": 32.5732,
+    "radiusKm": 15
+   },
+   {
+    "name": "Matola",
+    "region": "Maputo",
+    "lat": -25.9622,
+    "lng": 32.4589,
+    "radiusKm": 10
+   },
+   {
+    "name": "Beira",
+    "region": "Sofala",
+    "lat": -19.8436,
+    "lng": 34.8389,
+    "radiusKm": 12
+   },
+   {
+    "name": "Nampula",
+    "region": "Nampula",
+    "lat": -15.1165,
+    "lng": 39.2666,
+    "radiusKm": 10
+   },
+   {
+    "name": "Chimoio",
+    "region": "Manica",
+    "lat": -19.1164,
+    "lng": 33.4833,
+    "radiusKm": 8
+   },
+   {
+    "name": "Quelimane",
+    "region": "Zambezia",
+    "lat": -17.8786,
+    "lng": 36.8883,
+    "radiusKm": 8
+   },
+   {
+    "name": "Tete",
+    "region": "Tete",
+    "lat": -16.1564,
+    "lng": 33.5867,
+    "radiusKm": 8
+   },
+   {
+    "name": "Pemba",
+    "region": "Cabo Delgado",
+    "lat": -12.974,
+    "lng": 40.5178,
+    "radiusKm": 7
+   }
+  ],
+  "TZ": [
+   {
+    "name": "Dar es Salaam",
+    "region": "Dar es Salaam",
+    "lat": -6.7924,
+    "lng": 39.2083,
+    "radiusKm": 20
+   },
+   {
+    "name": "Dodoma",
+    "region": "Dodoma",
+    "lat": -6.163,
+    "lng": 35.7516,
+    "radiusKm": 12
+   },
+   {
+    "name": "Arusha",
+    "region": "Arusha",
+    "lat": -3.3869,
+    "lng": 36.683,
+    "radiusKm": 12
+   },
+   {
+    "name": "Mwanza",
+    "region": "Mwanza",
+    "lat": -2.5164,
+    "lng": 32.9175,
+    "radiusKm": 12
+   },
+   {
+    "name": "Mbeya",
+    "region": "Mbeya",
+    "lat": -8.9094,
+    "lng": 33.4608,
+    "radiusKm": 10
+   },
+   {
+    "name": "Morogoro",
+    "region": "Morogoro",
+    "lat": -6.8278,
+    "lng": 37.6591,
+    "radiusKm": 9
+   },
+   {
+    "name": "Tanga",
+    "region": "Tanga",
+    "lat": -5.0689,
+    "lng": 39.0988,
+    "radiusKm": 9
+   },
+   {
+    "name": "Zanzibar City",
+    "region": "Zanzibar",
+    "lat": -6.1659,
+    "lng": 39.2026,
+    "radiusKm": 8
+   },
+   {
+    "name": "Moshi",
+    "region": "Kilimanjaro",
+    "lat": -3.3348,
+    "lng": 37.3404,
+    "radiusKm": 8
+   }
+  ],
+  "ZA": [
+   {
+    "name": "Johannesburg",
+    "region": "Gauteng",
+    "lat": -26.2041,
+    "lng": 28.0473,
+    "radiusKm": 25
+   },
+   {
+    "name": "Pretoria",
+    "region": "Gauteng",
+    "lat": -25.7479,
+    "lng": 28.2293,
+    "radiusKm": 20
+   },
+   {
+    "name": "Cape Town",
+    "region": "Western Cape",
+    "lat": -33.9249,
+    "lng": 18.4241,
+    "radiusKm": 25
+   },
+   {
+    "name": "Durban",
+    "region": "KwaZulu-Natal",
+    "lat": -29.8587,
+    "lng": 31.0218,
+    "radiusKm": 20
+   },
+   {
+    "name": "Gqeberha",
+    "region": "Eastern Cape",
+    "lat": -33.9608,
+    "lng": 25.6022,
+    "radiusKm": 15
+   },
+   {
+    "name": "East London",
+    "region": "Eastern Cape",
+    "lat": -33.0153,
+    "lng": 27.9116,
+    "radiusKm": 10
+   },
+   {
+    "name": "Bloemfontein",
+    "region": "Free State",
+    "lat": -29.0852,
+    "lng": 26.1596,
+    "radiusKm": 12
+   },
+   {
+    "name": "Polokwane",
+    "region": "Limpopo",
+    "lat": -23.9045,
+    "lng": 29.4689,
+    "radiusKm": 10
+   },
+   {
+    "name": "Mbombela",
+    "region": "Mpumalanga",
+    "lat": -25.4753,
+    "lng": 30.9694,
+    "radiusKm": 10
+   },
+   {
+    "name": "Kimberley",
+    "region": "Northern Cape",
+    "lat": -28.7282,
+    "lng": 24.7499,
+    "radiusKm": 9
+   },
+   {
+    "name": "Rustenburg",
+    "region": "North West",
+    "lat": -25.6676,
+    "lng": 27.2421,
+    "radiusKm": 9
+   }
+  ],
+  "KE": [
+   {
+    "name": "Nairobi",
+    "region": "Nairobi",
+    "lat": -1.2921,
+    "lng": 36.8219,
+    "radiusKm": 20
+   },
+   {
+    "name": "Mombasa",
+    "region": "Mombasa",
+    "lat": -4.0435,
+    "lng": 39.6682,
+    "radiusKm": 12
+   },
+   {
+    "name": "Kisumu",
+    "region": "Kisumu",
+    "lat": -0.0917,
+    "lng": 34.768,
+    "radiusKm": 10
+   },
+   {
+    "name": "Nakuru",
+    "region": "Nakuru",
+    "lat": -0.3031,
+    "lng": 36.08,
+    "radiusKm": 10
+   },
+   {
+    "name": "Eldoret",
+    "region": "Uasin Gishu",
+    "lat": 0.5143,
+    "lng": 35.2698,
+    "radiusKm": 10
+   },
+   {
+    "name": "Thika",
+    "region": "Kiambu",
+    "lat": -1.0333,
+    "lng": 37.0693,
+    "radiusKm": 8
+   },
+   {
+    "name": "Malindi",
+    "region": "Kilifi",
+    "lat": -3.2192,
+    "lng": 40.1169,
+    "radiusKm": 7
+   }
+  ],
+  "UG": [
+   {
+    "name": "Kampala",
+    "region": "Central",
+    "lat": 0.3476,
+    "lng": 32.5825,
+    "radiusKm": 15
+   },
+   {
+    "name": "Entebbe",
+    "region": "Central",
+    "lat": 0.0512,
+    "lng": 32.4637,
+    "radiusKm": 8
+   },
+   {
+    "name": "Mukono",
+    "region": "Central",
+    "lat": 0.3533,
+    "lng": 32.7553,
+    "radiusKm": 7
+   },
+   {
+    "name": "Jinja",
+    "region": "Eastern",
+    "lat": 0.4244,
+    "lng": 33.2042,
+    "radiusKm": 8
+   },
+   {
+    "name": "Mbale",
+    "region": "Eastern",
+    "lat": 1.0827,
+    "lng": 34.175,
+    "radiusKm": 7
+   },
+   {
+    "name": "Gulu",
+    "region": "Northern",
+    "lat": 2.7724,
+    "lng": 32.2881,
+    "radiusKm": 8
+   },
+   {
+    "name": "Arua",
+    "region": "Northern",
+    "lat": 3.0201,
+    "lng": 30.9111,
+    "radiusKm": 7
+   },
+   {
+    "name": "Mbarara",
+    "region": "Western",
+    "lat": -0.6072,
+    "lng": 30.6545,
+    "radiusKm": 8
+   }
+  ],
+  "AO": [
+   {
+    "name": "Luanda",
+    "region": "Luanda",
+    "lat": -8.839,
+    "lng": 13.2894,
+    "radiusKm": 20
+   },
+   {
+    "name": "Huambo",
+    "region": "Huambo",
+    "lat": -12.7761,
+    "lng": 15.7392,
+    "radiusKm": 10
+   },
+   {
+    "name": "Benguela",
+    "region": "Benguela",
+    "lat": -12.5763,
+    "lng": 13.4055,
+    "radiusKm": 9
+   },
+   {
+    "name": "Lobito",
+    "region": "Benguela",
+    "lat": -12.3644,
+    "lng": 13.5367,
+    "radiusKm": 9
+   },
+   {
+    "name": "Lubango",
+    "region": "Huíla",
+    "lat": -14.9177,
+    "lng": 13.4925,
+    "radiusKm": 10
+   },
+   {
+    "name": "Cabinda",
+    "region": "Cabinda",
+    "lat": -5.55,
+    "lng": 12.2,
+    "radiusKm": 8
+   },
+   {
+    "name": "Malanje",
+    "region": "Malanje",
+    "lat": -9.5402,
+    "lng": 16.341,
+    "radiusKm": 8
+   }
+  ],
+  "NG": [
+   {
+    "name": "Lagos",
+    "region": "Lagos",
+    "lat": 6.5244,
+    "lng": 3.3792,
+    "radiusKm": 25
+   },
+   {
+    "name": "Abuja",
+    "region": "Federal Capital Territory",
+    "lat": 9.0765,
+    "lng": 7.3986,
+    "radiusKm": 20
+   },
+   {
+    "name": "Kano",
+    "region": "Kano",
+    "lat": 12.0022,
+    "lng": 8.592,
+    "radiusKm": 15
+   },
+   {
+    "name": "Ibadan",
+    "region": "Oyo",
+    "lat": 7.3775,
+    "lng": 3.947,
+    "radiusKm": 15
+   },
+   {
+    "name": "Port Harcourt",
+    "region": "Rivers",
+    "lat": 4.8156,
+    "lng": 7.0498,
+    "radiusKm": 15
+   },
+   {
+    "name": "Benin City",
+    "region": "Edo",
+    "lat": 6.335,
+    "lng": 5.6037,
+    "radiusKm": 12
+   },
+   {
+    "name": "Kaduna",
+    "region": "Kaduna",
+    "lat": 10.5105,
+    "lng": 7.4165,
+    "radiusKm": 12
+   },
+   {
+    "name": "Enugu",
+    "region": "Enugu",
+    "lat": 6.4584,
+    "lng": 7.5464,
+    "radiusKm": 10
+   },
+   {
+    "name": "Aba",
+    "region": "Abia",
+    "lat": 5.1066,
+    "lng": 7.3667,
+    "radiusKm": 10
+   }
+  ]
+ }
+}

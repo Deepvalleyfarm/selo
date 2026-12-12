@@ -62,5 +62,35 @@ export const liveMapDemoFns: Record<string, (d: any) => unknown> = {
   admin_geoImportBoundaries: (d) => { const fc = typeof d.geojson === "string" ? JSON.parse(d.geojson) : d.geojson; const n = fc?.features?.length ?? 0;
     return { features: n, matched: (fc?.features ?? []).slice(0, Math.max(0, n - 1)).map((f: any) => ({ zone: String(f.properties?.name ?? "zone").toLowerCase(), feature: String(f.properties?.name ?? "feature"), areaKm2: 3.2 })),
       unmatched: n ? [{ feature: String(fc.features[n - 1].properties?.name ?? "feature"), geometry: "Polygon" }] : [], rejected: [], duplicates: [], centroidHints: [], dryRun: d.dryRun === true }; },
-  admin_geoSaveZone: (d) => ({ id: d.id || String(d.name ?? "zone").toLowerCase().replace(/[^a-z0-9]+/g, "-") }),
+  admin_geoSaveZone: (d) => { const id = d.id || String(d.name ?? "zone").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const c = demoCities[d.cityId === "lusaka" ? "ZM" : "MW"]?.find((x) => x.id === d.cityId);
+    if (c && !d.id) { if (d.lat === undefined && !/centre|market|area/i.test(d.name)) throw new Error(`Couldn't find ${d.name} in ${c.name} on the map. Enter its centre (latitude and longitude).`);
+      c.zones.push({ id, name: d.name, type: d.type ?? "suburb", centroid: c.centroid, radius_m: 2000, is_active: true, boundary_source: "centroid_radius", delivery_fee_tier: null, rider_counts: { active: 0, inactive: 0 } });
+      c.set_up = true; c.is_active = true; c.suggestions = c.suggestions.filter((s: string) => s !== d.name); }
+    return { id, found: d.lat === undefined }; },
+  admin_geoCountries: () => ({ countries: [
+    { code: "ZM", name: "Zambia", operating_status: "active", main_cities: 20, cities_listed: 20, cities_set_up: 7, cities_active: 1, zones: 45, zones_active: 45 },
+    { code: "MW", name: "Malawi", operating_status: "planning", main_cities: 6, cities_listed: 6, ...mwStats() },
+    { code: "BW", name: "Botswana", operating_status: "planning", main_cities: 7, cities_listed: 7, cities_set_up: 0, cities_active: 0, zones: 0, zones_active: 0 }] }),
+  admin_geoCountry: (d) => ({ country: { code: d.countryCode, name: d.countryCode === "ZM" ? "Zambia" : d.countryCode === "MW" ? "Malawi" : "Botswana", operatingStatus: "planning" },
+    seeded: true, cities: demoCities[d.countryCode] ?? [] }),
+  admin_geoCityAdd: (d) => { const c = (demoCities[d.countryCode] ?? []).find((x) => x.key === d.key || x.name.toLowerCase() === String(d.name ?? "").toLowerCase());
+    if (c) { const created = !c.set_up; c.set_up = true; c.id = c.key; return { id: c.key, created, name: c.name }; }
+    const key = `${String(d.countryCode).toLowerCase()}-${String(d.name).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+    (demoCities[d.countryCode] ??= []).push({ id: key, key, name: d.name, region: d.region || "Main", centroid: { lat: d.lat ?? 0, lng: d.lng ?? 0 }, radius_m: 8000, set_up: true, is_active: false, main: false, zones: [], suggestions: [] });
+    return { id: key, created: true, name: d.name }; },
 };
+
+const city = (cc: string, name: string, region: string, lat: number, lng: number, km: number, suggestions: string[] = []) => ({ id: null as string | null, key: cc === "ZM" ? name.toLowerCase() : `${cc.toLowerCase()}-${name.toLowerCase()}`,
+  name, region, centroid: { lat, lng }, radius_m: km * 1000, set_up: false, is_active: false, main: true, zones: [] as any[], suggestions });
+const demoCities: Record<string, ReturnType<typeof city>[]> = {
+  ZM: [{ ...city("ZM", "Lusaka", "Lusaka Province", -15.4167, 28.2833, 18), id: "lusaka", set_up: true, is_active: true, zones: zoneOut().map((z) => ({ ...z, rider_counts: { active: z.rider_counts.active, inactive: z.rider_counts.inactive } })) },
+    { ...city("ZM", "Kitwe", "Copperbelt Province", -12.8024, 28.2132, 14, ["Buchi", "Chimwemwe", "Kitwe CBD", "Nkana East", "Nkana West", "Parklands", "Riverside"]), id: "kitwe", set_up: true },
+    { ...city("ZM", "Ndola", "Copperbelt Province", -12.9587, 28.6366, 14, ["Itawa", "Kansenshi", "Ndola CBD", "Northrise"]), id: "ndola", set_up: true },
+    city("ZM", "Solwezi", "North-Western Province", -12.1833, 26.4, 9, ["Kabitaka", "Mitec", "Solwezi CBD"])],
+  MW: [city("MW", "Lilongwe", "Central", -13.9626, 33.7741, 15), city("MW", "Blantyre", "Southern", -15.7861, 35.0058, 14), city("MW", "Mzuzu", "Northern", -11.4656, 34.0207, 9),
+    city("MW", "Zomba", "Southern", -15.3833, 35.3333, 8), city("MW", "Kasungu", "Central", -13.0333, 33.4833, 6), city("MW", "Mangochi", "Southern", -14.4782, 35.2645, 6)],
+  BW: [city("BW", "Gaborone", "South-East", -24.6282, 25.9231, 14), city("BW", "Francistown", "North-East", -21.17, 27.5078, 10)],
+};
+const mwStats = () => { const cs = demoCities.MW; const zs = cs.flatMap((c) => c.zones);
+  return { cities_set_up: cs.filter((c) => c.set_up).length, cities_active: cs.filter((c) => c.is_active).length, zones: zs.length, zones_active: zs.length }; };

@@ -109,8 +109,8 @@ function segmentsCross(a: [number, number], b: [number, number], c: [number, num
 
 export type PolygonCheck = { ok: true; geometry: Geometry; areaM2: number; centroid: LL } | { ok: false; reason: string };
 
-/** Closed rings of ≥ 4 positions, finite numbers, no self-intersection, non-zero area, every vertex inside Zambia. */
-export function validateGeometry(raw: unknown): PolygonCheck {
+/** Closed rings of ≥ 4 positions, finite numbers, no self-intersection, non-zero area, every vertex inside the area (Zambia by default). */
+export function validateGeometry(raw: unknown, inArea: (p: LL) => boolean = inZambia, areaName = "Zambia"): PolygonCheck {
   const g = raw as Geometry | null;
   if (!g || (g.type !== "Polygon" && g.type !== "MultiPolygon") || !Array.isArray(g.coordinates)) return { ok: false, reason: "not a Polygon or MultiPolygon" };
   const polys = rings(g);
@@ -122,7 +122,7 @@ export function validateGeometry(raw: unknown): PolygonCheck {
       if (!Array.isArray(ring) || ring.length < 4) return { ok: false, reason: "ring has fewer than 4 positions" };
       for (const pos of ring) {
         if (!Array.isArray(pos) || !Number.isFinite(pos[0]) || !Number.isFinite(pos[1])) return { ok: false, reason: "invalid coordinate" };
-        if (!inZambia({ lng: pos[0], lat: pos[1] })) return { ok: false, reason: `coordinate outside Zambia (${pos[1]}, ${pos[0]})` };
+        if (!inArea({ lng: pos[0], lat: pos[1] })) return { ok: false, reason: `coordinate outside ${areaName} (${pos[1]}, ${pos[0]})` };
       }
       const [f, l] = [ring[0], ring[ring.length - 1]];
       if (f[0] !== l[0] || f[1] !== l[1]) return { ok: false, reason: "ring is not closed" };
