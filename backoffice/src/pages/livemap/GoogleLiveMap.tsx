@@ -5,6 +5,8 @@ import { boundaryPaths, COLORS, isStale, ZAMBIA, zonesBounds, type Cluster, type
 export interface LiveMapProps {
   view: "city" | "country"; city: MapCity | null; zones: MapZone[]; zoneCounts: Record<string, { active: number; on_delivery: number; inactive: number }>;
   riders: MapRider[]; clusters: Cluster[]; cities: MapCity[]; selected: string | null; trail: { lat: number; lng: number }[] | null;
+  /** Country view frame (the chosen country's activated cities); Zambia when not given. */
+  bounds?: { south: number; west: number; north: number; east: number } | null;
   onSelect: (id: string | null) => void; onCity: (id: string) => void; onViewport: (v: { bbox: string; zoom: number }) => void; onFail?: () => void;
 }
 
@@ -42,10 +44,10 @@ export default function GoogleLiveMap(p: LiveMapProps) {
 
   function fit() {
     const { map, g } = st.current; if (!map) return;
-    const b = p.view === "city" && p.city ? zonesBounds(p.city, p.zones) : ZAMBIA;
+    const b = p.view === "city" && p.city ? zonesBounds(p.city, p.zones) : p.bounds ?? ZAMBIA;
     map.fitBounds(new g.LatLngBounds({ lat: b.south, lng: b.west }, { lat: b.north, lng: b.east }), 0);
   }
-  useEffect(fit, [p.view, p.city?.id, p.zones.map((z) => z.id).join(",")]);
+  useEffect(fit, [p.view, p.city?.id, p.zones.map((z) => z.id).join(","), p.bounds ? Object.values(p.bounds).join(",") : ""]);
 
   function drawZones() {
     const s = st.current; if (!s.map) return;

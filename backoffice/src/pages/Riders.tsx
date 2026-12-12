@@ -23,6 +23,10 @@ export default function Riders() {
   const rtdb = admin?.scoped ? null : rtdbAll;
   const [view, setView] = useState<View>("city");
   const [cities, setCities] = useState<HierCity[]>([]);
+  // Country first (as on Zones & cities); the city list is that country's activated cities only.
+  const [countries, setCountries] = useState<{ code: string; name: string; cities_active: number }[]>([]);
+  const [cc, setCc] = useState("ZM");
+  const [loadedCc, setLoadedCc] = useState<string | null>(null);
   const [cityId, setCityId] = useState("lusaka");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [zoneId, setZoneId] = useState("");
@@ -40,15 +44,27 @@ export default function Riders() {
   const [, tick] = useState(0);
   const viewport = useRef<{ bbox: string; zoom: number } | null>(null);
 
-  // Cities for the selector (and the zone list) from the hierarchy.
+  // Countries set up under Zones & cities (with how many cities are activated in each).
   useEffect(() => {
-    callAdmin<{ provinces: { cities: HierCity[] }[] }>("admin_geoHierarchy", {})
-      .then((h) => { const all = h.provinces.flatMap((p) => p.cities); setCities(all); if (!all.some((c) => c.id === cityId) && all[0]) setCityId((all.find((c) => c.is_active) ?? all[0]).id); })
-      .catch((e) => setError(errText(e)));
+    callAdmin<{ countries: { code: string; name: string; cities_active: number }[] }>("admin_geoCountries", {})
+      .then((r) => setCountries(r.countries)).catch(() => setCountries([{ code: "ZM", name: "Zambia", cities_active: 1 }]));
   }, []);
+  // Cities for the selector (and the zone list): the chosen country's activated cities, exactly as on Zones & cities.
+  useEffect(() => {
+    callAdmin<{ provinces: { cities: HierCity[] }[] }>("admin_geoHierarchy", { countryCode: cc })
+      .then((h) => {
+        const active = h.provinces.flatMap((p) => p.cities).filter((c) => (c.is_active ?? c.isActive) !== false);
+        setCities(active); setLoadedCc(cc);
+        setCityId((cur) => active.some((c) => c.id === cur) ? cur : active[0]?.id ?? "");
+      })
+      .catch((e) => setError(errText(e)));
+  }, [cc]);
+  const countryName = countries.find((c) => c.code === cc)?.name ?? (cc === "ZM" ? "Zambia" : cc);
+  const activeIds = useMemo(() => cities.map((c) => c.id), [cities]);
 
   /* ---------------------------------------------------------------- city view */
   const loadCity = useCallback(async () => {
+    if (!cityId) { setCity(null); setZones([]); setRiders({}); return; }
     try {
       const all: MapRider[] = []; let after: string | null = null; let first: CityPayload | null = null;
       for (let page = 0; page < 5; page++) { // up to 5 000 riders
@@ -65,6 +81,7 @@ export default function Riders() {
     if (view !== "city") return;
     setRiders({}); setSelected(null); setTrail(null); setZoneId("");
     loadCity();
+    if (!cityId) return;
     let polling: ReturnType<typeof setInterval> | null = null;
     const startPolling = () => { if (!polling) polling = setInterval(loadCity, POLL_MS); setLive("polling"); };
     const stopPolling = () => { if (polling) clearInterval(polling); polling = null; setLive("live"); };
@@ -92,10 +109,12 @@ export default function Riders() {
   const loadCountry = useCallback(async () => {
     try {
       const v = viewport.current;
-      const r = await callAdmin<CountryPayload>("admin_mapCountry", { status, ...(v ? { bbox: v.bbox, zoom: v.zoom } : { zoom: 6 }) });
-      setCountry({ riders: r.riders, clusters: r.clusters, cities: r.cities }); setUpdatedAt(r.at); setError("");
+      if (loadedCc !== cc) return;
+      if (!activeIds.length) { setCountry({ riders: [], clusters: [], cities: [] }); return; }
+      const r = await callAdmin<CountryPayload>("admin_mapCountry", { status, cityIds: activeIds, ...(v ? { bbox: v.bbox, zoom: v.zoom } : { zoom: 6 }) });
+      setCountry({ riders: r.riders, clusters: r.clusters, cities: r.cities.filter((c) => activeIds.includes(c.id)) }); setUpdatedAt(r.at); setError("");
     } catch (e) { setError(errText(e)); }
-  }, [status]);
+  }, [status, activeIds, loadedCc, cc]);
   useEffect(() => {
     if (view !== "country") return;
     setSelected(null); setTrail(null); loadCountry();
@@ -134,18 +153,28 @@ export default function Riders() {
   const openCity = (id: string) => { setCityId(id); setView("city"); };
 
   const MapView = useGoogle ? GoogleLiveMap : SvgLiveMap;
-  const cityList = cities.length ? cities : city ? [{ ...city, zones }] : [];
+  const cityList = cities;
+  // Country view frames the activated cities of the chosen country (Zambia's outline when none are known yet).
+  const countryBounds = useMemo(() => {
+    if (!cities.length) return null;
+    const lat = cities.map((c) => c.centroid.lat), lng = cities.map((c) => c.centroid.lng), pad = 0.6;
+    return { south: Math.min(...lat) - pad, north: Math.max(...lat) + pad, west: Math.min(...lng) - pad, east: Math.max(...lng) + pad };
+  }, [cities]);
 
   return <Page title="Riders & live map"
-    sub={`${totals.online} online · ${totals.on_delivery} on delivery · ${totals.offline} inactive${view === "city" && city ? ` in ${city.name}` : " in Zambia"}`}
+    sub={`${totals.online} online · ${totals.on_delivery} on delivery · ${totals.offline} inactive${view === "city" && city ? ` in ${city.name}, ${countryName}` : ` in ${countryName}`}`}
     right={<span className={`livemap-mode ${live}`} title={live === "live" ? "Positions stream in (batched every 3 s)" : "Realtime unavailable: refreshing every 15 s"}>
       <i />{live === "live" ? "Live" : "Polling every 15 s"}{updatedAt ? ` · ${ago(updatedAt)}` : ""}</span>}>
     <div className="livemap-bar toolbar">
       <div className="seg" role="tablist" aria-label="Map view">
         {(["city", "country"] as View[]).map((v) => <button key={v} role="tab" aria-selected={view === v} className={view === v ? "on" : ""} onClick={() => setView(v)}>{v === "city" ? "City" : "Country"}</button>)}
       </div>
-      {view === "city" && <select aria-label="City" value={cityId} onChange={(e) => setCityId(e.target.value)}>
-        {cityList.map((c) => <option key={c.id} value={c.id}>{c.name}{(c.is_active ?? c.isActive) === false ? " (inactive)" : ""}</option>)}
+      <select aria-label="Country" value={cc} onChange={(e) => { setCc(e.target.value); setSelected(null); setZoneId(""); }}>
+        {(countries.length ? countries : [{ code: "ZM", name: "Zambia", cities_active: 0 }]).map((c) =>
+          <option key={c.code} value={c.code}>{c.name}{c.cities_active ? ` · ${c.cities_active} active cit${c.cities_active === 1 ? "y" : "ies"}` : " · no active cities"}</option>)}
+      </select>
+      {view === "city" && <select aria-label="City" value={cityId} disabled={!cityList.length} onChange={(e) => setCityId(e.target.value)}>
+        {cityList.length ? cityList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>) : <option value="">No active cities</option>}
       </select>}
       <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as StatusFilter)}>
         <option value="all">All riders</option><option value="active">Active (online + on delivery)</option><option value="inactive">Inactive (last known)</option>
@@ -169,12 +198,14 @@ export default function Riders() {
               <span>{z.name}{z.is_active === false && <em> · off</em>}</span>
               <span className="zc">{c ? <><b className="o">{c.active}</b><b className="d">{c.on_delivery}</b><b className="x">{c.inactive}</b></> : <b className="x">0</b>}</span>
             </button></li>; })}
-            {!zones.length && <li className="empty">No zones in this city yet. Seed them on the Zones page.</li>}</ul>
+            {!cityList.length && loadedCc === cc && <li className="empty">No activated cities in {countryName} yet. Add and activate zones under Zones &amp; cities.</li>}
+            {!!cityList.length && !zones.length && <li className="empty">No zones in this city yet. Add them under Zones &amp; cities.</li>}</ul>
         </> : <>
           <h3>Cities</h3>
           <ul>{country.cities.map((c) => { const n = c.rider_counts;
             return <li key={c.id}><button onClick={() => openCity(c.id)}><span>{c.name}{(c.is_active ?? c.isActive) === false && <em> · inactive</em>}</span>
-              <span className="zc">{n ? <><b className="o">{n.active}</b><b className="d">{n.on_delivery}</b><b className="x">{n.inactive}</b></> : null}</span></button></li>; })}</ul>
+              <span className="zc">{n ? <><b className="o">{n.active}</b><b className="d">{n.on_delivery}</b><b className="x">{n.inactive}</b></> : null}</span></button></li>; })}
+            {!country.cities.length && <li className="empty">No activated cities in {countryName} yet. Add and activate zones under Zones &amp; cities.</li>}</ul>
           <p className="hint">Zoom in to an area (level 10+) to see individual riders.</p>
         </>}
       </aside>
@@ -182,7 +213,7 @@ export default function Riders() {
       <div className="livemap-map">
         <MapView view={view} city={view === "city" ? city : null} zones={view === "city" ? mapZones : []} zoneCounts={zoneCounts} riders={shown}
           clusters={view === "country" ? country.clusters : []} cities={view === "country" ? country.cities : []} selected={selected} trail={trail}
-          onSelect={setSelected} onCity={openCity} onViewport={onViewport} onFail={() => setUseGoogle(false)} />
+          bounds={countryBounds} onSelect={setSelected} onCity={openCity} onViewport={onViewport} onFail={() => setUseGoogle(false)} />
       </div>
 
       {sel && <RiderCard r={sel} zone={zoneName(sel.zone_id)} onClose={() => setSelected(null)} trailOn={!!trail}

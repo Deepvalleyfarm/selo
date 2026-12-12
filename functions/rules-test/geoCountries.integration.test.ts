@@ -75,6 +75,13 @@ describe("Country › City › Zone", () => {
     const view = await call(C.admin_geoCountry, admin("dispatcher", { countryCode: "NA" }));
     expect(view.cities[0]).toMatchObject({ id: "na-windhoek", set_up: true, is_active: true });
     expect(view.cities[0].zones.map((x: any) => x.name)).toEqual(["Klein Windhoek"]);
+    // Riders & live map: picking Namibia lists Namibia's cities only, Windhoek activated, exactly as on Zones & cities.
+    const h = await call(A.admin_geoHierarchy, admin("dispatcher", { countryCode: "NA" }));
+    const hc = h.provinces.flatMap((p: any) => p.cities);
+    expect(h.country).toMatchObject({ code: "NA", name: "Namibia" });
+    expect(hc.every((c: any) => c.country_code === "NA")).toBe(true);
+    expect(hc.find((c: any) => c.id === "na-windhoek")).toMatchObject({ is_active: true });
+    expect(hc.some((c: any) => c.id === "lusaka")).toBe(false);
     // The city is now a service city of Namibia (parcels, logistics), with the zone as its neighbourhood.
     ST._resetGeoCache();
     expect((await L.serviceCities("NA")).find((c) => c.id === "na-windhoek")?.neighbourhoods).toEqual(["Klein Windhoek"]);

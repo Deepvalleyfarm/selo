@@ -64,8 +64,11 @@ export const admin_geoHierarchy = onCall(async (req) => {
   // Area-limited admins see only the provinces, cities and zones in their scope.
   const vis = (z: { id: string; cityId: string }) => inScope(scope, areaChain(geo, { zoneId: z.id }));
   const zones = geo.zones.filter(vis), cityIds = visibleCities(scope, geo);
-  const cities = geo.cities.filter((c) => !cityIds || cityIds.has(c.id));
-  const provinces = geo.provinces.filter((p) => scope === null || cities.some((c) => c.provinceId === p.id));
+  // Optional country: only that country's provinces and cities (the same Country › City set-up as Zones & cities).
+  const cc = /^[A-Z]{2}$/.test(String(req.data?.countryCode ?? "")) ? String(req.data.countryCode) : null;
+  const ccOf = (provinceId: string) => geo.provinces.find((p) => p.id === provinceId)?.countryCode ?? HOME;
+  const cities = geo.cities.filter((c) => (!cityIds || cityIds.has(c.id)) && (!cc || ccOf(c.provinceId) === cc));
+  const provinces = geo.provinces.filter((p) => (!cc || p.countryCode === cc) && (scope === null || cities.some((c) => c.provinceId === p.id)));
   const per: Record<string, { active: number; inactive: number }> = {};
   for (const d of locs.docs) {
     const s = d.get("status") as RiderMapStatus, z = isActiveStatus(s) ? d.get("zoneId") : d.get("lastOnlineZoneId") ?? d.get("zoneId");
@@ -76,9 +79,10 @@ export const admin_geoHierarchy = onCall(async (req) => {
     .map((z) => ({ id: z.id, name: z.name, type: z.type, centroid: z.centroid, radius_m: z.radiusM, is_active: z.isActive, boundary_source: z.boundarySource,
       delivery_fee_tier: z.deliveryFeeTier ?? null, rider_counts: per[z.id] ?? { active: 0, inactive: 0 } }));
   const cityOut = (provinceId: string | null) => cities.filter((c) => (provinceId ? c.provinceId === provinceId : !provinces.some((p) => p.id === c.provinceId)))
-    .map((c) => { const zs = zoneOut(c.id); return { id: c.id, name: c.name, centroid: c.centroid, default_zoom: c.defaultZoom, is_active: c.isActive, zones: zs,
+    .map((c) => { const zs = zoneOut(c.id); return { id: c.id, name: c.name, centroid: c.centroid, default_zoom: c.defaultZoom, is_active: c.isActive, country_code: ccOf(c.provinceId), zones: zs,
       rider_counts: zs.reduce((a, z) => ({ active: a.active + z.rider_counts.active, inactive: a.inactive + z.rider_counts.inactive }), { active: 0, inactive: 0 }) }; });
-  return { country: { code: "ZM", name: "Zambia" }, seeded: provinces.length > 0,
+  const countryName = !cc || cc === HOME ? "Zambia" : (await db.doc(`countries/${cc}`).get()).get("name") ?? cc;
+  return { country: { code: cc ?? HOME, name: countryName }, seeded: provinces.length > 0,
     provinces: [...provinces.map((p) => ({ id: p.id, name: p.name, centroid: p.centroid, is_active: p.isActive, cities: cityOut(p.id) })),
       ...(cityOut(null).length ? [{ id: "unassigned", name: "Other cities", centroid: null, is_active: false, cities: cityOut(null) }] : [])] };
 });
@@ -121,7 +125,7 @@ export const admin_mapCity = onCall(async (req) => {
 export const admin_mapCountry = onCall(async (req) => {
   const { scope } = await requireScopedAdmin(req, ...MAP_ROLES);
   const status = statusFilter(req.data?.status), zoom = Math.max(4, Math.min(20, Number(req.data?.zoom) || 6)), bbox = parseBbox(req.data?.bbox);
-  const cityIds = Array.isArray(req.data?.cityIds) ? (req.data.cityIds as unknown[]).map(String).slice(0, 30) : null;
+  const cityIds = Array.isArray(req.data?.cityIds) ? (req.data.cityIds as unknown[]).map(String).slice(0, 200) : null;
   const s = await snapshot();
   const keep = (st: RiderMapStatus) => status === "all" || (status === "active" ? isActiveStatus(st) : !isActiveStatus(st));
   // Area-limited admins: only cities fully in scope appear on the country view (zone-limited scopes use the city view).

@@ -12,7 +12,8 @@ const W = 1000, H = 640;
  */
 export default function SvgLiveMap(p: LiveMapProps) {
   const zoneKey = p.zones.map((z) => z.id).join(",");
-  const base = useMemo<Bounds>(() => (p.view === "city" && p.city ? zonesBounds(p.city, p.zones) : ZAMBIA), [p.view, p.city?.id, zoneKey]);
+  const bKey = p.bounds ? Object.values(p.bounds).join(",") : "";
+  const base = useMemo<Bounds>(() => (p.view === "city" && p.city ? zonesBounds(p.city, p.zones) : p.bounds ?? ZAMBIA), [p.view, p.city?.id, zoneKey, bKey]);
   const [b, setB] = useState<Bounds>(base);
   useEffect(() => setB(base), [base]);
   const drag = useRef<{ x: number; y: number; b: Bounds } | null>(null);

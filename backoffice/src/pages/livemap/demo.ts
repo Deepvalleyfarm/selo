@@ -39,7 +39,10 @@ const sum = (c: Record<string, { active: number; on_delivery: number; inactive: 
   Object.values(c).reduce((a, x) => ({ active: a.active + x.active, on_delivery: a.on_delivery + x.on_delivery, inactive: a.inactive + x.inactive }), { active: 0, on_delivery: 0, inactive: 0 });
 
 export const liveMapDemoFns: Record<string, (d: any) => unknown> = {
-  admin_geoHierarchy: () => { const c = counts();
+  admin_geoHierarchy: (d) => { const c = counts();
+    if (d?.countryCode && d.countryCode !== "ZM") return { country: { code: d.countryCode, name: d.countryCode }, seeded: true, provinces: [{ id: "main", name: "Main", centroid: null, is_active: true,
+      cities: (demoCities[d.countryCode] ?? []).filter((x: any) => x.set_up).map((x: any) => ({ id: x.id ?? x.key, name: x.name, centroid: x.centroid, default_zoom: 12, is_active: x.is_active,
+        zones: x.zones, rider_counts: { active: 0, inactive: 0 } })) }] };
     return { country: { code: "ZM", name: "Zambia" }, seeded: true, provinces: [
       { id: "lusaka-province", name: "Lusaka Province", centroid: CITIES[0].centroid, is_active: true, cities: [{ ...CITIES[0], zones: zoneOut(c).map((z) => ({ ...z, rider_counts: { active: z.rider_counts.active + z.rider_counts.on_delivery, inactive: z.rider_counts.inactive } })), rider_counts: sum(c) }] },
       { id: "copperbelt-province", name: "Copperbelt Province", centroid: null, is_active: false, cities: CITIES.slice(1, 3).map((x) => ({ ...x, zones: [], rider_counts: { active: 0, inactive: 0 } })) },
