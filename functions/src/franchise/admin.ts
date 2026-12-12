@@ -26,8 +26,8 @@ import { audit, notify } from "../util";
 import { geoData } from "../geozones/store";
 import { areaChain, inScope, requireScopedAdmin, validateScope, type Scope } from "./scope";
 import {
-  applyTax, computeStatus, DEFAULT_FEE_PARTIES, DEFAULT_SUB_POLICY, dueReminder, hasOperatingAccess, MARKET_CATEGORIES, nextTerm, priceTerritories, recommendedFee,
-  ruleAt, ruleProblems, TERRITORY_TYPES, type FeeRule, type SubPolicy, type SubStatus, type TaxConfig, type Territory,
+  applyTax, computeStatus, DEFAULT_FEE_PARTIES, DEFAULT_SUB_POLICY, dueReminder, hasOperatingAccess, MARKET_CATEGORIES, nextTerm, priceSubscription, priceTerritories, recommendedFee,
+  ruleAt, ruleProblems, TERRITORY_TYPES, type FeeRule, type QuoteLine, type SubPolicy, type SubStatus, type TaxConfig, type Territory,
 } from "./model";
 import { assignmentAt, type AssignmentLike } from "./successionModel";
 
@@ -284,6 +284,7 @@ export const admin_feeRule_save = onCall(async (req) => {
     renewalDiscountPct: Number(d.renewalDiscountPct ?? 0),
     promo: d.promo ? { pct: Number(d.promo.pct), fromMs: int(d.promo.fromMs), toMs: int(d.promo.toMs), label: str(d.promo.label, 40) } : null,
     parties: { ...DEFAULT_FEE_PARTIES, ...(d.parties ?? {}), accounting: "franchise_subscription_revenue" },
+    ...quoteFields(d),
   };
   if (rule.indicatorMin === undefined) delete rule.indicatorMin;
   if (rule.indicatorMax === undefined) delete rule.indicatorMax;
@@ -293,6 +294,28 @@ export const admin_feeRule_save = onCall(async (req) => {
   await audit(a, "franchise.fee_rule_create", `franchiseFeeRules/${ref.id}`, null, rule, ip(req));
   return { ok: true, id: ref.id };
 });
+
+/** Territory Partner quoting fields of a fee rule (components, durations, categories, validity, application fee). Only set keys are stored. */
+function quoteFields(d: any): Partial<FeeRule> {
+  const out: Partial<FeeRule> = {};
+  const slug = (v: unknown) => str(v, 30).toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+  if (Array.isArray(d.components)) out.components = d.components.slice(0, 20).map((c: any) => {
+    const mode = c?.price?.mode;
+    const price = mode === "pct_of_territory" ? { mode, pct: Number(c.price.pct) } : mode === "by_type"
+      ? { mode, byType: Object.fromEntries(Object.entries(c.price.byType ?? {}).filter(([, v]) => v !== "" && v != null).map(([k, v]) => [k, int(v)])) }
+      : { mode: "fixed", amount: int(c?.price?.amount) };
+    return { id: slug(c?.id), label: str(c?.label, 60), price, active: c?.active !== false };
+  });
+  if (Array.isArray(d.componentBundles)) out.componentBundles = d.componentBundles.slice(0, 5).map((b: any) => ({ minComponents: int(b.minComponents), discountPct: Number(b.discountPct) }));
+  if (Array.isArray(d.durations)) out.durations = d.durations.slice(0, 6).map((x: any) => ({ months: int(x.months), label: str(x.label, 40) || `${int(x.months)} months`, discountPct: Number(x.discountPct ?? 0) }));
+  if (Array.isArray(d.partnerCategories)) out.partnerCategories = d.partnerCategories.slice(0, 10).map((x: any) => ({ id: slug(x.id), label: str(x.label, 60), adjustmentPct: Number(x.adjustmentPct ?? 0) }));
+  if (d.quoteValidityDays != null && d.quoteValidityDays !== "") out.quoteValidityDays = int(d.quoteValidityDays);
+  if (d.applicationFeeMinor != null && d.applicationFeeMinor !== "") out.applicationFeeMinor = int(d.applicationFeeMinor);
+  if (d.collectAtApplication != null) out.collectAtApplication = d.collectAtApplication === true;
+  if (d.paymentFrequency != null) out.paymentFrequency = d.paymentFrequency;
+  if (d.refundTerms != null) out.refundTerms = str(d.refundTerms, 1000);
+  return out;
+}
 
 export const admin_feeRule_retire = onCall(async (req) => {
   const a = await superOnly(req);
@@ -337,12 +360,39 @@ export const admin_franchise_quote = onCall(async (req) => {
 let invoiceSeq = 0;
 const invoiceNumber = () => `FRS-${new Date().getUTCFullYear()}-${Date.now().toString(36).toUpperCase()}${(invoiceSeq++ % 36).toString(36).toUpperCase()}`;
 
+/** What a subscription was bought with in a Territory Partner quote (components, duration, category); renewals price the same selection. */
+export type Selection = { componentIds: string[]; durationMonths: number; categoryId: string | null };
+/** Approved lines of a locked application quote: the invoice is built from them, never repriced. */
+export type FromQuote = { quoteRef: string; ruleId: string; currency: string; taxMode: string; taxLabel: string | null; lines: QuoteLine[]; selection: Selection };
+
+/** Invoice from a locked quote's approved lines: the amounts the applicant was quoted, line for line. */
+function invoiceFromQuote(q: FromQuote, opts: { termLabel: string; dueMs: number; negotiated?: { amount: number; reason: string } | null }) {
+  const sum = (f: (l: QuoteLine) => number) => q.lines.reduce((a, l) => a + f(l), 0);
+  const listTotal = sum((l) => l.listAmount), adj = sum((l) => l.adjustment), tax = sum((l) => l.tax), total = sum((l) => l.total);
+  const pre = listTotal + adj;
+  return { number: invoiceNumber(), kind: "initial", term: opts.termLabel, currency: q.currency, ruleId: q.ruleId, quoteRef: q.quoteRef, termMonths: q.selection.durationMonths,
+    lines: q.lines.map((l) => ({ territoryId: l.territoryId, name: l.componentId ? `${l.territoryName} — ${l.componentLabel}` : l.territoryName, amount: l.listAmount, note: l.note,
+      basis: l.basis, lineId: l.lineId, componentId: l.componentId, adjustment: l.adjustment, tax: l.tax, total: l.total })),
+    listTotal, discounts: adj ? [{ label: `Discounts and adjustments (quote ${q.quoteRef})`, amount: -adj }] : [], computedTotal: pre, negotiated: null,
+    netNgwee: q.taxMode === "exclusive" ? pre : total - tax, taxNgwee: tax, taxLabel: q.taxLabel, taxMode: q.taxMode, totalNgwee: total, paidNgwee: 0, status: "ISSUED", dueMs: opts.dueMs,
+    issuedAt: FieldValue.serverTimestamp(), receipts: [] };
+}
+
 /** Build an invoice (priced now, tax per country). negotiated replaces the computed total (recorded with reason). */
-async function buildInvoice(territoryIds: string[], opts: { renewal: boolean; negotiated?: { amount: number; reason: string } | null; termLabel: string; dueMs: number }) {
+async function buildInvoice(territoryIds: string[], opts: { renewal: boolean; negotiated?: { amount: number; reason: string } | null; termLabel: string; dueMs: number;
+  selection?: Selection | null }) {
   const ts = await territoriesById(territoryIds);
   const cc = ts[0].countryCode;
   const c = await country(cc);
   const rule = ruleAt(await loadRules(cc), cc, Date.now());
+  if (opts.selection) {
+    // A subscription bought through a Territory Partner quote renews the same components, duration and category.
+    const q = priceSubscription(ts, rule, { atMs: Date.now(), renewal: opts.renewal, ...opts.selection, tax: c.tax });
+    if (q.problems.length) throw new HttpsError("failed-precondition", q.problems.join(" "));
+    const inv = invoiceFromQuote({ quoteRef: "renewal", ruleId: q.ruleId, currency: q.currency, taxMode: c.tax.mode, taxLabel: c.tax.label || null, lines: q.lines, selection: opts.selection },
+      { termLabel: opts.termLabel, dueMs: opts.dueMs });
+    return { invoice: { ...inv, kind: opts.renewal ? "renewal" : "initial", quoteRef: null, discounts: q.adjustments.map((x) => ({ label: x.label, amount: -x.amount })) }, rule, policy: c.policy as SubPolicy, countryCode: cc };
+  }
   const p = priceTerritories(ts, rule, { atMs: Date.now(), renewal: opts.renewal });
   if (p.problems.length) throw new HttpsError("failed-precondition", p.problems.join(" "));
   const amount = opts.negotiated ? opts.negotiated.amount : p.total;
@@ -359,7 +409,7 @@ async function buildInvoice(territoryIds: string[], opts: { renewal: boolean; ne
  * to the partner; from an approved application (Phase 5) they are assigned only at activation, after acceptance and payment.
  */
 export async function createSubscription(by: string, d: { partnerOrgId: string; territoryIds: string[]; negotiatedNgwee?: number | null; negotiatedReason?: string; legalEntity?: string;
-  applicationId?: string | null }, opts: { requireAssigned: boolean }) {
+  applicationId?: string | null; fromQuote?: FromQuote | null }, opts: { requireAssigned: boolean }) {
   const partnerOrgId = str(d.partnerOrgId, 80);
   const org = (await db.doc(`orgs/${partnerOrgId}`).get()).data();
   if (!org || org.kind !== PARTNER_KIND) throw new HttpsError("failed-precondition", "Choose a Territory Partner organisation.");
@@ -379,7 +429,12 @@ export async function createSubscription(by: string, d: { partnerOrgId: string; 
   const negotiated = d.negotiatedNgwee != null ? { amount: int(d.negotiatedNgwee), reason: str(d.negotiatedReason, 300) } : null;
   if (negotiated && (!(negotiated.amount >= 0) || negotiated.reason.length < 5)) throw new HttpsError("invalid-argument", "A negotiated fee needs an amount and a reason.");
   const c = await country(ts[0].countryCode);
-  const b = await buildInvoice(territoryIds, { renewal: false, negotiated, termLabel: "First year", dueMs: Date.now() + c.policy.invoiceDueDays * DAY });
+  const fq = d.fromQuote ?? null;
+  if (fq && negotiated) throw new HttpsError("invalid-argument", "A quoted application is invoiced at its quote. Don't enter a negotiated fee.");
+  const dueMs = Date.now() + c.policy.invoiceDueDays * DAY;
+  const termLabel = fq && fq.selection.durationMonths !== 12 ? `First term (${fq.selection.durationMonths} months)` : "First year";
+  const b = fq ? { invoice: invoiceFromQuote(fq, { termLabel, dueMs }) as any, rule: { id: fq.ruleId }, policy: c.policy as SubPolicy, countryCode: ts[0].countryCode }
+    : await buildInvoice(territoryIds, { renewal: false, negotiated, termLabel, dueMs });
   const sub = SUBS().doc();
   const inv = sub.collection("invoices").doc();
   await db.runTransaction(async (tx) => {
@@ -388,7 +443,8 @@ export async function createSubscription(by: string, d: { partnerOrgId: string; 
       annualNgwee: b.invoice.totalNgwee, paidNgwee: 0, outstandingNgwee: b.invoice.totalNgwee, startMs: null, expiresMs: null, renewalMs: null,
       graceDays: b.policy.graceDays, status: "PENDING", manual: null, currentInvoiceId: inv.id, renewalInvoiceId: null, remindersSent: [],
       statusHistory: [{ status: "PENDING", atMs: Date.now(), by, reason: d.applicationId ? `Application ${d.applicationId} approved` : "Created" }], suspensions: [], reinstatements: [],
-      applicationId: d.applicationId ?? null, createdBy: by, createdAt: FieldValue.serverTimestamp() });
+      applicationId: d.applicationId ?? null, quoteRef: fq?.quoteRef ?? null, selection: fq?.selection ?? null, termMonths: fq?.selection.durationMonths ?? 12,
+      createdBy: by, createdAt: FieldValue.serverTimestamp() });
     tx.set(inv, b.invoice);
     tx.update(db.doc(`franchiseFeeRules/${b.rule!.id}`), { usedAt: FieldValue.serverTimestamp() });
   });
@@ -435,28 +491,40 @@ export async function onFranchisePayment(reference: string, ok: boolean, paidAtM
   const m = /^SELO-FRS-([^-]+)-([^-]+)-(\d+)$/.exec(reference);
   if (!m || !ok) return "ignored";
   const [, subId, invId, n] = m;
+  return settleInvoice(subId, invId, reference, { pendingN: n }, paidAtMs);
+}
+
+/**
+ * Record money against an invoice, once per reference: a Lipila collection (pendingN) or a subscription deposit paid with
+ * the partner's application and applied when the partner proceeds (amountNgwee, source "application_deposit").
+ */
+export async function settleInvoice(subId: string, invId: string, reference: string, src: { pendingN?: string; amountNgwee?: number; source?: string; wallet?: string | null;
+  quoteRef?: string | null; paymentReference?: string | null }, paidAtMs = Date.now()) {
+  const n = src.pendingN ?? "";
   const subRef = SUBS().doc(subId), invRef = subRef.collection("invoices").doc(invId), payRef = subRef.collection("payments").doc(reference);
   const res = await db.runTransaction(async (tx) => {
     const [sub, inv, pay] = await Promise.all([tx.get(subRef), tx.get(invRef), tx.get(payRef)]);
     if (pay.exists) return "duplicate";
     if (!sub.exists || !inv.exists) return "unknown";
     const i = inv.data()!, s = sub.data()!;
-    const pend = i.pending?.[n];
-    if (!pend) return "unknown";
+    const pend = src.pendingN ? i.pending?.[n] : { amountNgwee: src.amountNgwee, wallet: src.wallet ?? null };
+    if (!pend || !(Number(pend.amountNgwee) > 0)) return "unknown";
     const amount = Math.min(Number(pend.amountNgwee), i.totalNgwee - i.paidNgwee);
+    if (!(amount > 0)) return "nothing_due";
     const paid = i.paidNgwee + Math.max(0, amount);
     const fully = paid >= i.totalNgwee;
     const receipt = fully ? `RCT-${i.number}` : null;
-    tx.set(payRef, { reference, invoiceId: invId, amountNgwee: amount, currency: i.currency, method: "mobile_money", provider: "lipila", wallet: pend.wallet ?? null, paidAtMs, createdAt: FieldValue.serverTimestamp() });
+    tx.set(payRef, { reference, invoiceId: invId, amountNgwee: amount, currency: i.currency, method: "mobile_money", provider: "lipila", wallet: pend.wallet ?? null, paidAtMs,
+      source: src.source ?? "invoice_collection", quoteRef: src.quoteRef ?? i.quoteRef ?? null, paymentReference: src.paymentReference ?? reference, createdAt: FieldValue.serverTimestamp() });
     tx.update(invRef, { paidNgwee: paid, status: fully ? "PAID" : "PART_PAID", ...(fully ? { paidAtMs, receipts: FieldValue.arrayUnion(receipt) } : {}) });
     // Separate ledger: franchise subscription money only.
     tx.set(db.doc(`franchiseLedger/${reference}`), { type: "subscription_payment", subscriptionId: subId, invoiceId: invId, partnerOrgId: s.partnerOrgId, countryCode: s.countryCode,
       currency: i.currency, amountNgwee: amount, netNgwee: Math.round((amount * i.netNgwee) / Math.max(1, i.totalNgwee)), taxNgwee: amount - Math.round((amount * i.netNgwee) / Math.max(1, i.totalNgwee)),
-      reference, receipt, at: FieldValue.serverTimestamp(), atMs: paidAtMs });
+      reference, receipt, source: src.source ?? "invoice_collection", quoteRef: src.quoteRef ?? i.quoteRef ?? null, at: FieldValue.serverTimestamp(), atMs: paidAtMs });
     const upd: Record<string, unknown> = { paidNgwee: FieldValue.increment(amount), outstandingNgwee: FieldValue.increment(-amount), lastPaymentAtMs: paidAtMs };
     if (fully) {
       const policy = { ...DEFAULT_SUB_POLICY, graceDays: s.graceDays ?? DEFAULT_SUB_POLICY.graceDays };
-      const term = nextTerm(i.kind === "renewal" ? s.expiresMs : null, paidAtMs, policy);
+      const term = nextTerm(i.kind === "renewal" ? s.expiresMs : null, paidAtMs, policy, Number(i.termMonths ?? s.termMonths ?? 12));
       Object.assign(upd, { startMs: i.kind === "renewal" && s.startMs ? s.startMs : term.startMs, termStartMs: term.startMs, expiresMs: term.expiresMs, renewalMs: term.expiresMs,
         renewalInvoiceId: null, remindersSent: [], annualNgwee: i.totalNgwee });
       if (!s.manual) {
@@ -493,7 +561,7 @@ export async function issueRenewal(subId: string, by: string) {
   if (s.expiresMs == null || ["TERMINATED", "SUSPENDED"].includes(s.status)) throw new HttpsError("failed-precondition", "Only a running subscription can be renewed.");
   const c = await country(s.countryCode);
   const due = Math.min(Date.now() + c.policy.invoiceDueDays * DAY, s.expiresMs);
-  const b = await buildInvoice(s.territoryIds, { renewal: true, termLabel: `Renewal from ${new Date(s.expiresMs).toISOString().slice(0, 10)}`, dueMs: due });
+  const b = await buildInvoice(s.territoryIds, { renewal: true, termLabel: `Renewal from ${new Date(s.expiresMs).toISOString().slice(0, 10)}`, dueMs: due, selection: s.selection ?? null });
   const inv = subRef.collection("invoices").doc();
   await db.runTransaction(async (tx) => {
     const cur = await tx.get(subRef);

@@ -28,7 +28,8 @@ import { requireScopedAdmin } from "./scope";
 import {
   assignTerritory, createSubscription, loadRules, partnerOperatingAccess, PARTNER_KIND, requestInvoicePayment, territoriesById, territoryVisible,
 } from "./admin";
-import { priceTerritories, ruleAt } from "./model";
+import { decideLines, priceTerritories, ruleAt, type LineDecision, type QuoteLine } from "./model";
+import { applyDeposit, feesFor, feesSettled, issueQuote, publicFees, quoteOptions, quoteView, readInput, refreshApplicationQuote, refundLines } from "./quotes";
 import { agreementDocx, docxName } from "./agreementDocx";
 import { STANDARD_AGREEMENT_NOTE, STANDARD_AGREEMENT_SECTIONS, STANDARD_AGREEMENT_TITLE } from "./standardAgreement";
 import { cleanRecipients, maskEmail, sendEmail } from "../rails/email";
@@ -72,10 +73,13 @@ export const partner_publicTerritories = onCall(async () => {
   const now = Date.now();
   const held = new Set(res.docs.filter((r) => Number(r.get("expiresMs")) > now).map((r) => r.id));
   const out = [];
+  const options: Record<string, ReturnType<typeof quoteOptions>> = {};
   for (const d of ts.docs) {
     const t = { id: d.id, ...d.data() } as any;
     if (t.status !== "active" || t.operatingMode === "partner") continue;
     let fee: number | null = null;
+    // What applicants can choose in this country (components, durations, categories, fees) comes from the fee rule in force.
+    if (!options[t.countryCode]) options[t.countryCode] = quoteOptions(ruleAt(await loadRules(t.countryCode), t.countryCode, now));
     if (t.publishFee) {
       const rule = ruleAt(await loadRules(t.countryCode), t.countryCode, now);
       const p = priceTerritories([t], rule, { atMs: now });
@@ -84,7 +88,7 @@ export const partner_publicTerritories = onCall(async () => {
     out.push({ id: t.id, name: t.name, type: t.type, countryCode: t.countryCode, marketCategory: t.marketCategory ?? null, exclusive: !!t.exclusive,
       indicativeFeeNgwee: fee, reserved: t.exclusive && held.has(t.id) });
   }
-  return { territories: out.sort((a, b) => a.name.localeCompare(b.name)) };
+  return { territories: out.sort((a, b) => a.name.localeCompare(b.name)), quoteOptions: options };
 });
 
 /* ------------------------------------------------------------------ applicant */
@@ -136,16 +140,28 @@ export const partner_applicationSubmit = onCall(async (req) => {
     !business.registrationNumber && "the business registration number", !kyc.idDocument && "a photo of your ID", !kyc.businessCertificate && "a photo of the business certificate",
     str(d.operatingPlan, 4000).length < 50 && "an operating plan (at least 50 characters)"].filter(Boolean);
   if (problems.length) throw new HttpsError("invalid-argument", `Please add ${problems.join(", ")}.`);
+  // The fees are quoted by the Global Franchise Control Centre rule in force, never typed in: reuse the applicant's live quote
+  // for exactly this selection, or price one now. Amounts sent by the browser are ignored.
+  const sel = readInput({ ...d, territoryIds });
+  const given = str(d.quoteRef, 40);
+  let quote: Record<string, any> | null = given ? (await db.doc(`franchiseQuotes/${given}`).get()).data() ?? null : null;
+  const same = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+  if (!quote || quote.applicantUid !== uid || quote.status !== "ACTIVE" || Number(quote.expiresMs) <= Date.now() || quote.applicationId || !same(quote.territoryIds, territoryIds)
+    || !same(quote.componentIds, sel.componentIds) || (sel.durationMonths != null && quote.durationMonths !== sel.durationMonths) || (sel.categoryId ?? null) !== (quote.categoryId ?? null))
+    quote = (await issueQuote(uid, sel)).quote;
   const settings = await franchiseSettings();
   const ref = APPS().doc();
   const until = await reserve(ref.id, uid, territoryIds, settings.reservationDays);
   const now = Date.now();
+  await db.doc(`franchiseQuotes/${quote.ref}`).update({ status: "LOCKED", lockedAtMs: now, applicationId: ref.id });
   const referralCode = str(d.referralCode, 20);
   await ref.set({ applicantUid: uid, status: "SUBMITTED", territoryIds, referralCodeEntered: referralCode || null, territoryNames: ts.map((t) => t.name), countryCode: ts[0].countryCode, personal, business, kyc,
     operatingPlan: str(d.operatingPlan, 4000), staffing: { staffCount: Math.max(0, Math.round(Number(d.staffing?.staffCount) || 0)), supportCapacity: str(d.staffing?.supportCapacity, 1000),
       officeAddress: str(d.staffing?.officeAddress, 200) },
     reservation: { expiresMs: until }, checks: { identity: { result: "pending" }, business: { result: "pending" }, suitability: { result: "pending" } }, infoRequests: [],
     history: [{ status: "SUBMITTED", atMs: now, by: uid, note: "Application submitted" }], orgId: null, subscriptionId: null, agreementId: null,
+    quoteRef: quote.ref, selection: { componentIds: quote.componentIds, durationMonths: quote.durationMonths, categoryId: quote.categoryId ?? null }, fees: feesFor(quote as any),
+    decisions: null, lineMoney: {}, refunds: [], quoteHistory: [],
     createdAt: FieldValue.serverTimestamp(), createdAtMs: now, updatedAtMs: now });
   // Growth Network: Territory Partner Acquisition referral (first valid referral; a bad code never blocks the application).
   let referral: string | null = null;
@@ -153,7 +169,9 @@ export const partner_applicationSubmit = onCall(async (req) => {
     try { const { tpAttribute } = await import("../growth/tpReferral"); referral = await tpAttribute(uid, referralCode, { applicationId: ref.id, source: d.referralSource === "link" ? "link" : "code",
       nationalId: personal.nationalId, countryCode: ts[0].countryCode, territoryNames: ts.map((t) => t.name) }); } catch { referral = null; }
   }
-  return { ok: true, applicationId: ref.id, reservedUntilMs: until, referralRecorded: referral === "ACTIVE" || referral === "exists" };
+  const fees = feesFor(quote as any);
+  return { ok: true, applicationId: ref.id, reservedUntilMs: until, referralRecorded: referral === "ACTIVE" || referral === "exists", quote: quoteView({ ...quote, status: "LOCKED" }),
+    paymentDue: fees.payable, quoteRef: quote.ref };
 });
 
 /** The applicant's own applications, without internal review notes. */
@@ -164,7 +182,8 @@ export const partner_applicationMine = onCall(async (req) => {
     return { id: d.id, status: x.status, territoryNames: x.territoryNames, reservation: x.reservation, createdAtMs: x.createdAtMs, orgId: x.orgId, agreementId: x.agreementId,
       subscriptionId: x.subscriptionId, checks: Object.fromEntries(Object.entries(x.checks ?? {}).map(([k, v]: [string, any]) => [k, v.result])),
       infoRequests: (x.infoRequests ?? []).map((r: any) => ({ id: r.id, message: r.message, askedAtMs: r.askedAtMs, response: r.response ?? null })),
-      history: (x.history ?? []).map((h: any) => ({ status: h.status, atMs: h.atMs, note: h.public === false ? "" : h.note })), decisionReason: x.decisionReason ?? null }; })
+      history: (x.history ?? []).map((h: any) => ({ status: h.status, atMs: h.atMs, note: h.public === false ? "" : h.note })), decisionReason: x.decisionReason ?? null,
+      quoteRef: x.quoteRef ?? null, fees: publicFees(x), decisions: x.decisions ?? null, refunds: x.refunds ?? [] }; })
     .sort((a, b) => b.createdAtMs - a.createdAtMs) };
 });
 
@@ -196,7 +215,9 @@ export const partner_applicationWithdraw = onCall(async (req) => {
   if (!["SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(a.status)) throw new HttpsError("failed-precondition", "This application can't be withdrawn now. Contact SeloNaChipa.");
   await ref.update({ status: "WITHDRAWN", updatedAtMs: Date.now(), history: FieldValue.arrayUnion({ status: "WITHDRAWN", atMs: Date.now(), by: uid, note: "Withdrawn by the applicant" }) });
   await release(ref.id, a.territoryIds);
-  return { ok: true };
+  // No appointment: any subscription fee paid with the application goes back (the processing fee is non-refundable).
+  const refund = await refundLines(ref.id, "all_held", "Application withdrawn", uid, "withdrawn");
+  return { ok: true, refund };
 });
 
 /* ------------------------------------------------------------------ admin: review */
@@ -218,7 +239,10 @@ export const admin_partnerApplication = onCall(async (req) => {
   const a = (await APPS().doc(str(req.data?.applicationId, 60)).get()).data();
   if (!a || !(await appVisible(scope, a))) throw new HttpsError("not-found", "Application not found.");
   const agreement = a.agreementId ? (await AGR().doc(a.agreementId).get()).data() : null;
-  return { application: { id: req.data?.applicationId, ...a, createdAt: null }, agreement: agreement ? { id: a.agreementId, status: agreement.status, pilot: agreement.pilot, templateVersion: agreement.templateVersion } : null };
+  const id = str(req.data?.applicationId, 60);
+  const [quote, pays] = await Promise.all([a.quoteRef ? db.doc(`franchiseQuotes/${a.quoteRef}`).get() : null, db.collection("franchiseApplicationPayments").where("applicationId", "==", id).get()]);
+  return { quote: quoteView(quote?.data()), payments: pays.docs.map((p) => ({ id: p.id, ...p.data(), createdAt: null })),
+    application: { id: req.data?.applicationId, ...a, createdAt: null, fees: publicFees(a) }, agreement: agreement ? { id: a.agreementId, status: agreement.status, pilot: agreement.pilot, templateVersion: agreement.templateVersion } : null };
 });
 
 /** Record a verification result. Identity and business checks are compliance's; suitability is operations'. */
@@ -268,10 +292,15 @@ export const admin_partnerApplication_reject = onCall(async (req) => {
   if (!app || !OPEN.includes(app.status)) throw new HttpsError("failed-precondition", "This application is already closed.");
   await ref.update({ status: "REJECTED", decisionReason: reason, updatedAtMs: Date.now(), history: FieldValue.arrayUnion({ status: "REJECTED", atMs: Date.now(), by: a.email, note: reason }) });
   await release(ref.id, app.territoryIds);
+  // Unsuccessful: every subscription fee still held is refunded against the original quote and payment.
+  const refund = await refundLines(ref.id, "all_held", `Application not approved: ${reason}`, a.email, "unsuccessful");
+  if (app.subscriptionId) await db.doc(`franchiseSubscriptions/${app.subscriptionId}`).update({ manual: "TERMINATED", status: "TERMINATED", terminatedAtMs: Date.now(),
+    statusHistory: FieldValue.arrayUnion({ status: "TERMINATED", atMs: Date.now(), by: a.email, reason: "Application rejected" }) });
+  if (app.agreementId) await AGR().doc(app.agreementId).update({ status: "WITHDRAWN" }).catch(() => undefined);
   await notify(app.applicantUid, "SeloNaChipa partner application", "Your partner application wasn't approved. Open the partner portal for details.", "FRANCHISE").catch(() => undefined);
   await (await import("../growth/tpReferral")).tpStageChanged(app.applicantUid, "REJECTED").catch(() => undefined);
-  await audit(a, "franchise.application_reject", `franchiseApplications/${ref.id}`, { status: app.status }, { status: "REJECTED", reason }, ip(req));
-  return { ok: true };
+  await audit(a, "franchise.application_reject", `franchiseApplications/${ref.id}`, { status: app.status }, { status: "REJECTED", reason, refund }, ip(req));
+  return { ok: true, refund };
 });
 
 /**
@@ -287,28 +316,134 @@ export const admin_partnerApplication_approve = onCall(async (req) => {
   const unverified = ["identity", "business", "suitability"].filter((c) => app.checks?.[c]?.result !== "verified");
   if (unverified.length) throw new HttpsError("failed-precondition", `Verify ${unverified.join(", ")} first.`);
   await (await import("../growth/tpReferral")).assertNotReferrer(a.uid, app.applicantUid);
+  if (!feesSettled(app)) throw new HttpsError("failed-precondition", "The applicant hasn't paid what is due with the application yet.");
   const templateId = str(req.data?.templateId, 60);
   const tpl = await usableTemplate(templateId);
+  // The quote: honoured as paid, or as submitted while still valid; an unpaid quote that expired is recalculated first.
+  if (app.quoteRef) await refreshApplicationQuote(ref.id, a.email);
+  const fresh = (await ref.get()).data()!;
+  const quote = fresh.quoteRef ? (await db.doc(`franchiseQuotes/${fresh.quoteRef}`).get()).data() : null;
+  const plan = quote ? decide(quote.lines as QuoteLine[], req.data?.decisions) : null;
+  const approvedTerritories = plan ? plan.approvedTerritories : app.territoryIds as string[];
+  const negotiated = req.data?.negotiatedNgwee != null;
+  if (plan && negotiated && (plan.rejected.length || plan.pending.length)) throw new HttpsError("invalid-argument", "A negotiated fee can't be combined with a partial approval.");
   const orgRef = db.collection("orgs").doc();
   await orgRef.set({ kind: PARTNER_KIND, name: app.business.legalName, legalName: app.business.legalName, registrationNumber: app.business.registrationNumber, tpin: app.business.tpin,
     countryCode: app.countryCode, ownerUid: app.applicantUid, payoutMsisdn: app.personal?.msisdn ?? null, status: "onboarding", applicationId: ref.id, support: null, createdBy: a.email, createdAt: FieldValue.serverTimestamp() });
-  await db.doc(`orgMembers/${orgRef.id}_${app.applicantUid}`).set({ orgId: orgRef.id, uid: app.applicantUid, kind: PARTNER_KIND, role: "owner", territoryIds: app.territoryIds, status: "active",
+  await db.doc(`orgMembers/${orgRef.id}_${app.applicantUid}`).set({ orgId: orgRef.id, uid: app.applicantUid, kind: PARTNER_KIND, role: "owner", territoryIds: approvedTerritories, status: "active",
     addedBy: a.email, createdAt: FieldValue.serverTimestamp() });
   let sub;
   try {
-    sub = await createSubscription(a.email, { partnerOrgId: orgRef.id, territoryIds: app.territoryIds, negotiatedNgwee: req.data?.negotiatedNgwee ?? null, negotiatedReason: req.data?.negotiatedReason,
-      legalEntity: app.business.legalName, applicationId: ref.id }, { requireAssigned: false });
+    sub = await createSubscription(a.email, { partnerOrgId: orgRef.id, territoryIds: approvedTerritories, negotiatedNgwee: req.data?.negotiatedNgwee ?? null, negotiatedReason: req.data?.negotiatedReason,
+      legalEntity: app.business.legalName, applicationId: ref.id,
+      fromQuote: quote && !negotiated ? { quoteRef: quote.ref, ruleId: quote.ruleId, currency: quote.currency, taxMode: quote.tax.mode, taxLabel: quote.tax.label || null,
+        lines: plan!.approvedLines, selection: { componentIds: quote.componentIds, durationMonths: quote.durationMonths, categoryId: quote.categoryId ?? null } } : null }, { requireAssigned: false });
   } catch (e) { await orgRef.delete(); await db.doc(`orgMembers/${orgRef.id}_${app.applicantUid}`).delete(); throw e; }
-  const agr = await issueAgreement(a.email, { orgId: orgRef.id, territoryIds: app.territoryIds, template: tpl, subscriptionId: sub.id, kind: "original", applicationId: ref.id,
+  const agr = await issueAgreement(a.email, { orgId: orgRef.id, territoryIds: approvedTerritories, template: tpl, subscriptionId: sub.id, kind: "original", applicationId: ref.id,
     identityRef: app.checks.identity.reference ?? null });
   const settings = await franchiseSettings();
-  const until = await reserve(ref.id, app.applicantUid, app.territoryIds, settings.reservationDays);
+  const keep = plan ? [...plan.approvedTerritories, ...plan.pendingTerritories] : app.territoryIds;
+  const until = await reserve(ref.id, app.applicantUid, keep, settings.reservationDays);
+  if (plan?.rejectedTerritories.length) await release(ref.id, plan.rejectedTerritories);
+  const partial = plan && (plan.rejected.length || plan.pending.length);
   await ref.update({ status: "APPROVED_IN_PRINCIPLE", orgId: orgRef.id, subscriptionId: sub.id, agreementId: agr.id, reservation: { expiresMs: until }, updatedAtMs: Date.now(),
-    history: FieldValue.arrayUnion({ status: "APPROVED_IN_PRINCIPLE", atMs: Date.now(), by: a.email, note: "Approved in principle: review and accept the agreement, then pay the first invoice." }) });
+    approvedTerritoryIds: approvedTerritories, decisions: plan?.decisions ?? null, decidedBy: a.email, decidedAtMs: Date.now(),
+    history: FieldValue.arrayUnion({ status: "APPROVED_IN_PRINCIPLE", atMs: Date.now(), by: a.email, note: partial
+      ? "Approved in principle in part: review and accept the agreement for the approved selections. Selections not approved are refunded; pending ones stay separate until decided."
+      : "Approved in principle: review and accept the agreement, then pay the first invoice." }) });
+  // Unsuccessful selections: refund their share of any subscription fee paid with the application now.
+  const refund = plan?.rejected.length ? await refundLines(ref.id, plan.rejected, "Selection not approved", a.email, "unsuccessful") : null;
   await notify(app.applicantUid, "Partner application approved in principle", "Open the partner portal to review your agreement and subscription.", "FRANCHISE").catch(() => undefined);
   await (await import("../growth/tpReferral")).tpStageChanged(app.applicantUid, "APPROVED", { orgId: orgRef.id, subscriptionId: sub.id }).catch(() => undefined);
-  await audit(a, "franchise.application_approve", `franchiseApplications/${ref.id}`, { status: app.status }, { orgId: orgRef.id, subscriptionId: sub.id, agreementId: agr.id, pilot: agr.pilot }, ip(req));
-  return { ok: true, orgId: orgRef.id, subscriptionId: sub.id, agreementId: agr.id, pilot: agr.pilot };
+  await audit(a, "franchise.application_approve", `franchiseApplications/${ref.id}`, { status: app.status }, { orgId: orgRef.id, subscriptionId: sub.id, agreementId: agr.id, pilot: agr.pilot,
+    decisions: plan?.decisions ?? null, refund }, ip(req));
+  return { ok: true, orgId: orgRef.id, subscriptionId: sub.id, agreementId: agr.id, pilot: agr.pilot, invoiceTotalNgwee: sub.totalNgwee, refund, pendingLineIds: plan?.pending ?? [] };
+});
+
+type Decision = LineDecision;
+/** decideLines with the reason sent back to the admin as a bad-input error. */
+export function decide(lines: QuoteLine[], raw: unknown) {
+  try { return decideLines(lines, raw); } catch (e) { throw new HttpsError("invalid-argument", (e as Error).message); }
+}
+
+/**
+ * Decide a territory left pending at approval. Rejected: its fee share is refunded. Approved: only before the partner
+ * accepts the agreement and while the first invoice is unpaid — the invoice and agreement are reissued to include it,
+ * at the quoted amounts. After acceptance, a pending territory can only be rejected (it can be applied for again).
+ */
+export const admin_partnerApplication_decidePending = onCall(async (req) => {
+  const a = await superOnly(req);
+  const ref = APPS().doc(str(req.data?.applicationId, 60));
+  const territoryId = str(req.data?.territoryId, 60), decision = req.data?.decision as Decision;
+  const reason = str(req.data?.reason, 300);
+  if (decision !== "approved" && decision !== "rejected") throw new HttpsError("invalid-argument", "Approve or reject the pending territory.");
+  const app = (await ref.get()).data();
+  if (!app?.decisions || app.decisions[territoryId] !== "pending") throw new HttpsError("failed-precondition", "That territory isn't pending on this application.");
+  if (!["APPROVED_IN_PRINCIPLE", "AGREEMENT_ACCEPTED"].includes(app.status)) throw new HttpsError("failed-precondition", "This application is closed.");
+  const quote = (await db.doc(`franchiseQuotes/${app.quoteRef}`).get()).data()!;
+  const lines = (quote.lines as QuoteLine[]).filter((l) => l.territoryId === territoryId);
+  const decisions = { ...app.decisions };
+  if (decision === "rejected") {
+    if (reason.length < 5) throw new HttpsError("invalid-argument", "Give a reason.");
+    for (const l of lines) decisions[l.lineId] = "rejected";
+    await ref.update({ decisions, updatedAtMs: Date.now(), history: FieldValue.arrayUnion({ status: app.status, atMs: Date.now(), by: a.email, note: `Pending territory not approved: ${reason}` }) });
+    await release(ref.id, [territoryId]);
+    const refund = await refundLines(ref.id, lines.map((l) => l.lineId), `Pending selection not approved: ${reason}`, a.email, "unsuccessful");
+    await audit(a, "franchise.application_pending_reject", `franchiseApplications/${ref.id}`, { territoryId, decision: "pending" }, { decision, refund }, ip(req));
+    return { ok: true, refund };
+  }
+  if (app.status !== "APPROVED_IN_PRINCIPLE") throw new HttpsError("failed-precondition", "The partner has already accepted the agreement. Reject this territory (it is refunded) and let them apply for it again.");
+  const subRef = db.doc(`franchiseSubscriptions/${app.subscriptionId}`);
+  const sub = (await subRef.get()).data()!;
+  const invRef = subRef.collection("invoices").doc(sub.currentInvoiceId);
+  const inv = (await invRef.get()).data()!;
+  if (Number(inv.paidNgwee) > 0 || inv.negotiated) throw new HttpsError("failed-precondition", "The first invoice is already paid or negotiated. Reject this territory and let them apply for it again.");
+  const compsGiven = (req.data?.componentDecisions ?? {}) as Record<string, unknown>;
+  for (const l of lines) decisions[l.lineId] = l.componentId ? (compsGiven[l.lineId] === "rejected" ? "rejected" : "approved") : "approved";
+  const approvedLines = (quote.lines as QuoteLine[]).filter((l) => decisions[l.lineId] === "approved");
+  const territories = [...new Set(approvedLines.map((l) => l.territoryId))];
+  const sum = (f: (l: QuoteLine) => number) => approvedLines.reduce((x, l) => x + f(l), 0);
+  const total = sum((l) => l.total), tax = sum((l) => l.tax), pre = sum((l) => l.listAmount + l.adjustment);
+  const old = (await AGR().doc(app.agreementId).get()).data()!;
+  await invRef.update({ lines: approvedLines.map((l) => ({ territoryId: l.territoryId, name: l.componentId ? `${l.territoryName} — ${l.componentLabel}` : l.territoryName, amount: l.listAmount, note: l.note,
+    basis: l.basis, lineId: l.lineId, componentId: l.componentId, adjustment: l.adjustment, tax: l.tax, total: l.total })), listTotal: sum((l) => l.listAmount),
+    discounts: pre - sum((l) => l.listAmount) ? [{ label: `Discounts and adjustments (quote ${quote.ref})`, amount: sum((l) => l.listAmount) - pre }] : [], computedTotal: pre,
+    netNgwee: quote.tax.mode === "exclusive" ? pre : total - tax, taxNgwee: tax, totalNgwee: total, reissuedAtMs: Date.now() });
+  await subRef.update({ territoryIds: territories, annualNgwee: total, outstandingNgwee: total, statusHistory: FieldValue.arrayUnion({ status: sub.status, atMs: Date.now(), by: a.email,
+    reason: `Pending territory ${territoryId} approved; invoice reissued at the quoted amounts` }) });
+  await AGR().doc(app.agreementId).update({ status: "WITHDRAWN", withdrawnReason: "Reissued with a pending territory approved" });
+  const tpl = await usableTemplate(old.templateId);
+  const agr = await issueAgreement(a.email, { orgId: app.orgId, territoryIds: territories, template: tpl, subscriptionId: app.subscriptionId, kind: "original", applicationId: ref.id,
+    identityRef: app.checks?.identity?.reference ?? null });
+  await db.doc(`orgMembers/${app.orgId}_${app.applicantUid}`).update({ territoryIds: territories });
+  await ref.update({ decisions, approvedTerritoryIds: territories, agreementId: agr.id, updatedAtMs: Date.now(),
+    history: FieldValue.arrayUnion({ status: app.status, atMs: Date.now(), by: a.email, note: "A pending territory was approved. Review the reissued agreement." }) });
+  const rejectedComps = lines.filter((l) => decisions[l.lineId] === "rejected").map((l) => l.lineId);
+  const refund = rejectedComps.length ? await refundLines(ref.id, rejectedComps, "Component not approved", a.email, "unsuccessful") : null;
+  await notify(app.applicantUid, "Partner application updated", "Another territory was approved. Open the partner portal to review the updated agreement.", "FRANCHISE").catch(() => undefined);
+  await audit(a, "franchise.application_pending_approve", `franchiseApplications/${ref.id}`, { territoryId, agreementId: app.agreementId }, { agreementId: agr.id, invoiceTotalNgwee: total, refund }, ip(req));
+  return { ok: true, agreementId: agr.id, invoiceTotalNgwee: total, refund };
+});
+
+/**
+ * The applicant declines the appointment after approval in principle (before accepting the agreement): every
+ * subscription fee paid with the application is refunded; the processing fee is kept. The subscription is closed.
+ */
+export const partner_applicationDecline = onCall(async (req) => {
+  const uid = signedIn(req);
+  const ref = APPS().doc(str(req.data?.applicationId, 60));
+  const app = (await ref.get()).data();
+  if (!app || app.applicantUid !== uid) throw new HttpsError("not-found", "Application not found.");
+  if (app.status !== "APPROVED_IN_PRINCIPLE") throw new HttpsError("failed-precondition", "Only an approval you haven't accepted yet can be declined.");
+  const now = Date.now();
+  await ref.update({ status: "DECLINED", updatedAtMs: now, history: FieldValue.arrayUnion({ status: "DECLINED", atMs: now, by: uid, note: "The applicant declined the appointment" }) });
+  if (app.subscriptionId) await db.doc(`franchiseSubscriptions/${app.subscriptionId}`).update({ manual: "TERMINATED", status: "TERMINATED", terminatedAtMs: now,
+    statusHistory: FieldValue.arrayUnion({ status: "TERMINATED", atMs: now, by: uid, reason: "Applicant declined the appointment" }) });
+  if (app.agreementId) await AGR().doc(app.agreementId).update({ status: "WITHDRAWN", withdrawnReason: "Applicant declined" });
+  if (app.orgId) await db.doc(`orgs/${app.orgId}`).update({ status: "closed", closedReason: "Applicant declined the appointment", closedAtMs: now });
+  await release(ref.id, app.territoryIds);
+  const refund = await refundLines(ref.id, "all_held", "Applicant declined the appointment", uid, "declined");
+  return { ok: true, refund };
 });
 
 /* ------------------------------------------------------------------ agreement templates */
@@ -413,8 +548,8 @@ async function schedulesText(subscriptionId: string | null, countryCode: string,
   const inv = sub ? (await db.doc(`franchiseSubscriptions/${subscriptionId}/invoices/${sub.currentInvoiceId}`).get()).data() : null;
   const { currentSchedule } = await import("./commissions");
   const cs = await currentSchedule(countryCode);
-  const subscription = inv ? [...inv.lines.map((l: any) => `${l.name}: ${K(l.amount)} (${l.note})`), ...inv.discounts.map((x: any) => `${x.label}: −${K(x.amount)}`),
-    inv.negotiated ? `Negotiated annual fee: ${K(inv.negotiated.amount)}` : "", inv.taxNgwee ? `${inv.taxLabel || "Tax"}: ${K(inv.taxNgwee)}` : "", `Annual total: ${K(inv.totalNgwee)}, due by ${new Date(inv.dueMs).toISOString().slice(0, 10)}.`,
+  const subscription = inv ? [...inv.lines.map((l: any) => `${l.name}: ${K(l.amount)} (${l.note})`), ...inv.discounts.map((x: any) => `${x.label}: ${x.amount >= 0 ? "−" : "+"}${K(Math.abs(x.amount))}`),
+    inv.negotiated ? `Negotiated annual fee: ${K(inv.negotiated.amount)}` : "", inv.taxNgwee ? `${inv.taxLabel || "Tax"}: ${K(inv.taxNgwee)}` : "", `${inv.termMonths && inv.termMonths !== 12 ? `Total for ${inv.termMonths} months` : "Annual total"}: ${K(inv.totalNgwee)}${inv.quoteRef ? ` (quote ${inv.quoteRef})` : ""}, due by ${new Date(inv.dueMs).toISOString().slice(0, 10)}.`,
     "Renewal, grace and reminders follow the country policy in force."].filter(Boolean).join("\n") : `Territories: ${territoryIds.join(", ")}. Annual fee per the invoice issued with this agreement.`;
   const commission = cs ? [`Schedule ${cs.id}, effective ${new Date(cs.effectiveFromMs).toISOString().slice(0, 10)}.`,
     ...Object.entries(cs.ratesPct).map(([k, v]) => `${k}: ${v}% of qualifying platform revenue`), `Qualifying revenue = platform revenue earned and collected, less ${cs.deductibleCostPct}% deductible costs.`,
@@ -587,11 +722,13 @@ export const admin_partner_activate = onCall(async (req) => {
   const arrangement = str(req.data?.paymentArrangement, 500);
   const paid = sub.paidNgwee >= sub.annualNgwee && sub.annualNgwee > 0;
   if (!paid && arrangement.length < 10) throw new HttpsError("failed-precondition", "The first invoice isn't paid. Record an approved payment arrangement (at least 10 characters) to activate anyway.");
+  if (Object.values(app.decisions ?? {}).includes("pending")) throw new HttpsError("failed-precondition", "Decide the pending territories first (approve before acceptance, or reject and refund).");
+  const assignIds: string[] = app.approvedTerritoryIds ?? app.territoryIds;
   const viaSuccession: string[] = [];
   // The organisation becomes active first: assignTerritory only hands territories to an active partner.
   await db.doc(`orgs/${app.orgId}`).update({ status: "active", activatedBy: a.email, activatedAtMs: Date.now(), paymentArrangement: paid ? null : { note: arrangement, by: a.email, atMs: Date.now() } });
   try {
-    for (const t of app.territoryIds) {
+    for (const t of assignIds) {
       // Phase 7: a territory another operator runs, or one under succession, is handed over only by its succession case.
       const td = (await db.doc(`territories/${t}`).get()).data();
       const cur = td?.currentAssignmentId ? (await db.doc(`territoryAssignments/${td.currentAssignmentId}`).get()).data() : null;
@@ -775,6 +912,8 @@ export const partner_agreementAccept = onCall(async (req) => {
     const a = (await appRef.get()).data();
     if (a?.status === "APPROVED_IN_PRINCIPLE") await appRef.update({ status: "AGREEMENT_ACCEPTED", updatedAtMs: Date.now(),
       history: FieldValue.arrayUnion({ status: "AGREEMENT_ACCEPTED", atMs: Date.now(), by: m.uid, note: "Agreement accepted electronically" }) });
+    // Proceeding with the appointment: the subscription fee paid with the application, for the approved selections, pays the first invoice.
+    if (a) await applyDeposit(result.applicationId);
   }
   // A variation replaces the active agreement in force; an activated partner's new agreement becomes ACTIVE immediately.
   if (result.prev || m.org.status === "active") await ref.update({ status: "ACTIVE", startMs: Date.now() });

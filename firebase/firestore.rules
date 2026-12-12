@@ -186,6 +186,11 @@ service cloud.firestore {
     match /commissionSchedules/{id} { allow read, write: if false; }
     match /franchiseRevenueEvents/{id} { allow read, write: if false; }
     match /franchiseCommissions/{id} { allow read, write: if false; }
+    // Territory Partner application quotes (priced from the Global Franchise Control Centre fee rule), fee payments and refunds — server only.
+    match /franchiseQuotes/{id} { allow read, write: if false; }
+    match /franchiseQuoteKeys/{id} { allow read, write: if false; }
+    match /franchiseApplicationPayments/{id} { allow read, write: if false; }
+    match /franchiseRefunds/{id} { allow read, write: if false; }
     match /partnerEarnings/{id} { allow read, write: if false; }
     match /partnerPayouts/{id} { allow read, write: if false; }
     match /successionCases/{id} { allow read, write: if false; }

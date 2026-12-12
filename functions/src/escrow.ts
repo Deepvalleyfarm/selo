@@ -510,6 +510,7 @@ export async function processLipilaEvent(referenceId: string, status: string, me
     else if (referenceId.startsWith("SELO-COL-TRIP-")) { const { onTripCollection } = await import("./trips"); await onTripCollection(referenceId, ok, status, message); }
     else if (referenceId.startsWith("SELO-COL-PCL-")) { const { onParcelCollection } = await import("./parcels"); await onParcelCollection(referenceId, ok, status, message); }
     else if (referenceId.startsWith("SELO-BULK-")) { const { onBulkCollection } = await import("./logistics/shipments"); await onBulkCollection(referenceId, ok, message); }
+    else if (referenceId.startsWith("SELO-FAP-")) { const { onApplicationPayment } = await import("./franchise/quotes"); await onApplicationPayment(referenceId, ok); }
     else if (referenceId.startsWith("SELO-FRS-")) { const { onFranchisePayment } = await import("./franchise/admin"); await onFranchisePayment(referenceId, ok); }
     else if (referenceId.startsWith("SELO-FPO-")) { const { onPartnerPayout } = await import("./franchise/commissions"); await onPartnerPayout(referenceId, ok); }
     else if (referenceId.startsWith("SELO-TPR-")) { const { onTpPayout } = await import("./growth/tpReferral"); await onTpPayout(referenceId, ok); }
