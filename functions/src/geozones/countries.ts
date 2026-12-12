@@ -14,6 +14,7 @@ import { onCall } from "../activity";
 import { db } from "../config";
 import citiesJson from "../data/cities.json";
 import mainCitiesJson from "../data/main_cities.json";
+import lusakaSeedJson from "../data/lusaka_zones_seed.json";
 import { inScope, requireScopedAdmin, visibleCities } from "../franchise/scope";
 import { audit, requireAdmin } from "../util";
 import { geohash, haversineM, normaliseName, slugify, type LL } from "./core";
@@ -62,6 +63,44 @@ export async function findPlace(text: string, cc: string): Promise<LL | null> {
     const g = await geocodeAddress(text, await loadConfig(), cc);
     return g ? { lat: g.latitude, lng: g.longitude } : null;
   } catch { return null; }
+}
+
+export type Placed = "typed" | "corrected" | "seed" | "maps" | "city_area";
+const LUSAKA_SEED = (lusakaSeedJson as { zones: { name: string; slug: string; centroid_lat: number; centroid_lng: number }[] }).zones;
+
+/** A fixed point inside the city for a zone name (same name, same point): used when nothing better is known. */
+export function spreadPoint(city: { centroid: LL; radiusM: number }, name: string): LL {
+  let h = 2166136261; for (const ch of normaliseName(name)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  const ang = (h % 360) * (Math.PI / 180), km = (0.15 + ((h >>> 9) % 50) / 100) * Math.max(1, city.radiusM / 1000) * 0.6;
+  const { lat, lng } = city.centroid;
+  return { lat: +(lat + (km / 111) * Math.cos(ang)).toFixed(6), lng: +(lng + (km / (111 * Math.cos((lat * Math.PI) / 180))) * Math.sin(ang)).toFixed(6) };
+}
+
+/** Common typing slips: a missing minus sign, latitude and longitude swapped. */
+export function correctTyped(p: LL, ok: (p: LL) => boolean): LL | null {
+  if (ok(p)) return p;
+  const tries: LL[] = [{ lat: -p.lat, lng: p.lng }, { lat: p.lng, lng: p.lat }, { lat: -p.lng, lng: p.lat }, { lat: p.lat, lng: -p.lng }, { lat: -p.lat, lng: -p.lng }];
+  return tries.find(ok) ?? null;
+}
+
+/**
+ * Pick a zone centre with no manual work: typed point (fixed if it's a slip) → known Lusaka zone → Maps → a point in
+ * the city's area. Always returns a point that passes `ok`, so a zone can be activated straight away.
+ */
+export async function autoCentre(o: { name: string; city: { id: string; name: string; centroid: LL; radiusM: number }; cc: string; countryName: string;
+  typed: LL | null; ok: (p: LL) => boolean }): Promise<{ centroid: LL; placed: Placed }> {
+  const { name, city, cc, ok } = o;
+  const fin = (p: LL | null) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) ? p : null;
+  const typed = fin(o.typed);
+  if (typed) { const c = correctTyped(typed, ok); if (c) return { centroid: c, placed: c === typed ? "typed" : "corrected" }; }
+  if (cc === HOME && city.id === "lusaka") {
+    const n = normaliseName(name), z = LUSAKA_SEED.find((z) => normaliseName(z.name) === n || z.slug === slugify(name));
+    if (z && ok({ lat: z.centroid_lat, lng: z.centroid_lng })) return { centroid: { lat: z.centroid_lat, lng: z.centroid_lng }, placed: "seed" };
+  }
+  const m = fin(await findPlace(`${name}, ${city.name}, ${o.countryName}`, cc));
+  if (m && nearCity(m, city) && ok(m)) return { centroid: { lat: +m.lat.toFixed(6), lng: +m.lng.toFixed(6) }, placed: "maps" };
+  const s = spreadPoint(city, name);
+  return { centroid: ok(s) ? s : { ...city.centroid }, placed: "city_area" };
 }
 
 /** A city (and its province) is active while it has at least one active zone. */
@@ -127,7 +166,7 @@ export const admin_geoCountry = onCall(async (req) => {
   const zonesOf = (cityId: string) => geo.zones.filter((z) => z.cityId === cityId && (scope === null || inScope(scope, [`zone:${z.id}`, `city:${cityId}`, `province:${geo.cities.find((c) => c.id === cityId)?.provinceId}`, `country:${cc}`])))
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((z) => ({ id: z.id, name: z.name, type: z.type, centroid: z.centroid, radius_m: z.radiusM, is_active: z.isActive, boundary_source: z.boundarySource,
-      delivery_fee_tier: z.deliveryFeeTier ?? null, rider_counts: per[z.id] ?? { active: 0, inactive: 0 } }));
+      delivery_fee_tier: z.deliveryFeeTier ?? null, centre_approximate: z.centreApproximate === true, rider_counts: per[z.id] ?? { active: 0, inactive: 0 } }));
   const suggest = (name: string, zones: { name: string }[]) => {
     const have = new Set(zones.map((z) => normaliseName(z.name)));
     return (cat.find((c) => normaliseName(c.name) === normaliseName(name))?.neighbourhoods ?? []).filter((n) => !have.has(normaliseName(n)));

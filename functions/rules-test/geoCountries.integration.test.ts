@@ -53,10 +53,19 @@ describe("Country › City › Zone", () => {
     expect((await db.doc("geoCities/na-windhoek").get()).data()).toMatchObject({ provinceId: "na-khomas", countryCode: "NA", isActive: false, source: "catalogue", radiusM: 14_000 });
     expect((await db.doc("geoProvinces/na-khomas").get()).data()).toMatchObject({ countryCode: "NA", name: "Khomas", isActive: false });
 
-    // No centre typed and Maps is off in the emulator: the admin is asked for coordinates.
-    await expect(call(A.admin_geoSaveZone, admin("operations", { cityId: "na-windhoek", name: "Klein Windhoek", type: "suburb" }))).rejects.toThrow(/Enter its centre/);
-    // Outside Zambia the centre must be near the city, not in Zambia.
-    await expect(call(A.admin_geoSaveZone, admin("operations", { cityId: "na-windhoek", name: "Far away", lat: -22.95, lng: 14.5 }))).rejects.toThrow(/in or near Windhoek/);
+    // No centre typed and Maps is off in the emulator: a point in Windhoek's area is picked and the zone is activated.
+    const auto = await call(A.admin_geoSaveZone, admin("operations", { cityId: "na-windhoek", name: "Olympia", type: "suburb" }));
+    expect(auto).toMatchObject({ placed: "city_area", approximate: true });
+    const windhoek = { centroid: (await db.doc("geoCities/na-windhoek").get()).get("centroid"), radiusM: 14_000 };
+    expect(C.nearCity(auto.centroid, windhoek)).toBe(true);
+    expect((await db.doc(`zones/${auto.id}`).get()).data()).toMatchObject({ isActive: true, centreApproximate: true });
+    // A typed centre far from the city is replaced by a point in the city, never refused.
+    const far = await call(A.admin_geoSaveZone, admin("operations", { cityId: "na-windhoek", name: "Far away", lat: -22.95, lng: 14.5 }));
+    expect(far.placed).toBe("city_area"); expect(far.note).toMatch(/isn't in Windhoek/); expect(C.nearCity(far.centroid, windhoek)).toBe(true);
+    // A missing minus sign is fixed.
+    const slip = await call(A.admin_geoSaveZone, admin("operations", { cityId: "na-windhoek", name: "Eros", lat: 22.56, lng: 17.09 }));
+    expect(slip).toMatchObject({ placed: "corrected", centroid: { lat: -22.56, lng: 17.09 } });
+    for (const id of [auto.id, far.id, slip.id]) await db.doc(`zones/${id}`).delete();
     const z = await call(A.admin_geoSaveZone, admin("operations", { cityId: "na-windhoek", name: "Klein Windhoek", type: "suburb", lat: -22.57, lng: 17.10 }));
     expect(z.found).toBe(false);
     expect((await db.doc(`zones/${z.id}`).get()).data()).toMatchObject({ cityId: "na-windhoek", provinceId: "na-khomas", isActive: true, centreApproximate: false });

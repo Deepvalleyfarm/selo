@@ -20,7 +20,7 @@ import { clusterPoints, defaultRadiusM, geohash, inBbox, inZambia, parseBbox, PI
 import { countrySnapshot, sweepRiderLocations } from "./ingest";
 import { importBoundaries, seedGeoHierarchy } from "./seed";
 import { bumpGeoVersion, geoData } from "./store";
-import { findPlace, HOME, nearCity, syncCityActive } from "./countries";
+import { autoCentre, HOME, nearCity, syncCityActive, type Placed } from "./countries";
 
 const MAP_ROLES = ["operations", "dispatcher"] as const;
 const ip = (r: { rawRequest: { ip?: string } }) => r.rawRequest.ip;
@@ -187,7 +187,7 @@ export const admin_geoImportBoundaries = onCall({ timeoutSeconds: 300, memory: "
   return rep;
 });
 
-/** Create or edit a zone: unique (city, slug), valid centroid inside Zambia, optional manual boundary polygon. */
+/** Create or edit a zone: unique (city, slug), centre picked automatically in its city (typed slips fixed), optional manual boundary polygon. */
 export const admin_geoSaveZone = onCall(async (req) => {
   const a = requireAdmin(req, "operations");
   const d = req.data ?? {};
@@ -202,17 +202,22 @@ export const admin_geoSaveZone = onCall(async (req) => {
   const cc = (await db.doc(`geoProvinces/${city.provinceId}`).get()).get("countryCode") ?? HOME;
   const home = cc === HOME;
   const here = (p: { lat: number; lng: number }) => home ? inZambia(p) : nearCity(p, city);
-  let lat = Number(d.lat), lng = Number(d.lng), found = false;
   const typed = d.lat !== undefined && d.lat !== null && d.lat !== "" && d.lng !== undefined && d.lng !== null && d.lng !== "";
-  if (!typed) {
-    // No centre typed: look the zone up by name in its city (Maps), and accept it only if it lands in that city's area.
+  const before0 = d.id ? zones.find((z) => z.id === String(d.id)) : undefined;
+  let lat: number, lng: number, placed: Placed;
+  if (!typed && before0?.centroid && here(before0.centroid)) {
+    // An edit without a centre keeps the zone's current one.
+    ({ lat, lng } = before0.centroid); placed = "typed";
+  } else {
+    // Pick the centre automatically: fix typing slips, else known zone, Maps, or a point in the city's area — never a refusal.
     const countryName = home ? "Zambia" : (await db.doc(`countries/${cc}`).get()).get("name") ?? cc;
-    const p = await findPlace(`${name}, ${city.name}, ${countryName}`, cc);
-    if (!p || !nearCity(p, city)) throw new HttpsError("failed-precondition", `Couldn't find ${name} in ${city.name} on the map. Enter its centre (latitude and longitude).`);
-    lat = +p.lat.toFixed(6); lng = +p.lng.toFixed(6); found = true;
+    const r = await autoCentre({ name, city, cc, countryName, typed: typed ? { lat: Number(d.lat), lng: Number(d.lng) } : null, ok: here });
+    ({ lat, lng } = r.centroid); placed = r.placed;
   }
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !here({ lat, lng }))
-    throw new HttpsError("invalid-argument", home ? "The centre must be a point in Zambia." : `The centre must be in or near ${city.name}.`);
+  const approximate = placed === "seed" || placed === "maps" || placed === "city_area";
+  const note = placed === "corrected" ? "The centre you typed looked swapped or missing a minus sign, so it was corrected."
+    : placed === "city_area" ? (typed ? `The centre you typed isn't in ${city.name}, so an approximate point in ${city.name} was used. Refine it later.` : `Approximate centre in ${city.name}. Refine it later.`)
+    : null;
   const radiusM = Math.round(Number(d.radiusM) || defaultRadiusM(type));
   if (radiusM < 200 || radiusM > 20_000) throw new HttpsError("invalid-argument", "Radius must be between 200 m and 20 km.");
   const id = d.id ? String(d.id) : (zones.some((z) => z.id === slug) ? `${cityId}-${slug}` : slug);
@@ -227,7 +232,7 @@ export const admin_geoSaveZone = onCall(async (req) => {
   const centroid = { lat, lng };
   const before = zones.find((z) => z.id === id) ?? null;
   await db.doc(`zones/${id}`).set({ cityId, provinceId: city.provinceId, name, slug, type, centroid, centre: centroid, radiusM, radiusKm: radiusM / 1000, geohash: geohash(centroid, 7),
-    isActive: d.isActive !== false, ...(found ? { centreApproximate: true } : typed ? { centreApproximate: false } : {}),
+    isActive: d.isActive !== false, ...(before0 && !typed && placed === "typed" ? {} : { centreApproximate: approximate }),
     // Optional fields change only when sent, so a quick edit (or an activate/deactivate) keeps the rest.
     ...("deliveryFeeTier" in d ? { deliveryFeeTier: d.deliveryFeeTier ? String(d.deliveryFeeTier).slice(0, 4) : null } : {}),
     ...("etaMinutes" in d ? { etaMinutes: Number.isFinite(Number(d.etaMinutes)) && d.etaMinutes !== null && d.etaMinutes !== "" ? Number(d.etaMinutes) : null } : {}),
@@ -237,7 +242,7 @@ export const admin_geoSaveZone = onCall(async (req) => {
   await syncCityActive(cityId);
   await bumpGeoVersion();
   await audit(a, before ? "zone.update" : "zone.create", `zones/${id}`, before ? { name: before.name, radiusM: before.radiusM, isActive: before.isActive } : null, { name, radiusM, isActive: d.isActive !== false }, ip(req));
-  return { id, centroid, found };
+  return { id, centroid, found: placed === "maps" || placed === "seed", placed, approximate, note };
 });
 
 /** Every minute: riders silent for 120 s turn grey on the map; the Country summary channel is refreshed. */

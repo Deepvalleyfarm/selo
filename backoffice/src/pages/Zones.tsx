@@ -9,7 +9,7 @@ import { Page, Panel, Pill, Table } from "../lib/ui";
  * Server: functions/src/geozones/countries.ts and admin.ts. A city goes live with its first active zone.
  */
 type Counts = { active: number; inactive: number };
-interface Zone { id: string; name: string; type: string; centroid: { lat: number; lng: number }; radius_m: number; is_active: boolean; boundary_source?: string;
+interface Zone { id: string; name: string; type: string; centroid: { lat: number; lng: number }; radius_m: number; is_active: boolean; boundary_source?: string; centre_approximate?: boolean;
   delivery_fee_tier: string | null; rider_counts: Counts }
 interface Country { code: string; name: string; operating_status: string; main_cities: number; cities_listed: number; cities_set_up: number; cities_active: number; zones: number; zones_active: number }
 interface City { id: string | null; key: string; name: string; region: string; centroid: { lat: number; lng: number }; radius_m: number; set_up: boolean; is_active: boolean;
@@ -123,18 +123,23 @@ function CityZones({ cc, city, editable, busy, setBusy, setMsg, reload }: { cc: 
   const addNames = (names: string[]) => setRows((rs) => [...rs, ...names.map((n) => n.trim()).filter((n, i, a) => n.length >= 2 && a.indexOf(n) === i && !taken.has(n.toLowerCase()))
     .map((name) => ({ name, lat: "", lng: "" }))]);
 
-  /** The city is written on its first zone; each zone is then saved in turn. Zones that need a centre stay in the list. */
+  /** The city is written on its first zone; each zone is then saved in turn and its centre picked by the server. */
   const saveAll = async () => {
     setBusy(true); setMsg(null);
     try {
       const cityId = city.id ?? (await callAdmin<{ id: string }>("admin_geoCityAdd", { countryCode: cc, key: city.key })).id;
-      const left: NewZone[] = []; let ok = 0;
+      const left: NewZone[] = []; let ok = 0, approx = 0, fixed = 0;
       for (const r of rows) {
-        try { await callAdmin("admin_geoSaveZone", { cityId, name: r.name, type, isActive: true, ...(r.lat && r.lng ? { lat: Number(r.lat), lng: Number(r.lng) } : {}) }); ok++; }
-        catch (e) { left.push({ ...r, error: err(e) }); }
+        try {
+          const res = await callAdmin<{ placed?: string; approximate?: boolean }>("admin_geoSaveZone", { cityId, name: r.name, type, isActive: true, ...(r.lat.trim() && r.lng.trim() ? { lat: Number(r.lat), lng: Number(r.lng) } : {}) });
+          ok++; if (res?.approximate) approx++; if (res?.placed === "corrected") fixed++;
+        } catch (e) { left.push({ ...r, error: err(e) }); }
       }
       setRows(left);
-      setMsg({ ok: !left.length, text: `${ok} zone${ok === 1 ? "" : "s"} added in ${city.name}.${left.length ? ` ${left.length} need attention below.` : ""}` });
+      setMsg({ ok: !left.length, text: `${ok} zone${ok === 1 ? "" : "s"} added and activated in ${city.name}.`
+        + (fixed ? ` ${fixed} typed centre${fixed === 1 ? " was" : "s were"} corrected (swapped or missing minus sign).` : "")
+        + (approx ? ` ${approx} placed automatically (approximate centre, marked "approx." below; refine with Edit if needed).` : "")
+        + (left.length ? ` ${left.length} need attention below.` : "") });
       await reload();
     } catch (e) { setMsg({ ok: false, text: err(e) }); } finally { setBusy(false); }
   };
@@ -142,9 +147,9 @@ function CityZones({ cc, city, editable, busy, setBusy, setMsg, reload }: { cc: 
     setBusy(true); setMsg(null);
     try { await fn(); setMsg({ ok: true, text }); await reload(); } catch (e) { setMsg({ ok: false, text: err(e) }); } finally { setBusy(false); }
   };
-  const toggle = (z: Zone) => act(() => callAdmin("admin_geoSaveZone", { id: z.id, cityId: city.id, name: z.name, type: z.type, lat: z.centroid.lat, lng: z.centroid.lng,
+  const toggle = (z: Zone) => act(() => callAdmin("admin_geoSaveZone", { id: z.id, cityId: city.id, name: z.name, type: z.type,
     radiusM: z.radius_m, isActive: !z.is_active }), `${z.name} is now ${z.is_active ? "inactive" : "active"}.`);
-  const saveEdit = () => act(() => callAdmin("admin_geoSaveZone", { id: edit.id, cityId: city.id, name: edit.name, type: edit.type, lat: Number(edit.lat), lng: Number(edit.lng),
+  const saveEdit = () => act(() => callAdmin("admin_geoSaveZone", { id: edit.id, cityId: city.id, name: edit.name, type: edit.type, ...(edit.lat.trim() && edit.lng.trim() ? { lat: Number(edit.lat), lng: Number(edit.lng) } : {}),
     radiusM: Number(edit.radiusM), deliveryFeeTier: edit.tier || null, isActive: edit.active, ...(edit.boundary.trim() ? { boundaryGeojson: edit.boundary.trim() } : {}) }),
     `Saved ${edit.name}.`).then(() => setEdit(blankEdit));
   const suggestions = city.suggestions.filter((s) => !taken.has(s.toLowerCase()));
@@ -152,7 +157,7 @@ function CityZones({ cc, city, editable, busy, setBusy, setMsg, reload }: { cc: 
   return <>
     <Panel title={`3. Zones in ${city.name}`} right={city.is_active ? <Pill tone="ok">Live</Pill> : city.set_up ? <Pill tone="warn">No active zones</Pill> : <Pill tone="grey">Not set up</Pill>}>
       <Table rows={city.zones} empty={`No zones in ${city.name} yet. Add the zones you want to activate below.`} cols={[
-        { h: "Zone", r: (z) => <b>{z.name}</b> }, { h: "Type", r: (z) => z.type.replace("_", "-") }, { h: "Tier", r: (z) => z.delivery_fee_tier ?? "—" },
+        { h: "Zone", r: (z) => <><b>{z.name}</b>{z.centre_approximate && <> <Pill tone="grey">approx.</Pill></>}</> }, { h: "Type", r: (z) => z.type.replace("_", "-") }, { h: "Tier", r: (z) => z.delivery_fee_tier ?? "—" },
         { h: "Area", r: (z) => z.boundary_source && z.boundary_source !== "centroid_radius" ? <Pill tone="info">{SOURCE[z.boundary_source] ?? z.boundary_source}</Pill> : `${(z.radius_m / 1000).toFixed(1)} km radius` },
         { h: "Riders", r: (z) => `${z.rider_counts.active} active · ${z.rider_counts.inactive} inactive` },
         { h: "Status", r: (z) => z.is_active ? <Pill tone="ok">Active</Pill> : <Pill tone="grey">Inactive</Pill> },
@@ -185,7 +190,7 @@ function CityZones({ cc, city, editable, busy, setBusy, setMsg, reload }: { cc: 
             <button className="btn" disabled={busy} onClick={saveAll}>Add and activate {rows.length} zone{rows.length === 1 ? "" : "s"}</button>
           </div>
         </>}
-        <p className="hint">Leave the centre blank and each zone is found by name on the map inside {city.name}; if it can't be found, you'll be asked for its latitude and longitude.
+        <p className="hint">Leave the centre blank: each zone's latitude and longitude are picked automatically (map lookup, else an approximate point inside {city.name}) and the zone is activated straight away. A typed centre that is swapped or missing its minus sign is corrected.
           {!city.set_up && ` ${city.name} is added to ${cc === "ZM" ? "Zambia" : "this country"} with its first zone.`}</p>
       </Panel>
 
@@ -203,7 +208,7 @@ function CityZones({ cc, city, editable, busy, setBusy, setMsg, reload }: { cc: 
           <div className="field" style={{ marginTop: 8 }}><label htmlFor="eb">Boundary (optional GeoJSON Polygon / MultiPolygon, lng-lat)</label>
             <textarea id="eb" rows={3} value={edit.boundary} onChange={(e) => setEdit({ ...edit, boundary: e.target.value })} placeholder='{"type":"Polygon","coordinates":[[[28.27,-15.42],…]]}' /></div>
           <div className="toolbar" style={{ marginTop: 8 }}>
-            <button className="btn" disabled={busy || !edit.name || !edit.lat || !edit.lng} onClick={saveEdit}>Save zone</button>
+            <button className="btn" disabled={busy || !edit.name} onClick={saveEdit}>Save zone</button>
             <button className="btn out" onClick={() => setEdit(blankEdit)}>Cancel</button>
             <span className="hint">Radius 200 m – 20 km; names unique per city.</span>
           </div>

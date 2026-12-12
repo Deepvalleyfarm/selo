@@ -64,10 +64,12 @@ export const liveMapDemoFns: Record<string, (d: any) => unknown> = {
       unmatched: n ? [{ feature: String(fc.features[n - 1].properties?.name ?? "feature"), geometry: "Polygon" }] : [], rejected: [], duplicates: [], centroidHints: [], dryRun: d.dryRun === true }; },
   admin_geoSaveZone: (d) => { const id = d.id || String(d.name ?? "zone").toLowerCase().replace(/[^a-z0-9]+/g, "-");
     const c = demoCities[d.cityId === "lusaka" ? "ZM" : "MW"]?.find((x) => x.id === d.cityId);
-    if (c && !d.id) { if (d.lat === undefined && !/centre|market|area/i.test(d.name)) throw new Error(`Couldn't find ${d.name} in ${c.name} on the map. Enter its centre (latitude and longitude).`);
-      c.zones.push({ id, name: d.name, type: d.type ?? "suburb", centroid: c.centroid, radius_m: 2000, is_active: true, boundary_source: "centroid_radius", delivery_fee_tier: null, rider_counts: { active: 0, inactive: 0 } });
+    const placed = d.lat !== undefined ? "typed" : /centre|market|area/i.test(d.name) ? "maps" : "city_area";
+    if (c && !d.id) {
+      c.zones.push({ id, name: d.name, type: d.type ?? "suburb", centroid: c.centroid, radius_m: 2000, is_active: true, boundary_source: "centroid_radius", delivery_fee_tier: null,
+        centre_approximate: placed !== "typed", rider_counts: { active: 0, inactive: 0 } });
       c.set_up = true; c.is_active = true; c.suggestions = c.suggestions.filter((s: string) => s !== d.name); }
-    return { id, found: d.lat === undefined }; },
+    return { id, centroid: c?.centroid, found: placed === "maps", placed, approximate: placed !== "typed" }; },
   admin_geoCountries: () => ({ countries: [
     { code: "ZM", name: "Zambia", operating_status: "active", main_cities: 20, cities_listed: 20, cities_set_up: 7, cities_active: 1, zones: 45, zones_active: 45 },
     { code: "MW", name: "Malawi", operating_status: "planning", main_cities: 6, cities_listed: 6, ...mwStats() },

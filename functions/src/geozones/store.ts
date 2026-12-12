@@ -20,7 +20,7 @@ export function zoneFromDoc(id: string, d: Record<string, any>): GeoZone | null 
   const cityId = d.cityId ?? (String(d.city ?? "").toLowerCase() === "lusaka" ? "lusaka" : String(d.city ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-"));
   return { id, cityId, name: d.name ?? id, slug: d.slug ?? id, type: (d.type as ZoneType) ?? "suburb", centroid: { lat: c.lat, lng: c.lng },
     radiusM: Number(d.radiusM) || Math.round((Number(d.radiusKm) || 2.5) * 1000), boundary, boundarySource: d.boundarySource ?? "centroid_radius",
-    isActive: d.isActive !== false, deliveryFeeTier: d.deliveryFeeTier ?? null };
+    isActive: d.isActive !== false, deliveryFeeTier: d.deliveryFeeTier ?? null, centreApproximate: d.centreApproximate === true };
 }
 
 /** Before the hierarchy is seeded, the platform's city gazetteer stands in, so riders still resolve to a city. */

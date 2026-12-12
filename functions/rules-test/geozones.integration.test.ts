@@ -163,7 +163,13 @@ describe("ingestion, sweeper and map", () => {
 
   it("zone edits: unique (city, slug), validated boundary", async () => {
     await expect(call(A.admin_geoSaveZone, admin("operations", { cityId: "lusaka", name: "Kanyama", type: "compound", lat: -15.46, lng: 28.24 }))).rejects.toThrow(/already has a zone/);
-    await expect(call(A.admin_geoSaveZone, admin("operations", { cityId: "lusaka", name: "Nairobi", lat: -1.29, lng: 36.82 }))).rejects.toThrow(/point in Zambia/);
+    // A centre outside Zambia is not refused: the zone gets an approximate point in Lusaka instead.
+    const off = await call(A.admin_geoSaveZone, admin("operations", { cityId: "lusaka", name: "Nairobi", lat: -1.29, lng: 36.82, isActive: false }));
+    expect(off).toMatchObject({ placed: "city_area", approximate: true });
+    expect(off.centroid.lat).toBeGreaterThan(-16); expect(off.centroid.lat).toBeLessThan(-15); await db.doc(`zones/${off.id}`).delete();
+    // Swapped latitude/longitude are corrected; a known Lusaka zone name with no centre uses the seed point.
+    const sw = await call(A.admin_geoSaveZone, admin("operations", { cityId: "lusaka", name: "Swapped", lat: 28.3, lng: -15.4, isActive: false }));
+    expect(sw).toMatchObject({ placed: "corrected", centroid: { lat: -15.4, lng: 28.3 } }); await db.doc(`zones/${sw.id}`).delete();
     const { id } = await call(A.admin_geoSaveZone, admin("operations", { cityId: "lusaka", name: "Mutendere East", type: "compound", lat: -15.43, lng: 28.37, radiusM: 1500 }));
     expect((await db.doc(`zones/${id}`).get()).data()).toMatchObject({ slug: "mutendere-east", radiusKm: 1.5, boundarySource: "centroid_radius", cityId: "lusaka" });
   });

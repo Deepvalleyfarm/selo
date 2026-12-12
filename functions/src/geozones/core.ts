@@ -23,7 +23,7 @@ export interface GeoProvince { id: string; name: string; slug: string; countryCo
 export interface GeoCity { id: string; provinceId: string; name: string; slug: string; centroid: LL; radiusM: number; defaultZoom: number; isActive: boolean }
 export interface GeoZone {
   id: string; cityId: string; name: string; slug: string; type: ZoneType; centroid: LL; radiusM: number;
-  boundary: Geometry | null; boundarySource: BoundarySource; isActive: boolean; deliveryFeeTier?: string | null;
+  boundary: Geometry | null; boundarySource: BoundarySource; isActive: boolean; deliveryFeeTier?: string | null; centreApproximate?: boolean;
 }
 
 /** Zambia's bounding box: every imported polygon must lie inside it. */
