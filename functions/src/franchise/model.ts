@@ -9,6 +9,8 @@
  * must share one currency.
  */
 
+import type { Stream } from "./partnerModel";
+
 export type TerritoryType = "country" | "province" | "city" | "zone" | "custom";
 export const TERRITORY_TYPES: TerritoryType[] = ["country", "province", "city", "zone", "custom"];
 export type MarketCategory = "S" | "M" | "L" | "XL";
@@ -84,7 +86,31 @@ export interface FeeRule {
 }
 
 export type ComponentPrice = { mode: "fixed"; amount: number } | { mode: "pct_of_territory"; pct: number } | { mode: "by_type"; byType: Partial<Record<TerritoryType, number>> };
-export interface BusinessComponent { id: string; label: string; price: ComponentPrice; active: boolean }
+/**
+ * A business component is a paid right to run, and earn commission on, one or more revenue streams in a territory.
+ * Streams covered by no component on the rule come with the territory rights themselves.
+ */
+export interface BusinessComponent { id: string; label: string; price: ComponentPrice; active: boolean; streams: Stream[] }
+/** Every revenue stream a partner can operate and earn on (the commission schedule's streams, plus Real Estate property sales). */
+export const ALL_STREAMS: Stream[] = ["marketplace", "restaurant", "delivery", "parcel", "courier", "advertising", "property"];
+/** Streams that come with territory rights alone: those no component on the rule covers (retired components keep theirs). */
+export const baseStreams = (components: Pick<BusinessComponent, "streams">[] | undefined) => {
+  const sold = new Set((components ?? []).flatMap((c) => c.streams ?? []));
+  return ALL_STREAMS.filter((s) => !sold.has(s));
+};
+/**
+ * Streams each territory grants from a set of approved quote lines: the base streams for each approved territory,
+ * plus the streams of each approved component line in it.
+ */
+export function grantsFor(lines: Pick<QuoteLine, "territoryId" | "componentId">[], base: Stream[], streamsByComponent: Record<string, Stream[]>): Record<string, Stream[]> {
+  const out: Record<string, Stream[]> = {};
+  for (const l of lines) {
+    const cur = new Set(out[l.territoryId] ?? []);
+    for (const s of l.componentId ? streamsByComponent[l.componentId] ?? [] : base) cur.add(s);
+    out[l.territoryId] = ALL_STREAMS.filter((s) => cur.has(s));
+  }
+  return out;
+}
 export interface DurationOption { months: number; label: string; discountPct: number }
 export interface PartnerCategory { id: string; label: string; adjustmentPct: number }
 export const DEFAULT_DURATIONS: DurationOption[] = [{ months: 12, label: "1 year", discountPct: 0 }];
@@ -119,6 +145,15 @@ export function ruleProblems(r: Partial<FeeRule>): string[] {
       out.push(`Component ${c.id}: set a whole price for at least one territory type.`);
   }
   if ((r.components ?? []).length > 20) out.push("At most 20 business components.");
+  const owner = new Map<string, string>();
+  for (const c of r.components ?? []) {
+    if (!Array.isArray(c.streams) || !c.streams.length) out.push(`Component ${c.id}: choose the revenue streams it lets the partner operate and earn on.`);
+    for (const st of c.streams ?? []) {
+      if (!ALL_STREAMS.includes(st)) out.push(`Component ${c.id}: unknown stream ${st}.`);
+      else if (owner.has(st)) out.push(`The ${st} stream is in both ${owner.get(st)} and ${c.id}. Each stream belongs to one component.`);
+      else owner.set(st, c.id);
+    }
+  }
   for (const b of r.componentBundles ?? []) if (!(Number.isInteger(b.minComponents) && b.minComponents >= 2 && b.discountPct >= 0 && b.discountPct <= 90)) out.push("Component bundle: at least 2 components and 0–90% discount.");
   const months = new Set<number>();
   for (const d of r.durations ?? []) {
@@ -229,6 +264,8 @@ export type SubscriptionQuote = {
   tax: { mode: TaxConfig["mode"]; ratePct: number; label: string };
   applicationFee: { amount: number; tax: number; total: number; refundable: false } | null;
   collectAtApplication: boolean; payableNow: number; validityDays: number; paymentFrequency: "upfront"; refundTerms: string; problems: string[];
+  /** What the selections grant: streams that come with territory rights, the streams of each component, and per territory. */
+  baseStreams: Stream[]; streamsByComponent: Record<string, Stream[]>; grantedStreams: Record<string, Stream[]>;
 };
 export const TERRITORY_RIGHTS = "Territory rights";
 export const lineIdOf = (territoryId: string, componentId: string | null) => (componentId ? `${territoryId}~${componentId}` : territoryId);
@@ -309,7 +346,13 @@ export function priceSubscription(territories: Territory[], rule: FeeRule | null
     componentIds: selected.map((c) => c.id), lines, adjustments, listTotal, adjustmentTotal, netTotal: taxed.net, taxTotal: taxed.tax, total: taxed.gross,
     tax: { mode: opts.tax.mode, ratePct: opts.tax.ratePct, label: opts.tax.label }, applicationFee, collectAtApplication,
     payableNow: (applicationFee?.total ?? 0) + (collectAtApplication ? taxed.gross : 0), validityDays: rule?.quoteValidityDays ?? DEFAULT_QUOTE_VALIDITY_DAYS,
-    paymentFrequency: "upfront", refundTerms: rule?.refundTerms?.trim() || DEFAULT_REFUND_TERMS, problems };
+    paymentFrequency: "upfront", refundTerms: rule?.refundTerms?.trim() || DEFAULT_REFUND_TERMS, problems, ...streamInfo(rule, lines) };
+}
+
+function streamInfo(rule: FeeRule | null, lines: QuoteLine[]) {
+  const base = baseStreams(rule?.components);
+  const streamsByComponent = Object.fromEntries((rule?.components ?? []).map((c) => [c.id, [...(c.streams ?? [])]]));
+  return { baseStreams: base, streamsByComponent, grantedStreams: grantsFor(lines, base, streamsByComponent) };
 }
 
 export type LineDecision = "approved" | "rejected" | "pending";

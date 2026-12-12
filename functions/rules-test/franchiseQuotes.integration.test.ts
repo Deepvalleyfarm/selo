@@ -42,7 +42,8 @@ const verify = async (appId: string) => {
   await call(PT.admin_partnerApplication_check, as("operations", { applicationId: appId, check: "suitability", result: "verified" }));
 };
 const RULE = { countryCode: CC, fixedByType: { city: 1_000_000, zone: 300_000 }, bundles: [{ minTerritories: 3, discountPct: 10 }],
-  components: [{ id: "parcels", label: "Parcels & courier", price: { mode: "fixed", amount: 200_000 } }, { id: "rides", label: "Rides", price: { mode: "pct_of_territory", pct: 10 } }],
+  components: [{ id: "parcels", label: "Parcels & courier", price: { mode: "fixed", amount: 200_000 }, streams: ["parcel", "courier"] },
+    { id: "rides", label: "Rides", price: { mode: "pct_of_territory", pct: 10 }, streams: ["delivery"] }],
   componentBundles: [{ minComponents: 2, discountPct: 5 }], durations: [{ months: 12, label: "1 year", discountPct: 0 }, { months: 24, label: "2 years", discountPct: 5 }],
   partnerCategories: [{ id: "company", label: "Company", adjustmentPct: 0 }, { id: "coop", label: "Cooperative", adjustmentPct: -10 }],
   quoteValidityDays: 7, applicationFeeMinor: 25_000, collectAtApplication: true };
@@ -64,6 +65,7 @@ beforeAll(async () => {
   const KS = ["a", "b", "c", "d", "e"];
   await db.doc(`geoProvinces/xfp${T}`).set({ name: "P", slug: `xfp${T}`, countryCode: CC, centroid: { lat: -45, lng: -25 }, isActive: true });
   for (const k2 of KS) await db.doc(`geoCities/xfc${k2}${T}`).set({ provinceId: `xfp${T}`, name: `C${k2}`, slug: `xfc${k2}${T}`, centroid: { lat: -45, lng: -25 }, radiusM: 9000, defaultZoom: 12, isActive: true });
+  await db.doc(`zones/xfz${T}`).set({ cityId: `xfca${T}`, name: "Zone A", slug: `xfz${T}`, type: "suburb", centroid: { lat: -45, lng: -25 }, radiusM: 2000, isActive: true });
   await db.doc("geoMeta/state").set({ version: Date.now() }, { merge: true });
   for (const k2 of KS) {
     const c = `xfc${k2}${T}`;
@@ -199,6 +201,32 @@ describe("partial approval, pending territories, refunds and proceeding", () => 
     expect(act.operatingAccessStartsOnPayment).toBe(false);
     expect((await F.partnerOperatingAccess(S.org, tid("a"))).allowed).toBe(true);
     expect((await F.partnerOperatingAccess(S.org, tid("b"))).allowed).toBe(false);
+  });
+  it("business components control operating access per stream in each territory", async () => {
+    const acc = await F.partnerOperatingAccess(S.org, tid("a"));
+    expect(acc.streams).toEqual(["marketplace", "restaurant", "parcel", "courier", "advertising", "property"]);
+    expect((await F.partnerOperatingAccess(S.org, tid("a"), Date.now(), "parcel")).allowed).toBe(true);
+    expect((await F.partnerOperatingAccess(S.org, tid("a"), Date.now(), "marketplace")).allowed).toBe(true);
+    const rides = await F.partnerOperatingAccess(S.org, tid("a"), Date.now(), "delivery");
+    expect(rides).toMatchObject({ allowed: false, reason: "component_not_subscribed:delivery" });
+    const ov = await call(PT.partner_overview, user(U.a, { orgId: S.org }));
+    expect(ov.territories[0].streams).not.toContain("delivery");
+  });
+  it("and commissions: the partner earns on parcels and the marketplace, not on delivery it didn't subscribe to", async () => {
+    const C = await import("../src/franchise/commissions");
+    await call(C.admin_commissionSchedule_save, SA({ countryCode: CC, useRecommended: true }));
+    await db.doc(`orders/xfo${T}`).set({ state: "COMPLETED", pickupGeo: { lat: -45, lng: -25 }, totalNgwee: 50_000 });
+    await db.doc(`parcels/xfp${T}`).set({ status: "DELIVERED", pickup: { lat: -45, lng: -25 } });
+    const rev = async (id: string, data: Record<string, unknown>) => { await db.doc(`platformRevenue/${id}`).set(data); return C.processRevenue(id, data); };
+    expect(await rev(`xfr1${T}`, { source: "order_rider_fees", orderId: `xfo${T}`, amountNgwee: 10_000, breakdown: { seller_platform_fee: 4_000 } })).toBe("earned");
+    const lines = (await db.collection("franchiseCommissions").where("revenueId", "==", `xfr1${T}`).get()).docs.map((d) => d.data());
+    expect(lines.map((l) => [l.stream, l.orgId, l.amountNgwee])).toEqual([["marketplace", S.org, 800]]);
+    const ev = (await db.doc(`franchiseRevenueEvents/xfr1${T}`).get()).data()!;
+    expect(ev).toMatchObject({ territoryId: tid("a"), reason: "ok", notSubscribedStreams: ["delivery"] });
+    expect(await rev(`xfr2${T}`, { source: "parcel_fees", kind: "parcel", orderId: `xfp${T}`, amountNgwee: 5_000 })).toBe("earned");
+    expect((await db.doc(`franchiseCommissions/xfr2${T}_t_parcel`).get()).get("amountNgwee")).toBe(1_000);
+    expect(await rev(`xfr3${T}`, { source: "order_rider_fees", orderId: `xfo${T}`, amountNgwee: 6_000, breakdown: { seller_platform_fee: 0 } })).toBe("stamped");
+    expect((await db.doc(`franchiseRevenueEvents/xfr3${T}`).get()).get("reason")).toBe("component_not_subscribed");
   });
 });
 

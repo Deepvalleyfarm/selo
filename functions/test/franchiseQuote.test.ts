@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { allocate, decideLines, DEFAULT_FEE_PARTIES, priceSubscription, priceTerritories, ruleProblems, type FeeRule, type TaxConfig, type Territory } from "../src/franchise/model";
+import { commissionLines, DEFAULT_SCHEDULE, type CommissionSchedule } from "../src/franchise/partnerModel";
+import { allocate, baseStreams, decideLines, grantsFor, DEFAULT_FEE_PARTIES, priceSubscription, priceTerritories, ruleProblems, type FeeRule, type TaxConfig, type Territory } from "../src/franchise/model";
 
 const NOW = Date.parse("2027-01-10T10:00:00Z");
 const VAT: TaxConfig = { mode: "exclusive", ratePct: 16, label: "VAT" };
@@ -9,10 +10,10 @@ const rule = (x: Partial<FeeRule> = {}): FeeRule => ({ id: "r1", countryCode: "Z
 const terr = (id: string, x: Partial<Territory> = {}): Territory => ({ id, name: id, type: "city", countryCode: "ZM", areaIds: [`city:${id}`], parentTerritoryId: null,
   subordinatePolicy: "included_in_parent", exclusive: true, marketCategory: null, status: "active", ...x });
 const COMPONENTS: FeeRule["components"] = [
-  { id: "parcels", label: "Parcels", price: { mode: "fixed", amount: 400_000 }, active: true },
-  { id: "rides", label: "Rides", price: { mode: "pct_of_territory", pct: 20 }, active: true },
-  { id: "food", label: "Restaurants", price: { mode: "by_type", byType: { city: 250_000 } }, active: true },
-  { id: "old", label: "Retired", price: { mode: "fixed", amount: 1 }, active: false },
+  { id: "parcels", label: "Parcels", price: { mode: "fixed", amount: 400_000 }, active: true, streams: ["parcel", "courier"] },
+  { id: "rides", label: "Rides", price: { mode: "pct_of_territory", pct: 20 }, active: true, streams: ["delivery"] },
+  { id: "food", label: "Restaurants", price: { mode: "by_type", byType: { city: 250_000 } }, active: true, streams: ["restaurant"] },
+  { id: "old", label: "Retired", price: { mode: "fixed", amount: 1 }, active: false, streams: ["advertising"] },
 ];
 const sumOf = (q: ReturnType<typeof priceSubscription>) => q.lines.reduce((a, l) => a + l.total, 0);
 
@@ -90,7 +91,10 @@ describe("priceSubscription from the Global Franchise Control Centre rule", () =
   });
 
   it("validates the new rule fields", () => {
-    expect(ruleProblems(rule({ components: [{ id: "A B", label: "", price: { mode: "fixed", amount: -1 }, active: true }] })).length).toBeGreaterThan(1);
+    expect(ruleProblems(rule({ components: [{ id: "A B", label: "", price: { mode: "fixed", amount: -1 }, active: true, streams: [] }] })).length).toBeGreaterThan(1);
+    expect(ruleProblems(rule({ components: [{ id: "a1", label: "A", price: { mode: "fixed", amount: 1 }, active: true, streams: [] }] })).join()).toMatch(/revenue streams/);
+    expect(ruleProblems(rule({ components: [{ id: "a1", label: "A", price: { mode: "fixed", amount: 1 }, active: true, streams: ["parcel"] },
+      { id: "a2", label: "B", price: { mode: "fixed", amount: 1 }, active: true, streams: ["parcel"] }] })).join()).toMatch(/one component/);
     expect(ruleProblems(rule({ durations: [{ months: 12, label: "", discountPct: 0 }, { months: 12, label: "", discountPct: 0 }] })).join()).toMatch(/unique/);
     expect(ruleProblems(rule({ partnerCategories: [{ id: "x1", label: "X", adjustmentPct: -95 }] })).join()).toMatch(/adjustment/);
     expect(ruleProblems(rule({ quoteValidityDays: 0 })).join()).toMatch(/valid/);
@@ -113,5 +117,29 @@ describe("partial approval decisions", () => {
     const d = decideLines(q.lines, { b: "rejected", c: "pending" });
     const t = (ids: string[]) => q.lines.filter((l) => ids.includes(l.lineId)).reduce((a, l) => a + l.total, 0);
     expect(t(d.approved) + t(d.rejected) + t(d.pending)).toBe(q.total);
+  });
+});
+
+describe("business components control operating access and commissions per stream", () => {
+  const SCHED: CommissionSchedule = { ...DEFAULT_SCHEDULE, id: "s1", effectiveFromMs: 0, countryCode: "ZM" };
+  it("territory rights carry only the streams no component sells; components add theirs; retired components never fall back to base", () => {
+    expect(baseStreams(COMPONENTS)).toEqual(["marketplace", "property"]);
+    expect(baseStreams([])).toEqual(["marketplace", "restaurant", "delivery", "parcel", "courier", "advertising", "property"]);
+    const q = priceSubscription([terr("a"), terr("b")], rule({ components: COMPONENTS }), { atMs: NOW, componentIds: ["parcels", "rides"], tax: VAT });
+    expect(q.grantedStreams).toEqual({ a: ["marketplace", "delivery", "parcel", "courier", "property"], b: ["marketplace", "delivery", "parcel", "courier", "property"] });
+    const d = decideLines(q.lines, { "a~rides": "rejected", b: "rejected" });
+    expect(grantsFor(d.approvedLines, q.baseStreams, q.streamsByComponent)).toEqual({ a: ["marketplace", "parcel", "courier", "property"] });
+  });
+  it("without components every stream is granted (existing partners unchanged)", () => {
+    expect(priceSubscription([terr("a")], rule(), { atMs: NOW, tax: VAT }).grantedStreams.a).toHaveLength(7);
+  });
+  it("the partner earns only on covered streams; the parent's override also needs the stream", () => {
+    const revenue = { marketplace: 10_000, delivery: 10_000, parcel: 10_000 };
+    const op = { orgId: "p1", territoryId: "z", hasAccess: true, streams: ["marketplace", "parcel"] as any };
+    const parent = { orgId: "p2", territoryId: "c", hasAccess: true, streams: ["parcel"] as any };
+    const l = commissionLines(revenue, SCHED, op, parent);
+    expect(l.filter((x) => x.kind === "territory").map((x) => x.stream).sort()).toEqual(["marketplace", "parcel"]);
+    expect(l.filter((x) => x.kind === "parent_override").map((x) => x.stream)).toEqual(["parcel"]);
+    expect(commissionLines(revenue, SCHED, { ...op, streams: null }, null)).toHaveLength(3);
   });
 });

@@ -76,6 +76,27 @@ pending; a component inside an approved territory is approved or rejected.
 - Approved money is kept only when the partner proceeds (accepts the agreement). Declining before
   acceptance refunds everything held; the processing fee is kept.
 
+## Operating access and commissions per component
+
+Each business component on the fee rule names the revenue streams it covers (marketplace, restaurant,
+delivery/rides, parcel, courier, advertising, property). A stream belongs to at most one component.
+Streams no component covers come with the territory rights; a retired component keeps its streams
+(they never fall back to the territory rights).
+
+- At purchase the subscription stores, per territory, the streams its approved lines grant
+  (`grantedStreams`, plus `grantedLineIds`) — a snapshot, so a later rule change never changes rights
+  mid-term. A component rejected on one territory isn't granted (or renewed) there.
+- `partnerOperatingAccess(orgId, territoryId, at, stream)` refuses a stream the subscription doesn't
+  cover (`component_not_subscribed:<stream>`) and returns the covered streams. The partner portal shows
+  them per territory.
+- Commissions: a partner earns its schedule rate only on covered streams in the territory; a parent
+  territory's override likewise needs the stream. Revenue events record `operatorStreams` and
+  `notSubscribedStreams`; a record with no covered stream is stamped `component_not_subscribed`.
+- Renewal invoices price the same lines (components still offered); when a renewal is paid, the grants
+  follow the renewal invoice. A component dropped from the rule therefore ends with the term.
+- Subscriptions without components (created in the back office, or under a rule with no components)
+  keep access and commission on every stream, as before.
+
 ## Reconciliation
 
 Back office → GFCC → Fees → Applicant quotes → "Reconcile application fees" (`admin_franchise_applicationReconcile`):
@@ -93,8 +114,6 @@ Applicant: `partner_quote`, `partner_applicationSubmit` (now takes `componentIds
 
 ## Open items
 
-- Business components are priced and recorded on the subscription (`selection`), but they don't yet
-  switch operating access or commissions per component; territory rights work as before.
 - Only upfront payment of the full term is supported (no instalments).
 - No amounts are preset: a Super Admin must save a fee rule with components, durations, categories and
   the processing fee before applicants see them. Quotes are blocked while a country's tax isn't configured.

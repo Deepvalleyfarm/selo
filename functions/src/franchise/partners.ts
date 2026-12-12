@@ -28,8 +28,8 @@ import { requireScopedAdmin } from "./scope";
 import {
   assignTerritory, createSubscription, loadRules, partnerOperatingAccess, PARTNER_KIND, requestInvoicePayment, territoriesById, territoryVisible,
 } from "./admin";
-import { decideLines, priceTerritories, ruleAt, type LineDecision, type QuoteLine } from "./model";
-import { applyDeposit, feesFor, feesSettled, issueQuote, publicFees, quoteOptions, quoteView, readInput, refreshApplicationQuote, refundLines } from "./quotes";
+import { decideLines, grantsFor, priceTerritories, ruleAt, type LineDecision, type QuoteLine } from "./model";
+import { applyDeposit, feesFor, quoteStreams, feesSettled, issueQuote, publicFees, quoteOptions, quoteView, readInput, refreshApplicationQuote, refundLines } from "./quotes";
 import { agreementDocx, docxName } from "./agreementDocx";
 import { STANDARD_AGREEMENT_NOTE, STANDARD_AGREEMENT_SECTIONS, STANDARD_AGREEMENT_TITLE } from "./standardAgreement";
 import { cleanRecipients, maskEmail, sendEmail } from "../rails/email";
@@ -337,7 +337,8 @@ export const admin_partnerApplication_approve = onCall(async (req) => {
     sub = await createSubscription(a.email, { partnerOrgId: orgRef.id, territoryIds: approvedTerritories, negotiatedNgwee: req.data?.negotiatedNgwee ?? null, negotiatedReason: req.data?.negotiatedReason,
       legalEntity: app.business.legalName, applicationId: ref.id,
       fromQuote: quote && !negotiated ? { quoteRef: quote.ref, ruleId: quote.ruleId, currency: quote.currency, taxMode: quote.tax.mode, taxLabel: quote.tax.label || null,
-        lines: plan!.approvedLines, selection: { componentIds: quote.componentIds, durationMonths: quote.durationMonths, categoryId: quote.categoryId ?? null } } : null }, { requireAssigned: false });
+        lines: plan!.approvedLines, selection: { componentIds: quote.componentIds, durationMonths: quote.durationMonths, categoryId: quote.categoryId ?? null }, ...(await quoteStreams(quote)) } : null },
+      { requireAssigned: false });
   } catch (e) { await orgRef.delete(); await db.doc(`orgMembers/${orgRef.id}_${app.applicantUid}`).delete(); throw e; }
   const agr = await issueAgreement(a.email, { orgId: orgRef.id, territoryIds: approvedTerritories, template: tpl, subscriptionId: sub.id, kind: "original", applicationId: ref.id,
     identityRef: app.checks.identity.reference ?? null });
@@ -409,7 +410,10 @@ export const admin_partnerApplication_decidePending = onCall(async (req) => {
     basis: l.basis, lineId: l.lineId, componentId: l.componentId, adjustment: l.adjustment, tax: l.tax, total: l.total })), listTotal: sum((l) => l.listAmount),
     discounts: pre - sum((l) => l.listAmount) ? [{ label: `Discounts and adjustments (quote ${quote.ref})`, amount: sum((l) => l.listAmount) - pre }] : [], computedTotal: pre,
     netNgwee: quote.tax.mode === "exclusive" ? pre : total - tax, taxNgwee: tax, totalNgwee: total, reissuedAtMs: Date.now() });
-  await subRef.update({ territoryIds: territories, annualNgwee: total, outstandingNgwee: total, statusHistory: FieldValue.arrayUnion({ status: sub.status, atMs: Date.now(), by: a.email,
+  const qs = await quoteStreams(quote);
+  const grantedStreams = grantsFor(approvedLines, qs.baseStreams, qs.streamsByComponent), grantedLineIds = approvedLines.map((l) => l.lineId);
+  await invRef.update({ grantedStreams, grantedLineIds });
+  await subRef.update({ grantedStreams, grantedLineIds, territoryIds: territories, annualNgwee: total, outstandingNgwee: total, statusHistory: FieldValue.arrayUnion({ status: sub.status, atMs: Date.now(), by: a.email,
     reason: `Pending territory ${territoryId} approved; invoice reissued at the quoted amounts` }) });
   await AGR().doc(app.agreementId).update({ status: "WITHDRAWN", withdrawnReason: "Reissued with a pending territory approved" });
   const tpl = await usableTemplate(old.templateId);
@@ -823,7 +827,8 @@ export const partner_overview = onCall(async (req) => {
   const territories = [];
   for (const t of ts) {
     const acc = await partnerOperatingAccess(m.orgId, t.id);
-    territories.push({ id: t.id, name: t.name, type: t.type, marketCategory: t.marketCategory ?? null, exclusive: !!t.exclusive, operatingAccess: acc.allowed, accessReason: acc.reason });
+    territories.push({ id: t.id, name: t.name, type: t.type, marketCategory: t.marketCategory ?? null, exclusive: !!t.exclusive, operatingAccess: acc.allowed, accessReason: acc.reason,
+      streams: acc.streams ?? null });
   }
   const out: Record<string, unknown> = { org: { id: m.orgId, name: m.org.name, status: m.org.status, support: m.org.support ?? null, pendingSupport: m.org.pendingSupport ?? null },
     role: m.role, permissions: permsOf(m.role), territories };

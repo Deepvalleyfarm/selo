@@ -26,8 +26,9 @@ import { lipila } from "../lipila";
 import { normaliseMsisdn } from "../domain";
 import { audit, notify } from "../util";
 import { requireScopedAdmin } from "./scope";
+import type { Stream } from "./partnerModel";
 import { country, loadRules, territoriesById } from "./admin";
-import { DEFAULT_DURATIONS, DEFAULT_QUOTE_VALIDITY_DAYS, DEFAULT_REFUND_TERMS, priceSubscription, ruleAt, type FeeRule, type QuoteLine, type SubscriptionQuote } from "./model";
+import { baseStreams, DEFAULT_DURATIONS, DEFAULT_QUOTE_VALIDITY_DAYS, DEFAULT_REFUND_TERMS, priceSubscription, ruleAt, type FeeRule, type QuoteLine, type SubscriptionQuote } from "./model";
 
 const DAY = 86_400_000;
 const str = (v: unknown, max = 200) => String(v ?? "").trim().slice(0, max);
@@ -65,7 +66,8 @@ export async function priceNow(input: QuoteInput, opts: { applicant: boolean; at
 
 /** What the applicant may choose for a country, straight from the rule in force (no amounts are invented here). */
 export function quoteOptions(rule: FeeRule | null) {
-  return { available: !!rule, components: (rule?.components ?? []).filter((c) => c.active !== false).map((c) => ({ id: c.id, label: c.label })),
+  return { available: !!rule, components: (rule?.components ?? []).filter((c) => c.active !== false).map((c) => ({ id: c.id, label: c.label, streams: c.streams ?? [] })),
+    baseStreams: baseStreams(rule?.components),
     durations: rule?.durations?.length ? rule.durations : DEFAULT_DURATIONS, categories: rule?.partnerCategories ?? [],
     applicationFeeMinor: rule?.applicationFeeMinor ?? 0, collectAtApplication: rule?.collectAtApplication === true,
     validityDays: rule?.quoteValidityDays ?? DEFAULT_QUOTE_VALIDITY_DAYS, paymentFrequency: "upfront", refundTerms: rule?.refundTerms?.trim() || DEFAULT_REFUND_TERMS, currency: rule?.currency ?? null };
@@ -102,6 +104,13 @@ export async function issueQuote(uid: string, input: QuoteInput, opts: { applica
   });
 }
 
+/** What a quote's components cover (stored on the quote; recomputed from its rule version for quotes stored before streams existed). */
+export async function quoteStreams(q: Record<string, any>): Promise<{ baseStreams: Stream[]; streamsByComponent: Record<string, Stream[]> }> {
+  if (q.baseStreams && q.streamsByComponent) return { baseStreams: q.baseStreams, streamsByComponent: q.streamsByComponent };
+  const rule = (await db.doc(`franchiseFeeRules/${q.ruleId}`).get()).data() as FeeRule | undefined;
+  return { baseStreams: baseStreams(rule?.components), streamsByComponent: Object.fromEntries((rule?.components ?? []).map((c) => [c.id, c.streams ?? []])) };
+}
+
 /** The applicant-facing view of a stored quote (the itemised table and the fee summary). */
 export function quoteView(q: Record<string, any> | null | undefined, nowMs = Date.now()) {
   if (!q) return null;
@@ -110,7 +119,7 @@ export function quoteView(q: Record<string, any> | null | undefined, nowMs = Dat
     territoryNames: q.territoryNames, componentIds: q.componentIds, durationMonths: q.durationMonths, durationLabel: q.durationLabel, categoryId: q.categoryId, categoryLabel: q.categoryLabel,
     lines: q.lines, adjustments: q.adjustments, listTotal: q.listTotal, adjustmentTotal: q.adjustmentTotal, netTotal: q.netTotal, taxTotal: q.taxTotal, total: q.total, tax: q.tax,
     applicationFee: q.applicationFee, collectAtApplication: q.collectAtApplication, payableNow: q.payableNow, paymentFrequency: q.paymentFrequency, refundTerms: q.refundTerms,
-    ruleVersion: q.ruleVersion, createdAtMs: q.createdAtMs, expiresMs: q.expiresMs, supersedes: q.supersedes ?? null, supersededBy: q.supersededBy ?? null };
+    ruleVersion: q.ruleVersion, baseStreams: q.baseStreams ?? null, streamsByComponent: q.streamsByComponent ?? null, grantedStreams: q.grantedStreams ?? null, createdAtMs: q.createdAtMs, expiresMs: q.expiresMs, supersedes: q.supersedes ?? null, supersededBy: q.supersededBy ?? null };
 }
 
 /** Fees an application owes from its quote, as separate lines: the non-refundable processing fee and the refundable subscription deposit. */

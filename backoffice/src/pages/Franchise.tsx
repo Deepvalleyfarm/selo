@@ -308,6 +308,8 @@ function Quote({ q }: { q: any }) {
 
 /* ------------------------------------------------------------------ fee rules */
 
+/** Revenue streams a business component can cover (operating access and commission follow them). */
+const STREAM_LABEL: Record<string, string> = { marketplace: "Marketplace", restaurant: "Restaurants", delivery: "Delivery / rides", parcel: "Parcels", courier: "Courier (line-haul)", advertising: "Advertising", property: "Property sales" };
 const fromK = (n: unknown) => (n == null || n === "" ? "" : String(Number(n) / 100));
 function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
   const [rules, setRules] = useState<any[] | null>(null);
@@ -329,7 +331,7 @@ function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
   /** A new version starts from an existing rule (rules are never edited). */
   const fromRule = (r: any) => ({ ...blank(), countryCode: r.countryCode, fixedByType: Object.fromEntries(TYPES.map((t) => [t, fromK(r.fixedByType?.[t])])), byMarketCategory: Object.fromEntries(CATS.map((c) => [c, fromK(r.byMarketCategory?.[c])])),
     bundleMin: String(r.bundles?.[0]?.minTerritories ?? 3), bundlePct: r.bundles?.[0] ? String(r.bundles[0].discountPct) : "", renewalDiscountPct: r.renewalDiscountPct ? String(r.renewalDiscountPct) : "",
-    components: (r.components ?? []).map((c: any) => ({ id: c.id, label: c.label, active: c.active !== false, mode: c.price.mode, amount: fromK(c.price.amount), pct: c.price.pct != null ? String(c.price.pct) : "",
+    components: (r.components ?? []).map((c: any) => ({ id: c.id, label: c.label, active: c.active !== false, streams: c.streams ?? [], mode: c.price.mode, amount: fromK(c.price.amount), pct: c.price.pct != null ? String(c.price.pct) : "",
       byType: Object.fromEntries(TYPES.map((t) => [t, fromK(c.price.byType?.[t])])) })),
     compBundleMin: String(r.componentBundles?.[0]?.minComponents ?? 2), compBundlePct: r.componentBundles?.[0] ? String(r.componentBundles[0].discountPct) : "",
     durations: (r.durations?.length ? r.durations : [{ months: 12, label: "1 year", discountPct: 0 }]).map((d: any) => ({ months: String(d.months), label: d.label, discountPct: String(d.discountPct) })),
@@ -341,7 +343,7 @@ function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
   const drop = (k: string, i: number) => <button type="button" className="link" onClick={() => setForm({ ...form, [k]: form[k].filter((_: any, j: number) => j !== i) })}>Remove</button>;
   const payload = () => ({ countryCode: form.countryCode.toUpperCase(), effectiveFromMs: new Date(form.effectiveFrom).getTime(), fixedByType: money(form.fixedByType), byMarketCategory: money(form.byMarketCategory),
     bundles: form.bundlePct ? [{ minTerritories: Number(form.bundleMin), discountPct: Number(form.bundlePct) }] : [], renewalDiscountPct: Number(form.renewalDiscountPct || 0),
-    components: form.components.map((c: any) => ({ id: c.id, label: c.label, active: c.active, price: c.mode === "pct_of_territory" ? { mode: c.mode, pct: Number(c.pct || 0) }
+    components: form.components.map((c: any) => ({ id: c.id, label: c.label, active: c.active, streams: c.streams, price: c.mode === "pct_of_territory" ? { mode: c.mode, pct: Number(c.pct || 0) }
       : c.mode === "by_type" ? { mode: c.mode, byType: money(c.byType) } : { mode: "fixed", amount: toNgwee(c.amount || "0") } })),
     componentBundles: form.compBundlePct ? [{ minComponents: Number(form.compBundleMin), discountPct: Number(form.compBundlePct) }] : [],
     durations: form.durations.map((d: any) => ({ months: Number(d.months), label: d.label, discountPct: Number(d.discountPct || 0) })),
@@ -358,7 +360,7 @@ function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
         { h: "By market size", r: (r) => Object.entries(r.byMarketCategory ?? {}).map(([k, v]) => `${k} ${K(v as number)}`).join(" · ") || "—" },
         { h: "Discounts", r: (r) => [...(r.bundles ?? []).map((b: any) => `${b.minTerritories}+ territories ${b.discountPct}%`), ...(r.componentBundles ?? []).map((b: any) => `${b.minComponents}+ components ${b.discountPct}%`),
           r.renewalDiscountPct ? `renewal ${r.renewalDiscountPct}%` : ""].filter(Boolean).join(" · ") || "—" },
-        { h: "Applications", r: (r) => [r.components?.length ? `${r.components.length} component${r.components.length === 1 ? "" : "s"}` : "", (r.durations ?? []).map((d: any) => `${d.months}m${d.discountPct ? ` −${d.discountPct}%` : ""}`).join("/"),
+        { h: "Applications", r: (r) => [(r.components ?? []).map((c: any) => `${c.label} (${(c.streams ?? []).map((st: string) => STREAM_LABEL[st] ?? st).join(", ")})`).join("; "), (r.durations ?? []).map((d: any) => `${d.months}m${d.discountPct ? ` −${d.discountPct}%` : ""}`).join("/"),
           r.partnerCategories?.length ? `${r.partnerCategories.length} categories` : "", r.applicationFeeMinor ? `processing fee ${K(r.applicationFeeMinor)}` : "", r.collectAtApplication ? "collected with application" : "",
           `quotes valid ${r.quoteValidityDays ?? 14}d`].filter(Boolean).join(" · ") },
         { h: "Status", r: (r) => <StatePill s={r.status} /> },
@@ -402,8 +404,14 @@ function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
         {c.mode === "fixed" && <div className="field"><label>K a year</label><input type="number" min={0} size={9} value={c.amount} onChange={(e) => edit("components", i, { amount: e.target.value })} /></div>}
         {c.mode === "pct_of_territory" && <div className="field"><label>%</label><input type="number" min={0} max={100} size={4} value={c.pct} onChange={(e) => edit("components", i, { pct: e.target.value })} /></div>}
         {c.mode === "by_type" && TYPES.map((t) => <div key={t} className="field"><label>{t}</label><input type="number" min={0} size={7} value={c.byType[t]} onChange={(e) => edit("components", i, { byType: { ...c.byType, [t]: e.target.value } })} /></div>)}
-        <label className="check"><input type="checkbox" checked={c.active} onChange={(e) => edit("components", i, { active: e.target.checked })} />Offered</label>{drop("components", i)}</div>)}
-      {list("components", { id: "", label: "", active: true, mode: "fixed", amount: "", pct: "", byType: Object.fromEntries(TYPES.map((t) => [t, ""])) })}
+        <label className="check"><input type="checkbox" checked={c.active} onChange={(e) => edit("components", i, { active: e.target.checked })} />Offered</label>{drop("components", i)}
+        <div style={{ flexBasis: "100%" }}><span style={{ color: "var(--mute)" }}>Lets the partner operate and earn commission on:</span>{" "}
+          {Object.entries(STREAM_LABEL).map(([st, lab]) => { const other = form.components.find((x: any, j: number) => j !== i && x.streams.includes(st));
+            return <label key={st} className="check" title={other ? `Already in ${other.label || other.id}` : ""}><input type="checkbox" disabled={!!other} checked={c.streams.includes(st)}
+              onChange={(e) => edit("components", i, { streams: e.target.checked ? [...c.streams, st] : c.streams.filter((x: string) => x !== st) })} />{lab}</label>; })}</div></div>)}
+      {form.components.length > 0 && <p style={{ color: "var(--mute)" }}>Streams no component covers come with the territory rights: {Object.entries(STREAM_LABEL).filter(([st]) => !form.components.some((c: any) => c.streams.includes(st))).map(([, l]) => l).join(", ") || "none"}.
+        A partner earns commission, and has operating access, only on the streams its subscription covers in each territory.</p>}
+      {list("components", { id: "", label: "", active: true, streams: [], mode: "fixed", amount: "", pct: "", byType: Object.fromEntries(TYPES.map((t) => [t, ""])) })}
       <div className="toolbar">
         <div className="field"><label htmlFor="cbm">Component bundle from</label><input id="cbm" type="number" min={2} size={4} value={form.compBundleMin} onChange={(e) => setForm({ ...form, compBundleMin: e.target.value })} /></div>
         <div className="field"><label htmlFor="cbp">Component bundle discount %</label><input id="cbp" type="number" min={0} max={90} size={4} value={form.compBundlePct} onChange={(e) => setForm({ ...form, compBundlePct: e.target.value })} /></div></div>

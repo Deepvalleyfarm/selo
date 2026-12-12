@@ -32,7 +32,7 @@ import { areaChain, requireScopedAdmin } from "./scope";
 import { assignmentInForce, partnerOperatingAccess, PARTNER_KIND } from "./admin";
 import { can } from "./partnerModel";
 import {
-  commissionLines, DEFAULT_SCHEDULE, reversalAmount, revenueStreams, scheduleAt, scheduleProblems, STREAMS, territoryFor,
+  commissionLines, coversStream, DEFAULT_SCHEDULE, reversalAmount, revenueStreams, scheduleAt, scheduleProblems, STREAMS, territoryFor,
   type CommissionSchedule, type Stream,
 } from "./partnerModel";
 
@@ -156,8 +156,9 @@ async function operatorOf(territoryId: string | null | undefined, atMs: number) 
   if (!territoryId) return null;
   const asg = await assignmentInForce(territoryId, atMs);
   const orgId = asg && asg.operatorType !== "platform" ? (asg.orgId as string) : null;
-  const hasAccess = orgId ? (await partnerOperatingAccess(orgId, territoryId, atMs)).allowed : false;
-  return { orgId, territoryId, hasAccess };
+  const acc = orgId ? await partnerOperatingAccess(orgId, territoryId, atMs) : null;
+  // streams: what the partner's business components cover in this territory (null = every stream).
+  return { orgId, territoryId, hasAccess: !!acc?.allowed, streams: acc?.streams ?? null };
 }
 
 /**
@@ -193,8 +194,10 @@ export async function processRevenue(revenueId: string, r: Record<string, any>, 
     if (ev.exists) return "duplicate";
     tx.create(EVENTS().doc(revenueId), { revenueId, source: r.source ?? null, sourceKind: where?.sourceKind ?? null, sourceId: where?.sourceId ?? null, amountNgwee: amount,
       streams, qualifyingNgwee: qualifying, territoryId: t?.id ?? null, countryCode, chain, operatorOrgId: op?.orgId ?? null, operatorHasAccess: !!op?.hasAccess,
-      parentTerritoryId: t?.parentTerritoryId ?? null, scheduleId: sched?.id ?? null, lines: lines.length,
-      reason: !where?.point ? "no_location" : !t ? "no_territory" : !sched ? "no_schedule" : !op?.orgId ? "platform_managed" : !op.hasAccess ? `no_access` : "ok", atMs: nowMs });
+      parentTerritoryId: t?.parentTerritoryId ?? null, scheduleId: sched?.id ?? null, lines: lines.length, operatorStreams: op?.streams ?? null,
+      notSubscribedStreams: op?.orgId && op.hasAccess ? (Object.keys(streams) as Stream[]).filter((k) => Number(streams[k]) > 0 && !coversStream(op, k)) : [],
+      reason: !where?.point ? "no_location" : !t ? "no_territory" : !sched ? "no_schedule" : !op?.orgId ? "platform_managed" : !op.hasAccess ? `no_access`
+        : (Object.keys(streams) as Stream[]).some((k) => Number(streams[k]) > 0 && coversStream(op, k)) ? "ok" : "component_not_subscribed", atMs: nowMs });
     for (const l of lines) {
       const status = disputed ? "held" : "pending";
       tx.create(COMM().doc(`${revenueId}_${l.kind === "territory" ? "t" : "o"}_${l.stream}`), { ...l, revenueId, sourceKind: where!.sourceKind, sourceId: where!.sourceId,

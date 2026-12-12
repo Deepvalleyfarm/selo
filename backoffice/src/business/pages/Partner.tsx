@@ -13,6 +13,8 @@ const day = (ms?: number | null) => (ms ? new Date(ms).toLocaleDateString("en-GB
 const APP_STATUS: Record<string, string> = { SUBMITTED: "Submitted", UNDER_REVIEW: "Under review", INFO_REQUESTED: "We need more information", APPROVED_IN_PRINCIPLE: "Approved in principle — accept the agreement",
   AGREEMENT_ACCEPTED: "Agreement accepted — pay the first invoice", ACTIVATED: "Active", REJECTED: "Not approved", WITHDRAWN: "Withdrawn", DECLINED: "Declined by you" };
 const CLOSED = ["ACTIVATED", "REJECTED", "WITHDRAWN", "DECLINED"];
+const STREAM_LABEL: Record<string, string> = { marketplace: "Marketplace", restaurant: "Restaurants", delivery: "Delivery / rides", parcel: "Parcels", courier: "Courier", advertising: "Advertising", property: "Property sales" };
+const streamList = (xs: string[]) => xs.map((x) => STREAM_LABEL[x] ?? x).join(", ");
 
 /** Home-screen block: partner organisations, applications in progress, and the way to apply. */
 export function PartnerHome({ onOpen }: { onOpen: (orgId: string) => void }) {
@@ -128,7 +130,9 @@ function Apply({ onDone }: { onDone: () => void }) {
         {t.name} <span className="small mute">({t.type}{t.marketCategory ? `, size ${t.marketCategory}` : ""}{t.exclusive ? ", exclusive" : ""}){t.indicativeFeeNgwee != null ? ` · from ${K(t.indicativeFeeNgwee)} a year before tax` : ""}{t.reserved ? " · being considered for another applicant" : ""}</span></label>)}</div>}
     {o && (o.components.length > 0 || o.durations.length > 1 || o.categories.length > 0) && <>
       {o.components.length > 0 && <><b>Business components</b><div className="stack">{o.components.map((c: any) => <label key={c.id} className={`check ${sel.componentIds.includes(c.id) ? "on" : ""}`}>
-        <input type="checkbox" checked={sel.componentIds.includes(c.id)} onChange={(e) => setSel({ ...sel, componentIds: e.target.checked ? [...sel.componentIds, c.id] : sel.componentIds.filter((x) => x !== c.id) })} />{c.label}</label>)}</div></>}
+        <input type="checkbox" checked={sel.componentIds.includes(c.id)} onChange={(e) => setSel({ ...sel, componentIds: e.target.checked ? [...sel.componentIds, c.id] : sel.componentIds.filter((x) => x !== c.id) })} />{c.label}
+          {c.streams?.length ? <span className="small mute"> · operate and earn on {streamList(c.streams)}</span> : null}</label>)}</div>
+        {o.baseStreams?.length > 0 && <div className="small mute">Included with territory rights: {streamList(o.baseStreams)}. You earn commission only on what your subscription covers.</div>}</>}
       <div className="grid3">
         {o.durations.length > 1 && <label>Subscription duration<select value={sel.durationMonths} onChange={(e) => setSel({ ...sel, durationMonths: e.target.value })}>
           {o.durations.map((d: any) => <option key={d.months} value={d.months === 12 ? "" : d.months}>{d.label}{d.discountPct ? ` (−${d.discountPct}%)` : ""}</option>)}</select></label>}
@@ -189,7 +193,8 @@ type Ws = { orgId: string; o: any; perms: Set<string>; reload: () => void };
 function Overview({ o }: Ws) {
   return <div className="stack"><h2>Overview</h2>
     <div className="card"><b>Territories</b>{o.territories.map((t: any) => <div key={t.id} className="row between"><span>{t.name} <span className="small mute">({t.type}{t.exclusive ? ", exclusive" : ""})</span></span>
-      <Pill s={t.operatingAccess ? "Operating" : `Not operating (${t.accessReason.replace(/_/g, " ")})`} /></div>)}</div>
+      <Pill s={t.operatingAccess ? "Operating" : `Not operating (${t.accessReason.replace(/_/g, " ")})`} />
+      {t.operatingAccess && t.streams && <div className="small mute" style={{ flexBasis: "100%" }}>Your subscription covers: {streamList(t.streams) || "nothing yet"}</div>}</div>)}</div>
     {o.performance && <div className="card"><b>Last {o.performance.days} days in your territories</b>
       <div className="grid3"><div><div className="small mute">Transactions</div><b>{o.performance.transactions}</b></div><div><div className="small mute">Qualifying platform revenue</div><b>{K(o.performance.qualifyingRevenueNgwee)}</b></div></div>
       <div className="small mute">{Object.entries(o.performance.byStream).map(([k, v]) => `${k} ${K(v as number)}`).join(" · ") || "No revenue yet."}</div></div>}

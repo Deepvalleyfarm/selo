@@ -156,17 +156,22 @@ export type CommissionLine = { kind: "territory" | "parent_override"; stream: St
  * the operating partner earns its stream rate; a different partner running the parent territory may earn the
  * override, paid by the platform. Nothing for a platform-managed territory or a partner without operating access.
  */
-export function commissionLines(streams: Partial<Record<Stream, number>>, s: CommissionSchedule, op: { orgId: string | null; territoryId: string; hasAccess: boolean },
-  parent: { orgId: string | null; territoryId: string; hasAccess: boolean } | null): CommissionLine[] {
+/** Operator of a territory for commissions. `streams` = the revenue streams its subscription covers there (null = all, e.g. no components). */
+export type Operator = { orgId: string | null; territoryId: string; hasAccess: boolean; streams?: Stream[] | null };
+/** Does this operator's subscription cover this stream in the territory? */
+export const coversStream = (op: Operator | null | undefined, stream: Stream) => !!op && (op.streams == null || op.streams.includes(stream));
+
+export function commissionLines(streams: Partial<Record<Stream, number>>, s: CommissionSchedule, op: Operator, parent: Operator | null): CommissionLine[] {
   const out: CommissionLine[] = [];
   for (const [stream, rev] of Object.entries(streams) as [Stream, number][]) {
     if (!(rev > 0)) continue;
     const q = Math.max(0, Math.floor(rev * (100 - s.deductibleCostPct) / 100));
     const rate = Number(s.ratesPct[stream] ?? 0);
-    if (op.orgId && op.hasAccess && rate > 0)
+    // Per business component: a partner earns only on streams its subscription covers in that territory.
+    if (op.orgId && op.hasAccess && coversStream(op, stream) && rate > 0)
       out.push({ kind: "territory", stream, orgId: op.orgId, territoryId: op.territoryId, qualifyingNgwee: q, ratePct: rate, amountNgwee: Math.floor(q * rate / 100) });
     // Property commission is split exactly as published (platform / partner / buyer's referrer), so no parent override comes out of it.
-    if (stream !== "property" && s.parentOverrideEnabled && s.parentOverridePct > 0 && parent?.orgId && parent.hasAccess && parent.orgId !== op.orgId)
+    if (stream !== "property" && s.parentOverrideEnabled && s.parentOverridePct > 0 && parent?.orgId && parent.hasAccess && coversStream(parent, stream) && parent.orgId !== op.orgId)
       out.push({ kind: "parent_override", stream, orgId: parent.orgId, territoryId: parent.territoryId, qualifyingNgwee: q, ratePct: s.parentOverridePct, amountNgwee: Math.floor(q * s.parentOverridePct / 100) });
   }
   return out.filter((l) => l.amountNgwee > 0);
