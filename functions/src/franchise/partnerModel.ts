@@ -3,6 +3,7 @@
  * franchise agreement must contain, and the territory commission engine (what counts as qualifying revenue, rates,
  * parent override, proportional reversal). Server code in partners.ts and commissions.ts applies these.
  */
+import { fillTokens } from "./agreementCountry";
 
 /* ------------------------------------------------------------------ partner staff (spec §9.4, tests 57–58) */
 
@@ -43,6 +44,7 @@ export function staffChangeProblem(actor: { role: string; territoryIds: string[]
   return null;
 }
 
+
 /* ------------------------------------------------------------------ agreement provisions (spec §8.2–8.3, tests 53–56) */
 
 /** Provisions every Territorial Franchise and Platform Operating Agreement must cover before counsel can approve it. */
@@ -63,7 +65,8 @@ export const REQUIRED_PROVISIONS: { key: string; title: string }[] = [
 ];
 export const PLACEHOLDER = "[Counsel to draft";
 
-export type TemplateSection = { heading: string; body: string; provisions: string[] };
+/** numbered: false for unnumbered parts (Parties, Background, Definitions, Execution, Schedules); clause numbers count numbered sections only. */
+export type TemplateSection = { heading: string; body: string; provisions: string[]; numbered?: boolean };
 
 /** What stops a template from being sent for legal review, or approved. */
 export function templateProblems(sections: TemplateSection[]): string[] {
@@ -79,11 +82,17 @@ export function templateProblems(sections: TemplateSection[]): string[] {
 export const templateOutline = (): TemplateSection[] => REQUIRED_PROVISIONS.map((p) => ({ heading: p.title, body: `${PLACEHOLDER}: ${p.title.toLowerCase()}.]`, provisions: [p.key] }));
 
 /** Render the exact text the partner accepts (its hash is the acceptance evidence). */
-export function renderAgreement(a: { title: string; version: string; legalEntity: string; territories: string[]; sections: TemplateSection[]; subscription: string; commission: string; pilot: boolean; refundPromise?: string }) {
-  const head = [a.title, `Version ${a.version}`, `Partner: ${a.legalEntity}`, `Territories: ${a.territories.join(", ")}`,
+export function renderAgreement(a: { title: string; version: string; legalEntity: string; territories: string[]; sections: TemplateSection[]; subscription: string; commission: string; pilot: boolean;
+  refundPromise?: string; vars?: Record<string, string> }) {
+  // Country details ({{tokens}}) come from the partner's country; the live schedules can sit where the template puts them.
+  const vars = { ...(a.vars ?? {}), subscriptionSchedule: a.subscription, commissionSchedule: a.commission };
+  const fill = (t: string) => a.vars || /\{\{(subscription|commission)Schedule\}\}/.test(t) ? fillTokens(t, vars) : t;
+  const head = [a.title, `Version ${a.version}`, ...(a.vars?.country ? [`Country of operation: ${a.vars.country}`] : []), `Partner: ${a.legalEntity}`, `Territories: ${a.territories.join(", ")}`,
     ...(a.pilot ? ["PENDING LEGAL REVIEW — pilot agreement.", a.refundPromise ?? ""] : [])].filter(Boolean);
-  const body = a.sections.map((s, i) => `${i + 1}. ${s.heading}\n${s.body}`);
-  return [...head, "", ...body, "", "Schedule A — Annual subscription", a.subscription, "", "Schedule B — Commission", a.commission].join("\n");
+  let n = 0;
+  const body = a.sections.map((s) => `${s.numbered === false ? "" : `${++n}. `}${fill(s.heading)}\n${fill(s.body)}`);
+  const inline = a.sections.some((s) => /\{\{subscriptionSchedule\}\}/.test(s.body)), inlineC = a.sections.some((s) => /\{\{commissionSchedule\}\}/.test(s.body));
+  return [...head, "", ...body, ...(inline ? [] : ["", "Schedule A — Annual subscription", a.subscription]), ...(inlineC ? [] : ["", "Schedule B — Commission", a.commission])].join("\n");
 }
 
 /* ------------------------------------------------------------------ commissions (spec §5, tests 59–60, 63) */

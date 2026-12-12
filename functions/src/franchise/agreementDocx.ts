@@ -5,6 +5,7 @@
  *
  * Layout rules (match renderAgreement's plain text):
  *   first line → Title · "N. Heading" → Heading 1 · "Schedule X — …" → Heading 1 · "Recitals" → Heading 2
+ *   unnumbered parts (Parties, Background, Contents, Part A — …, Execution) → Heading 1 · "A1. Definitions" or a short title line → Heading 2
  *   "(a) …" → indented list line · "N.N …" → clause, number in bold · "PENDING LEGAL REVIEW…" / "DRAFT FOR REVIEW…" → red bold
  */
 import { deflateRawSync } from "node:zlib";
@@ -28,7 +29,9 @@ export function agreementParagraphs(text: string): string[] {
     if (first) { out.push(para(run(line), "Title")); first = false; continue; }
     if (/^(PENDING LEGAL REVIEW|DRAFT FOR REVIEW)/i.test(line)) { out.push(para(run(line, { bold: true, color: "B42318" }))); continue; }
     if (/^\d{1,2}\. \S/.test(line) || /^Schedule [A-Z]\b/.test(line)) { out.push(para(run(line), "Heading1")); continue; }
-    if (/^(Recitals|Signatures)$/.test(line.trim())) { out.push(para(run(line.trim()), "Heading2")); continue; }
+    if (/^(Parties|Background|Contents|Execution)$/.test(line.trim()) || /^Part [A-Z] — \S/.test(line)) { out.push(para(run(line.trim()), "Heading1")); continue; }
+    if (/^(Recitals|Signatures)$/.test(line.trim()) || /^[A-Z]\d\. \S/.test(line) || (line.length <= 32 && /^[A-Z][a-z]/.test(line) && !/[.:;,—]/.test(line) && !/^Version /.test(line))) {
+      out.push(para(run(line.trim()), "Heading2")); continue; }
     if (/^\s*\([a-zA-Z]{1,4}\) /.test(line)) { out.push(para(run(line.trim()), undefined, `<w:ind w:left="567" w:hanging="425"/>`)); continue; }
     const clause = line.match(/^(\d{1,2}\.\d{1,2})\s+(.*)$/);
     if (clause) { out.push(para(run(`${clause[1]}  `, { bold: true }) + run(clause[2]))); continue; }

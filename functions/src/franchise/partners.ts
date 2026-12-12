@@ -32,6 +32,8 @@ import { decideLines, grantsFor, priceTerritories, ruleAt, type LineDecision, ty
 import { applyDeposit, feesFor, quoteStreams, feesSettled, issueQuote, publicFees, quoteOptions, quoteView, readInput, refreshApplicationQuote, refundLines } from "./quotes";
 import { agreementDocx, docxName } from "./agreementDocx";
 import { STANDARD_AGREEMENT_NOTE, STANDARD_AGREEMENT_SECTIONS, STANDARD_AGREEMENT_TITLE } from "./standardAgreement";
+import { AGREEMENT_V1_SECTIONS, AGREEMENT_V1_TITLE } from "./agreementV1";
+import { AGREEMENT_LAW_FIELDS, agreementVars, openAgreementFields, ZM_AGREEMENT_LAW } from "./agreementCountry";
 import { cleanRecipients, maskEmail, sendEmail } from "../rails/email";
 import { can, canManage, permsOf, PLACEHOLDER, renderAgreement, REQUIRED_PROVISIONS, staffChangeProblem, templateOutline, templateProblems, type PartnerPerm, type TemplateSection } from "./partnerModel";
 
@@ -475,9 +477,12 @@ export const admin_agreementTemplate_create = onCall(async (req) => {
   let n = Math.max(0, ...nums) + 1;
   while ((await TPL().doc(`${countryCode.toLowerCase()}_v${n}`).get()).exists) n++;
   const ref = TPL().doc(`${countryCode.toLowerCase()}_v${n}`);
-  const standard = !copy && req.data?.standard === true;
-  const doc = { countryCode, version: `${countryCode}-${n}`, title: copy?.title ?? STANDARD_AGREEMENT_TITLE,
-    sections: Array.isArray(copy?.sections) ? copy!.sections : standard ? STANDARD_AGREEMENT_SECTIONS.map((x) => ({ ...x, provisions: [...x.provisions] })) : templateOutline(), source: copy ? "copy" : standard ? "standard_draft" : "outline",
+  // "agreement_v1": SeloNaChipa's Territorial Franchise Agreement (the ZM-1 draft); its country details fill in per country at issue.
+  // "standard": the earlier standard draft. Otherwise the outline of required provisions.
+  const from = copy ? "copy" : req.data?.from === "agreement_v1" ? "agreement_v1" : req.data?.standard === true ? "standard_draft" : "outline";
+  const clone = (xs: TemplateSection[]) => xs.map((x) => ({ ...x, provisions: [...x.provisions] }));
+  const doc = { countryCode, version: `${countryCode}-${n}`, title: copy?.title ?? (from === "agreement_v1" ? AGREEMENT_V1_TITLE : STANDARD_AGREEMENT_TITLE),
+    sections: Array.isArray(copy?.sections) ? copy!.sections : from === "agreement_v1" ? clone(AGREEMENT_V1_SECTIONS) : from === "standard_draft" ? clone(STANDARD_AGREEMENT_SECTIONS) : templateOutline(), source: from,
     status: "draft", legalReview: null, basedOn: copy ? req.data.copyOf : null, createdBy: a.email, createdAtMs: Date.now(), createdAt: FieldValue.serverTimestamp() };
   await ref.create(doc);
   await audit(a, "franchise.template_create", `franchiseAgreementTemplates/${ref.id}`, null, { version: doc.version, basedOn: doc.basedOn }, ip(req));
@@ -487,8 +492,8 @@ export const admin_agreementTemplate_create = onCall(async (req) => {
 export const admin_agreementTemplate_save = onCall(async (req) => {
   const a = await superOnly(req);
   const ref = TPL().doc(str(req.data?.id, 60));
-  const sections: TemplateSection[] = ((req.data?.sections ?? []) as any[]).slice(0, 60).map((s) => ({ heading: str(s.heading, 200), body: str(s.body, 20_000),
-    provisions: ((s.provisions ?? []) as unknown[]).map(String).filter((k) => REQUIRED_PROVISIONS.some((p) => p.key === k)) }));
+  const sections: TemplateSection[] = ((req.data?.sections ?? []) as any[]).slice(0, 80).map((s) => ({ heading: str(s.heading, 200), body: str(s.body, 20_000),
+    provisions: ((s.provisions ?? []) as unknown[]).map(String).filter((k) => REQUIRED_PROVISIONS.some((p) => p.key === k)), ...(s.numbered === false ? { numbered: false } : {}) }));
   await db.runTransaction(async (tx) => {
     const t = await tx.get(ref);
     if (!t.exists) throw new HttpsError("not-found", "Template not found.");
@@ -570,9 +575,12 @@ async function issueAgreement(by: string, o: { orgId: string; territoryIds: stri
   const org = (await db.doc(`orgs/${o.orgId}`).get()).data()!;
   const ts = await territoriesById(o.territoryIds);
   const settings = await franchiseSettings();
-  const sched = await schedulesText(o.subscriptionId, org.countryCode ?? ts[0]?.countryCode ?? "ZM", o.territoryIds);
+  const cc = org.countryCode ?? ts[0]?.countryCode ?? "ZM";
+  const sched = await schedulesText(o.subscriptionId, cc, o.territoryIds);
+  // The agreement adjusts to the partner's country: country name, currency, laws, regulators, tax and arbitration terms.
+  const vars = await countryVars(cc);
   const text = renderAgreement({ title: o.template.title, version: o.template.version, legalEntity: org.legalName ?? org.name, territories: ts.map((t) => t.name), sections: o.template.sections,
-    subscription: sched.subscription, commission: sched.commission, pilot: o.template.pilot, refundPromise: settings.refundPromise });
+    subscription: sched.subscription, commission: sched.commission, pilot: o.template.pilot, refundPromise: settings.refundPromise, vars });
   const ref = AGR().doc();
   await ref.create({ kind: o.kind, partnerOrgId: o.orgId, legalEntity: org.legalName ?? org.name, territoryIds: o.territoryIds, territoryNames: ts.map((t) => t.name),
     templateId: o.template.id, templateVersion: o.template.version, templateStatus: o.template.status, pilot: !!o.template.pilot, refundPromise: o.template.pilot ? settings.refundPromise : null,
@@ -635,17 +643,24 @@ export const admin_agreement = onCall(async (req) => {
 
 const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-/** The text a template would issue with, its schedules marked as filled in at issue. */
-function templatePreviewText(t: any) {
+/** Token values for a country, from its Global Franchise Control Centre record. */
+async function countryVars(cc: string) {
+  const code = String(cc || "ZM").toUpperCase();
+  return agreementVars(code, (await db.doc(`countries/${code}`).get()).data() ?? null);
+}
+
+/** The text a template would issue with in a country (the template's own country unless another is asked for), its schedules marked as filled in at issue. */
+async function templatePreviewText(t: any, countryCode?: string) {
   const text = renderAgreement({ title: t.title, version: t.version, legalEntity: "[Partner legal name]", territories: ["[Territories in Schedule A]"], sections: t.sections ?? [], pilot: false,
     subscription: "[Filled in at issue from the partner's subscription invoice: territories, fees, discounts, tax and due date.]",
-    commission: "[Filled in at issue from the commission schedule in force: rates per revenue stream, override, hold period and minimum payout.]" });
+    commission: "[Filled in at issue from the commission schedule in force: rates per revenue stream, override, hold period and minimum payout.]",
+    vars: await countryVars(countryCode || t.countryCode || "ZM") });
   const status = t.status === "approved" ? `Approved by counsel (${t.legalReview?.counsel ?? ""}${t.legalReview?.firm ? `, ${t.legalReview.firm}` : ""}, ${t.legalReview?.reviewedOn ?? ""}).` : STANDARD_AGREEMENT_NOTE;
   return text.replace(/^(.*\n)/, `$1${status}\n`);
 }
 
 /** The Word file for an issued agreement (exact accepted text + fingerprint) or a template. */
-async function agreementFile(o: { agreementId?: string; templateId?: string; orgId?: string }) {
+async function agreementFile(o: { agreementId?: string; templateId?: string; orgId?: string; countryCode?: string }) {
   if (o.agreementId) {
     const d = await AGR().doc(o.agreementId).get();
     if (!d.exists || (o.orgId && d.get("partnerOrgId") !== o.orgId)) throw new HttpsError("not-found", "Agreement not found.");
@@ -658,7 +673,7 @@ async function agreementFile(o: { agreementId?: string; templateId?: string; org
   const t = o.templateId ? (await TPL().doc(o.templateId).get()).data() : null;
   if (!t) throw new HttpsError("not-found", "Template not found.");
   return { kind: "template" as const, id: o.templateId!, title: `${t.title} — ${t.version}`, status: t.status, partnerOrgId: null as string | null,
-    filename: docxName(`Territorial-Franchise-Agreement-template-${t.version}-${t.status}`), bytes: agreementDocx(templatePreviewText(t), { footer: `Template ${t.version} · ${t.status.replace(/_/g, " ")}`, title: t.title }) };
+    filename: docxName(`Territorial-Franchise-Agreement-template-${t.version}-${t.status}`), bytes: agreementDocx(await templatePreviewText(t, o.countryCode), { footer: `Template ${t.version} · ${t.status.replace(/_/g, " ")}`, title: t.title }) };
 }
 
 async function emailAgreementFile(f: Awaited<ReturnType<typeof agreementFile>>, to: string[], note: string, by: string, eventType: string) {
@@ -676,7 +691,8 @@ async function emailAgreementFile(f: Awaited<ReturnType<typeof agreementFile>>, 
 /** Word (.docx) copy of an agreement or template for the back office. */
 export const admin_agreement_docx = onCall(async (req) => {
   await requireScopedAdmin(req, "compliance", "finance", "operations");
-  const f = await agreementFile({ agreementId: str(req.data?.agreementId, 60) || undefined, templateId: str(req.data?.templateId, 60) || undefined });
+  const f = await agreementFile({ agreementId: str(req.data?.agreementId, 60) || undefined, templateId: str(req.data?.templateId, 60) || undefined,
+    countryCode: str(req.data?.countryCode, 2).toUpperCase() || undefined });
   return { filename: f.filename, contentType: DOCX_TYPE, base64: f.bytes.toString("base64") };
 });
 
@@ -983,3 +999,33 @@ export const partner_profileSave = onCall(async (req) => {
 });
 
 export { PLACEHOLDER };
+
+/* ------------------------------------------------------------------ agreement country details (the {{tokens}} per country) */
+
+/** A country's agreement details: what each token renders as, what was entered, and what is still for counsel to confirm. */
+export const admin_agreementCountry = onCall(async (req) => {
+  await requireScopedAdmin(req, "compliance", "finance", "operations");
+  const cc = str(req.data?.countryCode, 2).toUpperCase() || "ZM";
+  const c = (await db.doc(`countries/${cc}`).get()).data() ?? null;
+  if (!c && cc !== "ZM") throw new HttpsError("not-found", "Set the country up under Countries & tax first.");
+  const vars = agreementVars(cc, c);
+  return { countryCode: cc, name: vars.country, currency: vars.currency, currencyName: vars.currencyName,
+    fields: AGREEMENT_LAW_FIELDS.map((f) => ({ ...f, entered: String(c?.agreementLaw?.[f.key] ?? ""), default: cc === "ZM" ? ZM_AGREEMENT_LAW[f.key] ?? "" : "", renders: vars[f.key] })),
+    open: openAgreementFields(cc, c).map((f) => f.key) };
+});
+
+/** Save a country's agreement details (Super Admin). Issued agreements keep their text; new ones use the new details. */
+export const admin_agreementCountry_save = onCall(async (req) => {
+  const a = await superOnly(req);
+  const cc = str(req.data?.countryCode, 2).toUpperCase();
+  if (!/^[A-Z]{2}$/.test(cc)) throw new HttpsError("invalid-argument", "Choose a country.");
+  const ref = db.doc(`countries/${cc}`);
+  const before = (await ref.get()).data();
+  if (!before && cc !== "ZM") throw new HttpsError("not-found", "Set the country up under Countries & tax first.");
+  const values = req.data?.values ?? {};
+  const agreementLaw = Object.fromEntries(AGREEMENT_LAW_FIELDS.map((f) => [f.key, str(values[f.key], 400)]).filter(([, v]) => v));
+  // Replace the whole map, so a cleared field goes back to "[Counsel to confirm …]" (or Zambia's draft wording).
+  await ref.set({ agreementLaw, agreementLawUpdatedBy: a.email, agreementLawUpdatedAtMs: Date.now() }, { mergeFields: ["agreementLaw", "agreementLawUpdatedBy", "agreementLawUpdatedAtMs"] });
+  await audit(a, "franchise.agreement_country_save", `countries/${cc}`, before?.agreementLaw ?? null, agreementLaw, ip(req));
+  return { ok: true, open: openAgreementFields(cc, { agreementLaw }).map((f) => f.key) };
+});

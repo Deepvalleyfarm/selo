@@ -84,7 +84,7 @@ export default function Franchise() {
     {tab === "fx" && <FxReports countries={ts?.countries ?? []} role={admin?.role ?? ""} />}
     {tab === "applications" && <Applications sa={sa} role={admin?.role ?? ""} />}
     {tab === "partners" && <Partners sa={sa} role={admin?.role ?? ""} />}
-    {tab === "agreements" && <Agreements sa={sa} />}
+    {tab === "agreements" && <Agreements sa={sa} countries={ts?.countries ?? []} />}
     {tab === "succession" && <Succession sa={sa} role={admin?.role ?? ""} territories={ts?.territories ?? []} />}
     {tab === "commissions" && <Commissions sa={sa} role={admin?.role ?? ""} scoped={!!admin?.scoped} />}
   </Page>;

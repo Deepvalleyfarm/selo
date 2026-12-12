@@ -190,7 +190,9 @@ function WordAndEmail({ agreementId, templateId, canEmail }: { agreementId?: str
   </div>;
 }
 
-export function Agreements({ sa }: { sa: boolean }) {
+export function Agreements({ sa, countries = [] }: { sa: boolean; countries?: any[] }) {
+  const [tplCc, setTplCc] = useState("ZM");
+  const ccList = countries.length ? countries : [{ code: "ZM", name: "Zambia" }];
   const [t, setT] = useState<any>(null), [ags, setAgs] = useState<any[] | null>(null), [edit, setEdit] = useState<any>(null), [view, setView] = useState<string | null>(null), [issue, setIssue] = useState<any>(null);
   const [counsel, setCounsel] = useState<any>(null);
   const { busy, run, Msg } = useAction();
@@ -198,15 +200,20 @@ export function Agreements({ sa }: { sa: boolean }) {
   useEffect(() => { load(); }, []);
   return <>
     <Panel title="Agreement templates" right={sa && <span className="toolbar"><button className="btn ghost" onClick={() => setIssue({ orgId: "", territoryIds: "", templateId: "" })}>Issue agreement</button>
-      <button className="btn ghost" disabled={busy} onClick={async () => { if (await run("admin_agreementTemplate_create", { countryCode: "ZM" }, "Draft created from the outline of required provisions.")) load(); }}>New outline</button>
-      <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_agreementTemplate_create", { countryCode: "ZM", standard: true }, "Draft created from the SeloNaChipa standard agreement. Review it, then send it for legal review.")) load(); }}>Start from the standard draft</button></span>}>
-      <p style={mute}>A template starts either as an outline of every provision the agreement must cover, for counsel to write, or from SeloNaChipa's standard draft agreement. Either way it stays a draft until counsel approves it. Sending it for legal review locks the text. Until counsel approves it, it can be issued only to the pilot partner, marked "pending legal review" with the refund promise. Nothing here claims legal enforceability.</p>
+      <select aria-label="Template country" value={tplCc} onChange={(e) => setTplCc(e.target.value)}>{ccList.map((c: any) => <option key={c.code} value={c.code}>{c.name}</option>)}</select>
+      <button className="btn ghost" disabled={busy} onClick={async () => { if (await run("admin_agreementTemplate_create", { countryCode: tplCc }, "Draft created from the outline of required provisions.")) load(); }}>New outline</button>
+      <button className="btn ghost" disabled={busy} onClick={async () => { if (await run("admin_agreementTemplate_create", { countryCode: tplCc, standard: true }, "Draft created from the earlier standard draft.")) load(); }}>Earlier standard draft</button>
+      <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_agreementTemplate_create", { countryCode: tplCc, from: "agreement_v1" }, "Draft created from the Territorial Franchise Agreement (version 1). Its country details fill in for the partner's country. Review it, then send it for legal review.")) load(); }}>Start from the Territorial Franchise Agreement</button></span>}>
+      <p style={mute}>Start from the Territorial Franchise and Platform Operating Agreement (version 1, the ZM-1 draft): its country, currency, laws, regulators, tax terms and arbitration adjust to the partner's country when an agreement is issued, using the country details below. Or start from an outline of every provision, for counsel to write. Every template stays a draft until counsel approves it. Sending it for legal review locks the text. Until counsel approves it, it can be issued only to the pilot partner, marked "pending legal review" with the refund promise. Nothing here claims legal enforceability.</p>
       <Table<any> rows={t?.templates ?? []} onRow={(x) => setEdit(x)} empty={t ? "No templates yet." : "Loading…"} cols={[
-        { h: "Version", r: (x) => <b>{x.version}</b> }, { h: "Title", r: (x) => x.title }, { h: "Status", r: (x) => <StatePill s={x.status} /> },
+        { h: "Version", r: (x) => <b>{x.version}</b> }, { h: "Country", r: (x) => ccList.find((c: any) => c.code === x.countryCode)?.name ?? x.countryCode ?? "—" },
+        { h: "Title", r: (x) => x.title }, { h: "Source", r: (x) => ({ agreement_v1: "Territorial Franchise Agreement v1", standard_draft: "Earlier standard draft", outline: "Outline", copy: "New version" } as any)[x.source] ?? "—" },
+        { h: "Status", r: (x) => <StatePill s={x.status} /> },
         { h: "Counsel", r: (x) => x.legalReview ? `${x.legalReview.counsel}${x.legalReview.firm ? `, ${x.legalReview.firm}` : ""} (${x.legalReview.reviewedOn})` : "—" },
         { h: "Problems", r: (x) => x.problems.length ? <span className="pill red">{x.problems.length}</span> : "none" }]} />
       <Msg />
     </Panel>
+    <AgreementCountry countries={ccList} sa={sa} />
     <Panel title="Issued agreements">
       <Table<any> rows={ags ?? []} onRow={(x) => setView(x.id)} empty={ags ? "No agreements issued yet." : "Loading…"} cols={[
         { h: "Partner", r: (x) => x.legalEntity }, { h: "Territories", r: (x) => x.territoryNames.join(", ") }, { h: "Kind", r: (x) => x.kind },
@@ -216,7 +223,7 @@ export function Agreements({ sa }: { sa: boolean }) {
     {edit && <Drawer title={`Template ${edit.version}`} onClose={() => setEdit(null)}><div className="form">
       <p><StatePill s={edit.status} /> {edit.problems?.length > 0 && <span style={mute}>{edit.problems.join(" ")}</span>}</p>
       <div className="field"><label htmlFor="tt">Title</label><input id="tt" value={edit.title} disabled={edit.status !== "draft"} onChange={(e) => setEdit({ ...edit, title: e.target.value })} /></div>
-      {edit.sections.map((s: any, i: number) => <div key={i} className="field"><label htmlFor={`s${i}`}>{i + 1}. {s.heading} <span style={mute}>({s.provisions.join(", ")})</span></label>
+      {edit.sections.map((s: any, i: number) => <div key={i} className="field"><label htmlFor={`s${i}`}>{s.numbered === false ? "" : `${edit.sections.slice(0, i + 1).filter((x: any) => x.numbered !== false).length}. `}{s.heading}{s.provisions.length ? <span style={mute}> ({s.provisions.join(", ")})</span> : null}</label>
         <textarea id={`s${i}`} rows={4} value={s.body} disabled={edit.status !== "draft"} onChange={(e) => { const sections = [...edit.sections]; sections[i] = { ...s, body: e.target.value }; setEdit({ ...edit, sections }); }} /></div>)}
       {sa && edit.status === "draft" && <div className="toolbar">
         <button className="btn" disabled={busy} onClick={async () => { const r: any = await run("admin_agreementTemplate_save", { id: edit.id, title: edit.title, sections: edit.sections }, "Saved."); if (r) { setEdit({ ...edit, problems: r.problems }); load(); } }}>Save draft</button>
@@ -244,6 +251,29 @@ export function Agreements({ sa }: { sa: boolean }) {
       <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_agreement_issue", { orgId: issue.orgId.trim(), territoryIds: issue.territoryIds.split(/[ ,]+/).filter(Boolean), templateId: issue.templateId }, "Issued. The partner's owner accepts it in the Business portal.")) { setIssue(null); load(); } }}>Issue</button><Msg />
     </div></Drawer>}
   </>;
+}
+
+/** The country details the agreement fills in ({{tokens}}): Zambia uses the ZM-1 draft's wording; other countries what is entered here. */
+function AgreementCountry({ countries, sa }: { countries: any[]; sa: boolean }) {
+  const [cc, setCc] = useState(countries[0]?.code ?? "ZM"), [d, setD] = useState<any>(null), [vals, setVals] = useState<Record<string, string>>({});
+  const { busy, run, Msg } = useAction();
+  const load = () => callAdmin("admin_agreementCountry", { countryCode: cc }).then((r: any) => { setD(r); setVals(Object.fromEntries(r.fields.map((f: any) => [f.key, f.entered]))); }).catch(() => setD(null));
+  useEffect(() => { load(); }, [cc]);
+  return <Panel title="Country details in the agreement" right={<select aria-label="Agreement country" value={cc} onChange={(e) => setCc(e.target.value)}>{countries.map((c: any) => <option key={c.code} value={c.code}>{c.name}</option>)}</select>}>
+    <p style={mute}>When an agreement is issued, these fill in the country-specific parts of the text for a partner in {d?.name ?? cc}: laws, regulators, tax terms and arbitration. The country name and currency ({d?.currency ?? "…"}, {d?.currencyName ?? "…"}) come from Countries & tax.
+      {cc === "ZM" ? " Zambia uses the ZM-1 draft's own wording unless you enter something else." : " Nothing is assumed for this country: a blank field shows \"[Counsel to confirm …]\" in the agreement until counsel provides the wording."}
+      {" "}Agreements already issued keep their text.</p>
+    {d && <>
+      {d.open.length > 0 && <p><span className="pill amber">{d.open.length} to confirm</span> <span style={mute}>{d.fields.filter((f: any) => d.open.includes(f.key)).map((f: any) => f.label).join(", ")}</span></p>}
+      <div className="tablewrap"><table><thead><tr><th>Detail</th><th>Wording in the agreement</th></tr></thead><tbody>
+        {d.fields.map((f: any) => <tr key={f.key}><td style={{ width: "32%" }}><b>{f.label}</b>{f.hint && <div style={mute}>{f.hint}</div>}</td>
+          <td>{sa ? <input aria-label={f.label} value={vals[f.key] ?? ""} placeholder={f.default || "[Counsel to confirm]"} onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })} style={{ width: "100%" }} />
+            : <span>{f.renders}</span>}</td></tr>)}
+      </tbody></table></div>
+      {sa && <div className="toolbar" style={{ marginTop: 8 }}><button className="btn" disabled={busy} onClick={async () => { if (await run("admin_agreementCountry_save", { countryCode: cc, values: vals }, `Saved. New agreements for ${d.name} use these details.`)) load(); }}>Save country details</button></div>}
+    </>}
+    <Msg />
+  </Panel>;
 }
 
 function AgreementDrawer({ id, sa, onClose, reload }: { id: string; sa: boolean; onClose: () => void; reload: () => void }) {
