@@ -3,6 +3,7 @@ import { getDownloadURL, ref } from "firebase/storage";
 import { callAdmin } from "../../lib/data";
 import { isDemo, storage } from "../../lib/firebase";
 import { Drawer, Kpi, Panel, StatePill, Table, useAction } from "../../lib/ui";
+import { QuoteTable } from "../../lib/QuoteTable";
 
 /**
  * Franchise Phases 5–6 in the Global Franchise Control Centre: partner applications and activation, partner
@@ -42,7 +43,8 @@ function KycLink({ path }: { path: string }) {
 
 function ApplicationDrawer({ id, sa, role, onClose, reload }: { id: string; sa: boolean; role: string; onClose: () => void; reload: () => void }) {
   const [d, setD] = useState<any>(null), [tpls, setTpls] = useState<any[]>([]);
-  const [f, setF] = useState<any>({ note: "", message: "", reason: "", templateId: "", negotiated: "", negotiatedReason: "", arrangement: "" });
+  const [f, setF] = useState<any>({ note: "", message: "", reason: "", templateId: "", negotiated: "", negotiatedReason: "", arrangement: "", pendingReason: "" });
+  const [dec, setDec] = useState<Record<string, string>>({});
   const { busy, run, Msg } = useAction();
   const load = () => callAdmin("admin_partnerApplication", { applicationId: id }).then(setD);
   useEffect(() => { load(); if (sa) callAdmin("admin_agreementTemplates", {}).then((r: any) => setTpls(r.templates.filter((t: any) => ["approved", "pending_legal_review"].includes(t.status)))); }, [id]);
@@ -57,6 +59,15 @@ function ApplicationDrawer({ id, sa, role, onClose, reload }: { id: string; sa: 
     <p>{a.business.legalName} · PACRA {a.business.registrationNumber} · TPIN {a.business.tpin || "—"} · {a.business.address}</p>
     <h4>Documents</h4>
     <Table<any> rows={Object.entries(a.kyc ?? {}).map(([k, p]) => ({ id: k, path: p as string }))} empty="No documents." cols={[{ h: "Document", r: (x) => x.id }, { h: "", r: (x) => <KycLink path={x.path} /> }]} />
+    <h4>Fees and quote</h4>
+    {d.quote ? <QuoteTable q={d.quote} decisions={a.decisions} lineMoney={a.lineMoney} /> : <p style={mute}>No quote on this application (submitted before quoting was introduced).</p>}
+    {a.fees && <p>Due with the application: {K(a.fees.payable)} · paid {K(a.fees.paid)} (processing fee {K(a.fees.applicationFeePaid)}, non-refundable; subscription deposit {K(a.fees.depositPaid)})
+      · held {K(a.fees.depositHeld)} · applied to invoice {K(a.fees.depositApplied)} · refunded {K(a.fees.depositRefunded)} · <StatePill s={a.fees.status} /></p>}
+    {d.payments?.length > 0 && <Table<any> rows={d.payments} cols={[{ h: "Payment", r: (p) => p.id }, { h: "Paid", r: (p) => day(p.paidAtMs) }, { h: "Amount", r: (p) => K(p.amountNgwee) },
+      { h: "Processing fee", r: (p) => K(p.applicationFeeNgwee) }, { h: "Deposit", r: (p) => K(p.depositNgwee) }, { h: "Quote", r: (p) => p.quoteRef }, { h: "Returned", r: (p) => p.overpaidNgwee ? K(p.overpaidNgwee) : "" }]} />}
+    {a.refunds?.length > 0 && <><h4>Refunds</h4><Table<any> rows={a.refunds.map((r: any) => ({ id: r.reference, ...r }))} cols={[{ h: "Refund", r: (r) => r.reference }, { h: "When", r: (r) => day(r.atMs) },
+      { h: "Amount", r: (r) => K(r.amountNgwee) }, { h: "Lines", r: (r) => r.lineIds.length }, { h: "Original payments", r: (r) => (r.paymentReferences ?? []).join(", ") }, { h: "Reason", r: (r) => r.reason }]} /></>}
+    {(a.quoteHistory ?? []).map((h: any, i: number) => <div key={i} style={mute}>Quote {h.from} → {h.to}: {h.reason}</div>)}
     <h4>Operating plan</h4><p style={{ whiteSpace: "pre-wrap" }}>{a.operatingPlan}</p>
     <p style={mute}>Staff {a.staffing?.staffCount ?? 0} · office {a.staffing?.officeAddress || "—"} · support {a.staffing?.supportCapacity || "—"}</p>
     <h4>Checks</h4>
@@ -77,7 +88,19 @@ function ApplicationDrawer({ id, sa, role, onClose, reload }: { id: string; sa: 
         <div className="field"><label htmlFor="ng">Negotiated annual fee (K, optional)</label><input id="ng" type="number" min={0} size={10} value={f.negotiated} onChange={(e) => setF({ ...f, negotiated: e.target.value })} /></div>
         {f.negotiated && <div className="field"><label htmlFor="nr">Reason</label><input id="nr" value={f.negotiatedReason} onChange={(e) => setF({ ...f, negotiatedReason: e.target.value })} placeholder="Pilot partner" /></div>}
       </div>
-      <button className="btn" disabled={busy || !f.templateId} onClick={() => act("admin_partnerApplication_approve", { templateId: f.templateId, negotiatedNgwee: f.negotiated ? Math.round(Number(f.negotiated) * 100) : null, negotiatedReason: f.negotiatedReason }, "Approved in principle. The applicant can now accept the agreement.")}>Approve in principle</button></>}
+      {d.quote && <><p style={mute}>Decide each selection. Rejected selections are refunded now (their share of the subscription fee paid with the application); pending ones stay held and separate until decided.
+        The first invoice is built from the approved lines at the quoted amounts.</p>
+        <Table<any> rows={d.quote.lines.filter((l: any) => !l.componentId || (dec[l.territoryId] ?? "approved") === "approved").map((l: any) => ({ id: l.lineId, ...l }))} cols={[
+          { h: "Territory", r: (l) => l.componentId ? "" : l.territoryName }, { h: "Component", r: (l) => l.componentLabel }, { h: "Total", r: (l) => K(l.total) },
+          { h: "Decision", r: (l) => <select aria-label={`Decision for ${l.lineId}`} value={dec[l.lineId] ?? "approved"} onChange={(e) => setDec({ ...dec, [l.lineId]: e.target.value })}>
+            <option value="approved">Approve</option><option value="rejected">Reject</option>{!l.componentId && <option value="pending">Keep pending</option>}</select> }]} /></>}
+      {!feesOk(a) && <div className="banner err">The applicant hasn't paid what is due with the application yet.</div>}
+      <button className="btn" disabled={busy || !f.templateId || !feesOk(a)} onClick={() => act("admin_partnerApplication_approve", { templateId: f.templateId, negotiatedNgwee: f.negotiated ? Math.round(Number(f.negotiated) * 100) : null, negotiatedReason: f.negotiatedReason, decisions: dec }, "Approved in principle. The applicant can now accept the agreement.")}>Approve in principle</button></>}
+    {sa && ["APPROVED_IN_PRINCIPLE", "AGREEMENT_ACCEPTED"].includes(a.status) && Object.entries(a.decisions ?? {}).some(([k, v]) => v === "pending" && !k.includes("~")) && <><h4>Pending territories</h4>
+      <div className="field"><label htmlFor="pr">Reason (for a rejection)</label><input id="pr" value={f.pendingReason} onChange={(e) => setF({ ...f, pendingReason: e.target.value })} /></div>
+      {Object.entries(a.decisions).filter(([k, v]) => v === "pending" && !k.includes("~")).map(([t]) => <p key={t}>{d.quote?.lines.find((l: any) => l.lineId === t)?.territoryName ?? t}:{" "}
+        {a.status === "APPROVED_IN_PRINCIPLE" && <><button className="link" disabled={busy} onClick={() => act("admin_partnerApplication_decidePending", { territoryId: t, decision: "approved" }, "Approved: invoice and agreement reissued.")}>Approve (reissues invoice and agreement)</button>{" · "}</>}
+        <button className="link" disabled={busy || f.pendingReason.length < 5} onClick={() => act("admin_partnerApplication_decidePending", { territoryId: t, decision: "rejected", reason: f.pendingReason }, "Rejected and refunded.")}>Reject and refund</button></p>)}</>}
     {sa && ["APPROVED_IN_PRINCIPLE", "AGREEMENT_ACCEPTED"].includes(a.status) && <><h4>Activate</h4>
       <p style={mute}>Needs the accepted agreement and all checks verified. If the first invoice isn't paid, record the approved payment arrangement (operating access still waits for payment).</p>
       {d.agreement && <p>Agreement {d.agreement.templateVersion}: <StatePill s={d.agreement.status} />{d.agreement.pilot ? " · pilot" : ""}</p>}
@@ -90,6 +113,8 @@ function ApplicationDrawer({ id, sa, role, onClose, reload }: { id: string; sa: 
     {(a.history ?? []).map((h: any, i: number) => <div key={i} style={mute}>{new Date(h.atMs).toLocaleString("en-GB")} · {h.status} · {h.by} {h.note ? `— ${h.note}` : ""}</div>)}
   </Drawer>;
 }
+
+const feesOk = (a: any) => !a.fees || ["PAID", "NOT_REQUIRED"].includes(a.fees.status);
 
 /* ------------------------------------------------------------------ partner organisations */
 

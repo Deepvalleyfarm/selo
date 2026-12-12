@@ -3,6 +3,7 @@ import { ref, uploadBytes } from "firebase/storage";
 import { auth, storage } from "../../lib/firebase";
 import { call, download, K, signOutNow, when } from "../api";
 import { Msg, Pill, useMsg } from "../components";
+import { QuoteTable } from "../../lib/QuoteTable";
 
 /**
  * Territory Partner portal (franchise Phases 5–6) inside the Business portal: same SeloNaChipa number and PIN.
@@ -10,7 +11,8 @@ import { Msg, Pill, useMsg } from "../components";
  */
 const day = (ms?: number | null) => (ms ? new Date(ms).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—");
 const APP_STATUS: Record<string, string> = { SUBMITTED: "Submitted", UNDER_REVIEW: "Under review", INFO_REQUESTED: "We need more information", APPROVED_IN_PRINCIPLE: "Approved in principle — accept the agreement",
-  AGREEMENT_ACCEPTED: "Agreement accepted — pay the first invoice", ACTIVATED: "Active", REJECTED: "Not approved", WITHDRAWN: "Withdrawn" };
+  AGREEMENT_ACCEPTED: "Agreement accepted — pay the first invoice", ACTIVATED: "Active", REJECTED: "Not approved", WITHDRAWN: "Withdrawn", DECLINED: "Declined by you" };
+const CLOSED = ["ACTIVATED", "REJECTED", "WITHDRAWN", "DECLINED"];
 
 /** Home-screen block: partner organisations, applications in progress, and the way to apply. */
 export function PartnerHome({ onOpen }: { onOpen: (orgId: string) => void }) {
@@ -18,7 +20,7 @@ export function PartnerHome({ onOpen }: { onOpen: (orgId: string) => void }) {
   const load = () => Promise.all([call("partner_mine").then(setMine), call("partner_applicationMine").then((r: any) => setApps(r.applications))]).catch(() => { setMine({ orgs: [] }); setApps([]); });
   useEffect(() => { load(); }, []);
   if (!mine || !apps) return null;
-  const open = apps.filter((a) => !["ACTIVATED", "REJECTED", "WITHDRAWN"].includes(a.status));
+  const open = apps.filter((a) => !CLOSED.includes(a.status));
   return <>
     {(mine.orgs.length > 0 || apps.length > 0) && <h3>Territory Partner</h3>}
     {mine.orgs.map((o: any) => <div className="card row between" key={o.orgId}>
@@ -41,9 +43,32 @@ function Application({ a, reload }: { a: any; reload: () => void }) {
     {pendingInfo && <div className="stack"><div className="banner">{pendingInfo.message}</div>
       <textarea rows={3} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Your answer" />
       <button className="btn sm" onClick={() => run(async () => { await call("partner_applicationRespond", { applicationId: a.id, infoRequestId: pendingInfo.id, response: answer }); reload(); }, "Sent.")}>Send answer</button></div>}
-    {["APPROVED_IN_PRINCIPLE", "AGREEMENT_ACCEPTED"].includes(a.status) && <p className="small">Open your partner organisation above to read and accept the agreement and pay the first invoice.</p>}
-    {["SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(a.status) && <button className="link" onClick={() => confirm("Withdraw this application? The territory hold is released.") && run(async () => { await call("partner_applicationWithdraw", { applicationId: a.id }); reload(); }, "Withdrawn.")}>Withdraw</button>}
+    {a.quoteRef && <ApplicationFees a={a} reload={reload} />}
+    {["APPROVED_IN_PRINCIPLE", "AGREEMENT_ACCEPTED"].includes(a.status) && <p className="small">Open your partner organisation above to read and accept the agreement{a.fees?.depositHeld ? " (the subscription fee you paid with the application is then applied to your first invoice)" : " and pay the first invoice"}.</p>}
+    {a.status === "APPROVED_IN_PRINCIPLE" && <button className="link" onClick={() => confirm("Decline the appointment? The subscription fee you paid with the application is refunded; the processing fee is not.") && run(async () => { await call("partner_applicationDecline", { applicationId: a.id }); reload(); }, "Declined. Any subscription fee paid is being refunded.")}>Decline the appointment</button>}
+    {["SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(a.status) && <button className="link" onClick={() => confirm("Withdraw this application? The territory hold is released and any subscription fee paid is refunded (the processing fee is not).") && run(async () => { await call("partner_applicationWithdraw", { applicationId: a.id }); reload(); }, "Withdrawn.")}>Withdraw</button>}
     <details><summary className="small">History</summary>{a.history.map((h: any, i: number) => <div key={i} className="small">{when(h.atMs)} · {APP_STATUS[h.status] ?? h.status}{h.note ? ` — ${h.note}` : ""}</div>)}</details>
+    <Msg m={m} /></div>;
+}
+
+/** The application's quote, what is due, payment by mobile money, decisions and refunds. Amounts always come from the server. */
+function ApplicationFees({ a, reload }: { a: any; reload: () => void }) {
+  const [d, setD] = useState<any>(null), [wallet, setWallet] = useState(""), [show, setShow] = useState(false);
+  const { m, run } = useMsg();
+  const load = () => call("partner_applicationQuote", { applicationId: a.id }).then(setD).catch(() => setD(null));
+  useEffect(() => { load(); }, [a.id, a.status]);
+  if (!d?.quote) return null;
+  const f = d.fees, due = f ? f.payable - f.paid : 0, canPay = ["SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(a.status) && due > 0;
+  return <div className="stack">
+    {d.requoted && <div className="banner">Your quote expired and was recalculated with the current fees. Check the new amount before paying.</div>}
+    {f && f.payable > 0 && <div className="small">Due with the application: <b>{K(f.payable)}</b> · paid {K(f.paid)}{f.depositHeld ? ` · subscription fee held ${K(f.depositHeld)}` : ""}{f.depositRefunded ? ` · refunded ${K(f.depositRefunded)}` : ""}</div>}
+    {canPay && (f.pendingPayment ? <div className="banner">Approve the payment prompt on your phone. This page updates once it's paid.</div> : <div className="row">
+      <input placeholder="Mobile money number" value={wallet} onChange={(e) => setWallet(e.target.value)} />
+      <button className="btn sm" onClick={() => run(async () => { const r: any = await call("partner_applicationPay", { applicationId: a.id, quoteRef: d.quote.ref, walletMsisdn: wallet });
+        if (r.requoted) { await load(); throw new Error(r.message); } reload(); load(); }, "Payment requested. Approve it on your phone.")}>Pay {K(due)}</button></div>)}
+    {(d.refunds ?? []).map((r: any) => <div key={r.reference} className="small">Refund {K(r.amountNgwee)} · {r.reason} · {day(r.atMs)} (quote {r.quoteRef})</div>)}
+    <button className="link" onClick={() => setShow(!show)}>{show ? "Hide" : "Show"} quote {d.quote.ref}</button>
+    {show && <QuoteTable q={d.quote} decisions={d.decisions} />}
     <Msg m={m} /></div>;
 }
 
@@ -77,7 +102,19 @@ function Apply({ onDone }: { onDone: () => void }) {
   const [f, setF] = useState<any>({ territoryIds: [], fullName: "", nationalId: "", email: "", legalName: "", registrationNumber: "", tpin: "", address: "", operatingPlan: "", staffCount: "", supportCapacity: "", officeAddress: "" });
   const [kyc, setKyc] = useState<Record<string, string>>({});
   const { m, run } = useMsg();
-  useEffect(() => { call("partner_publicTerritories").then((r: any) => setTs(r.territories)).catch(() => setTs([])); }, []);
+  const [opts, setOpts] = useState<Record<string, any>>({});
+  const [sel, setSel] = useState<{ componentIds: string[]; durationMonths: string; categoryId: string }>({ componentIds: [], durationMonths: "", categoryId: "" });
+  const [quote, setQuote] = useState<any>(null);
+  useEffect(() => { call("partner_publicTerritories").then((r: any) => { setTs(r.territories); setOpts(r.quoteOptions ?? {}); }).catch(() => setTs([])); }, []);
+  const cc = ts?.find((t) => f.territoryIds.includes(t.id))?.countryCode;
+  const o = cc ? opts[cc] : null;
+  // The itemised quote refreshes whenever territories, components, duration or category change (priced on the server).
+  useEffect(() => {
+    if (!f.territoryIds.length) { setQuote(null); return; }
+    const h = setTimeout(() => call("partner_quote", { territoryIds: f.territoryIds, componentIds: sel.componentIds, durationMonths: sel.durationMonths ? Number(sel.durationMonths) : undefined, categoryId: sel.categoryId || undefined })
+      .then((r: any) => setQuote(r)).catch((e: any) => setQuote({ problems: [e.message] })), 350);
+    return () => clearTimeout(h);
+  }, [f.territoryIds.join(), sel.componentIds.join(), sel.durationMonths, sel.categoryId]);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   const doc = (k: string, label: string) => <label>{label}{kyc[k] ? <span className="small ok"> ✓ uploaded</span> : null}
     <input type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (file) run(async () => { const p = await upload(k, file); setKyc((x) => ({ ...x, [k]: p })); }); }} /></label>;
@@ -89,6 +126,16 @@ function Apply({ onDone }: { onDone: () => void }) {
       <div className="stack">{ts.map((t) => <label key={t.id} className={`check ${f.territoryIds.includes(t.id) ? "on" : ""}`}>
         <input type="checkbox" disabled={t.reserved} checked={f.territoryIds.includes(t.id)} onChange={(e) => setF({ ...f, territoryIds: e.target.checked ? [...f.territoryIds, t.id] : f.territoryIds.filter((x: string) => x !== t.id) })} />
         {t.name} <span className="small mute">({t.type}{t.marketCategory ? `, size ${t.marketCategory}` : ""}{t.exclusive ? ", exclusive" : ""}){t.indicativeFeeNgwee != null ? ` · from ${K(t.indicativeFeeNgwee)} a year before tax` : ""}{t.reserved ? " · being considered for another applicant" : ""}</span></label>)}</div>}
+    {o && (o.components.length > 0 || o.durations.length > 1 || o.categories.length > 0) && <>
+      {o.components.length > 0 && <><b>Business components</b><div className="stack">{o.components.map((c: any) => <label key={c.id} className={`check ${sel.componentIds.includes(c.id) ? "on" : ""}`}>
+        <input type="checkbox" checked={sel.componentIds.includes(c.id)} onChange={(e) => setSel({ ...sel, componentIds: e.target.checked ? [...sel.componentIds, c.id] : sel.componentIds.filter((x) => x !== c.id) })} />{c.label}</label>)}</div></>}
+      <div className="grid3">
+        {o.durations.length > 1 && <label>Subscription duration<select value={sel.durationMonths} onChange={(e) => setSel({ ...sel, durationMonths: e.target.value })}>
+          {o.durations.map((d: any) => <option key={d.months} value={d.months === 12 ? "" : d.months}>{d.label}{d.discountPct ? ` (−${d.discountPct}%)` : ""}</option>)}</select></label>}
+        {o.categories.length > 0 && <label>Partner category<select value={sel.categoryId} onChange={(e) => setSel({ ...sel, categoryId: e.target.value })}><option value="">Choose…</option>
+          {o.categories.map((c: any) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></label>}
+      </div></>}
+    {quote && (quote.quote ? <div className="stack"><b>Your quote</b><QuoteTable q={quote.quote} /></div> : quote.problems?.length ? <div className="banner">{quote.problems.join(" ")}</div> : null)}
     <b>You</b>
     <div className="grid3"><label>Full name (as on your NRC)<input value={f.fullName} onChange={set("fullName")} /></label><label>NRC or passport number<input value={f.nationalId} onChange={set("nationalId")} /></label>
       <label>Email<input type="email" value={f.email} onChange={set("email")} /></label></div>
@@ -105,7 +152,8 @@ function Apply({ onDone }: { onDone: () => void }) {
     <label>Their SeloNaChipa referral code (optional)<input value={referral} maxLength={20} onChange={(e) => setReferral(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} />
       <span className="small mute">The person who introduced you may earn a commission from SeloNaChipa if you become an active partner. It doesn't change your fees. Only the first code recorded counts.</span></label>
     <Msg m={m} />
-    <div className="row"><button className="btn" onClick={() => run(async () => { await call("partner_applicationSubmit", { territoryIds: f.territoryIds,
+    <div className="row"><button className="btn" disabled={!quote?.quote} onClick={() => run(async () => { await call("partner_applicationSubmit", { territoryIds: f.territoryIds,
+      quoteRef: quote?.quote?.ref, componentIds: sel.componentIds, durationMonths: sel.durationMonths ? Number(sel.durationMonths) : undefined, categoryId: sel.categoryId || undefined,
       referralCode: referral || undefined, referralSource: referral ? (referral === refd.code && refd.source ? refd.source : "code") : undefined,
       personal: { fullName: f.fullName, nationalId: f.nationalId, email: f.email }, business: { legalName: f.legalName, registrationNumber: f.registrationNumber, tpin: f.tpin, address: f.address }, kyc,
       operatingPlan: f.operatingPlan, staffing: { staffCount: Number(f.staffCount || 0), supportCapacity: f.supportCapacity, officeAddress: f.officeAddress } }); try { localStorage.removeItem("tpref"); } catch { /* private mode */ } onDone(); }, "Application sent.")}>Submit application</button>

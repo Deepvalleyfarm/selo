@@ -7,6 +7,7 @@ import { AreaPicker, areaLabel, useHierarchy } from "./franchise/AreaPicker";
 import { Agreements, Applications, Commissions, Partners } from "./franchise/Partners";
 import { Succession } from "./franchise/Succession";
 import { CountryConfig, FxReports } from "./franchise/CountryConfig";
+import { QuoteTable } from "../lib/QuoteTable";
 
 /**
  * Global Franchise Control Centre (franchise Phases 3–8; country configuration is Phase 8). Server: functions/src/franchise/admin.ts and buyerFees.ts.
@@ -307,41 +308,82 @@ function Quote({ q }: { q: any }) {
 
 /* ------------------------------------------------------------------ fee rules */
 
+const fromK = (n: unknown) => (n == null || n === "" ? "" : String(Number(n) / 100));
 function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
   const [rules, setRules] = useState<any[] | null>(null);
   const [sel, setSel] = useState<string[]>([]);
-  const [renewal, setRenewal] = useState(false);
+  const [pick, setPick] = useState<{ componentIds: string[]; durationMonths: string; categoryId: string }>({ componentIds: [], durationMonths: "", categoryId: "" });
   const [q, setQ] = useState<any>(null);
+  const [opts, setOpts] = useState<any>(null);
   const [form, setForm] = useState<any>(null);
   const { busy, run, Msg } = useAction();
   const load = () => callAdmin("admin_feeRules", {}).then((r: any) => setRules(r.rules));
   useEffect(() => { load(); }, []);
-  useEffect(() => { if (sel.length) callAdmin("admin_franchise_quote", { territoryIds: sel, renewal }).then(setQ).catch((e) => setQ({ problems: [String(e.message)] })); else setQ(null); }, [sel.join(), renewal]);
-  const blank = () => ({ countryCode: "ZM", effectiveFrom: new Date().toISOString().slice(0, 10), fixedByType: Object.fromEntries(TYPES.map((t) => [t, ""])), byMarketCategory: Object.fromEntries(CATS.map((c) => [c, ""])), bundleMin: "3", bundlePct: "", renewalDiscountPct: "" });
+  useEffect(() => {
+    if (!sel.length) { setQ(null); return; }
+    callAdmin("admin_franchise_quotePreview", { territoryIds: sel, componentIds: pick.componentIds, durationMonths: pick.durationMonths ? Number(pick.durationMonths) : undefined, categoryId: pick.categoryId || undefined })
+      .then((r: any) => { setQ(r.quote); setOpts(r.options); }).catch((e) => setQ({ problems: [String(e.message)] }));
+  }, [sel.join(), pick.componentIds.join(), pick.durationMonths, pick.categoryId]);
+  const blank = () => ({ countryCode: "ZM", effectiveFrom: new Date().toISOString().slice(0, 10), fixedByType: Object.fromEntries(TYPES.map((t) => [t, ""])), byMarketCategory: Object.fromEntries(CATS.map((c) => [c, ""])), bundleMin: "3", bundlePct: "", renewalDiscountPct: "",
+    components: [] as any[], compBundleMin: "2", compBundlePct: "", durations: [{ months: "12", label: "1 year", discountPct: "0" }], categories: [] as any[], quoteValidityDays: "14", applicationFee: "", collectAtApplication: false, refundTerms: "" });
+  /** A new version starts from an existing rule (rules are never edited). */
+  const fromRule = (r: any) => ({ ...blank(), countryCode: r.countryCode, fixedByType: Object.fromEntries(TYPES.map((t) => [t, fromK(r.fixedByType?.[t])])), byMarketCategory: Object.fromEntries(CATS.map((c) => [c, fromK(r.byMarketCategory?.[c])])),
+    bundleMin: String(r.bundles?.[0]?.minTerritories ?? 3), bundlePct: r.bundles?.[0] ? String(r.bundles[0].discountPct) : "", renewalDiscountPct: r.renewalDiscountPct ? String(r.renewalDiscountPct) : "",
+    components: (r.components ?? []).map((c: any) => ({ id: c.id, label: c.label, active: c.active !== false, mode: c.price.mode, amount: fromK(c.price.amount), pct: c.price.pct != null ? String(c.price.pct) : "",
+      byType: Object.fromEntries(TYPES.map((t) => [t, fromK(c.price.byType?.[t])])) })),
+    compBundleMin: String(r.componentBundles?.[0]?.minComponents ?? 2), compBundlePct: r.componentBundles?.[0] ? String(r.componentBundles[0].discountPct) : "",
+    durations: (r.durations?.length ? r.durations : [{ months: 12, label: "1 year", discountPct: 0 }]).map((d: any) => ({ months: String(d.months), label: d.label, discountPct: String(d.discountPct) })),
+    categories: (r.partnerCategories ?? []).map((c: any) => ({ id: c.id, label: c.label, adjustmentPct: String(c.adjustmentPct) })), quoteValidityDays: String(r.quoteValidityDays ?? 14),
+    applicationFee: fromK(r.applicationFeeMinor), collectAtApplication: r.collectAtApplication === true, refundTerms: r.refundTerms ?? "" });
   const money = (o: Record<string, string>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== "").map(([k, v]) => [k, toNgwee(v)]));
+  const list = (k: string, row: any) => <button type="button" className="link" onClick={() => setForm({ ...form, [k]: [...form[k], row] })}>Add</button>;
+  const edit = (k: string, i: number, patch: any) => setForm({ ...form, [k]: form[k].map((x: any, j: number) => (j === i ? { ...x, ...patch } : x)) });
+  const drop = (k: string, i: number) => <button type="button" className="link" onClick={() => setForm({ ...form, [k]: form[k].filter((_: any, j: number) => j !== i) })}>Remove</button>;
+  const payload = () => ({ countryCode: form.countryCode.toUpperCase(), effectiveFromMs: new Date(form.effectiveFrom).getTime(), fixedByType: money(form.fixedByType), byMarketCategory: money(form.byMarketCategory),
+    bundles: form.bundlePct ? [{ minTerritories: Number(form.bundleMin), discountPct: Number(form.bundlePct) }] : [], renewalDiscountPct: Number(form.renewalDiscountPct || 0),
+    components: form.components.map((c: any) => ({ id: c.id, label: c.label, active: c.active, price: c.mode === "pct_of_territory" ? { mode: c.mode, pct: Number(c.pct || 0) }
+      : c.mode === "by_type" ? { mode: c.mode, byType: money(c.byType) } : { mode: "fixed", amount: toNgwee(c.amount || "0") } })),
+    componentBundles: form.compBundlePct ? [{ minComponents: Number(form.compBundleMin), discountPct: Number(form.compBundlePct) }] : [],
+    durations: form.durations.map((d: any) => ({ months: Number(d.months), label: d.label, discountPct: Number(d.discountPct || 0) })),
+    partnerCategories: form.categories.map((c: any) => ({ id: c.id, label: c.label, adjustmentPct: Number(c.adjustmentPct || 0) })),
+    quoteValidityDays: Number(form.quoteValidityDays || 14), applicationFeeMinor: form.applicationFee ? toNgwee(form.applicationFee) : 0, collectAtApplication: form.collectAtApplication, paymentFrequency: "upfront",
+    refundTerms: form.refundTerms });
   return <>
     <Panel title="Fee rules" right={sa && <span className="toolbar"><button className="btn ghost" onClick={() => setForm({ ...blank(), recommended: true, byMarketCategory: { S: "15000", M: "30000", L: "60000", XL: "150000" }, bundleMin: "3", bundlePct: "10", renewalDiscountPct: "5" })}>Use recommended starting rule</button>
       <button className="btn" onClick={() => setForm(blank())}>New fee rule</button></span>}>
-      <p style={{ color: "var(--mute)" }}>Rules are never edited: a new rule takes over from its effective date and old invoices keep the rule they were priced with. Price order: territory price, then market size, then the fixed fee for the territory type.</p>
+      <p style={{ color: "var(--mute)" }}>This is the single source of territory subscription pricing: back-office subscriptions, renewals and Territory Partner application quotes all price from the rule in force. Rules are never edited: a new rule takes over from its effective date, and quotes and invoices keep the rule they were priced with. Price order: territory price, then market size, then the fixed fee for the territory type.</p>
       <Table rows={rules ?? []} empty="No fee rules yet." cols={[
         { h: "Effective", r: (r) => `${day(r.effectiveFromMs)}${r.effectiveToMs ? ` – ${day(r.effectiveToMs)}` : ""}` }, { h: "Country", r: (r) => r.countryCode },
         { h: "By type", r: (r) => Object.entries(r.fixedByType ?? {}).map(([k, v]) => `${k} ${K(v as number)}`).join(" · ") || "—" },
         { h: "By market size", r: (r) => Object.entries(r.byMarketCategory ?? {}).map(([k, v]) => `${k} ${K(v as number)}`).join(" · ") || "—" },
-        { h: "Discounts", r: (r) => [...(r.bundles ?? []).map((b: any) => `${b.minTerritories}+ territories ${b.discountPct}%`), r.renewalDiscountPct ? `renewal ${r.renewalDiscountPct}%` : ""].filter(Boolean).join(" · ") || "—" },
+        { h: "Discounts", r: (r) => [...(r.bundles ?? []).map((b: any) => `${b.minTerritories}+ territories ${b.discountPct}%`), ...(r.componentBundles ?? []).map((b: any) => `${b.minComponents}+ components ${b.discountPct}%`),
+          r.renewalDiscountPct ? `renewal ${r.renewalDiscountPct}%` : ""].filter(Boolean).join(" · ") || "—" },
+        { h: "Applications", r: (r) => [r.components?.length ? `${r.components.length} component${r.components.length === 1 ? "" : "s"}` : "", (r.durations ?? []).map((d: any) => `${d.months}m${d.discountPct ? ` −${d.discountPct}%` : ""}`).join("/"),
+          r.partnerCategories?.length ? `${r.partnerCategories.length} categories` : "", r.applicationFeeMinor ? `processing fee ${K(r.applicationFeeMinor)}` : "", r.collectAtApplication ? "collected with application" : "",
+          `quotes valid ${r.quoteValidityDays ?? 14}d`].filter(Boolean).join(" · ") },
         { h: "Status", r: (r) => <StatePill s={r.status} /> },
-        { h: "", r: (r) => sa && r.status === "active" && <button className="link" disabled={busy} onClick={async () => { if (await run("admin_feeRule_retire", { ruleId: r.id }, "Rule retired.")) load(); }}>Retire</button> }]} />
+        { h: "", r: (r) => sa && <span className="toolbar"><button className="link" onClick={() => setForm(fromRule(r))}>New version</button>
+          {r.status === "active" && <button className="link" disabled={busy} onClick={async () => { if (await run("admin_feeRule_retire", { id: r.id }, "Rule retired.")) load(); }}>Retire</button>}</span> }]} />
       <Msg />
     </Panel>
     <Panel title="Quote">
-      <p>Pick territories to see the annual fee a partner would pay with today's rule.</p>
+      <p>Pick territories (and, where the rule offers them, components, a duration and a category) to see exactly what an applicant would be quoted with today's rule.</p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 16px" }}>{territories.map((t) => <label key={t.id} className="check"><input type="checkbox" checked={sel.includes(t.id)} onChange={() => setSel(sel.includes(t.id) ? sel.filter((x) => x !== t.id) : [...sel, t.id])} />{t.name}</label>)}</div>
-      <label className="check"><input type="checkbox" checked={renewal} onChange={(e) => setRenewal(e.target.checked)} />Price as a renewal</label>
-      {q && <Quote q={q} />}
+      {opts?.components?.length > 0 && <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 16px" }}><b>Components:</b>{opts.components.map((c: any) => <label key={c.id} className="check"><input type="checkbox" checked={pick.componentIds.includes(c.id)}
+        onChange={() => setPick({ ...pick, componentIds: pick.componentIds.includes(c.id) ? pick.componentIds.filter((x) => x !== c.id) : [...pick.componentIds, c.id] })} />{c.label}</label>)}</div>}
+      {opts && <div className="toolbar">
+        {opts.durations?.length > 1 && <div className="field"><label htmlFor="qd">Duration</label><select id="qd" value={pick.durationMonths} onChange={(e) => setPick({ ...pick, durationMonths: e.target.value })}><option value="">Default</option>{opts.durations.map((d: any) => <option key={d.months} value={d.months}>{d.label}</option>)}</select></div>}
+        {opts.categories?.length > 0 && <div className="field"><label htmlFor="qc">Category</label><select id="qc" value={pick.categoryId} onChange={(e) => setPick({ ...pick, categoryId: e.target.value })}><option value="">Choose…</option>{opts.categories.map((c: any) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></div>}
+      </div>}
+      {q && (q.problems?.length ? <div className="banner err">{q.problems.join(" ")}</div> : <QuoteTable q={q} />)}
     </Panel>
+    <QuotesPanel />
     {form && <Drawer title={form.recommended ? "Recommended starting fee rule" : "New fee rule"} onClose={() => setForm(null)}><div className="form">
       {form.recommended && <div className="banner">Recommended start: by market size S K15,000 · M K30,000 · L K60,000 · XL K150,000 a year; 10% off 3 or more territories; 5% off renewals.
         Set smaller territories inside a larger one the same partner holds to "Included in the parent's fee" on the territory. Price the pilot partner by negotiation on the subscription. Review the figures, then save.</div>}
-      <div className="field"><label htmlFor="ef">Effective from</label><input id="ef" type="date" value={form.effectiveFrom} onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })} /></div>
+      <div className="toolbar">
+        <div className="field"><label htmlFor="fc">Country</label><input id="fc" size={3} maxLength={2} value={form.countryCode} onChange={(e) => setForm({ ...form, countryCode: e.target.value.toUpperCase() })} /></div>
+        <div className="field"><label htmlFor="ef">Effective from</label><input id="ef" type="date" value={form.effectiveFrom} onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })} /></div></div>
       <h4>Fixed annual fee by territory type (K)</h4>
       <div className="toolbar">{TYPES.map((t) => <div key={t} className="field"><label htmlFor={`ft-${t}`}>{t}</label><input id={`ft-${t}`} type="number" min={0} size={9} value={form.fixedByType[t]} onChange={(e) => setForm({ ...form, fixedByType: { ...form.fixedByType, [t]: e.target.value } })} /></div>)}</div>
       <h4>Annual fee by market size (K) — used when a territory has a size</h4>
@@ -352,13 +394,58 @@ function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
         <div className="field"><label htmlFor="bp">Bundle discount %</label><input id="bp" type="number" min={0} max={50} size={4} value={form.bundlePct} onChange={(e) => setForm({ ...form, bundlePct: e.target.value })} /></div>
         <div className="field"><label htmlFor="rd">Renewal discount %</label><input id="rd" type="number" min={0} max={50} size={4} value={form.renewalDiscountPct} onChange={(e) => setForm({ ...form, renewalDiscountPct: e.target.value })} /></div>
       </div>
-      <p style={{ color: "var(--mute)" }}>The fee is owed by the Territory Partner, collected by SeloNaChipa by mobile money and recorded as franchise subscription revenue. It is never charged to buyers.</p>
-      <button className="btn" disabled={busy} onClick={async () => {
-        if (await run("admin_feeRule_save", { countryCode: form.countryCode, effectiveFromMs: new Date(form.effectiveFrom).getTime(), fixedByType: money(form.fixedByType), byMarketCategory: money(form.byMarketCategory),
-          bundles: form.bundlePct ? [{ minTerritories: Number(form.bundleMin), discountPct: Number(form.bundlePct) }] : [], renewalDiscountPct: Number(form.renewalDiscountPct || 0) }, "Fee rule saved.")) { setForm(null); load(); } }}>Save fee rule</button>
+      <h4>Business components (priced per territory, annual)</h4>
+      {form.components.map((c: any, i: number) => <div key={i} className="toolbar">
+        <div className="field"><label>Id</label><input size={10} value={c.id} onChange={(e) => edit("components", i, { id: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") })} /></div>
+        <div className="field"><label>Name</label><input size={16} value={c.label} onChange={(e) => edit("components", i, { label: e.target.value })} /></div>
+        <div className="field"><label>Priced</label><select value={c.mode} onChange={(e) => edit("components", i, { mode: e.target.value })}><option value="fixed">Fixed (K)</option><option value="pct_of_territory">% of territory fee</option><option value="by_type">By territory type (K)</option></select></div>
+        {c.mode === "fixed" && <div className="field"><label>K a year</label><input type="number" min={0} size={9} value={c.amount} onChange={(e) => edit("components", i, { amount: e.target.value })} /></div>}
+        {c.mode === "pct_of_territory" && <div className="field"><label>%</label><input type="number" min={0} max={100} size={4} value={c.pct} onChange={(e) => edit("components", i, { pct: e.target.value })} /></div>}
+        {c.mode === "by_type" && TYPES.map((t) => <div key={t} className="field"><label>{t}</label><input type="number" min={0} size={7} value={c.byType[t]} onChange={(e) => edit("components", i, { byType: { ...c.byType, [t]: e.target.value } })} /></div>)}
+        <label className="check"><input type="checkbox" checked={c.active} onChange={(e) => edit("components", i, { active: e.target.checked })} />Offered</label>{drop("components", i)}</div>)}
+      {list("components", { id: "", label: "", active: true, mode: "fixed", amount: "", pct: "", byType: Object.fromEntries(TYPES.map((t) => [t, ""])) })}
+      <div className="toolbar">
+        <div className="field"><label htmlFor="cbm">Component bundle from</label><input id="cbm" type="number" min={2} size={4} value={form.compBundleMin} onChange={(e) => setForm({ ...form, compBundleMin: e.target.value })} /></div>
+        <div className="field"><label htmlFor="cbp">Component bundle discount %</label><input id="cbp" type="number" min={0} max={90} size={4} value={form.compBundlePct} onChange={(e) => setForm({ ...form, compBundlePct: e.target.value })} /></div></div>
+      <h4>Subscription durations (prices are annual; a duration is charged pro rata, upfront)</h4>
+      {form.durations.map((d: any, i: number) => <div key={i} className="toolbar">
+        <div className="field"><label>Months</label><input type="number" min={1} max={60} size={4} value={d.months} onChange={(e) => edit("durations", i, { months: e.target.value })} /></div>
+        <div className="field"><label>Label</label><input size={12} value={d.label} onChange={(e) => edit("durations", i, { label: e.target.value })} /></div>
+        <div className="field"><label>Discount %</label><input type="number" min={0} max={90} size={4} value={d.discountPct} onChange={(e) => edit("durations", i, { discountPct: e.target.value })} /></div>{form.durations.length > 1 && drop("durations", i)}</div>)}
+      {list("durations", { months: "", label: "", discountPct: "0" })}
+      <h4>Partner subscription categories (optional; applicants must pick one when set)</h4>
+      {form.categories.map((c: any, i: number) => <div key={i} className="toolbar">
+        <div className="field"><label>Id</label><input size={10} value={c.id} onChange={(e) => edit("categories", i, { id: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") })} /></div>
+        <div className="field"><label>Name</label><input size={16} value={c.label} onChange={(e) => edit("categories", i, { label: e.target.value })} /></div>
+        <div className="field"><label>Adjustment % (− discount, + surcharge)</label><input type="number" min={-90} max={100} size={5} value={c.adjustmentPct} onChange={(e) => edit("categories", i, { adjustmentPct: e.target.value })} /></div>{drop("categories", i)}</div>)}
+      {list("categories", { id: "", label: "", adjustmentPct: "0" })}
+      <h4>Applications</h4>
+      <div className="toolbar">
+        <div className="field"><label htmlFor="af">Application processing fee (K, non-refundable)</label><input id="af" type="number" min={0} size={9} value={form.applicationFee} onChange={(e) => setForm({ ...form, applicationFee: e.target.value })} /></div>
+        <div className="field"><label htmlFor="qv">Quotes valid (days)</label><input id="qv" type="number" min={1} max={90} size={4} value={form.quoteValidityDays} onChange={(e) => setForm({ ...form, quoteValidityDays: e.target.value })} /></div></div>
+      <label className="check"><input type="checkbox" checked={form.collectAtApplication} onChange={(e) => setForm({ ...form, collectAtApplication: e.target.checked })} />Collect the subscription fee with the application (held and refunded if not approved)</label>
+      <div className="field"><label htmlFor="rt">Refund terms shown on quotes (leave empty for the standard wording)</label><textarea id="rt" rows={3} value={form.refundTerms} onChange={(e) => setForm({ ...form, refundTerms: e.target.value })} /></div>
+      <p style={{ color: "var(--mute)" }}>The fee is owed by the Territory Partner, collected by SeloNaChipa by mobile money and recorded as franchise subscription revenue. It is never charged to buyers. Tax follows the country's set-up; quotes are blocked until it is configured.</p>
+      <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_feeRule_save", payload(), "Fee rule saved.")) { setForm(null); load(); } }}>Save fee rule</button>
       <Msg />
     </div></Drawer>}
   </>;
+}
+
+/** Stored applicant quotes (most recent first) and application-fee reconciliation. */
+function QuotesPanel() {
+  const [rows, setRows] = useState<any[] | null>(null), [open, setOpen] = useState<any>(null), [rec, setRec] = useState<any>(null);
+  const { busy, Msg } = useAction();
+  useEffect(() => { callAdmin("admin_franchise_quotes", {}).then((r: any) => setRows(r.quotes)).catch(() => setRows([])); }, []);
+  return <Panel title="Applicant quotes" right={<button className="btn ghost" disabled={busy} onClick={() => callAdmin("admin_franchise_applicationReconcile", {}).then(setRec).catch((e) => setRec({ error: String(e.message) }))}>Reconcile application fees</button>}>
+    {rec && (rec.error ? <div className="banner err">{rec.error}</div> : <div className={`banner ${rec.issues.length ? "err" : ""}`}>{rec.applications} applications · collected {K(rec.collectedNgwee)} · refunded {K(rec.refundedNgwee)} · held {K(rec.heldNgwee)}
+      {rec.issues.length ? <ul>{rec.issues.map((i: any, k: number) => <li key={k}>{i.applicationId}: {i.problem}</li>)}</ul> : " · everything agrees."}</div>)}
+    <Table rows={rows ?? []} empty="No quotes yet." cols={[{ h: "Quote", r: (q) => <button className="link" onClick={() => setOpen(q)}>{q.ref}</button> }, { h: "Issued", r: (q) => day(q.createdAtMs) },
+      { h: "Territories", r: (q) => q.territoryNames.join(", ") }, { h: "Duration", r: (q) => q.durationLabel }, { h: "Subscription", r: (q) => K(q.total) }, { h: "Due with application", r: (q) => K(q.payableNow) },
+      { h: "Rule", r: (q) => q.ruleVersion?.ruleId }, { h: "Status", r: (q) => <StatePill s={q.status} /> }]} />
+    <Msg />
+    {open && <Drawer title={`Quote ${open.ref}`} onClose={() => setOpen(null)}><QuoteTable q={open} /></Drawer>}
+  </Panel>;
 }
 
 /* ------------------------------------------------------------------ countries */
