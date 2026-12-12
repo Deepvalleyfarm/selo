@@ -15,6 +15,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollToNode
 import androidx.navigation.compose.rememberNavController
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -59,6 +62,20 @@ class ScreensScreenshotTest {
     private var orderId = ""
 
     @Test fun a1_welcome() = shot("A1-welcome") { WelcomeScreen({}, {}, {}) }
+
+    /** A remembered seller (avatar card + adverts above): the whole 0–9 pad scrolls into view, every digit on screen. */
+    @Test fun a1c_loginPadVisible() {
+        shot("A1c-login-pad-visible", advance = 1_200, prep = { s -> s.rememberedRole.value = Role.SELLER; s.rememberedFullName.value = "Mwila Chanda" }) { WelcomeScreen({}, {}, {}) }
+        for (d in 0..9) rule.onNode(androidx.compose.ui.test.hasText(d.toString()) and androidx.compose.ui.test.hasClickAction()).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Delete").assertIsDisplayed()
+    }
+
+    /** Sign Up: the call to action is shown in full (not squeezed) and scrolled on screen. */
+    @Test fun a1d_signupCta() {
+        shot("A1d-signup-cta", advance = 1_200, prep = { s -> s.rememberedRole.value = Role.SELLER; s.rememberedFullName.value = "Mwila Chanda" }) { WelcomeScreen({}, {}, {}, initialMode = "signup") }
+        val cta = rule.onNode(androidx.compose.ui.test.hasText("SIGN UP") and androidx.compose.ui.test.hasClickAction())
+        cta.assertIsDisplayed(); cta.assertHeightIsAtLeast(48.dp)
+    }
 
     /** Another person on the same phone: "Log in with a different account" forgets the last user and asks for a new number + PIN. */
     @Test fun a1b_differentAccount() {

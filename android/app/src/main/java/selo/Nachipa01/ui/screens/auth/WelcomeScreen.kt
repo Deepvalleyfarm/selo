@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -88,6 +89,10 @@ fun WelcomeScreen(onLoggedIn: (SessionUser) -> Unit, onCreateProfile: () -> Unit
     }
 
     // Red behind the header and adverts, white behind the login sheet, so the sheet always reaches the bottom edge.
+    // The PIN area (number, PIN boxes, the full 0–9 pad and Login) is scrolled into view whenever the pad opens, so every
+    // digit is on screen on short phones too, under the header, adverts and saved-account card.
+    val pinArea = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    var showPad by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Selo.Red, 0.55f to Selo.Red, 0.55f to Color.White, 1f to Color.White)).verticalScroll(rememberScrollState())) {
         HomeBand(
             title = if (!switchNumber && app.rememberedName.value != null) "Muli bwanji, ${app.rememberedName.value}" else "Muli bwanji!",
@@ -97,7 +102,9 @@ fun WelcomeScreen(onLoggedIn: (SessionUser) -> Unit, onCreateProfile: () -> Unit
             fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
         AdvertCarousel(ads) { /* opens the advertised listing after login */ }
         Spacer(Modifier.height(18.dp))
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false).background(Color.White, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+        // No weight here: inside a scrolling column a weight squeezes the sheet to the space left on screen and crushed the
+        // last button (Sign up) to a thin bar. The sheet takes its natural height and the page scrolls on short screens.
+        Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
             .navigationBarsPadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val role = app.rememberedRole.value
             if (!switchNumber && role != null) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -125,6 +132,12 @@ fun WelcomeScreen(onLoggedIn: (SessionUser) -> Unit, onCreateProfile: () -> Unit
             }
             // three clear entry points: Log In · Sign Up · Forgot PIN
             var mode by rememberSaveable { mutableStateOf(initialMode) }
+            // Sign Up: scroll so the Sign up button is on screen whatever the phone's size.
+            val signupCta = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+            LaunchedEffect(mode) { if (mode == "signup") { kotlinx.coroutines.delay(250); runCatching { signupCta.bringIntoView() } } }
+            LaunchedEffect(mode, padOpen, showPad, switchNumber) {
+                if (mode == "login" && (padOpen || pin.length < Validation.PIN_LENGTH)) { kotlinx.coroutines.delay(250); runCatching { pinArea.bringIntoView() } }
+            }
             Row(Modifier.fillMaxWidth().background(Selo.Surface, RoundedCornerShape(50)).padding(4.dp)) {
                 listOf("login" to "Log In", "signup" to "Sign Up").forEach { (k, l) ->
                     Text(l, Modifier.weight(1f).background(if (mode == k) Selo.Red else Color.Transparent, RoundedCornerShape(50)).clickable { mode = k }.padding(vertical = 10.dp),
@@ -137,16 +150,17 @@ fun WelcomeScreen(onLoggedIn: (SessionUser) -> Unit, onCreateProfile: () -> Unit
                     Icons.Outlined.TwoWheeler to "Deliver and earn as a rider", Icons.Outlined.Handshake to "Grow sales as an agent").forEach { (i, t) ->
                     Row(verticalAlignment = Alignment.CenterVertically) { Icon(i, null, tint = Selo.Red, modifier = Modifier.size(20.dp)); Text("  $t", fontSize = 14.sp) } }
                 Sub("Takes about 2 minutes. We confirm your number with an SMS code, then you choose a 5-digit PIN and 3 security questions.")
-                PrimaryButton("Sign up", onClick = onCreateProfile)
+                PrimaryButton("Sign up", Modifier.heightIn(min = 52.dp).bringIntoViewRequester(signupCta), onClick = onCreateProfile)
                 TextButton({ mode = "login" }, Modifier.align(Alignment.CenterHorizontally)) { Text("Already have an account? Log in", color = Selo.Red, fontWeight = FontWeight.Bold) }
             } else {
             if (!switchNumber) Text("Last signed in: ${SimpleDateFormat("HH:mm | dd/MM/yy", Locale.UK).format(Date())}",
                 color = Selo.Mute, fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Column(Modifier.fillMaxWidth().bringIntoViewRequester(pinArea), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (switchNumber) SeloField("Mobile number", number, { number = it }, keyboard = KeyboardType.Phone, placeholder = "097 123 4567")
             Text("5-digit PIN", color = Selo.Red, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             var reveal by remember { mutableStateOf(false) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).clickable(enabled = !locked) { padOpen = true; keyboard?.hide(); focus.clearFocus() }) {
+                Box(Modifier.weight(1f).clickable(enabled = !locked) { padOpen = true; showPad++; keyboard?.hide(); focus.clearFocus() }) {
                     PinBoxes(pin, reveal = reveal, error = error != null, locked = locked) }
                 IconButton({ reveal = !reveal }) { Icon(if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "Show PIN", tint = Selo.Red) }
             }
@@ -159,10 +173,11 @@ fun WelcomeScreen(onLoggedIn: (SessionUser) -> Unit, onCreateProfile: () -> Unit
             else Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.CheckCircle, null, tint = Selo.GreenDark, modifier = Modifier.size(18.dp))
                 Text("  PIN entered", color = Selo.GreenDark, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                Text("Change", color = Selo.Red, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clickable { pin = ""; padOpen = true })
+                Text("Change", color = Selo.Red, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clickable { pin = ""; padOpen = true; showPad++ })
             }
             PrimaryButton("Login", enabled = pin.length == Validation.PIN_LENGTH && !locked, loading = loading,
                 whyDisabled = if (locked) "PIN entry is locked. Reset your PIN or wait for the timer." else "Enter all 5 digits of your PIN.", onClick = ::login)
+            }
             // No saved profile picture/name block above: offer the switch here instead.
             if (remembered != null && !switchNumber && app.rememberedRole.value == null) Row(Modifier.fillMaxWidth()) {
                 Spacer(Modifier.weight(1f))
@@ -209,18 +224,23 @@ private fun PinBoxes(value: String, reveal: Boolean, error: Boolean, locked: Boo
     }
 }
 
-/** 3 × 4 number pad. Greyed out and inactive during a PIN lockout. */
+/** 3 × 4 number pad with every digit 0–9 always shown. Greyed out and inactive during a PIN lockout.
+ *  Keys grow with the phone's font size instead of clipping, and digit size is capped so large fonts still fit. */
 @Composable
 private fun NumberPad(enabled: Boolean, onDigit: (Char) -> Unit, onDelete: () -> Unit) {
     val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫")
+    // 24 sp, but no bigger than 34 dp on screen however large the phone's font setting is.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val digit = with(density) { minOf(24.sp.toPx(), 34.dp.toPx()).toSp() }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         keys.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { k ->
-                    Box(Modifier.weight(1f).height(48.dp).background(if (k.isEmpty()) Color.Transparent else if (enabled) Color(0xFFF5F5F7) else Color(0xFFE4E4E8), RoundedCornerShape(12.dp))
+                    Box(Modifier.weight(1f).heightIn(min = 52.dp).background(if (k.isEmpty()) Color.Transparent else if (enabled) Color(0xFFF5F5F7) else Color(0xFFE4E4E8), RoundedCornerShape(12.dp))
                         .clickable(enabled = enabled && k.isNotEmpty()) { if (k == "⌫") onDelete() else onDigit(k[0]) }, contentAlignment = Alignment.Center) {
                         if (k == "⌫") Icon(Icons.Outlined.Backspace, "Delete", tint = if (enabled) Selo.Ink else Selo.Grey)
-                        else Text(k, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Selo.Ink else Selo.Grey)
+                        else Text(k, fontSize = digit, lineHeight = digit, fontWeight = FontWeight.Bold, color = if (enabled) Selo.Ink else Selo.Grey,
+                            maxLines = 1, softWrap = false, modifier = Modifier.padding(vertical = 8.dp))
                     }
                 }
             }
