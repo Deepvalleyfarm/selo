@@ -110,4 +110,17 @@ describe("Country › City › Zone", () => {
     expect(r.countries.map((c: any) => c.code)).toEqual(["NA"]);
     await expect(call(C.admin_geoCountry, scoped({ countryCode: XG }))).rejects.toThrow(/access/);
   });
+
+  it("pick lists: any admin role gets the platform's countries, cities and zones; area-limited admins only theirs", async () => {
+    const r = await call(C.admin_geoOptions, admin("finance"));
+    expect(r.countries[0]).toMatchObject({ code: "ZM", name: "Zambia", currency: "ZMW" });
+    expect(r.countries.find((c: any) => c.code === "NA")).toMatchObject({ name: "Namibia", currency: "NAD" });
+    expect(r.cities.find((c: any) => c.name === `Marker ${T}`)).toMatchObject({ country_code: XG, is_active: false, zones: [] });
+    const scoped = { data: {}, auth: { uid: "adm-scoped-na", token: { admin: "compliance", adminScoped: true } }, rawRequest: {} };
+    await db.doc("admins/adm-scoped-na").set({ role: "compliance", scope: ["country:NA"] });
+    const s = await call(C.admin_geoOptions, scoped);
+    expect(s.cities.every((c: any) => c.country_code === "NA")).toBe(true);
+    expect(s.countries.every((c: any) => c.code === "NA")).toBe(true);
+    await expect(call(C.admin_geoOptions, { data: {}, auth: { uid: "u1", token: {} }, rawRequest: {} })).rejects.toThrow(/Admin/);
+  });
 });

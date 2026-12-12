@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { callAdmin } from "../lib/data";
 import { Kpi, Page, Panel, Pill, Table } from "../lib/ui";
+import { CountrySelect, useGeo, ZoneMultiPick } from "../lib/geo";
 
 /**
  * Delivery tariffs (Configuration). Super Admin publishes vehicle tariffs that feed the EXISTING delivery fee calculation;
@@ -35,8 +36,6 @@ const SUR: [keyof Surcharges, string, string][] = [["extendedFromKm", "Long dist
 const num = (v: string) => (v.trim() === "" ? NaN : Number(v));
 /** Which country's tariffs this page shows (Zambia's platform tariffs, or a launch country's own, in its currency). */
 let CC = "ZM";
-const COUNTRIES: [string, string][] = [["ZM", "Zambia"], ["MW", "Malawi"], ["BW", "Botswana"], ["ZW", "Zimbabwe"], ["NA", "Namibia"], ["MZ", "Mozambique"], ["TZ", "Tanzania"],
-  ["ZA", "South Africa"], ["KE", "Kenya"], ["UG", "Uganda"], ["AO", "Angola"], ["NG", "Nigeria"]];
 const call = <T = any,>(name: string, data: Record<string, unknown>) => callAdmin<T>(name, { ...data, countryCode: CC });
 
 export default function Tariffs() {
@@ -48,6 +47,7 @@ export default function Tariffs() {
   const [ok, setOk] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [cc, setCc] = useState("ZM");
+  const geo = useGeo();
   const load = () => call<State>("admin_tariffs", {}).then((r) => { setS(r); setDraft(structuredClone(r.draft)); setDirty(false); }).catch((e) => setErr(String(e?.message ?? e)));
   useEffect(() => { CC = cc; setS(null); load(); }, [cc]);
   const act = async (name: string, data: Record<string, unknown>, done: string) => {
@@ -62,9 +62,9 @@ export default function Tariffs() {
   const live = s?.published;
 
   return <Page title="Delivery tariffs" sub="Base fee, rate per km and minimum per vehicle category, fed into the existing delivery price calculation. Changes reach checkout only when a Super Admin publishes them."
-    right={<><select aria-label="Country" value={cc} onChange={(e) => setCc(e.target.value)}>{COUNTRIES.map(([c, n]) => <option key={c} value={c}>{n}</option>)}</select>
+    right={<><CountrySelect value={cc} onChange={setCc} />
       <button className="btn ghost" style={{ marginLeft: 8 }} onClick={load}>Reload</button></>}>
-    {cc !== "ZM" && s && <div className="banner warn" role="status"><span>{COUNTRIES.find((x) => x[0] === cc)?.[1]}: amounts on this page are in <b>{(s as any).currency}</b> (where it says K, read {(s as any).currency}).
+    {cc !== "ZM" && s && <div className="banner warn" role="status"><span>{geo.country(cc)?.name ?? cc}: amounts on this page are in <b>{(s as any).currency}</b> (where it says K, read {(s as any).currency}).
       These tariffs apply to deliveries and parcels in this country only. Without a published set the country's base and per-km fees apply.</span></div>}
     {s && <div className={`banner ${live ? "ok" : "warn"}`} role="status"><span>
       {live ? <>Vehicle tariffs <b>v{live.version}</b> are live for {[live.scope.marketplace && "marketplace orders", live.scope.parcels && "parcels"].filter(Boolean).join(" and ")} since {when(live.effectiveFromMs)} · published by {live.publishedBy ?? "—"}{live.reason ? ` · “${live.reason}”` : ""}</>
@@ -111,8 +111,8 @@ export default function Tariffs() {
           {SUR.map(([k, l, note]) => <div className="field" key={k}><label htmlFor={`s-${k}`}>{l}</label>
             <input id={`s-${k}`} type="number" min={0} step={0.5} value={Number.isFinite(draft.surcharges[k] as number) ? String(draft.surcharges[k]) : ""} onChange={(e) => editSur(k, num(e.target.value))} />
             {note && <small style={{ opacity: .65 }}>{note}</small>}</div>)}
-          <div className="field" style={{ gridColumn: "1 / -1" }}><label htmlFor="s-zones">Hard-to-reach zone ids (comma separated)</label>
-            <input id="s-zones" value={draft.surcharges.difficultAccessZoneIds.join(", ")} onChange={(e) => editSur("difficultAccessZoneIds", e.target.value.split(",").map((v) => v.trim()).filter(Boolean))} /></div>
+          <div className="field" style={{ gridColumn: "1 / -1" }}><label>Hard-to-reach zones</label>
+            <ZoneMultiPick countryCode={cc} value={draft.surcharges.difficultAccessZoneIds} onChange={(ids) => editSur("difficultAccessZoneIds", ids)} /></div>
         </div>
       </Panel>
       <Panel title="Check and save">

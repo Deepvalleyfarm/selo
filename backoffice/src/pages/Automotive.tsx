@@ -3,6 +3,7 @@ import { callAdmin } from "../lib/data";
 import { download, km, when } from "../lib/format";
 import { useSession } from "../lib/session";
 import { Kpi, Panel, Pill, Table, useAction } from "../lib/ui";
+import { useGeo } from "../lib/geo";
 
 /**
  * Automotive Control Centre: dealer verification, listing moderation, vehicle orders and installments, escrow holds,
@@ -283,6 +284,7 @@ function Settings() {
   const { admin } = useSession();
   const sa = admin?.role === "super_admin";
   const [d, setD] = useState<any>(null), [c, setC] = useState<any>(null), [cc, setCc] = useState("ZM");
+  const geo = useGeo();
   const { busy, run, Msg } = useAction();
   const load = () => callAdmin("admin_auto_config", {}).then((r: any) => { setD(r); setC(structuredClone(r.config)); }).catch(() => setD({ error: true }));
   useEffect(() => { load(); }, []);
@@ -306,8 +308,9 @@ function Settings() {
   return <>
     <Msg />
     <Panel title="Country" right={<div className="row">
-      <select value={cc} onChange={(e) => setCc(e.target.value)}>{[...new Set([...Object.keys(c.countries ?? {}), "ZM"])].map((k) => <option key={k} value={k}>{k}</option>)}</select>
-      {sa && <button className="btn sm out" onClick={() => { const k = prompt("Country code (2 letters):")?.trim().toUpperCase(); if (k && /^[A-Z]{2}$/.test(k)) { setC({ ...c, countries: { ...c.countries, [k]: { ...d.defaults.countries?.ZM, enabled: false, paymentsEnabled: false } } }); setCc(k); } }}>Add country</button>}
+      <select aria-label="Country" value={cc} onChange={(e) => setCc(e.target.value)}>{[...new Set([...Object.keys(c.countries ?? {}), "ZM"])].map((k) => <option key={k} value={k}>{geo.country(k)?.name ?? k}</option>)}</select>
+      {sa && geo.countries.some((x) => !c.countries?.[x.code]) && <select aria-label="Add country" value="" onChange={(e) => { const k = e.target.value; if (k) { setC({ ...c, countries: { ...c.countries, [k]: { ...d.defaults.countries?.ZM, enabled: false, paymentsEnabled: false } } }); setCc(k); } }}>
+        <option value="">Add country…</option>{geo.countries.filter((x) => !c.countries?.[x.code]).map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}</select>}
       {sa ? <button className="btn sm" disabled={busy} onClick={save}>Save new version</button> : <span className="mute">Only a Super Admin can change these.</span>}</div>}>
       <div className="row">
         <label className="check"><input type="checkbox" checked={!!country.enabled} disabled={!sa} onChange={(e) => setCountry({ enabled: e.target.checked, ...(e.target.checked ? {} : { paymentsEnabled: false }) })} /> Car sales open {was.enabled ? "" : "(currently off)"}</label>

@@ -15,7 +15,7 @@ import { db } from "../config";
 import citiesJson from "../data/cities.json";
 import mainCitiesJson from "../data/main_cities.json";
 import lusakaSeedJson from "../data/lusaka_zones_seed.json";
-import { inScope, requireScopedAdmin, visibleCities } from "../franchise/scope";
+import { areaChain, inScope, requireScopedAdmin, visibleCities } from "../franchise/scope";
 import { audit, requireAdmin } from "../util";
 import { geohash, haversineM, normaliseName, slugify, type LL } from "./core";
 import { bumpGeoVersion, geoData } from "./store";
@@ -235,4 +235,30 @@ export const admin_geoCityAdd = onCall(async (req) => {
   const r = await addCity(cc, req.data ?? {}, a.uid);
   if (r.created) await audit(a, "geo.city_add", `geoCities/${r.id}`, null, { countryCode: cc, name: r.name }, ip(req));
   return r;
+});
+
+/**
+ * Read-only pick lists for any admin screen: the countries set up on the platform and, per country, the cities and
+ * zones from Zones & cities. Area-limited admins only get the cities and zones in their scope. Nothing is created.
+ */
+export const admin_geoOptions = onCall(async (req) => {
+  const { scope } = await requireScopedAdmin(req);
+  const [snap, geo] = await Promise.all([db.collection("countries").get(), geoData()]);
+  const docs = new Map(snap.docs.map((d) => [d.id, d.data()]));
+  const vis = visibleCities(scope, geo);
+  const ccOf = (provinceId: string) => geo.provinces.find((p) => p.id === provinceId)?.countryCode ?? HOME;
+  const cities = geo.cities.filter((c) => !vis || vis.has(c.id)).map((c) => {
+    const zs = geo.zones.filter((z) => z.cityId === c.id && inScope(scope, areaChain(geo, { zoneId: z.id })))
+      .sort((a, b) => a.name.localeCompare(b.name)).map((z) => ({ id: z.id, name: z.name, is_active: z.isActive === true }));
+    return { id: c.id, name: c.name, country_code: ccOf(c.provinceId), province_id: c.provinceId,
+      province: geo.provinces.find((p) => p.id === c.provinceId)?.name ?? null, is_active: c.isActive === true, zones: zs };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  const codes = [HOME, ...[...docs.keys()].filter((c) => c !== HOME)];
+  const countries = codes.map((cc) => {
+    const d = docs.get(cc), mine = cities.filter((c) => c.country_code === cc);
+    return { code: cc, name: String(d?.name ?? (cc === HOME ? "Zambia" : cc)), currency: String(d?.currency ?? (cc === HOME ? "ZMW" : "")),
+      operating_status: String(d?.operatingStatus ?? (cc === HOME ? "active" : "planning")), cities_active: mine.filter((c) => c.is_active).length };
+  }).filter((c) => scope === null || cities.some((x) => x.country_code === c.code))
+    .sort((a, b) => (a.code === HOME ? -1 : b.code === HOME ? 1 : a.name.localeCompare(b.name)));
+  return { countries, cities };
 });

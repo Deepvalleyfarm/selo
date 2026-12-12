@@ -3,13 +3,13 @@ import { callAdmin } from "../lib/data";
 import { when } from "../lib/format";
 import { can, useSession } from "../lib/session";
 import { Drawer, Kpi, Page, Panel, Pill, StatePill, Table, useAction } from "../lib/ui";
+import { CountrySelect } from "../lib/geo";
 
 type Tab = "drivers" | "rules" | "carpools";
 const PREFS: [string, string][] = [["AC", "Air conditioning"], ["LUGGAGE", "Extra luggage space"], ["CHILD_SEAT", "Child seat"], ["ACCESSIBLE", "Wheelchair accessible"], ["PET_FRIENDLY", "Pet friendly"], ["QUIET", "Quiet ride"]];
 const money = (n: number, cur = "ZMW") => `${cur} ${(Number(n ?? 0) / 100).toFixed(2)}`;
 const SERVICE_LABEL: Record<string, string> = { parcels: "Parcels", food: "Food & orders", passenger: "Passenger rides", carpool: "Carpool", freight: "Freight" };
 const TYPE_LABEL: Record<string, string> = { CYCLIST: "Cyclist", WALKER: "On foot", MOTORCYCLIST: "Motorcyclist", CAR: "Car driver", VAN: "Van driver", TRUCK: "Truck driver" };
-const COUNTRIES = ["ZM", "ZW", "MW", "TZ", "KE", "BW", "NA", "MZ"];
 const IL = { display: "inline-flex", flexDirection: "row", alignItems: "center", gap: 6, marginRight: 16, fontWeight: 400 } as const;
 const tone = (s: string, problem?: string | null) => s === "APPROVED" ? (problem ? "warn" : "ok") : s === "PENDING" ? "info" : s === "SUSPENDED" || s === "REJECTED" ? "red" : "grey";
 
@@ -136,7 +136,7 @@ function Rules() {
   return <>
     <Msg />
     {!sa && <div className="banner">Only a Super Admin can change these rules.</div>}
-    <Panel title="Country" right={<select value={cc} onChange={(e) => setCc(e.target.value)} aria-label="Country">{COUNTRIES.map((c) => <option key={c}>{c}</option>)}</select>}>
+    <Panel title="Country" right={<CountrySelect value={cc} onChange={setCc} />}>
       <p><b>Vehicles allowed to carry passengers in {cc}</b> <small>(default Car and SUV; bicycles and on-foot couriers never)</small></p>
       <div>{defs.authorisable.map((v: string) => <label key={v} style={IL}><input type="checkbox" checked={pv.includes(v)} disabled={!sa} onChange={() => togglePv(v)} /> {v}</label>)}</div>
       <p style={{ marginTop: 10 }}>

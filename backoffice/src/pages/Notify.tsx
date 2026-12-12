@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { callAdmin } from "../lib/data";
 import { can, useSession } from "../lib/session";
 import { Page, Panel, useAction } from "../lib/ui";
+import { CitySelect } from "../lib/geo";
 
 type Broadcast = { id: string; title: string; body: string; audienceLabel: string; status: string; users: number | null; usersWithDevice: number | null;
   devices: number | null; delivered: number | null; failed: number | null; by: string | null; createdAt: number | null; finishedAt: number | null; error: string | null };
@@ -29,7 +30,7 @@ export default function Notify() {
         <div className="field"><label htmlFor="b">Message</label><textarea id="b" rows={3} maxLength={300} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} placeholder="Riders: take care on Great East Road. Deliveries may take longer." /></div>
         <div className="toolbar">
           <div className="field"><label htmlFor="r">Role</label><select id="r" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}><option value="">Everyone</option>{["BUYER", "SELLER", "AGENT", "RIDER"].map((r) => <option key={r}>{r}</option>)}</select></div>
-          <div className="field"><label htmlFor="c">City</label><input id="c" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} placeholder="Lusaka" /></div>
+          <div className="field"><label htmlFor="c">City</label><CitySelect id="c" byName includeInactive all="All cities" value={f.city} onChange={(v) => setF({ ...f, city: v })} /></div>
           <div className="field"><label htmlFor="u">Or one user ID</label><input id="u" value={f.uid} onChange={(e) => setF({ ...f, uid: e.target.value })} /></div>
         </div>
         <Msg />

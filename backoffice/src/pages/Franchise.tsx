@@ -8,6 +8,7 @@ import { Agreements, Applications, Commissions, Partners } from "./franchise/Par
 import { Succession } from "./franchise/Succession";
 import { CountryConfig, FxReports } from "./franchise/CountryConfig";
 import { QuoteTable } from "../lib/QuoteTable";
+import { CountrySelect } from "../lib/geo";
 
 /**
  * Global Franchise Control Centre (franchise Phases 3–8; country configuration is Phase 8). Server: functions/src/franchise/admin.ts and buyerFees.ts.
@@ -37,6 +38,7 @@ const editable = (c: any) => ({ ...c, currency: isoCurrency(c.code, c.currency),
 const TABS = [["", "Overview"], ["territories", "Territories"], ["subscriptions", "Subscriptions"], ["fees", "Fee rules & quote"], ["countries", "Countries & tax"], ["country-config", "Country configuration"], ["fx", "FX & consolidated reports"], ["applications", "Partner applications"], ["partners", "Partners"], ["agreements", "Agreements"],
   ["commissions", "Commissions & payouts"], ["succession", "Succession & takeover"], ["notification-fees", "Buyer notification fees"]] as const;
 const TYPES = ["country", "province", "city", "zone", "custom"];
+const TYPE_FEE: Record<string, string> = { country: "Whole country (K/yr)", province: "A province (K/yr)", city: "A city (K/yr)", zone: "A zone (K/yr)", custom: "Custom area (K/yr)" };
 const CATS = ["S", "M", "L", "XL"];
 const SUB_STATES = ["PENDING", "ACTIVE", "RENEWAL_DUE", "OVERDUE", "GRACE_PERIOD", "SUSPENDED", "EXPIRED", "TERMINATED"];
 
@@ -146,7 +148,7 @@ function TerritoryForm({ v, all, countries, done }: { v: any; all: any[]; countr
       <div className="field"><label htmlFor="tc">Country</label><select id="tc" value={d.countryCode} onChange={(e) => set("countryCode", e.target.value)}>{countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></div>
       <div className="field"><label htmlFor="tm">Market size</label><select id="tm" value={d.marketCategory ?? ""} onChange={(e) => set("marketCategory", e.target.value || null)}><option value="">—</option>{CATS.map((x) => <option key={x}>{x}</option>)}</select></div>
     </div>
-    <div className="field"><label>Areas covered</label><AreaPicker value={d.areaIds} onChange={(x) => set("areaIds", x)} /></div>
+    <div className="field"><label>Areas covered</label><AreaPicker countryCode={d.countryCode} value={d.areaIds} onChange={(x) => set("areaIds", x)} /></div>
     <div className="toolbar">
       <div className="field"><label htmlFor="tp">Inside territory</label><select id="tp" value={d.parentTerritoryId} onChange={(e) => set("parentTerritoryId", e.target.value)}><option value="">None (top level)</option>{all.filter((t) => t.id !== d.id).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
       {d.parentTerritoryId && <div className="field"><label htmlFor="ts">When sold with its parent</label><select id="ts" value={d.subordinatePolicy} onChange={(e) => set("subordinatePolicy", e.target.value)}>
@@ -384,10 +386,11 @@ function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
       {form.recommended && <div className="banner">Recommended start: by market size S K15,000 · M K30,000 · L K60,000 · XL K150,000 a year; 10% off 3 or more territories; 5% off renewals.
         Set smaller territories inside a larger one the same partner holds to "Included in the parent's fee" on the territory. Price the pilot partner by negotiation on the subscription. Review the figures, then save.</div>}
       <div className="toolbar">
-        <div className="field"><label htmlFor="fc">Country</label><input id="fc" size={3} maxLength={2} value={form.countryCode} onChange={(e) => setForm({ ...form, countryCode: e.target.value.toUpperCase() })} /></div>
+        <div className="field"><label htmlFor="frc">Country</label><CountrySelect id="frc" value={form.countryCode} onChange={(v) => setForm({ ...form, countryCode: v })} /></div>
         <div className="field"><label htmlFor="ef">Effective from</label><input id="ef" type="date" value={form.effectiveFrom} onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })} /></div></div>
       <h4>Fixed annual fee by territory type (K)</h4>
-      <div className="toolbar">{TYPES.map((t) => <div key={t} className="field"><label htmlFor={`ft-${t}`}>{t}</label><input id={`ft-${t}`} type="number" min={0} size={9} value={form.fixedByType[t]} onChange={(e) => setForm({ ...form, fixedByType: { ...form.fixedByType, [t]: e.target.value } })} /></div>)}</div>
+      <p style={{ color: "var(--mute)", marginTop: 0 }}>Amounts, not places: the yearly fee for a territory that covers a whole country, a province, a city, a zone or a custom area. The places themselves come from Zones & cities when you create a territory.</p>
+      <div className="toolbar">{TYPES.map((t) => <div key={t} className="field"><label htmlFor={`ft-${t}`}>{TYPE_FEE[t] ?? t}</label><input id={`ft-${t}`} type="number" min={0} size={9} value={form.fixedByType[t]} onChange={(e) => setForm({ ...form, fixedByType: { ...form.fixedByType, [t]: e.target.value } })} /></div>)}</div>
       <h4>Annual fee by market size (K) — used when a territory has a size</h4>
       <div className="toolbar">{CATS.map((c) => <div key={c} className="field"><label htmlFor={`fm-${c}`}>{c}</label><input id={`fm-${c}`} type="number" min={0} size={9} value={form.byMarketCategory[c]} onChange={(e) => setForm({ ...form, byMarketCategory: { ...form.byMarketCategory, [c]: e.target.value } })} /></div>)}</div>
       <h4>Discounts</h4>

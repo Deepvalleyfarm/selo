@@ -99,3 +99,16 @@ const demoCities: Record<string, ReturnType<typeof city>[]> = {
 };
 const mwStats = () => { const cs = demoCities.MW; const zs = cs.flatMap((c) => c.zones);
   return { cities_set_up: cs.filter((c) => c.set_up).length, cities_active: cs.filter((c) => c.is_active).length, zones: zs.length, zones_active: zs.length }; };
+
+/** Pick lists for any admin screen (same shape as admin_geoOptions). */
+liveMapDemoFns.admin_geoOptions = () => {
+  const countries = (liveMapDemoFns.admin_geoCountries({}) as any).countries as any[];
+  const cities: any[] = [];
+  for (const c of countries) {
+    const h: any = liveMapDemoFns.admin_geoHierarchy({ countryCode: c.code });
+    for (const p of h.provinces) for (const x of p.cities) cities.push({ id: x.id, name: x.name, country_code: c.code, province_id: p.id, province: p.name, is_active: !!x.is_active,
+      zones: (x.zones ?? []).map((z: any) => ({ id: z.id, name: z.name, is_active: z.is_active !== false })) });
+  }
+  return { countries: countries.map((c) => ({ code: c.code, name: c.name, currency: { ZM: "ZMW", MW: "MWK", BW: "BWP" }[c.code as string] ?? "", operating_status: c.operating_status,
+    cities_active: cities.filter((x) => x.country_code === c.code && x.is_active).length })), cities: cities.sort((a, b) => a.name.localeCompare(b.name)) };
+};

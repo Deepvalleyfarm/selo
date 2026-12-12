@@ -2,6 +2,7 @@ import { useState } from "react";
 import { callAdmin } from "../lib/data";
 import { download, toCsv } from "../lib/format";
 import { Page, Panel } from "../lib/ui";
+import { CountrySelect } from "../lib/geo";
 
 /**
  * Reports — CSV exports built on the server (functions/src/dashboard/admin.ts → admin_reportRows), for a chosen window
@@ -28,7 +29,7 @@ export default function Reports() {
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(""); }
   };
   return <Page title="Reports" sub="CSV exports built on the server for the chosen window and country"
-    right={<div className="row"><input placeholder="Country (e.g. ZM)" maxLength={2} style={{ width: 120 }} value={country} onChange={(e) => setCountry(e.target.value.toUpperCase())} />
+    right={<div className="row"><CountrySelect all="All countries" value={country} onChange={setCountry} />
       <div className="seg">{[7, 30, 90].map((n) => <button key={n} className={days === n ? "on" : ""} onClick={() => setDays(n)}>{n} days</button>)}</div></div>}>
     {msg && <div className={`banner ${msg.ok ? "ok" : "err"}`}>{msg.text}</div>}
     {REPORTS.map(([id, name, desc]) => <Panel key={id} title={name} right={<button className="btn out" disabled={!!busy || (!!country && country.length !== 2)} onClick={() => run(id, name)}>{busy === id ? "Building…" : "Export CSV"}</button>}>

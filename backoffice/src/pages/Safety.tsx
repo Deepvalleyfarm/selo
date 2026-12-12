@@ -3,6 +3,7 @@ import { callAdmin } from "../lib/data";
 import { km, when } from "../lib/format";
 import { can, useSession } from "../lib/session";
 import { Drawer, Kpi, Page, Panel, Pill, StatePill, Table, useAction } from "../lib/ui";
+import { useGeo } from "../lib/geo";
 
 /**
  * Safety Command Centre (SelonaChipa Guardian): every SOS, silent SOS, distress-PIN sign-in, trip SOS and trip check-in
@@ -228,13 +229,16 @@ const SUGGESTED_ZM = [
   { id: "luxury", label: "Luxury", seats: 4, baseFee: 50, perKm: 14, minFee: 80, platformPct: 10, active: true },
 ];
 const LEGACY: Record<string, string> = { saloon: "ordinary", suv: "comfort" };
-const COUNTRIES = ["ZM", "ZW", "MW", "TZ", "KE"];
 
 function TripSettings({ cfg: initial, sa, onSaved }: { cfg: any; sa: boolean; onSaved: () => void }) {
   const [cfg, setCfg] = useState<any>({ ...initial, rides: initial.rides ?? {}, areas: initial.areas ?? {} });
   const [cc, setCc] = useState("ZM");
   const [confirm, setConfirm] = useState("");
   const { busy, run, Msg } = useAction();
+  const geo = useGeo();
+  // Countries set up on the platform, plus any already switched on in this config.
+  const COUNTRIES = [...new Set([...(geo.countries.length ? geo.countries.map((c) => c.code) : ["ZM"]), ...Object.keys(cfg.countries ?? {}).filter((k) => cfg.countries[k])])];
+  const cname = (c: string) => geo.country(c)?.name ?? c;
   const list: any[] = cfg.rides?.[cc] ?? [];
   const setList = (l: any[]) => setCfg({ ...cfg, rides: { ...cfg.rides, [cc]: l } });
   const row = (id: string) => list.find((r) => (LEGACY[r.id] ?? r.id) === id);
@@ -254,9 +258,9 @@ function TripSettings({ cfg: initial, sa, onSaved }: { cfg: any; sa: boolean; on
     <label><input type="checkbox" checked={cfg.enabled} disabled={!sa} onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })} /> Rides on (master switch)</label>
     <p><small>Countries below are the default for the whole country. Switch individual provinces, cities and zones (territories) on or off under <b>Ride locations</b>; the most specific switch wins.</small></p>
     <div>{COUNTRIES.map((c) => <label key={c} style={{ marginRight: 12 }}><input type="checkbox" checked={cfg.countries?.[c] === true} disabled={!sa}
-      onChange={(e) => setCfg({ ...cfg, countries: { ...cfg.countries, [c]: e.target.checked } })} /> {c}</label>)}</div>
+      onChange={(e) => setCfg({ ...cfg, countries: { ...cfg.countries, [c]: e.target.checked } })} /> {cname(c)}</label>)}</div>
     <div className="row" style={{ gap: 8, marginTop: 8 }}>
-      <label>Prices for <select value={cc} onChange={(e) => setCc(e.target.value)}>{COUNTRIES.map((c) => <option key={c}>{c}</option>)}</select></label>
+      <label>Prices for <select value={cc} onChange={(e) => setCc(e.target.value)}>{COUNTRIES.map((c) => <option key={c} value={c}>{cname(c)}</option>)}</select></label>
       <small>in {cc === "ZM" ? "kwacha" : "the country's currency"} (major units)</small>
       {sa && cc === "ZM" && !list.length && <button className="btn out" onClick={() => setList(SUGGESTED_ZM)}>Fill example starting prices</button>}
     </div>

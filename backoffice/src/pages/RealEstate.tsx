@@ -3,6 +3,7 @@ import { callAdmin } from "../lib/data";
 import { download, km, when } from "../lib/format";
 import { useSession } from "../lib/session";
 import { Kpi, Panel, Pill, Table, useAction } from "../lib/ui";
+import { CountrySelect } from "../lib/geo";
 
 /**
  * Real Estate Management Centre. Seller verification and property document review are separate; listing moderation;
@@ -27,7 +28,7 @@ function Field({ label, help, children }: { label: string; help?: string; childr
   return <label className="field"><span>{label}</span>{children}{help && <small className="mute">{help}</small>}</label>;
 }
 const Cc = ({ cc, set }: { cc: string; set: (v: string) => void }) =>
-  <input aria-label="Country code" placeholder="All" style={{ width: 56 }} value={cc} onChange={(e) => set(e.target.value.toUpperCase().slice(0, 2))} />;
+  <CountrySelect all="All countries" value={cc} onChange={set} />;
 
 export default function RealEstate() {
   const [sub, setSub] = useState<Sub>("Overview");
