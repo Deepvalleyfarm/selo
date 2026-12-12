@@ -20,7 +20,7 @@ import { decodePolyline, distanceToPathM, encodePolyline, haversineM, isLL, toLL
 import { requireUser } from "./util";
 
 const ACTIVE_ORDER = ["RIDER_ASSIGNED", "PICKED_UP", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"];
-const ACTIVE_PARCEL = ["RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"];
+const ACTIVE_PARCEL = ["RIDER_ASSIGNED", "AWAITING_PAYMENT", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"];
 
 /** Pickup and drop-off coordinates for the rider's own active orders; geocodes (once, cached) any that are missing. */
 export const route_locate = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, async (req) => {

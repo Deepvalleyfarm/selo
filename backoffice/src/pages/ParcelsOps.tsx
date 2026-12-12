@@ -8,7 +8,7 @@ import { Drawer, Kpi, Page, Panel, Pill, Table, useAction } from "../lib/ui";
    The delivery code itself is never shown anywhere — only its state, channel and attempt count. */
 
 const STATUS_TONE: Record<string, "ok" | "warn" | "red" | "info" | "fund" | "grey"> = {
-  PENDING_PAYMENT: "grey", AWAITING_RIDER: "warn", RIDER_ASSIGNED: "info", IN_TRANSIT: "fund", AWAITING_DELIVERY_CODE: "warn",
+  PENDING_PAYMENT: "grey", AWAITING_RIDER: "warn", RIDER_ASSIGNED: "info", AWAITING_PAYMENT: "warn", IN_TRANSIT: "fund", AWAITING_DELIVERY_CODE: "warn",
   DELIVERED: "ok", COMPLETED: "ok", CANCELLED: "grey", DELIVERY_FAILED: "red", DISPUTED: "red",
 };
 const S = ({ s }: { s?: string }) => <Pill tone={STATUS_TONE[s ?? ""] ?? "grey"}>{String(s ?? "—").replace(/_/g, " ").toLowerCase()}</Pill>;
@@ -20,7 +20,7 @@ export function Parcels() {
   const [filter, setFilter] = useState("active");
   const [city, setCity] = useState("");
   const [open, setOpen] = useState<any>(null);
-  const active = ["PENDING_PAYMENT", "AWAITING_RIDER", "RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"];
+  const active = ["PENDING_PAYMENT", "AWAITING_RIDER", "RIDER_ASSIGNED", "AWAITING_PAYMENT", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"];
   const shown = parcels.filter((p) => (filter === "active" ? active.includes(p.status) : filter === "all" ? true : p.status === filter) && (!city || p.cityId === city));
   const cities = [...new Set(parcels.map((p) => p.cityId).filter(Boolean))];
   const today = parcels.filter((p) => (toDate(p.createdAt)?.getTime() ?? 0) > Date.now() - 86_400_000);

@@ -301,7 +301,8 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                 2 -> rName.trim().length >= 2 && selo.Nachipa01.domain.Dialing.localNumber(rPhone, selo.Nachipa01.domain.Cities.options.countryCode) != null && dropoff?.inServiceArea == true && sameCity == null
                 else -> quote != null && !busy && choice.msisdn != null && (!insured || (declared.toDoubleOrNull() ?: 0.0) > 0)
             }
-            PrimaryButton(if (step < 3) "Next" else "Pay Now ${quote?.let { k(it.totalNgwee) } ?: ""}", whyDisabled = stepProblem ?: "Fill in the details above first.", enabled = canNext, loading = busy && step == 3 && quote != null,
+            if (step == 3 && quote?.payAtPickup == true) NoteBox("Nothing is charged now. When the rider collects your parcel and you give them the Pickup PIN, approve the ${k(quote!!.totalNgwee)} mobile money prompt to start the delivery. If no rider is free, you pay nothing.", Tone.OK)
+            PrimaryButton(if (step < 3) "Next" else if (quote?.payAtPickup == true) "Book · pay ${k(quote!!.totalNgwee)} at pickup" else "Pay Now ${quote?.let { k(it.totalNgwee) } ?: ""}", whyDisabled = stepProblem ?: "Fill in the details above first.", enabled = canNext, loading = busy && step == 3 && quote != null,
                 color = if (step == 3) Selo.Green else Selo.Red) {
                 if (step < 3) { step++; return@PrimaryButton }
                 busy = true; error = null
@@ -414,6 +415,17 @@ fun ParcelDetailScreen(id: String, onBack: () -> Unit, onOpenCode: (String) -> U
                     PaymentMethodPicker(choice, "Try again with", exclude = x.walletMsisdn)
                     PrimaryButton("Pay ${k(x.totalNgwee)}", whyDisabled = "Choose or enter an Airtel, MTN or Zamtel number to pay with.", enabled = choice.msisdn != null) { scope.launch { runCatching { app.backend.retryParcelPayment(x.id, choice.msisdn!!) }.onFailure { msg = it.message } } }
                 } else NoteBox("Approve the mobile money prompt on your phone to pay ${k(x.totalNgwee)}.", Tone.WARN)
+                ParcelStatus.AWAITING_RIDER, ParcelStatus.RIDER_ASSIGNED -> if (x.iAmSender && x.payLater)
+                    NoteBox("Nothing charged yet. You'll pay ${k(x.totalNgwee)} when the rider collects the parcel.", Tone.OK)
+                ParcelStatus.AWAITING_PAYMENT -> if (x.iAmSender) {
+                    val mins = x.payDueByMs?.let { ((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) }
+                    if (x.paymentStatus == "FAILED") {
+                        NoteBox((x.paymentFailure ?: "Payment didn't go through.") + " The rider is waiting with your parcel.", Tone.BRAND)
+                        val choice = rememberPaymentChoice(app.session.value?.msisdn, startWithOther = true)
+                        PaymentMethodPicker(choice, "Try again with", exclude = x.walletMsisdn)
+                        PrimaryButton("Pay ${k(x.totalNgwee)} · start delivery", whyDisabled = "Choose or enter a mobile money number to pay with.", enabled = choice.msisdn != null) { scope.launch { runCatching { app.backend.retryParcelPayment(x.id, choice.msisdn!!) }.onFailure { msg = it.message } } }
+                    } else NoteBox("The rider has your parcel. Approve the ${k(x.totalNgwee)} mobile money prompt on your phone to start the delivery${mins?.let { " (within about $it min, or the job is cancelled and the rider returns it)" } ?: ""}.", Tone.WARN)
+                } else NoteBox("The rider has collected the parcel. The delivery starts once the sender's payment is confirmed.", Tone.INFO)
                 ParcelStatus.AWAITING_DELIVERY_CODE -> if (!x.iAmSender) {
                     Column(Modifier.fillMaxWidth().background(Selo.Red, RoundedCornerShape(16.dp)).clickable { onOpenCode(x.id) }.padding(16.dp)) {
                         Text("Your rider has arrived", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
@@ -457,7 +469,7 @@ fun ParcelDetailScreen(id: String, onBack: () -> Unit, onOpenCode: (String) -> U
             }
             Timeline(x)
             // actions
-            if (x.iAmSender && x.status in listOf(ParcelStatus.PENDING_PAYMENT, ParcelStatus.AWAITING_RIDER)) OutlineButton("Cancel parcel") { sheet = "cancel" }
+            if (x.iAmSender && (x.status in listOf(ParcelStatus.PENDING_PAYMENT, ParcelStatus.AWAITING_RIDER) || (x.payLater && x.status == ParcelStatus.RIDER_ASSIGNED))) OutlineButton("Cancel parcel") { sheet = "cancel" }
             if (x.iAmSender && x.status in listOf(ParcelStatus.PENDING_PAYMENT, ParcelStatus.AWAITING_RIDER, ParcelStatus.RIDER_ASSIGNED)) OutlineButton("Change receiver's number") { sheet = "receiver" }
             if (x.iAmSender && x.paymentStatus == "PAID") OutlineButton("Payment receipt") { app.navRequest.value = "receipt/${x.id}" }
             if (x.status == ParcelStatus.DELIVERED && !x.iAmSender) PrimaryButton("Confirm receipt", color = Selo.Green) { scope.launch { runCatching { app.backend.confirmReceipt("parcel", x.id) }.onSuccess { msg = "Thanks! Delivery confirmed." } } }
@@ -466,7 +478,7 @@ fun ParcelDetailScreen(id: String, onBack: () -> Unit, onOpenCode: (String) -> U
         }
     }
     when (sheet) {
-        "cancel" -> AlertDialog({ sheet = null }, title = { Text("Cancel this parcel?") }, text = { Text(if (x.status == ParcelStatus.AWAITING_RIDER) "You'll get a full refund of ${k(x.totalNgwee)} to your wallet." else "Nothing has been charged yet.") },
+        "cancel" -> AlertDialog({ sheet = null }, title = { Text("Cancel this parcel?") }, text = { Text(if (x.payLater) "Nothing has been charged, so there's nothing to refund." else if (x.status == ParcelStatus.AWAITING_RIDER) "You'll get a full refund of ${k(x.totalNgwee)} to your wallet." else "Nothing has been charged yet.") },
             confirmButton = { TextButton({ if (cancelling) return@TextButton; cancelling = true
                 scope.launch { runCatching { app.backend.cancelParcel(x.id) }.onSuccess { r -> msg = if (r > 0) "Cancelled. ${k(r)} is on its way back to you." else "Cancelled." }.onFailure { msg = it.message }; sheet = null; cancelling = false } },
                 enabled = !cancelling) { Text(if (cancelling) "Cancelling…" else "Cancel parcel", color = Selo.Red) } },
@@ -479,10 +491,11 @@ fun ParcelDetailScreen(id: String, onBack: () -> Unit, onOpenCode: (String) -> U
 
 @Composable
 private fun Timeline(x: Parcel) {
-    val order = listOf(ParcelStatus.PENDING_PAYMENT, ParcelStatus.AWAITING_RIDER, ParcelStatus.RIDER_ASSIGNED, ParcelStatus.IN_TRANSIT, ParcelStatus.AWAITING_DELIVERY_CODE, ParcelStatus.DELIVERED)
+    val order = if (x.payAt == "PICKUP") listOf(ParcelStatus.AWAITING_RIDER, ParcelStatus.RIDER_ASSIGNED, ParcelStatus.AWAITING_PAYMENT, ParcelStatus.IN_TRANSIT, ParcelStatus.AWAITING_DELIVERY_CODE, ParcelStatus.DELIVERED)
+        else listOf(ParcelStatus.PENDING_PAYMENT, ParcelStatus.AWAITING_RIDER, ParcelStatus.RIDER_ASSIGNED, ParcelStatus.IN_TRANSIT, ParcelStatus.AWAITING_DELIVERY_CODE, ParcelStatus.DELIVERED)
     val reached = x.timeline.associate { it.event to it.at }
-    val labels = mapOf(ParcelStatus.PENDING_PAYMENT to "Booked", ParcelStatus.AWAITING_RIDER to "Paid · finding a rider", ParcelStatus.RIDER_ASSIGNED to "Rider assigned",
-        ParcelStatus.IN_TRANSIT to "Picked up", ParcelStatus.AWAITING_DELIVERY_CODE to "Rider arrived · code sent", ParcelStatus.DELIVERED to "Delivered (code verified)")
+    val labels = mapOf(ParcelStatus.PENDING_PAYMENT to "Booked", ParcelStatus.AWAITING_RIDER to (if (x.payAt == "PICKUP") "Booked · finding a rider" else "Paid · finding a rider"), ParcelStatus.RIDER_ASSIGNED to "Rider assigned",
+        ParcelStatus.AWAITING_PAYMENT to "Collected · payment requested", ParcelStatus.IN_TRANSIT to if (x.payAt == "PICKUP") "Paid · on the way" else "Picked up", ParcelStatus.AWAITING_DELIVERY_CODE to "Rider arrived · code sent", ParcelStatus.DELIVERED to "Delivered (code verified)")
     SeloCard {
         order.forEach { s ->
             val at = reached[s.name]; val done = at != null

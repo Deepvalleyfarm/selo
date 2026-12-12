@@ -69,12 +69,12 @@ data class VehicleOption(val id: String, val label: String, val deliveryNgwee: L
 /* ------------------------------------------------------------------ parcels v2 */
 
 enum class ParcelStatus(val label: String) {
-    PENDING_PAYMENT("Waiting for payment"), AWAITING_RIDER("Finding a rider"), RIDER_ASSIGNED("Rider on the way to pickup"),
+    PENDING_PAYMENT("Waiting for payment"), AWAITING_RIDER("Finding a rider"), RIDER_ASSIGNED("Rider on the way to pickup"), AWAITING_PAYMENT("Collected · approve the payment"),
     IN_TRANSIT("On the way"), AWAITING_DELIVERY_CODE("Rider has arrived"), DELIVERED("Delivered"), COMPLETED("Completed"),
     CANCELLED("Cancelled"), DELIVERY_FAILED("Delivery failed"), DISPUTED("Under review"),
     /* inter-town */ AT_ORIGIN_HUB("At the dispatch hub"), IN_TRANSIT_INTERTOWN("On the way to the destination town"), AT_DESTINATION_HUB("At the destination hub");
     companion object { fun from(s: String?) = entries.firstOrNull { it.name == s } ?: PENDING_PAYMENT }
-    val active get() = this in listOf(PENDING_PAYMENT, AWAITING_RIDER, RIDER_ASSIGNED, IN_TRANSIT, AWAITING_DELIVERY_CODE, AT_ORIGIN_HUB, IN_TRANSIT_INTERTOWN, AT_DESTINATION_HUB)
+    val active get() = this in listOf(PENDING_PAYMENT, AWAITING_RIDER, RIDER_ASSIGNED, AWAITING_PAYMENT, IN_TRANSIT, AWAITING_DELIVERY_CODE, AT_ORIGIN_HUB, IN_TRANSIT_INTERTOWN, AT_DESTINATION_HUB)
 }
 
 /** Same bands as the server (parcel-rules.ts). Over 5 kg goes only to riders whose vehicle can carry it (motorbike ≤ 15 kg, car ≤ 30 kg). */
@@ -104,6 +104,8 @@ data class ParcelQuoteResult(
     val vehicleCategory: String? = null, val vehicleLabel: String? = null, val vehicleOptions: List<VehicleOption> = emptyList(),
     /** "small" (bicycle, motorbike, car, SUV) or "cargo" (pickup, light van, trucks), and extra charges included in the delivery fee. */
     val size: String = "small", val surcharges: List<Pair<String, Long>> = emptyList(), val heavyNgwee: Long = 0,
+    /** Pay-at-pickup: nothing is charged at booking; the sender pays when the rider collects (after the pickup PIN). */
+    val payAtPickup: Boolean = false, val payWindowMin: Int = 10,
 )
 
 data class NewParcel(
@@ -142,7 +144,11 @@ data class Parcel(
     val timeline: List<TimelineEvent> = emptyList(), val returnStatus: String? = null,
     val trackingPolyline: String? = null, val navEtaMinutes: Int? = null,
     val pickupSmsNgwee: Long = 0, val smsCouponDiscountNgwee: Long = 0,
-)
+    /** "PICKUP" when the sender pays only once the rider has collected the parcel; payDueByMs is the deadline to approve it. */
+    val payAt: String = "BOOKING", val payDueByMs: Long? = null,
+) {
+    val payLater: Boolean get() = payAt == "PICKUP" && paymentStatus != "PAID"
+}
 
 /* ------------------------------------------------------------------ delivery confirmation */
 

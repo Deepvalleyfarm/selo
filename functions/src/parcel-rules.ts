@@ -45,6 +45,9 @@ export interface ParcelConfig {
   chatCloseAfterMin: number;        // default 60
   riderAutoOfflineMin: number;      // default 30
   failedDeliveryAction: "return_to_sender" | "hold_at_hub";
+  /** App parcels paid by mobile money: charge nothing at booking; the sender pays when the rider collects (after the pickup PIN). */
+  parcelPayAtPickup: boolean;       // default true
+  parcelPayWindowMin: number;       // default 10: minutes to approve the payment at pickup before the booking is released
 }
 
 export const PARCEL_DEFAULTS: ParcelConfig = {
@@ -55,6 +58,7 @@ export const PARCEL_DEFAULTS: ParcelConfig = {
   disputeReportHours: 24, failedDeliveryFeePct: 0, riderLockFlagCount: 3, parcelBroadcastMin: 5, parcelMaxBroadcastMin: 60,
   batchPickupRadiusKm: 3, maxBatch: 4, maxActiveOrdersPerUser: 10, sellerReleaseOn: "pickup", sellerDisputeHoldHours: 0,
   referralCreditKwacha: 5, chatCloseAfterMin: 60, riderAutoOfflineMin: 30, failedDeliveryAction: "return_to_sender",
+  parcelPayAtPickup: true, parcelPayWindowMin: 10,
 };
 
 const n = (k: number) => Math.round(k * 100); // kwacha → ngwee
@@ -167,14 +171,16 @@ export function neighbourhoodFallback(city: City, neighbourhood: string): LL {
 
 /* ------------------------------------------------------------------ state machine (§5) */
 
-export type ParcelStatus = "PENDING_PAYMENT" | "AWAITING_RIDER" | "RIDER_ASSIGNED" | "IN_TRANSIT" | "AWAITING_DELIVERY_CODE" |
+export type ParcelStatus = "PENDING_PAYMENT" | "AWAITING_RIDER" | "RIDER_ASSIGNED" | "AWAITING_PAYMENT" | "IN_TRANSIT" | "AWAITING_DELIVERY_CODE" |
   "DELIVERED" | "COMPLETED" | "CANCELLED" | "DELIVERY_FAILED" | "DISPUTED" |
   /* inter-town (Logistics Phase 6) */ "AT_ORIGIN_HUB" | "IN_TRANSIT_INTERTOWN" | "AT_DESTINATION_HUB";
 
 const PARCEL_TRANSITIONS: Record<ParcelStatus, ParcelStatus[]> = {
   PENDING_PAYMENT: ["AWAITING_RIDER", "CANCELLED"],
   AWAITING_RIDER: ["RIDER_ASSIGNED", "CANCELLED"],
-  RIDER_ASSIGNED: ["IN_TRANSIT", "AWAITING_RIDER", "CANCELLED"],
+  RIDER_ASSIGNED: ["IN_TRANSIT", "AWAITING_PAYMENT", "AWAITING_RIDER", "CANCELLED"],
+  // pay at pickup: the rider has the PIN-checked parcel; the sender's payment starts the delivery (or the booking is released)
+  AWAITING_PAYMENT: ["IN_TRANSIT", "CANCELLED"],
   IN_TRANSIT: ["AWAITING_DELIVERY_CODE", "DELIVERY_FAILED", "DISPUTED", "AT_ORIGIN_HUB"],
   // inter-town: first mile ends with the origin hub's receipt scan; line-haul on a manifest; destination hub then
   // dispatches the last mile (back to AWAITING_RIDER) or hands over to the receiver against a collection code
@@ -190,7 +196,7 @@ const PARCEL_TRANSITIONS: Record<ParcelStatus, ParcelStatus[]> = {
 };
 export const canMoveParcel = (from: ParcelStatus, to: ParcelStatus) => PARCEL_TRANSITIONS[from]?.includes(to) ?? false;
 /** Statuses where only an admin may change the receiver's phone. */
-export const receiverLocked = (s: ParcelStatus) => !["PENDING_PAYMENT", "AWAITING_RIDER", "RIDER_ASSIGNED"].includes(s);
+export const receiverLocked = (s: ParcelStatus) => !["PENDING_PAYMENT", "AWAITING_RIDER", "RIDER_ASSIGNED", "AWAITING_PAYMENT"].includes(s);
 
 /* ------------------------------------------------------------------ delivery codes (§9.2, §9.3) */
 

@@ -87,7 +87,7 @@ export async function loadCandidates(uids: string[], maxConcurrent: number): Pro
     if (active > 0) {
       const [o, pc] = await Promise.all([
         db.collection("orders").where("riderUid", "==", uid).where("state", "in", ["RIDER_ASSIGNED", "PICKED_UP", "IN_TRANSIT"]).limit(4).get(),
-        db.collection("parcels").where("riderUid", "==", uid).where("status", "in", ["RIDER_ASSIGNED", "IN_TRANSIT"]).limit(4).get()]);
+        db.collection("parcels").where("riderUid", "==", uid).where("status", "in", ["RIDER_ASSIGNED", "AWAITING_PAYMENT", "IN_TRANSIT"]).limit(4).get()]);
       stops = [...o.docs.map((d) => d.get("dropoffGeo")), ...pc.docs.map((d) => d.get("dropoff"))]
         .filter((s) => s && Number.isFinite(Number(s.lat))).map((s) => ({ lat: Number(s.lat), lng: Number(s.lng) }));
     }

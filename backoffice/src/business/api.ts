@@ -16,7 +16,7 @@ export const signOutNow = () => auth && signOut(auth);
 export const K = (n?: number | null) => `K ${((n ?? 0) / 100).toLocaleString("en-ZM", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export const when = (ms?: number | null) => (ms ? new Date(ms).toLocaleString("en-GB", { timeZone: "Africa/Lusaka", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 export const WEIGHTS = ["Under 1 kg", "1–2 kg", "2–3 kg", "3–4 kg", "4–5 kg", "5–10 kg", "10–15 kg", "15–20 kg", "20–30 kg"];
-export const STATUS: Record<string, string> = { PENDING_PAYMENT: "Waiting for payment", AWAITING_RIDER: "Waiting for collection", RIDER_ASSIGNED: "Rider on the way", IN_TRANSIT: "In transit",
+export const STATUS: Record<string, string> = { PENDING_PAYMENT: "Waiting for payment", AWAITING_RIDER: "Waiting for collection", RIDER_ASSIGNED: "Rider on the way", AWAITING_PAYMENT: "Collected · awaiting payment", IN_TRANSIT: "In transit",
   AWAITING_DELIVERY_CODE: "At the destination", DELIVERED: "Delivered", COMPLETED: "Delivered", CANCELLED: "Cancelled", DELIVERY_FAILED: "Delivery failed", DISPUTED: "Under review",
   AT_ORIGIN_HUB: "At the dispatch hub", IN_TRANSIT_INTERTOWN: "Between towns", AT_DESTINATION_HUB: "At the destination hub" };
 export const download = (name: string, text: string, type = "text/csv") => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + text], { type })); a.download = name; a.click(); };

@@ -204,3 +204,29 @@ Everything extends the existing trip engine, escrow ledger, Lipila routing, disp
 - New callable `admin_re_activate`, for Super Admins only. One Super Admin can open Real Estate in a country (typed TURN ON) so listings and discovery appear in the app, or close it, which hides it in the app and switches property payments off. Each change is saved as a new config version and audited.
 - Config drafts: a Super Admin may now approve their own draft (fees, features, opening a country). Recording or changing the escrow arrangement, and switching on property payments, still need a **different** Super Admin.
 - Back office: the Real Estate config page has a "Real Estate in the app" panel with Activate / Close.
+
+## Parcels: pay at pickup (like rides)
+
+App parcels sent by mobile money are no longer charged at booking. The sender pays when the rider collects the parcel, so
+a parcel that never finds a rider costs nothing and needs no refund.
+
+| Step | Status | Money |
+|---|---|---|
+| Book | `AWAITING_RIDER` (`payAt: "PICKUP"`, `paymentStatus: "NOT_DUE"`) | nothing charged; riders are offered the job at once |
+| Rider accepts | `RIDER_ASSIGNED` | nothing charged; the sender can still cancel for free |
+| Rider enters the sender's Pickup PIN | `AWAITING_PAYMENT` | one Lipila collect from the sender's wallet; `payDueByMs` = now + `parcelPayWindowMin` (default 10, minimum 3) |
+| Payment confirmed | `IN_TRANSIT` | escrow HELD, receipt issued, rider told "Paid · start the delivery", receiver SMS/push |
+| Delivery code | `COMPLETED` | escrow released as before |
+
+- **Payment fails:** the parcel stays `AWAITING_PAYMENT`; the sender retries with another wallet (`parcel_retryPayment`). The
+  delivery code can't be requested until it's paid.
+- **Not paid in time:** the dispatch scheduler cancels it (`refundParcel` → nothing to refund), frees the rider, and restores
+  credits, coupon and Growth redemption. A payment approved after that is sent back automatically; so is any duplicate.
+- **No rider:** the max-wait clock runs from `createdAt`; the parcel is cancelled with no Lipila call.
+- **Switch:** `config/platform.parcelPayAtPickup` (default `true`). Set it to `false` to go back to paying at booking.
+  `parcel_quote` returns `payAtPickup` and `payWindowMin` so the app shows the right button ("Book · pay K… at pickup").
+- **Unchanged:** account/postpaid, bulk batches, partner (API) and inter-town parcels, and parcels fully covered by reward credits.
+- **Apps already installed:** they keep working. Senders see the existing retry-payment screen. Riders get the job back once
+  it's paid, and the delivery code is refused until then. The new screens (sender "approve the payment" banner and timeline,
+  rider "waiting for the sender's payment") ship in the next APK.
+- **Tests:** `rules-test/parcel-baseline.integration.test.ts` (rewritten for pay-at-pickup, 12 cases) and `logistics-phase2`.

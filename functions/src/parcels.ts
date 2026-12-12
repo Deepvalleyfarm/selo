@@ -28,7 +28,11 @@ import { localContext, msisdnIn, parcelContext, serviceCityAt, type LocalContext
 
 const ref = (id: string) => db.doc(`parcels/${id}`);
 const isLL = (v: any): boolean => !!v && Number.isFinite(Number(v.lat)) && Number.isFinite(Number(v.lng));
-const ACTIVE: ParcelStatus[] = ["PENDING_PAYMENT", "AWAITING_RIDER", "RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"];
+const ACTIVE: ParcelStatus[] = ["PENDING_PAYMENT", "AWAITING_RIDER", "RIDER_ASSIGNED", "AWAITING_PAYMENT", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"];
+/** A rider's parcels in hand or on the way (counts toward their batch and live position). */
+const RIDER_ACTIVE: ParcelStatus[] = ["RIDER_ASSIGNED", "AWAITING_PAYMENT", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"];
+/** Pay at pickup and not paid yet: nothing has been collected, so cancelling never needs a refund. */
+export const unpaidAtPickup = (p: any) => p?.payAt === "PICKUP" && p?.paymentStatus !== "PAID";
 const shortId = () => `PCL-${randomBytes(4).readUInt32BE(0).toString(36).toUpperCase().padStart(7, "0").slice(0, 7)}`;
 
 function move(tx: Transaction, id: string, from: ParcelStatus, to: ParcelStatus, extra: Record<string, unknown> = {}, event?: string) {
@@ -151,7 +155,8 @@ export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, 
     totalNgwee: q.totalNgwee + sms.netNgwee, etaMin: q.etaMin, cityName: q.cityName, countryCode: ctx.countryCode, currency: ctx.currency,
     vehicleCategory: q.vehicleCategory, vehicleLabel: q.vehicleLabel, vehicleOptions: q.vehicleOptions, vehicleChoiceInvalid: q.vehicleChoiceInvalid,
     size: q.size, surcharges: q.surchargeLines.map((x) => ({ label: x.label, ngwee: x.ngwee })), heavyNgwee: heavySurchargeNgwee(band, q.pcfg),
-    extras: { pickupSms: smsOn, coupons: couponsOn, growth: ctx.home || ctx.extras.growth } };
+    extras: { pickupSms: smsOn, coupons: couponsOn, growth: ctx.home || ctx.extras.growth },
+    payAtPickup: cfg.parcelPayAtPickup !== false, payWindowMin: Math.max(3, Number(cfg.parcelPayWindowMin) || 10) };
 });
 
 /* ------------------------------------------------------------------ create + pay */
@@ -220,6 +225,9 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
   let growthCredit = 0;
   if (d.useGrowthCredits === true && (ctx.home || ctx.extras.growth)) growthCredit = await (await import("./growth/store")).reserveCredits(uid, "parcel", id, "parcel", total, undefined, ctx.currency).catch(() => 0);
   const pay = total - growthCredit;
+  // Pay at pickup (like rides): nothing is charged now. Riders are offered the job straight away; the sender approves the
+  // payment when the rider collects (after the pickup PIN), and that payment starts the delivery. No rider → nothing to refund.
+  const atPickup = cfg.parcelPayAtPickup !== false && pay > 0;
   try { await db.runTransaction(async (tx) => {
     if (couponCode) await redeemCouponTx(tx, couponCode, { uid, msisdn: s.msisdn }, "parcel", id);
     if (sms.optIn && sms.feeNgwee > 0) (await import("./franchise/buyerFees")).recordNotificationChargeInTx(tx, "pickup_sms", id, { payerUid: uid, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, kind: "parcel" });
@@ -232,8 +240,9 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
       fees: { deliveryNgwee: q.deliveryNgwee, sendingNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee, pickupSmsNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, totalNgwee: pay, grossTotalNgwee: total,
         riderEarningsNgwee: q.riderEarningsNgwee, platformFeeNgwee: q.platformFeeNgwee, socialFundNgwee: q.socialFundNgwee,
         tariff: (q as any).tariff ?? null, rates: { base: ((q as any).pcfg ?? cfg).parcelBaseFee, perKm: ((q as any).pcfg ?? cfg).parcelPerKmRate, sendingPct: cfg.sendingFeeRate, platformPct: ((q as any).pcfg ?? cfg).parcelPlatformFeePct, fundPct: cfg.parcelSocialFundPct } },
-      status: "PENDING_PAYMENT", paymentStatus: "PENDING", walletMsisdn: wallet, riderUid: null, notifiedRiders: [], broadcastRound: 0, scheduledFor: scheduledFor ? Timestamp.fromMillis(scheduledFor) : null,
-      trackingToken, codeSummary: null, timeline: { PENDING_PAYMENT: FieldValue.serverTimestamp() }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      status: atPickup ? "AWAITING_RIDER" : "PENDING_PAYMENT", paymentStatus: atPickup ? "NOT_DUE" : "PENDING", payAt: atPickup ? "PICKUP" : "BOOKING",
+      walletMsisdn: wallet, riderUid: null, notifiedRiders: [], broadcastRound: 0, scheduledFor: scheduledFor ? Timestamp.fromMillis(scheduledFor) : null,
+      trackingToken, codeSummary: null, timeline: { [atPickup ? "AWAITING_RIDER" : "PENDING_PAYMENT"]: FieldValue.serverTimestamp() }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
     });
     // the 4-digit pickup PIN is for the sender only (rules: readable by senderUid, never by riders)
     tx.set(db.doc(`parcels/${id}/private/pickup`), { senderUid: uid, pin, attempts: 0 });
@@ -244,8 +253,12 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
     throw e;
   }
   if (pay <= 0) await markParcelPaid(id, `SELO-GRC-${id}`, true); // fully paid with reward credits
-  else await collect(id, pay, wallet, 0, ctx.currency);
-  return { parcelId: id, totalNgwee: pay, growthCreditNgwee: growthCredit, paid: pay <= 0 };
+  else if (atPickup) {
+    await notify(uid, scheduledFor ? "Parcel booked" : "Finding a rider", `Nothing is charged now. You'll pay ${formatMoney(pay, ctx.currency)} when the rider collects your parcel, ` +
+      `after you give them the pickup PIN. ${scheduledFor ? "We'll find a rider 30 minutes before your scheduled time." : "We're finding a rider now."}`, "PARCEL_BOOKED", `selo://parcels/${id}`).catch(() => undefined);
+    if (!scheduledFor) await broadcastParcel(id);
+  } else await collect(id, pay, wallet, 0, ctx.currency);
+  return { parcelId: id, totalNgwee: pay, growthCreditNgwee: growthCredit, paid: pay <= 0, payAt: atPickup ? "PICKUP" : "BOOKING" };
 });
 
 /**
@@ -368,7 +381,7 @@ export const parcel_retryPayment = onCall({ secrets: [...SMS_SECRETS, LIPILA_API
   if (!p || p.senderUid !== uid) throw new HttpsError("not-found", "Parcel not found.");
   const wallet = await msisdnIn(req.data?.walletMsisdn, p.countryCode ?? "ZM");
   if (!wallet) throw new HttpsError("invalid-argument", (p.countryCode ?? "ZM") === "ZM" ? "Enter an Airtel, MTN or Zamtel number." : "Enter a mobile money number from the parcel's country.");
-  if (p.status !== "PENDING_PAYMENT" || p.paymentStatus !== "FAILED") throw new HttpsError("failed-precondition", "This parcel isn't waiting for a new payment.");
+  if (!["PENDING_PAYMENT", "AWAITING_PAYMENT"].includes(p.status) || p.paymentStatus !== "FAILED") throw new HttpsError("failed-precondition", "This parcel isn't waiting for a new payment.");
   const attempt = (p.collectionAttempt ?? 0) + 1;
   if (attempt > 5) throw new HttpsError("resource-exhausted", "Too many attempts. Create the parcel again.");
   await collect(id, p.fees.totalNgwee, wallet, attempt, p.currency ?? "ZMW");
@@ -381,14 +394,14 @@ export async function onParcelCollection(reference: string, ok: boolean, status:
   const p = (await ref(id).get()).data();
   if (!p) return;
   if (!ok) {
-    if (p.status === "PENDING_PAYMENT" && p.lipilaRef === reference) {
+    if (["PENDING_PAYMENT", "AWAITING_PAYMENT"].includes(p.status) && p.lipilaRef === reference) {
       const reason = collectionFailureReason(status, message, p.walletMsisdn);
       await ref(id).update({ paymentStatus: "FAILED", paymentFailure: reason });
       await notify(p.senderUid, "Payment didn't go through", `${reason} Open the parcel to pay with another number.`, "PAYMENT_FAILED", `selo://parcels/${id}`);
     }
     return;
   }
-  if (p.status !== "PENDING_PAYMENT") { // duplicate or late approval → give it back
+  if (!["PENDING_PAYMENT", "AWAITING_PAYMENT"].includes(p.status) || p.paymentStatus === "PAID") { // duplicate or late approval → give it back
     if (p.paidRef !== reference) await disburse(`SELO-REF-${reference}`, "duplicate_refund", p.senderUid, payable(p), p.attemptWallets?.[reference] ?? p.walletMsisdn, undefined, { currency: p.currency ?? "ZMW" });
     return;
   }
@@ -405,8 +418,11 @@ export async function markParcelPaid(id: string, reference: string, single: bool
   const IT = p.fees?.intertown ? await import("./logistics/intertown") : null;
   const fresh = await db.runTransaction(async (tx) => {
     const cur = (await tx.get(ref(id))).data();
-    if (cur?.status !== "PENDING_PAYMENT") return false;
-    move(tx, id, "PENDING_PAYMENT", "AWAITING_RIDER", { paymentStatus: "PAID", paidRef: reference, paidAt: FieldValue.serverTimestamp(), escrowStatus: "HELD" }, "PAYMENT_CONFIRMED");
+    if (cur?.status !== "PENDING_PAYMENT" && cur?.status !== "AWAITING_PAYMENT") return false;
+    // Paid at booking → find a rider. Paid at pickup → the rider already has the parcel: the delivery starts now.
+    if (cur.status === "AWAITING_PAYMENT") move(tx, id, "AWAITING_PAYMENT", "IN_TRANSIT", { paymentStatus: "PAID", paidRef: reference, paidAt: FieldValue.serverTimestamp(), escrowStatus: "HELD",
+      pickedUpAt: FieldValue.serverTimestamp() }, "PAYMENT_CONFIRMED");
+    else move(tx, id, "PENDING_PAYMENT", "AWAITING_RIDER", { paymentStatus: "PAID", paidRef: reference, paidAt: FieldValue.serverTimestamp(), escrowStatus: "HELD" }, "PAYMENT_CONFIRMED");
     const H = (leg: "delivery_fee" | "sending_fee" | "insurance" | "sms_fee", amount: number) => amount > 0 &&
       writeLedger(tx, { kind: "parcel", orderId: id, type: "HELD", leg, party: "escrow", amountNgwee: amount, ref: reference });
     H("delivery_fee", p.fees.deliveryNgwee); H("sending_fee", p.fees.sendingNgwee - (p.creditAppliedNgwee ?? 0)); H("insurance", p.fees.insuranceNgwee);
@@ -430,6 +446,13 @@ export async function markParcelPaid(id: string, reference: string, single: bool
         ...(p.fees.courierMarginNgwee ? [{ label: `${p.courier?.name ?? "Courier"} service charge`, amountNgwee: p.fees.courierMarginNgwee, onBehalfOf: p.courier?.name ?? "the courier company" }] : []),
         ...(p.growthCreditNgwee ? [{ label: "Paid with Growth Rewards", amountNgwee: -p.growthCreditNgwee, onBehalfOf: "SeloNaChipa" }] : [])],
       totalNgwee: payable(p), walletMsisdn: p.attemptWallets?.[reference] ?? p.walletMsisdn ?? "" }).catch(() => undefined);
+  }
+  if (p.status === "AWAITING_PAYMENT") {
+    await notify(p.senderUid, "Payment received", `${formatMoney(p.fees.totalNgwee, p.currency ?? "ZMW")} is held safely in escrow until your parcel is delivered. ${p.riderName ?? "Your rider"} is on the way to the receiver.`,
+      "PAYMENT_CONFIRMED", `selo://parcels/${id}`);
+    if (p.riderUid) await notify(p.riderUid, "Paid · start the delivery", `The sender has paid. Take parcel ${id} to ${p.dropoff?.neighbourhood ?? "the receiver"}.`, "PAYMENT_CONFIRMED", `selo://rider/jobs/parcel/${id}`);
+    await afterPickup(id, p);
+    return;
   }
   await notify(p.senderUid, "Payment received", `${formatMoney(p.fees.totalNgwee, p.currency ?? "ZMW")} is held safely in escrow. ${p.scheduledFor ? "We'll find a rider 30 minutes before your scheduled time." : "Finding a rider now."}`,
     "PAYMENT_CONFIRMED", `selo://parcels/${id}`);
@@ -491,23 +514,42 @@ export async function broadcastParcel(id: string) {
 
 /** Every minute: scheduled parcels go out 30 min ahead; unaccepted jobs are re-broadcast every 5 min, refunded after the max wait. */
 export const scheduled_parcelDispatch = onSchedule({ schedule: "every 1 minutes", secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async () => {
+  await parcelDispatchTick(Date.now());
+  await autoOffline(Date.now());
+});
+
+/** Dispatch waves, no-rider release/refund and the pay-at-pickup window. `only` limits it to some parcels (tests). */
+export async function parcelDispatchTick(nowMs: number, only?: string[]) {
   const cfg = await loadConfig();
-  const nowMs = Date.now();
+  const mine = (d: { id: string }) => !only || only.includes(d.id);
   const waiting = await db.collection("parcels").where("status", "==", "AWAITING_RIDER").limit(300).get();
-  for (const d of waiting.docs) {
+  for (const d of waiting.docs.filter(mine)) {
     const p = d.data();
     if (p.env === "sandbox") continue;
     const sched = (p.scheduledFor as Timestamp | null)?.toMillis();
     if (sched && !p.broadcastAt) { if (sched - nowMs <= 30 * 60_000) await broadcastParcel(d.id); continue; }
     const since = (p.broadcastAt as Timestamp | undefined)?.toMillis() ?? nowMs;
-    const first = (p.paidAt as Timestamp | undefined)?.toMillis() ?? since;
-    if (nowMs - first >= cfg.parcelMaxBroadcastMin * 60_000) { await refundParcel(d.id, "No rider was available", "system"); continue; }
+    const first = (p.paidAt as Timestamp | undefined)?.toMillis() ?? (sched ? since : (p.createdAt as Timestamp | undefined)?.toMillis() ?? since);
+    if (nowMs - first >= cfg.parcelMaxBroadcastMin * 60_000) { await refundParcel(d.id, "No rider was available", "system"); continue; } // unpaid: released, nothing charged
     const waveMin = (p.broadcastRound ?? 0) < 3 ? 1 : cfg.parcelBroadcastMin; // smart-dispatch waves go out a minute apart
     if (nowMs - since >= waveMin * 60_000) {
       await broadcastParcel(d.id);
       if ((p.broadcastRound ?? 0) >= 3) await notify(p.senderUid, "Still looking for a rider", "No rider has accepted yet. We've widened the search.", "REBROADCAST", `selo://parcels/${d.id}`);
     }
   }
+  // Pay at pickup: no payment within the window → the booking is released, nothing charged, the rider is free again.
+  // (A payment still being approved gets 2 more minutes; one that lands later is refunded automatically.)
+  const unpaid = await db.collection("parcels").where("status", "==", "AWAITING_PAYMENT").limit(200).get();
+  for (const d of unpaid.docs.filter(mine)) {
+    const p = d.data();
+    if (!p.payDueByMs || p.payDueByMs > nowMs) continue;
+    if (p.paymentStatus === "PENDING" && nowMs - p.payDueByMs < 120_000) continue;
+    await refundParcel(d.id, "The payment wasn't approved in time", "system");
+  }
+}
+
+async function autoOffline(nowMs: number) {
+  const cfg = await loadConfig();
   // auto-offline after 30 min without GPS (§18)
   const stale = await db.collection("riderPresence").where("isOnline", "==", true).where("lastPingAt", "<", Timestamp.fromMillis(nowMs - cfg.riderAutoOfflineMin * 60_000)).limit(200).get();
   for (const r of stale.docs) {
@@ -515,7 +557,7 @@ export const scheduled_parcelDispatch = onSchedule({ schedule: "every 1 minutes"
     await (await import("./geozones/ingest")).markRiderOffline(r.id, "gps_inactive").catch(() => undefined);
     await notify(r.id, "You're offline", `No GPS for ${cfg.riderAutoOfflineMin} minutes, so we set you offline. Go online again when you're ready.`, "AUTO_OFFLINE");
   }
-});
+}
 
 /* ------------------------------------------------------------------ rider side */
 
@@ -542,7 +584,7 @@ export const rider_acceptParcel = onCall(async (req) => {
   const rider = (await db.doc(`users/${uid}`).get()).data();
   if (!rider || rider.accountStatus !== "ACTIVE") throw new HttpsError("permission-denied", "Your account isn't verified yet.");
   const area = (await db.doc(`riderAreas/${uid}`).get()).data();
-  const mine = await db.collection("parcels").where("riderUid", "==", uid).where("status", "in", ["RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"]).get();
+  const mine = await db.collection("parcels").where("riderUid", "==", uid).where("status", "in", RIDER_ACTIVE).get();
   const tariffs = await import("./tariffs");
   const riderCc = String(rider.countryCode ?? "ZM");
   const riderSet = tariffs.activeSet(riderCc === "ZM" ? cfg as any : ((await localContext(riderCc))?.tariffs ?? {}));
@@ -593,6 +635,7 @@ export const rider_confirmPickup = onCall({ secrets: [...SMS_SECRETS, SMS_API_KE
   const { uid } = requireUser(req, "RIDER");
   const id = str(req.data?.parcelId, "parcel");
   const pin = String(req.data?.pin ?? "").replace(/\D/g, "");
+  const payWindowMin = Math.max(3, Number((await loadConfig()).parcelPayWindowMin ?? 10));
   const res = await db.runTransaction(async (tx) => {
     const [snap, priv] = await Promise.all([tx.get(ref(id)), tx.get(db.doc(`parcels/${id}/private/pickup`))]);
     const p = snap.data();
@@ -602,11 +645,29 @@ export const rider_confirmPickup = onCall({ secrets: [...SMS_SECRETS, SMS_API_KE
     if (attempts > 5) throw new HttpsError("resource-exhausted", "Too many wrong Pickup PINs. Ask the sender to contact support.");
     if (priv.get("pin") !== pin) { tx.update(priv.ref, { attempts }); return { ok: false as const, left: 5 - attempts }; }
     tx.update(priv.ref, { attempts, usedAt: FieldValue.serverTimestamp() });
+    if (unpaidAtPickup(p)) {
+      // Pay at pickup: the PIN proves the rider is with the sender and the parcel; now the sender pays, and that starts the delivery.
+      move(tx, id, "RIDER_ASSIGNED", "AWAITING_PAYMENT", { collectionPhoto: req.data?.photoPath ?? null, payDueByMs: Date.now() + payWindowMin * 60_000 }, "PICKUP_PIN_OK");
+      return { ok: true as const, p, pay: true };
+    }
     move(tx, id, "RIDER_ASSIGNED", "IN_TRANSIT", { pickedUpAt: FieldValue.serverTimestamp(), collectionPhoto: req.data?.photoPath ?? null }, "PICKED_UP");
-    return { ok: true as const, p };
+    return { ok: true as const, p, pay: false };
   });
   if (!res.ok) throw new HttpsError("permission-denied", `That Pickup PIN doesn't match. ${res.left} attempt${res.left === 1 ? "" : "s"} left.`);
   const p = res.p;
+  if (res.pay) {
+    await collect(id, p.fees.totalNgwee, p.walletMsisdn, (p.collectionAttempt ?? -1) + 1, p.currency ?? "ZMW");
+    const amount = formatMoney(p.fees.totalNgwee, p.currency ?? "ZMW");
+    await notify(p.senderUid, "Approve the payment to send your parcel", `${p.riderName} has your parcel. Approve the ${amount} mobile money prompt on ${p.walletMsisdn} within ${payWindowMin} minutes: ` +
+      "it's held safely until delivery, and the rider leaves as soon as it's paid.", "PAYMENT_DUE", `selo://parcels/${id}`).catch(() => undefined);
+    return { ok: true, status: "AWAITING_PAYMENT", message: `PIN correct. The sender is approving the ${amount} payment. Start the delivery once we confirm it (we'll notify you).` };
+  }
+  await afterPickup(id, p);
+  return { ok: true, status: "IN_TRANSIT" };
+});
+
+/** The parcel is on its way: receiver "on its way" SMS (if opted in) and push, sender push. */
+async function afterPickup(id: string, p: any) {
   const track = `${TRACKING_BASE_URL.value()}${p.trackingToken}`;
   const text = `Hi ${p.receiver.name}, your parcel from ${p.senderName} has been picked up by ${p.riderName} (Plate: ${p.riderPlate || "n/a"}) and is on its way. ` +
     `Track: ${track}. You will receive a 5-digit delivery code when the rider arrives. Only share it with the rider once you have your parcel.`;
@@ -614,8 +675,7 @@ export const rider_confirmPickup = onCall({ secrets: [...SMS_SECRETS, SMS_API_KE
   await sendPickupSms("parcel", id).catch((e) => logger.warn("pickup sms", id, String(e)));
   if (p.receiver.uid) await notify(p.receiver.uid, "Parcel on the way", text, "IN_TRANSIT", `selo://parcels/${id}`);
   await notify(p.senderUid, "Parcel collected", `${p.riderName} collected your parcel.`, "IN_TRANSIT", `selo://parcels/${id}`);
-  return { ok: true };
-});
+}
 
 /**
  * Rider GPS every 30 s while online: geofence source of truth + live tracking for senders and receivers + the admin
@@ -632,7 +692,7 @@ export const rider_ping = onCall(async (req) => {
   const nowTs = Timestamp.now();
   const [presence, mine, orders] = await Promise.all([
     db.doc(`riderPresence/${uid}`).get().then((d) => d.data()),
-    db.collection("parcels").where("riderUid", "==", uid).where("status", "in", ["RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"]).get(),
+    db.collection("parcels").where("riderUid", "==", uid).where("status", "in", RIDER_ACTIVE).get(),
     db.collection("orders").where("riderUid", "==", uid).where("state", "in", ["RIDER_ASSIGNED", "PICKED_UP", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"]).get(),
   ]);
   const onJob = mine.size + orders.size > 0;
@@ -670,7 +730,8 @@ export const parcel_cancel = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY] 
   const p = (await ref(id).get()).data();
   if (!p || p.senderUid !== uid) throw new HttpsError("not-found", "Parcel not found.");
   if (p.status === "CANCELLED") return { refundedNgwee: p.refundedNgwee ?? 0, alreadyCancelled: true }; // repeated tap: same answer, nothing changes
-  if (!["PENDING_PAYMENT", "AWAITING_RIDER"].includes(p.status)) throw new HttpsError("failed-precondition",
+  const unpaidBeforeCollection = unpaidAtPickup(p) && p.status === "RIDER_ASSIGNED"; // nothing charged yet: the sender may still call it off
+  if (!["PENDING_PAYMENT", "AWAITING_RIDER"].includes(p.status) && !unpaidBeforeCollection) throw new HttpsError("failed-precondition",
     ["DELIVERED", "COMPLETED"].includes(p.status) ? "This parcel has already been delivered." : p.status === "DELIVERY_FAILED" || p.status === "DISPUTED" ? "This parcel is with support. Contact support about it."
       : "A rider has already collected or accepted this parcel. Contact support to stop it.");
   if (p.status === "PENDING_PAYMENT") {
@@ -683,10 +744,22 @@ export const parcel_cancel = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY] 
 
 /** Full (or partial) refund from escrow, ledger REFUNDED, Lipila disbursement back to the paying wallet. */
 export async function refundParcel(id: string, reason: string, by: string, amountNgwee?: number) {
-  let amount = 0, p: any;
+  let amount = 0, p: any, released = false;
   await db.runTransaction(async (tx) => {
     p = (await tx.get(ref(id))).data();
     if (!p || p.escrowStatus === "REFUNDED" || p.escrowStatus === "RELEASED") return;
+    if (unpaidAtPickup(p)) {
+      // Pay at pickup, not paid: nothing was collected, so nothing is refunded. Release the booking and the rider.
+      if (!["AWAITING_RIDER", "RIDER_ASSIGNED", "AWAITING_PAYMENT"].includes(p.status)) return;
+      move(tx, id, p.status, "CANCELLED", { cancelReason: reason, paymentStatus: p.paymentStatus === "PENDING" ? "CANCELLED" : p.paymentStatus });
+      if (p.riderUid) {
+        tx.set(db.doc(`riderWallets/${p.riderUid}`), { pendingNgwee: FieldValue.increment(-p.fees.riderEarningsNgwee), activeCount: FieldValue.increment(-1) }, { merge: true });
+        tx.set(db.doc(`riderPresence/${p.riderUid}`), { activeCount: FieldValue.increment(-1) }, { merge: true });
+      }
+      if ((p.creditAppliedNgwee ?? 0) > 0) tx.update(db.doc(`users/${p.senderUid}`), { parcelCreditNgwee: FieldValue.increment(p.creditAppliedNgwee) });
+      released = true;
+      return;
+    }
     const full = payable(p);
     amount = Math.min(amountNgwee ?? full, full);
     const to: ParcelStatus = ["AWAITING_RIDER", "RIDER_ASSIGNED"].includes(p.status) ? "CANCELLED" : p.status;
@@ -696,6 +769,13 @@ export async function refundParcel(id: string, reason: string, by: string, amoun
     if (p.riderUid && ["RIDER_ASSIGNED"].includes(p.status))
       tx.set(db.doc(`riderWallets/${p.riderUid}`), { pendingNgwee: FieldValue.increment(-p.fees.riderEarningsNgwee), activeCount: FieldValue.increment(-1) }, { merge: true });
   });
+  if (released) {
+    await releaseCoupon(p.pickupSms?.couponCode, id).catch(() => undefined);
+    if (p.growthCreditNgwee > 0) await (await import("./growth/store")).releaseRedemption("parcel", id, reason).catch(() => undefined);
+    await notify(p.senderUid, "Parcel booking released", `${reason}. You weren't charged.${reason.startsWith("No rider") ? " Try again in a little while, or schedule it for later." : ""}`, "PARCEL_RELEASED", `selo://parcels/${id}`).catch(() => undefined);
+    if (p.riderUid && p.status !== "AWAITING_RIDER") await notify(p.riderUid, "Parcel job released", `Parcel ${id}: ${reason.toLowerCase()}. You're free for the next job.`, "JOB_RELEASED", `selo://rider/jobs`).catch(() => undefined);
+    return 0;
+  }
   if (amount > 0 && p.payment?.mode === "account") {
     // Booked on a postpaid account: the charge is reversed on the account; no money moves.
     const { reverseCharge } = await import("./logistics/accounts");
@@ -813,12 +893,12 @@ export const delivery_reportIssue = onCall(async (req) => {
 /* ------------------------------------------------------------------ public read-only tracking link (§13) */
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const LABEL: Record<string, string> = { PENDING_PAYMENT: "Waiting for payment", AWAITING_RIDER: "Finding a rider", RIDER_ASSIGNED: "Rider on the way to pickup",
+const LABEL: Record<string, string> = { PENDING_PAYMENT: "Waiting for payment", AWAITING_RIDER: "Finding a rider", RIDER_ASSIGNED: "Rider on the way to pickup", AWAITING_PAYMENT: "Collected · waiting for the sender's payment",
   IN_TRANSIT: "On the way", AWAITING_DELIVERY_CODE: "Rider has arrived", DELIVERED: "Delivered", COMPLETED: "Delivered", CANCELLED: "Cancelled",
   DELIVERY_FAILED: "Delivery failed", DISPUTED: "Under review",
   AT_ORIGIN_HUB: "At the dispatch hub", IN_TRANSIT_INTERTOWN: "On the way to the destination town", AT_DESTINATION_HUB: "At the destination hub" };
 
-const EVENT_LABEL: Record<string, string> = { CREATED: "Booked", PAYMENT_CONFIRMED: "Payment confirmed", RIDER_ACCEPTED: "Rider assigned", PICKED_UP: "Collected from the sender",
+const EVENT_LABEL: Record<string, string> = { CREATED: "Booked", PAYMENT_CONFIRMED: "Payment confirmed", RIDER_ACCEPTED: "Rider assigned", PICKED_UP: "Collected from the sender", PICKUP_PIN_OK: "Rider collected the parcel · payment requested",
   AWAITING_DELIVERY_CODE: "Rider arrived at the destination", DELIVERED: "Delivered", COMPLETED: "Delivered", CANCELLED: "Cancelled", DELIVERY_FAILED: "Delivery failed",
   DISPUTED: "Under review", AWAITING_RIDER: "Waiting for a rider", IN_TRANSIT: "On the way",
   HUB_RECEIVED: "Received at hub", LINEHAUL_DEPARTED: "Left the hub for the destination town", LAST_MILE_DISPATCHED: "Out for delivery from the hub", COLLECTED_AT_HUB: "Collected at the hub" };
@@ -832,7 +912,7 @@ async function publicTimeline(id: string) {
 const lusakaTime = (ms: number) => new Date(ms).toLocaleString("en-GB", { timeZone: "Africa/Lusaka", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 
 function trackPage(id: string, p: Record<string, any>, events: { label: string | null; at: number | null; place: string | null }[], live: boolean) {
-  const geo = live && p.riderGeo && ["RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"].includes(p.status) ? p.riderGeo : null;
+  const geo = live && p.riderGeo && RIDER_ACTIVE.includes(p.status) ? p.riderGeo : null;
   const eta = p.status === "IN_TRANSIT" && p.etaMin ? `About ${p.etaMin} min` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30"><title>Track parcel ${esc(id)}</title>${TRACK_CSS}</head><body><header><b>SeloNaChipa</b> · Parcel ${esc(id)}</header><main>

@@ -534,7 +534,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     @Suppress("UNCHECKED_CAST")
     private fun DocumentSnapshot.parcelAsJob(): Order {
         val p = toParcel(uid())
-        val st = when (p.status) { ParcelStatus.AWAITING_RIDER -> OrderState.BROADCASTING; ParcelStatus.RIDER_ASSIGNED -> OrderState.RIDER_ASSIGNED
+        val st = when (p.status) { ParcelStatus.AWAITING_RIDER -> OrderState.BROADCASTING; ParcelStatus.RIDER_ASSIGNED -> OrderState.RIDER_ASSIGNED; ParcelStatus.AWAITING_PAYMENT -> OrderState.PICKED_UP
             ParcelStatus.IN_TRANSIT -> OrderState.IN_TRANSIT; ParcelStatus.AWAITING_DELIVERY_CODE -> OrderState.AWAITING_DELIVERY_CODE
             ParcelStatus.DELIVERED, ParcelStatus.COMPLETED -> OrderState.DELIVERED; else -> OrderState.CANCELLED }
         val earn = ((get("fees") as? Map<String, Any?>)?.get("riderEarningsNgwee") as? Number)?.toLong()
@@ -545,7 +545,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             pickupLat = p.pickup.lat, pickupLng = p.pickup.lng, dropLat = p.dropoff.lat, dropLng = p.dropoff.lng, kind = "parcel", codeState = p.codeState,
             arrivedAt = getTimestamp("arrivedAt")?.toDate()?.time, riderEarningsNgwee = earn, weightBand = p.weightBand, distanceApproximate = p.approximate,
             sourcePlatform = (get("source") as? Map<String, Any?>)?.get("platform") as? String, deliveryInstructions = p.deliveryInstructions,
-            priority = getString("priority") ?: "STANDARD")
+            priority = getString("priority") ?: "STANDARD", awaitingSenderPayment = p.status == ParcelStatus.AWAITING_PAYMENT)
     }
 
     override suspend fun setOnline(online: Boolean) {
@@ -565,7 +565,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override fun riderActiveJobs(): Flow<List<Order>> = uid()?.let { u ->
         combine(db.collection("orders").whereEqualTo("riderUid", u).whereIn("state", listOf("RIDER_ASSIGNED", "PICKED_UP", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"))
             .live().map { s -> s.documents.map { it.toOrder() } }.catch { emit(emptyList()) },
-            db.collection("parcels").whereEqualTo("riderUid", u).whereIn("status", listOf("RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"))
+            db.collection("parcels").whereEqualTo("riderUid", u).whereIn("status", listOf("RIDER_ASSIGNED", "AWAITING_PAYMENT", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"))
             .live().map { s -> s.documents.map { it.parcelAsJob() } }.catch { emit(emptyList()) }) { a, b -> a + b }
     } ?: flowOf(emptyList())
 
@@ -1098,6 +1098,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             vehicleOptions = (r["vehicleOptions"] as? List<Map<*, *>>).orEmpty().mapNotNull { o -> (o["categoryId"] as? String)?.let { VehicleOption(it, o["label"] as? String ?: it,
                 (o["deliveryNgwee"] as? Number)?.toLong() ?: 0, (o["totalNgwee"] as? Number)?.toLong() ?: 0, (o["maxKg"] as? Number)?.toInt() ?: 0) } },
             size = r["size"] as? String ?: "small", heavyNgwee = l("heavyNgwee"),
+            payAtPickup = r["payAtPickup"] == true, payWindowMin = (r["payWindowMin"] as? Number)?.toInt() ?: 10,
             surcharges = (r["surcharges"] as? List<Map<*, *>>).orEmpty().map { (it["label"] as? String ?: "Surcharge") to ((it["ngwee"] as? Number)?.toLong() ?: 0) })
     }
     override suspend fun createParcel(r: NewParcel): String = call("parcel_create", mapOf("pickup" to r.pickup.wire(), "dropoff" to r.dropoff.wire(),
@@ -1146,7 +1147,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             getString("trackingToken")?.let { "${BuildConfig.TRACKING_BASE_URL}$it" }, getTimestamp("createdAt")?.toDate()?.time ?: 0,
             getTimestamp("deliveredAt")?.toDate()?.time, getTimestamp("scheduledFor")?.toDate()?.time, tl, getString("returnStatus"),
             getString("trackingPolyline"), getLong("navigation.estimatedMinutes")?.toInt(),
-            pickupSmsNgwee = fl("pickupSmsNgwee"), smsCouponDiscountNgwee = fl("smsCouponDiscountNgwee"))
+            pickupSmsNgwee = fl("pickupSmsNgwee"), smsCouponDiscountNgwee = fl("smsCouponDiscountNgwee"),
+            payAt = getString("payAt") ?: "BOOKING", payDueByMs = getLong("payDueByMs"))
     }
     override fun myParcels(): Flow<List<Parcel>> = uid()?.let { u ->
         combine(db.collection("parcels").whereEqualTo("senderUid", u).orderBy("createdAt", Query.Direction.DESCENDING).limit(50).live(),

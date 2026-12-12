@@ -81,7 +81,7 @@ const ll = (v: any): LL | null => v && Number.isFinite(Number(v.lat)) && Number.
 
 /** Order states that still need (or have) a rider. Everything else — INITIATED (unpaid), delivered, refunded… — is out. */
 const ORDER_ACTIVE = new Set(["ESCROW_LOCKED", "BROADCASTING", "RIDER_ASSIGNED", "PICKED_UP", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"]);
-const PARCEL_ACTIVE = new Set(["AWAITING_RIDER", "RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"]);
+const PARCEL_ACTIVE = new Set(["AWAITING_RIDER", "RIDER_ASSIGNED", "AWAITING_PAYMENT", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"]);
 export const ORDER_ACTIVE_STATES = [...ORDER_ACTIVE];
 export const PARCEL_ACTIVE_STATES = [...PARCEL_ACTIVE];
 

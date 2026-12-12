@@ -198,6 +198,8 @@ data class Order(
     val fulfilment: String = "delivery", val kitchenStatus: String? = null, val branchName: String? = null,
     /** Seller confirmation (Confirm & pack), from the server: drives the seller's card so it never shows "unconfirmed" again. */
     val packedAt: Long? = null, val sellerConfirmedAt: Long? = null, val createdAtMs: Long? = null,
+    /** Pay-at-pickup parcels: PIN checked, the sender is approving the payment — don't set off yet. */
+    val awaitingSenderPayment: Boolean = false,
 ) {
     /** Confirmed by the seller, or already past that step (a rider was called / assigned). */
     val sellerConfirmed: Boolean get() = packedAt != null || sellerConfirmedAt != null || state != OrderState.ESCROW_LOCKED

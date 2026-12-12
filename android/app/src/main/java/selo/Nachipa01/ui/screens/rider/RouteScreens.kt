@@ -284,6 +284,9 @@ fun ActiveDeliveryScreen(active: List<Order>, profile: RiderProfile?, rc: RouteC
                 Button({ if (order.kind == "parcel") pinFor = order else { busy = true; scope.launch { runCatching { app.backend.markCollected(order.id) }.onFailure { error = it.message }; busy = false } } },
                     Modifier.weight(2f).height(52.dp), enabled = !busy, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = Selo.Red)) {
                     Icon(Icons.Outlined.Inventory2, null); Text("  Mark collected", fontWeight = FontWeight.ExtraBold) }
+            } else if (order.awaitingSenderPayment) {
+                Text("PIN correct. Waiting for the sender to approve the payment — keep the parcel and don't set off yet. We'll notify you the moment it's paid.",
+                    Modifier.fillMaxWidth().background(Selo.AmberTint, RoundedCornerShape(14.dp)).padding(14.dp), fontWeight = FontWeight.Bold, fontSize = 13.sp)
             } else {
                 OutlinedButton({ call(ctx, order.buyerMsisdn) }, Modifier.weight(1.1f).height(52.dp), shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(horizontal = 6.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, Selo.Red), colors = ButtonDefaults.outlinedButtonColors(contentColor = Selo.Red, containerColor = Color.White)) {
@@ -581,7 +584,8 @@ fun NavigationScreen(active: List<Order>, profile: RiderProfile?, rc: RouteContr
                 if (order != null) {
                     if (s.type == StopType.PICKUP) PrimaryButton("Mark collected", whyDisabled = "Get to the pickup point first — the button unlocks when you arrive.", enabled = arrived || app.backend.isDemo) {
                         if (order.kind == "parcel") pinFor = order else scope.launch { app.attempt("Marked as collected — head to the drop-off") { app.backend.markCollected(order.id) } }
-                    } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    } else if (order.awaitingSenderPayment) NoteBox("Waiting for the sender's payment. Keep the parcel; the delivery starts once it's paid.", Tone.WARN)
+                    else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton({ call(ctx, order.buyerMsisdn) }, Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(14.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, Selo.Red)) { Icon(Icons.Outlined.Call, null, tint = Selo.Red) }
                         Button({ confirming = order }, Modifier.weight(3f).height(50.dp), enabled = arrived || next.at == null, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = Selo.Green)) {

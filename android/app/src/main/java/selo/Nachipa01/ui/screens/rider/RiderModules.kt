@@ -61,7 +61,7 @@ fun RiderJobs(active: List<Order>, online: Boolean, openDelivery: (String) -> Un
                 active.forEach { o ->
                     Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).clickable(onClick = openActive).padding(14.dp)) {
                         Row { Text(o.id, color = Selo.Mute, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                            StatusChip(if (o.state == OrderState.RIDER_ASSIGNED) "To collect" else "On the way", if (o.state == OrderState.RIDER_ASSIGNED) Tone.INFO else Tone.FUND) }
+                            StatusChip(if (o.state == OrderState.RIDER_ASSIGNED) "To collect" else if (o.awaitingSenderPayment) "Awaiting payment" else "On the way", if (o.state == OrderState.RIDER_ASSIGNED) Tone.INFO else if (o.awaitingSenderPayment) Tone.WARN else Tone.FUND) }
                         Text("${o.pickup.substringBefore(",")} → ${o.dropoff.substringBefore(",")}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Text(zmw(o.deliveryNgwee), color = Selo.Green, fontWeight = FontWeight.Bold)
                     }

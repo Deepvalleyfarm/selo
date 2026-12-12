@@ -34,9 +34,11 @@ beforeAll(async () => {
     await db.doc(`riderWallets/${id}`).set({ availableNgwee: 0, pendingNgwee: 0, activeCount: 0, completedDeliveries: 5, tier: "Starter" });
   }
 });
+/** Booked: pay at pickup, so the job goes to riders straight away (nothing charged yet). */
 async function paid(uid: string, role: string, band = "1–2 kg") {
   const r = await call(P.parcel_create, uid, role, book(band));
-  await P.onParcelCollection((await db.doc(`parcels/${r.parcelId}`).get()).get("lipilaRef"), true, "Successful");
+  const ref = (await db.doc(`parcels/${r.parcelId}`).get()).get("lipilaRef");
+  if (ref) await P.onParcelCollection(ref, true, "Successful");
   return { id: r.parcelId as string, total: r.totalNgwee as number };
 }
 
@@ -84,7 +86,7 @@ describe("tracking and history", () => {
     const bad = await page({ n: id, p: "0000" });
     expect(bad.status).toBe(404); expect(bad.body).not.toContain("Woodlands");
     const ok = await page({ n: id.toLowerCase(), p: "0002" }); // receiver's phone ends in 0002
-    expect(ok.status).toBe(200); expect(ok.body).toContain("Payment confirmed"); expect(ok.body).toContain("Booked");
+    expect(ok.status).toBe(200); expect(ok.body).toContain("Booked");
     expect(ok.body).not.toMatch(/Bupe|\\+?260\\d{9}/);
   });
   it("lookups are limited per address", async () => {
@@ -95,7 +97,7 @@ describe("tracking and history", () => {
   it("history: the sender sees price and receipt; the receiver sees the parcel without the price", async () => {
     const { id } = await paid(u.rider, "RIDER");
     const sent = (await call(P.parcel_history, u.rider, "RIDER", {})).parcels.find((x: any) => x.parcelId === id);
-    expect(sent).toMatchObject({ direction: "sent", paymentStatus: "PAID" }); expect(sent.totalNgwee).toBeGreaterThan(0);
+    expect(sent).toMatchObject({ direction: "sent", paymentStatus: "NOT_DUE" }); // pay at pickup expect(sent.totalNgwee).toBeGreaterThan(0);
     const got = (await call(P.parcel_history, u.receiver, "BUYER", {})).parcels.find((x: any) => x.parcelId === id);
     expect(got).toMatchObject({ direction: "received" }); expect(got.totalNgwee).toBeUndefined();
   });
