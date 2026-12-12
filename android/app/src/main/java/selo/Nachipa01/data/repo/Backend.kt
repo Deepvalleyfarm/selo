@@ -341,6 +341,10 @@ interface Backend {
     suspend fun tripConfirmArrival(tripId: String): Unit = throw BackendException(TRIPS_OFF)
     suspend fun tripReportIssue(tripId: String, text: String): Unit = throw BackendException(TRIPS_OFF)
     suspend fun tripCheckInOk(tripId: String): Unit = throw BackendException(TRIPS_OFF)
+    suspend fun tripNearbyDrivers(tripId: String): NearbyDrivers? = null
+    suspend fun tripRoute(tripId: String): TripRoute? = null
+    /** Text my verified Guardian contacts the live trip link (now if the trip has started, otherwise when it starts). */
+    suspend fun tripShareContacts(tripId: String): Boolean = throw BackendException(GUARDIAN_OFF)
     suspend fun riderTripOffers(): TripOffers = TripOffers(emptyList(), null)
     suspend fun riderAcceptTrip(tripId: String): Unit = throw BackendException(TRIPS_OFF)
     suspend fun riderDeclineTrip(tripId: String): Unit = throw BackendException(TRIPS_OFF)

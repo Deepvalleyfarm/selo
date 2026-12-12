@@ -12,6 +12,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -118,6 +121,8 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit) {
     var bizRef by remember { mutableStateOf("") }
     val g = app.guardian.value
     val verified = g?.contacts?.count { it.verified } ?: 0
+    // Fresh Guardian status (contacts verified since the app opened count straight away).
+    LaunchedEffect(Unit) { runCatching { app.backend.guardianStatus() }.onSuccess { app.guardian.value = it } }
     // Book a Ride can be on in some places and off in others: check the pickup point before pricing.
     var avail by remember { mutableStateOf<RideAvailability?>(null) }
     val tripCtx = LocalContext.current
@@ -187,6 +192,8 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit) {
                 else if (pickup == null || dropoff == null) Sub("Set the pickup and where you're going to see the price of each car type.")
             } else {
                 Sub("${q.distanceKm} km · about ${q.etaMin} min" + if (q.approximate) " (estimated distance)" else "")
+                q.noDriversNote?.let { NoteBox(it, Tone.WARN, Icons.Outlined.SearchOff) }
+                if (q.noDriversNote != null && opts.scheduled && !later) OutlineButton("Schedule for later instead") { later = true }
                 SectionLabel("Choose your car type")
                 if (q.options.isEmpty()) NoteBox("No car type takes $seats passengers here. Try fewer passengers.", Tone.WARN)
                 q.options.forEach { o -> RadioCard(choice == o, "${o.label} · ${Fees.withCode(o.fareNgwee, q.currency)}",
@@ -211,8 +218,10 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit) {
                     SectionLabel("Mobile money to pay with at pickup")
                     (listOf(own) + wallets).filter { it.isNotBlank() }.distinct().forEach { w -> RadioCard(wallet == w, w, if (w == own) "My number" else null) { wallet = w } }
                 }
-                if (g?.on == true) CheckRow(share && verified > 0, { share = it }, if (verified > 0) "Text my $verified trusted contact${if (verified == 1) "" else "s"} a live trip link when the trip starts"
-                    else "Add trusted contacts in Guardian to share trips with them automatically")
+                if (g?.on == true) {
+                    if (verified > 0) CheckRow(share, { share = it }, "Text my $verified trusted contact${if (verified == 1) "" else "s"} a live trip link when the trip starts")
+                    else GuardianSetupRow(g.contacts.size)
+                }
                 SeloField("Note for the driver (optional)", note, { note = it.take(200) }, placeholder = "e.g. gate colour, which entrance")
                 val missing = when {
                     forOther && (otherName.isBlank() || otherPhone.length < 9) -> "Add the passenger's name and phone number."
@@ -242,7 +251,7 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit) {
 
 /** Live trip: payment, driver search, driver card + ID check (QR), boarding PIN, share, SOS, confirm arrival. */
 @Composable
-fun TripScreen(tripId: String, onBack: () -> Unit) {
+fun TripScreen(tripId: String, onHome: () -> Unit = {}, onBack: () -> Unit) {
     val app = LocalAppState.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -272,97 +281,184 @@ fun TripScreen(tripId: String, onBack: () -> Unit) {
     if (report) ReportDialog(tripId) { report = false; tick++ }
     val numbers = app.guardian.value?.emergencyNumbers.orEmpty()
 
-    Column(Modifier.fillMaxSize().background(Selo.Surface)) {
-        SeloHeader("Your trip", t?.let { tripStatusLabel(it.status) }, onBack = onBack)
-        val x = t ?: run { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Selo.Red) }; return@Column }
-        Column(Modifier.verticalScrollable().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SeloCard {
-                KvRow("From", x.pickup.label); KvRow("To", x.dropoff.label)
-                x.stops.forEachIndexed { i, st -> KvRow("Stop ${i + 1}", st.label) }
-                KvRow("Vehicle", "${x.vehicleLabel} · ${x.seats} passenger${if (x.seats == 1) "" else "s"}")
-                x.travellerName?.let { KvRow("Passenger", it + if (x.payer == "PASSENGER") " (pays at pickup)" else "") }
-                x.scheduledForMs?.let { KvRow("Pickup time", whenText(it)) }
-                if (x.preferences.isNotEmpty()) KvRow("Preferences", x.preferences.joinToString(", ") { it.lowercase().replace('_', ' ') })
-                x.orgName?.let { KvRow("Business", it + (x.businessRef?.takeIf { r -> r.isNotBlank() }?.let { r -> " · $r" } ?: "")) }
-                x.fareNgwee?.let { KvRow(if (x.payAt == "BOARDING" && !x.paymentConfirmed && x.status !in setOf("IN_PROGRESS", "AWAITING_CONFIRMATION", "COMPLETED")) "Fare (pay at pickup)" else "Fare (held in escrow)",
-                    Fees.withCode(it, x.currency), strong = true) }
+    val x0 = t ?: run {
+        Column(Modifier.fillMaxSize().background(Selo.Surface)) {
+            SeloHeader("Your trip", null, onBack = onBack)
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Selo.Red) }
+        }
+        return
+    }
+    // Map data: the drivers around the pickup while we search, then the driver's road route.
+    var nearby by remember { mutableStateOf<NearbyDrivers?>(null) }
+    var route by remember { mutableStateOf<TripRoute?>(null) }
+    val searchingNow = x0.status == "SEARCHING"
+    val liveNow = x0.status in DRIVER_LIVE_STATES
+    LaunchedEffect(tripId, searchingNow) {
+        if (!searchingNow) { nearby = null; return@LaunchedEffect }
+        while (true) { runCatching { app.backend.tripNearbyDrivers(tripId) }.onSuccess { nearby = it }; delay(10_000) }
+    }
+    LaunchedEffect(tripId, liveNow, x0.status == "IN_PROGRESS") {
+        if (!liveNow) { route = null; return@LaunchedEffect }
+        while (true) { runCatching { app.backend.tripRoute(tripId) }.onSuccess { route = it }; delay(15_000) }
+    }
+    val sos: () -> Unit = {
+        sosBusy = true
+        locator.locate { fix, _ -> scope.launch {
+            runCatching { app.backend.guardianSos(fix?.lat, fix?.lng, fix?.accuracyM, "sos", false, tripId) }
+                .onSuccess { app.ok("SOS sent with your trip and driver details") }.onFailure { app.fail(it.message) }
+            sosBusy = false } }
+    }
+    val x = x0
+    val (pillTitle, pillSub) = tripPillText(x, nearby, route)
+    Box(Modifier.fillMaxSize().background(Selo.Surface)) {
+        TripLiveMap(x, nearby, route, Modifier.fillMaxSize())
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            MapRoundButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onBack)
+            Spacer(Modifier.weight(1f))
+            MapPillButton("Home", Icons.Outlined.Home, onHome)
+        }
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.Bottom) {
+                Spacer(Modifier.weight(1f))
+                if (app.guardian.value?.on == true && x.status in DRIVER_LIVE_STATES) SosRoundButton(sosBusy, sos)
             }
-            when (x.status) {
-                "PENDING_PAYMENT" -> if (x.paymentStatus == "FAILED") {
-                    NoteBox("Payment didn't go through: ${x.paymentFailure ?: "try again"}.", Tone.WARN)
-                    PrimaryButton("Send a new payment prompt") { scope.launch { app.attempt("Prompt sent. Approve it on your phone.") {
-                        app.backend.tripRetryPayment(tripId, app.session.value?.msisdn ?: "") }; tick++ } }
-                } else NoteBox("Approve the mobile money prompt on your phone. We start finding a driver as soon as it's paid.", Tone.INFO, Icons.Outlined.PhoneAndroid)
-                "SCHEDULED" -> NoteBox("Scheduled for ${x.scheduledForMs?.let { whenText(it) } ?: "later"}. We start looking for a driver shortly before then and tell you who's coming. Nothing is charged yet.",
-                    Tone.INFO, Icons.Outlined.Schedule)
-                "SEARCHING" -> if (x.mode == "OFFERS") DriverOffersCard(tripId) { tick++ }
-                    else NoteBox("Finding a nearby verified driver…" + if (x.payAt == "BOARDING") " Nothing is charged yet." else "", Tone.INFO, Icons.Outlined.Search)
-                "NO_DRIVER" -> NoteBox(if (x.payAt == "BOARDING") "No driver was free. You weren't charged." else "No driver was free. Your fare is being refunded to your mobile money.", Tone.GREY)
-                "AWAITING_PAYMENT" -> {
-                    if (x.payer == "PASSENGER" && x.travellerName != null) NoteBox("${x.travellerName} has been sent the payment prompt on their phone. You can pay instead below.", Tone.INFO, Icons.Outlined.PhoneAndroid)
-                    PayAtPickupCard(x) { tick++ }
+            Spacer(Modifier.height(10.dp))
+            StatusPill(pillTitle, pillSub, Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 24.dp))
+            Spacer(Modifier.height(10.dp))
+            Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).shadow(16.dp, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(Selo.Card)) {
+                Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.width(42.dp).height(5.dp).clip(RoundedCornerShape(50)).background(Selo.Field))
                 }
-                "PAYMENT_CONFIRMED" -> NoteBox("Paid · ${x.fareNgwee?.let { Fees.withCode(it, x.currency) } ?: ""} is held safely until you arrive. Your driver can start the trip now.", Tone.OK, Icons.Outlined.CheckCircle)
-            }
-            x.driver?.let { d -> if (x.status in DRIVER_LIVE) SeloCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(d.photoUrl, d.name, 54.dp)
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(d.name, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                        Text(listOfNotNull(d.vehicle, d.plate).joinToString(" · "), color = Selo.Mute, fontSize = 13.sp)
-                        if (d.verifiedByPassenger || verified == true) StatusChip("ID checked", Tone.OK)
+                Column(Modifier.verticalScrollable().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (x.driver != null && x.status in DRIVER_LIVE) DriverSheetHeader(x, x.driver.verifiedByPassenger || verified == true)
+                    SeloCard {
+                        KvRow("From", x.pickup.label); KvRow("To", x.dropoff.label)
+                        x.stops.forEachIndexed { i, st -> KvRow("Stop ${i + 1}", st.label) }
+                        KvRow("Vehicle", "${x.vehicleLabel} · ${x.seats} passenger${if (x.seats == 1) "" else "s"}")
+                        x.travellerName?.let { KvRow("Passenger", it + if (x.payer == "PASSENGER") " (pays at pickup)" else "") }
+                        x.scheduledForMs?.let { KvRow("Pickup time", whenText(it)) }
+                        if (x.preferences.isNotEmpty()) KvRow("Preferences", x.preferences.joinToString(", ") { it.lowercase().replace('_', ' ') })
+                        x.orgName?.let { KvRow("Business", it + (x.businessRef?.takeIf { r -> r.isNotBlank() }?.let { r -> " · $r" } ?: "")) }
+                        x.fareNgwee?.let { KvRow(if (x.payAt == "BOARDING" && !x.paymentConfirmed && x.status !in setOf("IN_PROGRESS", "AWAITING_CONFIRMATION", "COMPLETED")) "Fare (pay at pickup)" else "Fare (held in escrow)",
+                            Fees.withCode(it, x.currency), strong = true) }
                     }
-                    d.msisdn?.let { m -> IconButton({ ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$m"))) }) { Icon(Icons.Outlined.Call, "Call driver", tint = Selo.Red) } }
-                }
-                d.plate?.let { Text("Check the number plate is $it before you get in.", fontSize = 12.sp, color = Selo.Mute) }
-            } }
-            if (x.status == "SCHEDULED") x.boardingPin?.let { pin -> SeloCard {
-                Text("${x.travellerName ?: "Passenger"}'s boarding PIN", color = Selo.Mute, fontSize = 12.sp)
-                Text(pin, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 8.sp, color = Selo.Ink)
-                Sub("We've texted it to them. They give it to the driver once they're in the right car.")
-            } }
-            if (x.status in setOf("DRIVER_ASSIGNED", "DRIVER_ARRIVED")) {
-                if (x.driver?.verifiedByPassenger != true && verified != true) SeloCard {
-                    H("Check the driver's ID"); Sub("Scan the QR on their SeloNaChipa ID card, or type the code under it (SNR-…).")
-                    Spacer(Modifier.height(6.dp)); PrimaryButton("Scan driver's ID QR") { scanning = true }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SeloField("Or type the code", typed, { typed = it.uppercase().take(12) }, Modifier.weight(1f), placeholder = "SNR-1A2B3C")
-                        TextButton({ verify(typed) }, enabled = typed.length >= 6) { Text("Check", color = Selo.Red, fontWeight = FontWeight.Bold) }
+                    when (x.status) {
+                        "PENDING_PAYMENT" -> if (x.paymentStatus == "FAILED") {
+                            NoteBox("Payment didn't go through: ${x.paymentFailure ?: "try again"}.", Tone.WARN)
+                            PrimaryButton("Send a new payment prompt") { scope.launch { app.attempt("Prompt sent. Approve it on your phone.") {
+                                app.backend.tripRetryPayment(tripId, app.session.value?.msisdn ?: "") }; tick++ } }
+                        } else NoteBox("Approve the mobile money prompt on your phone. We start finding a driver as soon as it's paid.", Tone.INFO, Icons.Outlined.PhoneAndroid)
+                        "SCHEDULED" -> NoteBox("Scheduled for ${x.scheduledForMs?.let { whenText(it) } ?: "later"}. We start looking for a driver shortly before then and tell you who's coming. Nothing is charged yet.",
+                            Tone.INFO, Icons.Outlined.Schedule)
+                        "SEARCHING" -> if (x.mode == "OFFERS") DriverOffersCard(tripId) { tick++ }
+                            else {
+                                NoteBox("Finding a nearby verified driver…" + if (x.payAt == "BOARDING") " Nothing is charged yet." else "", Tone.INFO, Icons.Outlined.Search)
+                                NearbyDriversList(nearby)
+                                if (nearby?.available == 0) NoteBox("No drivers are free near you right now. You can keep waiting (we ask drivers as they come online), " +
+                                    "cancel below at no charge, or book again later or for a set time.", Tone.WARN, Icons.Outlined.SearchOff)
+                            }
+                        "NO_DRIVER" -> NoDriverOptions(x)
+                        "AWAITING_PAYMENT" -> {
+                            if (x.payer == "PASSENGER" && x.travellerName != null) NoteBox("${x.travellerName} has been sent the payment prompt on their phone. You can pay instead below.", Tone.INFO, Icons.Outlined.PhoneAndroid)
+                            PayAtPickupCard(x) { tick++ }
+                        }
+                        "PAYMENT_CONFIRMED" -> NoteBox("Paid · ${x.fareNgwee?.let { Fees.withCode(it, x.currency) } ?: ""} is held safely until you arrive. Your driver can start the trip now.", Tone.OK, Icons.Outlined.CheckCircle)
                     }
-                    if (verified == false) NoteBox("Doesn't match. Don't get in. Cancel the trip or call for help.", Tone.WARN)
+                    if (x.status == "SCHEDULED") x.boardingPin?.let { pin -> SeloCard {
+                        Text("${x.travellerName ?: "Passenger"}'s boarding PIN", color = Selo.Mute, fontSize = 12.sp)
+                        Text(pin, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 8.sp, color = Selo.Ink)
+                        Sub("We've texted it to them. They give it to the driver once they're in the right car.")
+                    } }
+                    if (x.status in setOf("DRIVER_ASSIGNED", "DRIVER_ARRIVED")) {
+                        if (x.driver?.verifiedByPassenger != true && verified != true) SeloCard {
+                            H("Check the driver's ID"); Sub("Scan the QR on their SeloNaChipa ID card, or type the code under it (SNR-…).")
+                            Spacer(Modifier.height(6.dp)); PrimaryButton("Scan driver's ID QR") { scanning = true }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SeloField("Or type the code", typed, { typed = it.uppercase().take(12) }, Modifier.weight(1f), placeholder = "SNR-1A2B3C")
+                                TextButton({ verify(typed) }, enabled = typed.length >= 6) { Text("Check", color = Selo.Red, fontWeight = FontWeight.Bold) }
+                            }
+                            if (verified == false) NoteBox("Doesn't match. Don't get in. Cancel the trip or call for help.", Tone.WARN)
+                        }
+                    }
+                    if (x.canCancel || (x.payAt != "BOARDING" && x.status in setOf("DRIVER_ASSIGNED", "DRIVER_ARRIVED"))) {
+                        val paid = x.paymentConfirmed || x.payAt != "BOARDING"
+                        OutlineButton(if (paid) "Cancel trip (full refund)" else "Cancel trip (no charge)") {
+                            scope.launch { app.attempt(if (paid) "Trip cancelled. Refund on its way." else "Trip cancelled. Nothing was charged.") { app.backend.tripCancel(tripId, "passenger") }; tick++ } }
+                    }
+                    if (x.status == "IN_PROGRESS") {
+                        if (x.overdue) SeloCard {
+                            H("Are you OK?"); Sub("Your trip is taking longer than expected. Tap below if all is well; otherwise press SOS.")
+                            PrimaryButton("I'm OK", color = Selo.GreenDark) { scope.launch { app.attempt("Thanks. Safe travels.") { app.backend.tripCheckInOk(tripId) }; tick++ } }
+                        }
+                        x.shareUrl?.let { u -> OutlineButton("Share my trip") { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, "Follow my SeloNaChipa trip live: $u"), "Share trip")) } }
+                        EmergencyNumbersRow(numbers)
+                    }
+                    if (x.status == "AWAITING_CONFIRMATION") SeloCard {
+                        H("Did you arrive?"); Sub("The driver ended the trip away from your destination. Confirm, or tell us what happened (the driver isn't paid until it's sorted).")
+                        PrimaryButton("Yes, I arrived", color = Selo.GreenDark) { scope.launch { app.attempt("Thanks for riding") { app.backend.tripConfirmArrival(tripId) }; tick++ } }
+                    }
+                    if (x.status in ACTIVE_TRIP_STATES && x.status != "AWAITING_CONFIRMATION") GuardianShareRow(x) { tick++ }
+                    if (x.status in setOf("IN_PROGRESS", "AWAITING_CONFIRMATION", "COMPLETED")) TextButton({ report = true }) { Text("Report a problem", color = Selo.Red) }
                 }
-                x.boardingPin?.let { pin -> SeloCard {
-                    Text("Boarding PIN", color = Selo.Mute, fontSize = 12.sp)
-                    Text(pin, fontSize = 36.sp, fontWeight = FontWeight.Black, letterSpacing = 8.sp, color = Selo.Ink)
-                    Sub("Give it to the driver only once you're in the right car. The trip can't start without it.")
-                } }
             }
-            if (x.canCancel || (x.payAt != "BOARDING" && x.status in setOf("DRIVER_ASSIGNED", "DRIVER_ARRIVED"))) {
-                val paid = x.paymentConfirmed || x.payAt != "BOARDING"
-                OutlineButton(if (paid) "Cancel trip (full refund)" else "Cancel trip (no charge)") {
-                    scope.launch { app.attempt(if (paid) "Trip cancelled. Refund on its way." else "Trip cancelled. Nothing was charged.") { app.backend.tripCancel(tripId, "passenger") }; tick++ } }
+        }
+    }
+}
+
+/** Nobody took the ride: say so plainly and give real next steps. */
+@Composable
+private fun NoDriverOptions(x: TripDetail) {
+    val app = LocalAppState.current
+    NoteBox("Sorry, no driver was free near ${x.pickup.label}. " + if (x.payAt == "BOARDING") "You weren't charged." else "Your fare is being refunded to your mobile money.",
+        Tone.WARN, Icons.Outlined.SearchOff)
+    Text("What you can do", fontWeight = FontWeight.Bold, color = Selo.Ink)
+    PrimaryButton("Try again now") { app.navRequest.value = "tripBook" }
+    Sub("Drivers come online all the time; trying again in 10–15 minutes often works.")
+    OutlineButton("Schedule the ride for later") { app.navRequest.value = "tripBook" }
+    OutlineButton("Carpool · share a ride going your way") { app.navRequest.value = "carpool" }
+    OutlineButton("Send a parcel instead") { app.navRequest.value = "parcelSend" }
+}
+
+/** No verified trusted contacts yet: say why sharing is off and take them to Guardian to add or verify one. */
+@Composable
+private fun GuardianSetupRow(contacts: Int) {
+    val app = LocalAppState.current
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Selo.Surface).clickable { app.navRequest.value = "guardian" }.padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Shield, null, tint = Selo.Red)
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(if (contacts > 0) "Verify your trusted contacts to share trips" else "Add trusted contacts to share trips", fontWeight = FontWeight.SemiBold, color = Selo.Ink)
+            Text(if (contacts > 0) "$contacts contact${if (contacts == 1) " hasn't" else "s haven't"} confirmed the SMS code yet. Open Guardian to resend or enter it."
+                else "They get a live trip link by SMS when your trip starts. Open Guardian to add one.", fontSize = 12.sp, color = Selo.Mute)
+        }
+        Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
+    }
+}
+
+/** On the live trip: share it with my verified Guardian contacts now (or when it starts), or set them up first. */
+@Composable
+private fun GuardianShareRow(x: TripDetail, onDone: () -> Unit) {
+    val app = LocalAppState.current
+    val scope = rememberCoroutineScope()
+    val g = app.guardian.value ?: return
+    if (!g.on) return
+    val verified = g.contacts.count { it.verified }
+    var busy by remember { mutableStateOf(false) }
+    when {
+        x.shareWithContacts -> NoteBox(if (x.status == "IN_PROGRESS") "Your trusted contacts have the live trip link." else "Your trusted contacts get the live trip link by SMS when the trip starts.",
+            Tone.OK, Icons.Outlined.Shield)
+        verified == 0 -> GuardianSetupRow(g.contacts.size)
+        else -> OutlineButton(if (busy) "Sharing…" else "Share with my $verified trusted contact${if (verified == 1) "" else "s"}") {
+            if (busy) return@OutlineButton
+            busy = true
+            scope.launch {
+                runCatching { app.backend.tripShareContacts(x.id) }
+                    .onSuccess { now -> app.ok(if (now) "Sent. Your trusted contacts can follow the trip live." else "Done. They'll get the live link when the trip starts.") }
+                    .onFailure { app.fail(it.message) }
+                busy = false; onDone()
             }
-            if (x.status == "IN_PROGRESS") {
-                if (x.overdue) SeloCard {
-                    H("Are you OK?"); Sub("Your trip is taking longer than expected. Tap below if all is well; otherwise press SOS.")
-                    PrimaryButton("I'm OK", color = Selo.GreenDark) { scope.launch { app.attempt("Thanks. Safe travels.") { app.backend.tripCheckInOk(tripId) }; tick++ } }
-                }
-                x.shareUrl?.let { u -> OutlineButton("Share my trip") { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, "Follow my SeloNaChipa trip live: $u"), "Share trip")) } }
-                if (app.guardian.value?.on == true) PrimaryButton(if (sosBusy) "Sending…" else "SOS · I need help", loading = sosBusy) {
-                    sosBusy = true
-                    locator.locate { fix, _ -> scope.launch {
-                        runCatching { app.backend.guardianSos(fix?.lat, fix?.lng, fix?.accuracyM, "sos", false, tripId) }
-                            .onSuccess { app.ok("SOS sent with your trip and driver details") }.onFailure { app.fail(it.message) }
-                        sosBusy = false } }
-                }
-                EmergencyNumbersRow(numbers)
-            }
-            if (x.status == "AWAITING_CONFIRMATION") SeloCard {
-                H("Did you arrive?"); Sub("The driver ended the trip away from your destination. Confirm, or tell us what happened (the driver isn't paid until it's sorted).")
-                PrimaryButton("Yes, I arrived", color = Selo.GreenDark) { scope.launch { app.attempt("Thanks for riding") { app.backend.tripConfirmArrival(tripId) }; tick++ } }
-            }
-            if (x.status in setOf("IN_PROGRESS", "AWAITING_CONFIRMATION", "COMPLETED")) TextButton({ report = true }) { Text("Report a problem", color = Selo.Red) }
         }
     }
 }

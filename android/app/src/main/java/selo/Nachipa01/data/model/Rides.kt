@@ -57,3 +57,10 @@ fun carpoolSeatLabel(s: String) = when (s) {
     "NO_SHOW" -> "Missed pickup"
     else -> s.lowercase().replace('_', ' ')
 }
+
+/** Drivers who could take a trip that's still looking for one (no names or numbers; positions rounded to ~100 m). */
+data class NearbyDriver(val lat: Double, val lng: Double, val distanceKm: Double, val etaMin: Int, val vehicle: String?, val offered: Boolean)
+data class NearbyDrivers(val pickupLat: Double, val pickupLng: Double, val radiusKm: Double, val available: Int, val offered: Int, val drivers: List<NearbyDriver>)
+
+/** The road route for a trip's live map: car → pickup, then car → destination. */
+data class TripRoute(val leg: String?, val path: List<TripPlace>, val distanceM: Int, val durationS: Int)

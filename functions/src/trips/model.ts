@@ -248,6 +248,8 @@ export function driverProblem(r: { accountStatus?: string; kycStatus?: string; v
       const t = (LEGACY_TIER[trip.categoryId] ?? trip.categoryId) as RideTier;
       return t === "bike" ? `This is a bike ride; your vehicle is ${r.vehicle ?? "not set"}.` : `This trip is ${RIDE_TIER_LABEL[t]}; your approved class is ${driverClass(r) ?? "not set"}.`;
     }
+    // The passenger chose a vehicle (e.g. SUV): only drivers with that vehicle.
+    if (trip.categoryVehicles.length && !trip.categoryVehicles.includes(String(r.vehicle ?? ""))) return `The passenger asked for a ${trip.categoryVehicles.join(" / ")}; your vehicle is ${r.vehicle ?? "not set"}.`;
   } else if (!trip.categoryVehicles.includes(String(r.vehicle ?? ""))) return `This trip needs a ${trip.categoryVehicles.join(" / ")}; your vehicle is ${r.vehicle ?? "not set"}.`;
   if (activeJobs > 0) return "Finish your current deliveries or trip before taking a passenger.";
   // Mobility rules: the vehicle must be authorised for passengers in the country, passenger rides approved for this

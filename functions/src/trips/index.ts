@@ -26,7 +26,7 @@ import { formatMoney } from "../country/commerce";
 import { audit, notify, requireAdmin, requireUser, str } from "../util";
 import {
   ACTIVE_TRIP, BOARDING_PIN_ATTEMPTS, CANCELLABLE, PAID_STATES, WITHDRAWABLE, authorisedRides, canMoveTrip, countriesWithRidesOn, driverProblem, endOutcome, mergeTrips, metres,
-  moneyHeld, overdueAfterMin, passengerOptions, payAtOf, payProblem, tripsProblems,
+  moneyHeld, overdueAfterMin, passengerOptions, payAtOf, payProblem, tripsProblems, RIDE_TIER_VEHICLES, type RideTier,
   type RideType, type TripState, type TripsConfig,
 } from "./model";
 import { loadMobility, recordReliability } from "../mobility";
@@ -103,7 +103,8 @@ async function quoteFor(cc: string, c: TripsConfig, pickup: Place, dropoff: Plac
   if (stops.some((x) => x.cityId !== pickup.cityId)) throw new HttpsError("failed-precondition", `Stops must be in ${pickup.cityName} too.`);
   const t = await ridesFor(c, cc);
   // Only ride types with a vehicle authorised to carry passengers in this country (Car and SUV unless a Super Admin adds more).
-  t.cats = authorisedRides(t.cats, passengerVehiclesFor(await loadMobility(), cc));
+  const vehicles = passengerVehiclesFor(await loadMobility(), cc);
+  t.cats = authorisedRides(t.cats, vehicles);
   if (!t.cats.some((x) => x.active)) throw new HttpsError("failed-precondition", "Ride prices haven't been set yet.");
   // Multi-stop: the fare is for the whole route, pickup → each stop in order → destination.
   const pts = [pickup, ...stops, dropoff];
@@ -112,7 +113,13 @@ async function quoteFor(cc: string, c: TripsConfig, pickup: Place, dropoff: Plac
     const leg = await routeDistance(pts[i - 1], pts[i]);
     r.distanceKm += leg.distanceKm; r.durationMin += leg.durationMin + (i < pts.length - 1 ? 3 : 0); r.approximate = r.approximate || leg.approximate;
   }
-  const options = passengerOptions(t.cats, r.distanceKm, t.socialFundPct, seats);
+  // The passenger chooses the vehicle too: one option per vehicle switched on for passengers in the country (back office,
+  // Mobility Control Centre), e.g. "Car · Ordinary", "SUV · Ordinary", "Motorbike · Bike". The id is "<tier>.<vehicle>";
+  // the price is the ride type's price, and only drivers with that vehicle are offered the trip.
+  const options = passengerOptions(t.cats, r.distanceKm, t.socialFundPct, seats).flatMap((o) =>
+    RIDE_TIER_VEHICLES[o.categoryId as RideTier].filter((v) => vehicles.includes(v))
+      .sort((a, b) => vehicles.indexOf(a) - vehicles.indexOf(b))
+      .map((v) => ({ ...o, categoryId: `${o.categoryId}.${v}`, tier: o.categoryId, vehicle: v, label: `${v} · ${o.label}` })));
   if (!options.length) throw new HttpsError("failed-precondition", `No vehicle offers ${seats} seat${seats === 1 ? "" : "s"} yet.`);
   return { distanceKm: Math.round(r.distanceKm * 10) / 10, etaMin: Math.ceil(r.durationMin) + 3, approximate: r.approximate, options, currency: t.currency, cats: t.cats, socialFundPct: t.socialFundPct };
 }
@@ -169,10 +176,19 @@ export const trip_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, as
   const { cc, c } = await passengerCtx(uid, req.data?.pickup);
   const seats = Math.min(14, Math.max(1, Math.round(Number(req.data?.seats) || 1)));
   const mob = await loadMobility();
-  const q = await quoteFor(cc, c, await place(req.data?.pickup, "pickup", cc), await place(req.data?.dropoff, "destination", cc), seats, await stopsOf(req.data?.stops, cc, mob.booking));
+  const pick = await place(req.data?.pickup, "pickup", cc);
+  const q = await quoteFor(cc, c, pick, await place(req.data?.dropoff, "destination", cc), seats, await stopsOf(req.data?.stops, cc, mob.booking));
   const booking = { ...bookingOptions(mob, cc), accounts: Md.corporateOn(mob.booking, cc) ? await rideAccounts(uid) : [] };
+  // How many free drivers could take each option right now, so nobody books blind when the area is empty.
+  const free = pick.cityId ? await driversFreeNow(pick.cityId, uid, cc, q.options).catch(() => null) : null;
+  const none = free !== null && q.options.every((o) => !free[o.categoryId]);
   return { distanceKm: q.distanceKm, etaMin: q.etaMin, approximate: q.approximate, currency: q.currency, booking,
-    options: q.options.map((o) => ({ categoryId: o.categoryId, label: o.label, hint: o.hint, seats: o.seats, fareNgwee: o.fareNgwee,
+    driversAvailable: free === null ? null : Object.values(free).reduce((a, b) => Math.max(a, b), 0),
+    noDriversNote: none ? NO_DRIVERS_NOW : null,
+    options: q.options.map((o) => ({ categoryId: o.categoryId, label: o.label, seats: o.seats, fareNgwee: o.fareNgwee,
+      // The current app shows the hint under each option: say when nobody with that vehicle is free nearby.
+      hint: free !== null && !free[o.categoryId] ? [o.hint, "No drivers free nearby right now"].filter(Boolean).join(" · ") : o.hint,
+      driversAvailable: free === null ? null : free[o.categoryId] ?? 0,
       platformFeeNgwee: o.platformFeeNgwee, driverEarningsNgwee: o.driverEarningsNgwee })) };
 });
 
@@ -219,12 +235,15 @@ export const trip_request = onCall(PAY, async (req) => {
   const pickup = await place(d.pickup, "pickup", cc), dropoff = await place(d.dropoff, "destination", cc);
   const stops = await stopsOf(d.stops, cc, b);
   const q = await quoteFor(cc, c, pickup, dropoff, seats, stops);
-  const opt = q.options.find((o) => o.categoryId === d.categoryId) ?? null;
+  // "<tier>.<vehicle>" picks that vehicle; a bare ride type (older app builds) means any vehicle allowed for it.
+  const exact = q.options.find((o) => o.categoryId === d.categoryId) ?? null;
+  const opt = exact ?? q.options.find((o) => o.tier === d.categoryId) ?? null;
   if (!opt) throw new HttpsError("invalid-argument", "Choose one of the vehicle options.");
+  const tierVehicles = q.options.filter((o) => o.tier === opt.tier).map((o) => o.vehicle);
   // The passenger's price must be the one they saw (prices may have been republished since the quote).
   if (Number.isFinite(Number(d.expectedFareNgwee)) && Number(d.expectedFareNgwee) !== opt.fareNgwee)
     throw new HttpsError("aborted", `The fare is now ${formatMoney(opt.fareNgwee, q.currency)}. Check it and confirm again.`);
-  const cat = q.cats.find((x) => x.id === opt.categoryId)!;
+  const cat = q.cats.find((x) => x.id === opt.tier)!;
   // Negotiation (offers mode only): the passenger may propose a fare within the limits; drivers offer theirs.
   let proposedFareNgwee: number | null = null;
   if (mode === "OFFERS" && d.proposedFareNgwee != null) {
@@ -246,7 +265,7 @@ export const trip_request = onCall(PAY, async (req) => {
       passengerUid: uid, passengerRole: role, passengerName: bookedFor?.name ?? u.fullName ?? "", passengerMsisdn: bookedFor?.msisdn ?? u.msisdn ?? null,
       bookedFor, bookerName: u.fullName ?? "", bookerMsisdn: u.msisdn ?? null, payer, countryCode: cc, currency: q.currency,
       cityId: pickup.cityId, cityName: pickup.cityName, pickup, dropoff, stops, seats, distanceKm: q.distanceKm, etaMin: q.etaMin, distanceApproximate: q.approximate,
-      categoryId: cat.id, vehicleLabel: cat.label, categoryVehicles: cat.vehicles, preferences: pr.prefs,
+      categoryId: cat.id, vehicleLabel: exact ? opt.label : cat.label, categoryVehicles: exact ? [opt.vehicle] : tierVehicles, vehicleType: exact ? opt.vehicle : null, preferences: pr.prefs,
       fees: { ...fees, tariff: { categoryId: cat.id, label: cat.label, baseFee: cat.baseFee, perKm: cat.perKm, minFee: cat.minFee, platformPct: cat.platformPct } },
       platformFareNgwee: opt.fareNgwee, socialFundPct: q.socialFundPct, mode, proposedFareNgwee,
       orgId: org?.orgId ?? null, orgName: org?.orgName ?? null, businessRef: org ? businessRef : null,
@@ -472,10 +491,8 @@ async function announceDriver(id: string, t: any, r: any, uid: string) {
 }
 
 /** Offer the trip to verified drivers in the city with a vehicle in the booked category, best-scoring first. */
-export async function offerTrip(id: string) {
-  const t = (await tref(id).get()).data();
-  if (!t || t.status !== "SEARCHING") return;
-  const cfg = await loadConfig();
+/** Online, free drivers in the trip's city who may take it (vehicle, class, features, approvals, documents). */
+async function eligibleDrivers(t: any) {
   const mob = { cfg: await loadMobility(), nowMs: Date.now() };
   const online = await db.collection("riderPresence").where("isOnline", "==", true).limit(300).get();
   const ids = online.docs.filter((r) => (r.get("activeCount") ?? 0) === 0).map((r) => r.id).filter((u) => u !== t.passengerUid && !(t.declinedBy ?? []).includes(u));
@@ -485,6 +502,29 @@ export async function offerTrip(id: string) {
     if (!a || a.cityId !== t.cityId) return false;
     return !tripDriverProblem(r, t, u, 0, mob);
   });
+  return { ids, users, eligible };
+}
+
+export const NO_DRIVERS_NOW = "No drivers are free near your pickup right now. You can still book: we keep looking and ask drivers as they come online " +
+  "(nothing is charged until your driver arrives). Or schedule the ride for later, try another car type, or try again in a few minutes.";
+
+/** Free drivers in the city right now for each quote option (same checks as dispatch, without a trip yet). */
+async function driversFreeNow(cityId: string, passengerUid: string, cc: string, options: { categoryId: string; tier: string; vehicle: string }[]) {
+  const mob = { cfg: await loadMobility(), nowMs: Date.now() };
+  const online = await db.collection("riderPresence").where("isOnline", "==", true).limit(300).get();
+  const ids = online.docs.filter((r) => (r.get("activeCount") ?? 0) === 0).map((r) => r.id).filter((u) => u !== passengerUid);
+  const [areas, users] = ids.length ? await Promise.all([db.getAll(...ids.map((u) => db.doc(`riderAreas/${u}`))), db.getAll(...ids.map((u) => db.doc(`users/${u}`)))]) : [[], []];
+  const inCity = ids.map((u, i) => ({ u, a: areas[i]?.data(), r: users[i]?.data() })).filter((x) => x.a?.cityId === cityId);
+  const out: Record<string, number> = {};
+  for (const o of options) out[o.categoryId] = inCity.filter((x) => !tripDriverProblem(x.r, { countryCode: cc, passengerUid, categoryVehicles: [o.vehicle], categoryId: o.tier }, x.u, 0, mob)).length;
+  return out;
+}
+
+export async function offerTrip(id: string) {
+  const t = (await tref(id).get()).data();
+  if (!t || t.status !== "SEARCHING") return;
+  const cfg = await loadConfig();
+  const { ids, users, eligible } = await eligibleDrivers(t);
   // Reliable drivers rank a little higher (new drivers neutral): PRD §12.2.
   const bonus = Object.fromEntries(ids.map((u, i) => [u, Md.reliabilityBonus(reliabilityScore(users[i]?.get("reliability")))]));
   const round = t.dispatchRound ?? 0;
@@ -494,8 +534,112 @@ export async function offerTrip(id: string) {
   const stops = (t.stops ?? []).length ? ` · ${(t.stops ?? []).length} stop${t.stops.length === 1 ? "" : "s"}` : "";
   await Promise.all(fresh.map((r) => notify(r, t.mode === "OFFERS" ? "Passenger wants offers" : "New passenger trip",
     `${t.mode === "OFFERS" ? `Make an offer (standard fare ${formatMoney(t.platformFareNgwee ?? t.fees.fareNgwee, t.currency)})` : `Your earnings: ${earn}`} · ${t.pickup.label} → ${t.dropoff.label} · ${t.distanceKm} km${stops}`, "NEW_TRIP", `selo://rider/trips/${id}`)));
-  if (!eligible.length) await tref(id).update({ noDriversAt: FieldValue.serverTimestamp() });
+  if (!eligible.length) {
+    await tref(id).update({ noDriversAt: FieldValue.serverTimestamp() });
+    if (!t.noDriversToldAt) {
+      await tref(id).update({ noDriversToldAt: FieldValue.serverTimestamp() });
+      await notify(t.passengerUid, "No drivers free near you right now",
+        `We're still looking and will ask drivers as they come online near ${t.pickup.label}. ${payAtOf(t as any) === "BOARDING" ? "Nothing is charged until your driver arrives." : "If nobody takes it, your fare is refunded in full."} ` +
+        "You can keep waiting, cancel now at no charge, or book again later or for a set time.", "TRIP_NO_DRIVERS_YET", `selo://trips/${id}`).catch(() => undefined);
+    }
+  }
 }
+
+/**
+ * "Finding a driver" map: where the available drivers who could take this ride are, and how far each is from the
+ * pickup. Positions are rounded (about 100 m) and carry no names or numbers; only the passenger can ask.
+ */
+export const trip_nearbyDrivers = onCall(async (req) => {
+  const { uid } = requireUser(req);
+  const id = str(req.data?.tripId, "trip");
+  const t = (await tref(id).get()).data();
+  if (!t || t.passengerUid !== uid) throw new HttpsError("not-found", "Trip not found.");
+  const pickup = { lat: t.pickup.lat, lng: t.pickup.lng };
+  if (!["SEARCHING", "SCHEDULED"].includes(t.status)) return { pickup, radiusKm: NEARBY_KM, drivers: [], available: 0, offered: 0 };
+  const { eligible } = await eligibleDrivers(t);
+  const locs = eligible.length ? await db.getAll(...eligible.map((u) => db.doc(`riderLocations/${u}`))) : [];
+  const now = Date.now(), offered = new Set<string>(t.notifiedRiders ?? []);
+  const drivers = eligible.map((u, i) => ({ u, l: locs[i]?.data() }))
+    .filter(({ l }) => l && Number.isFinite(l.lat) && Number.isFinite(l.lng) && now - Number(l.lastAcceptedAt ?? 0) < 15 * 60_000)
+    .map(({ u, l }) => ({ u, lat: l!.lat as number, lng: l!.lng as number, km: metres(pickup, { lat: l!.lat, lng: l!.lng }) / 1000 }))
+    .filter((d) => d.km <= NEARBY_KM).sort((a, b) => a.km - b.km).slice(0, 25);
+  const vehicles = drivers.length ? await db.getAll(...drivers.map((d) => db.doc(`users/${d.u}`))) : [];
+  return { pickup, radiusKm: NEARBY_KM, available: drivers.length, offered: drivers.filter((d) => offered.has(d.u)).length,
+    drivers: drivers.map((d, i) => ({ lat: Math.round(d.lat * 1000) / 1000, lng: Math.round(d.lng * 1000) / 1000, distanceKm: Math.round(d.km * 10) / 10,
+      // Rough city driving time to the pickup (25 km/h, at least 2 minutes).
+      etaMin: Math.max(2, Math.round((d.km / 25) * 60)), vehicle: vehicles[i]?.get("vehicle") ?? null, offered: offered.has(d.u) })) };
+});
+const NEARBY_KM = 8;
+
+/**
+ * The road route for the trip's live map: the driver's car → the pickup until the passenger boards, then → the
+ * destination. Passenger or driver of the trip only. Kept in trips/{id}/private/route and recomputed only when the leg
+ * changes or the car has left the route (at most once a minute, 40 times a trip); Google → SeloNav → straight line.
+ */
+export const trip_route = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, async (req) => {
+  const { uid } = requireUser(req);
+  const id = str(req.data?.tripId, "trip");
+  const t = (await tref(id).get()).data();
+  if (!t || (t.passengerUid !== uid && t.riderUid !== uid)) throw new HttpsError("not-found", "Trip not found.");
+  const TO_PICKUP = ["DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED"];
+  const leg = TO_PICKUP.includes(t.status) ? "PICKUP" : t.status === "IN_PROGRESS" ? "DROPOFF" : null;
+  if (!leg || !t.riderUid) return { leg: null, path: [], distanceM: 0, durationS: 0, source: "none" };
+  const loc = (await db.doc(`riderLocations/${t.riderUid}`).get()).data();
+  const G = await import("../maps/geo-math");
+  const target = leg === "PICKUP" ? { lat: t.pickup.lat, lng: t.pickup.lng } : { lat: t.dropoff.lat, lng: t.dropoff.lng };
+  if (!loc || !G.isLL(loc)) return { leg, path: [], distanceM: 0, durationS: 0, source: "none" };
+  const car = G.toLL(loc);
+  const ref = db.doc(`trips/${id}/private/route`);
+  const cur = (await ref.get()).data();
+  const cachedPath = cur?.leg === leg && cur?.polyline ? G.decodePolyline(cur.polyline) : [];
+  const ageMs = Date.now() - Number(cur?.computedAtMs ?? 0);
+  const offRoute = cachedPath.length ? G.distanceToPathM(car, cachedPath) > 150 : true;
+  const reply = (path: { lat: number; lng: number }[], distanceM: number, durationS: number, source: string) => {
+    // Only what's left of the route: from the point nearest the car onwards.
+    let k = 0, best = Infinity;
+    path.forEach((p, i) => { const d = G.haversineM(car, p); if (d < best) { best = d; k = i; } });
+    const rest = [car, ...path.slice(k + 1)];
+    let left = 0; for (let i = 1; i < rest.length; i++) left += G.haversineM(rest[i - 1], rest[i]);
+    const full = Math.max(distanceM, 1);
+    return { leg, path: rest.map((p) => ({ lat: p.lat, lng: p.lng })), distanceM: Math.round(left), durationS: Math.round(durationS * Math.min(1, left / full)), source };
+  };
+  if (cachedPath.length && (!offRoute || ageMs < 60_000 || Number(cur?.computes ?? 0) >= 40)) return reply(cachedPath, cur!.distanceM, cur!.durationS, cur!.source);
+
+  const cfg = await loadConfig();
+  const { computeRoute } = await import("../maps/client");
+  const r = await computeRoute([car, target], cfg, ["DRIVE"]).catch(() => null);
+  let path: { lat: number; lng: number }[] = [], distanceM = 0, durationS = 0, source = "google";
+  if (r?.polyline) { path = G.decodePolyline(r.polyline); distanceM = r.distanceM; durationS = r.durationS; } else {
+    const own = await (await import("../nav/selonav")).learnedRouteBetween(car, target, 0).catch(() => null);
+    if (own?.path?.length) { path = own.path; distanceM = own.distanceM; durationS = own.durationS; source = "selonav"; } else {
+      path = [car, target]; distanceM = Math.round(G.haversineM(car, target) * 1.3); durationS = Math.round((distanceM / 1000 / 25) * 3600); source = "straight";
+    }
+  }
+  await ref.set({ leg, polyline: G.encodePolyline(path), distanceM, durationS, source, computedAtMs: Date.now(), computes: (cur?.leg === leg ? Number(cur?.computes ?? 0) : 0) + 1 });
+  return reply(path, distanceM, durationS, source);
+});
+
+/**
+ * Share this trip with my verified Guardian contacts (at booking or any time before the trip ends): if the trip has
+ * started they're texted the live link now, otherwise as soon as it starts. Each contact gets the link once.
+ */
+export const trip_shareContacts = onCall(PAY, async (req) => {
+  const { uid } = requireUser(req);
+  const id = str(req.data?.tripId, "trip");
+  const t = (await tref(id).get()).data();
+  if (!t || t.passengerUid !== uid) throw new HttpsError("not-found", "Trip not found.");
+  if (!ACTIVE_TRIP.includes(t.status) && t.status !== "SCHEDULED") throw new HttpsError("failed-precondition", "This trip has ended.");
+  const G = await import("../guardian"), M = await import("../guardian/model");
+  if (!M.guardianOn(await G.loadGuardian(), t.countryCode)) throw new HttpsError("failed-precondition", "Guardian isn't switched on in your country yet.");
+  const cs = (await db.collection(`users/${uid}/guardianContacts`).get()).docs;
+  const verified = cs.filter((c) => c.get("status") === "verified").length;
+  if (!verified) throw new HttpsError("failed-precondition", cs.length
+    ? "Your trusted contacts haven't confirmed yet. Open Guardian and verify them (they get a code by SMS), then share again."
+    : "Add a trusted contact in Guardian first (they confirm with a code by SMS), then share again.");
+  await tref(id).update({ shareWithContacts: true });
+  if (t.status === "IN_PROGRESS") return { shared: await shareWithContacts(id, { ...t, shareWithContacts: true }), contacts: verified };
+  return { shared: 0, contacts: verified, atStart: true };
+});
 
 /** What the passenger (or the assigned / offered driver) sees. The boarding PIN only for the passenger. */
 export const trip_get = onCall(async (req) => {
@@ -823,10 +967,11 @@ export const rider_tripStart = onCall(PAY, async (req) => {
 });
 
 /** Opted in at booking: each verified Guardian contact gets the live trip link once (within the Guardian SMS caps). */
-async function shareWithContacts(id: string, t: any) {
+async function shareWithContacts(id: string, t: any): Promise<number> {
   const G = await import("../guardian"), M = await import("../guardian/model");
   const gcfg = await G.loadGuardian();
-  if (!M.guardianOn(gcfg, t.countryCode)) return;
+  if (!M.guardianOn(gcfg, t.countryCode)) return 0;
+  if (Number((await tref(id).get()).get("sharedWithContacts") ?? 0) > 0) return 0;   // each contact gets the link once
   const cs = (await db.collection(`users/${t.passengerUid}/guardianContacts`).where("status", "==", "verified").get()).docs;
   const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
   const userRef = db.doc(`guardianUsage/u_${t.passengerUid}_${day}`), platRef = db.doc(`guardianUsage/platform_${day}`);
@@ -840,6 +985,7 @@ async function shareWithContacts(id: string, t: any) {
   const text = `SeloNaChipa: ${t.passengerName || "Your contact"} started a trip with ${t.riderName ?? "a driver"}${t.plate ? ` (plate ${t.plate})` : ""} to ${t.dropoff.label}. Follow it live: ${base()}/r/${t.shareToken}`;
   for (const c of cs.slice(0, n)) await sendSms(c.get("phone"), text, { eventType: "TRIP_SHARE", referenceId: id });
   await tref(id).update({ sharedWithContacts: n });
+  return n;
 }
 
 /** Driver ends the trip. At the destination the fare is released; elsewhere the passenger confirms (or it releases after the window). */
@@ -986,7 +1132,13 @@ export async function tripsTick(nowMs = Date.now()) {
     const until = t.scheduledForMs ? Math.max(Number(t.searchUntilMs ?? 0), since + c.maxSearchMin * 60_000) : since + c.maxSearchMin * 60_000;
     if (nowMs >= until) {
       const moved = await db.runTransaction(async (tx) => { const cur = (await tx.get(d.ref)).data(); if (cur?.status !== "SEARCHING") return false; move(tx, d.id, cur as any, "NO_DRIVER", {}, "NO_DRIVER"); return true; });
-      if (moved) await refundTrip(d.id, "No driver was available.", "system");
+      if (moved) {
+        await refundTrip(d.id, "No driver was available.", "system");
+        await notify(t.passengerUid, "No driver found this time",
+          `Sorry, no driver was free near ${t.pickup.label}. ${payAtOf(t as any) === "BOARDING" ? "You weren't charged." : "Your fare is being refunded to your mobile money."} ` +
+          "What you can do: try again in 10–15 minutes (drivers come online all the time), schedule the ride for a later time, choose another car type, " +
+          "or send a parcel instead.", "TRIP_NO_DRIVER", `selo://trips/${d.id}`).catch(() => undefined);
+      }
       continue;
     }
     const waveAt = (t.waveAt as Timestamp | undefined)?.toMillis() ?? 0;

@@ -19,7 +19,9 @@ val GUARDIAN_RELATIONS = listOf("parent", "partner", "sibling", "child", "relati
 data class TripOption(val categoryId: String, val label: String, val seats: Int, val fareNgwee: Long, val hint: String = "", val platformFeeNgwee: Long = 0)
 /** Book a Ride where you are: visible = on where you registered; hereOn = on at this point. asked = you already told us you want it here. */
 data class RideAvailability(val visible: Boolean, val hereOn: Boolean, val areaLabel: String, val asked: Boolean, val message: String?, val carpool: Boolean = false)
-data class TripQuote(val distanceKm: Double, val etaMin: Int, val approximate: Boolean, val currency: String, val options: List<TripOption>, val booking: BookingOptions = BookingOptions())
+data class TripQuote(val distanceKm: Double, val etaMin: Int, val approximate: Boolean, val currency: String, val options: List<TripOption>, val booking: BookingOptions = BookingOptions(),
+                     /** Set when no driver is free near the pickup right now (with what the passenger can do). */
+                     val noDriversNote: String? = null)
 data class TripPlace(val label: String, val lat: Double, val lng: Double)
 data class TripDriver(val name: String, val plate: String?, val vehicle: String?, val photoUrl: String?, val riderCode: String?, val msisdn: String?,
                       val verifiedByPassenger: Boolean, val lat: Double?, val lng: Double?)

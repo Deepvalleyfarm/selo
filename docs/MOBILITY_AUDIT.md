@@ -173,3 +173,29 @@ Everything extends the existing trip engine, escrow ledger, Lipila routing, disp
 - New functions: `trip_offers`, `trip_chooseOffer`, `rider_tripBid`, `org_mobilitySettings`, `org_rideStatement`, `carpool_*` (18), `admin_carpools` and `admin_carpoolSettle`.
 - Also new: Firestore rules for the carpool collections and `orgRideSpend`, and 12 indexes.
 - Launch order (PRD): carpooling only after passenger rides are proven in that country.
+
+## Ride booking follow-ups (car type, no-driver handling, Guardian sharing, live trip map)
+
+**Server (reaches the current 7.29.0 app once functions are deployed)**
+- **Car type.** `trip_quote` now gives one option per vehicle switched on for passengers in the country (Mobility Control Centre), e.g. "Car · Ordinary" or "SUV · Comfort", with ids like `ordinary.Car`.
+  - `trip_request` stores the chosen vehicle, and dispatch offers the trip only to drivers with that vehicle (`driverProblem`).
+  - A bare ride-type id from an older app still books, open to any vehicle for that ride type.
+- **No drivers nearby.**
+  - Each quote option shows how many drivers are free right now. When there are none, the option's hint (which the current app already shows) says "No drivers free nearby right now", and `noDriversNote` lists what to do.
+  - When a request finds nobody free, the passenger gets a single push with their options: keep waiting, cancel at no charge, or book later or for a set time.
+  - When the search times out, they get a push saying whether they were charged or refunded, and suggesting they try again in 10–15 minutes, schedule, pick another car type, or send a parcel.
+- **New callables:**
+  - `trip_nearbyDrivers`: for the passenger only, while a driver is being found. It returns drivers within 8 km with positions rounded to about 100 m, plus distance and rough ETA. No names or numbers.
+  - `trip_route`: the road route from the car to the pickup, then to the destination. For the passenger or driver only. It is cached in `trips/{id}/private/route` and recomputed only when the leg changes or the car leaves the route, at most once a minute and 40 times per trip. It tries Google, then SeloNav, then a straight line.
+  - `trip_shareContacts`: shares the trip with verified Guardian contacts at any time. If the trip has started, they are texted now; otherwise when it starts. Each contact is texted once. If there are no verified contacts, the error explains what to do.
+
+**App (in the next build; compiled but no APK built)**
+- The live trip screen now has the new layout:
+  - full-screen map with back and Home buttons, the blue route from the car to the pickup, and a red SOS button;
+  - a yellow status and ETA pill;
+  - a bottom sheet with the PIN chip, the driver and vehicle, and call, SMS and WhatsApp buttons.
+- While a driver is being found, the map shows the available drivers, the search radius and a nearest-driver ETA.
+- When no driver is found, the screen offers: try again, schedule, carpool, or send a parcel.
+- The booking screen loads a fresh Guardian status. With no verified contacts, the dead checkbox is replaced by a "Verify / Add trusted contacts" row that opens Guardian. The live trip screen has a "Share with my trusted contacts" button.
+
+**Tests:** `rules-test/mobility-ridemap.integration.test.ts` has 6 end-to-end scenarios covering the items above.

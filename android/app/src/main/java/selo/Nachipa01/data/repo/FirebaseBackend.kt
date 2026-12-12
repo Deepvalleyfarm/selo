@@ -1360,7 +1360,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             (b["accounts"] as? List<Map<*, *>>).orEmpty().map { RideAccount(it["orgId"] as String, it["name"] as? String ?: "", it["requireReference"] == true) })
         return TripQuote(r.num("distanceKm")?.toDouble() ?: 0.0, r.num("etaMin")?.toInt() ?: 0, r["approximate"] == true, r["currency"] as? String ?: "ZMW",
             (r["options"] as? List<Map<*, *>>).orEmpty().map { TripOption(it["categoryId"] as String, it["label"] as? String ?: "", it.num("seats")?.toInt() ?: 1, it.num("fareNgwee")?.toLong() ?: 0,
-                it["hint"] as? String ?: "", it.num("platformFeeNgwee")?.toLong() ?: 0) }, booking)
+                it["hint"] as? String ?: "", it.num("platformFeeNgwee")?.toLong() ?: 0) }, booking, r["noDriversNote"] as? String)
     }
     override suspend fun rideAvailability(lat: Double?, lng: Double?): RideAvailability {
         val r = call("ride_availability", if (lat != null && lng != null) mapOf("lat" to lat, "lng" to lng) else emptyMap())
@@ -1486,6 +1486,20 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun tripConfirmArrival(tripId: String) { call("trip_confirmArrival", mapOf("tripId" to tripId)) }
     override suspend fun tripReportIssue(tripId: String, text: String) { call("trip_reportIssue", mapOf("tripId" to tripId, "text" to text)) }
     override suspend fun tripCheckInOk(tripId: String) { call("trip_checkInOk", mapOf("tripId" to tripId)) }
+    override suspend fun tripNearbyDrivers(tripId: String): NearbyDrivers? {
+        val r = call("trip_nearbyDrivers", mapOf("tripId" to tripId))
+        val p = r["pickup"] as? Map<*, *>
+        return NearbyDrivers(p?.num("lat")?.toDouble() ?: 0.0, p?.num("lng")?.toDouble() ?: 0.0, r.num("radiusKm")?.toDouble() ?: 8.0, r.num("available")?.toInt() ?: 0,
+            r.num("offered")?.toInt() ?: 0, (r["drivers"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.map {
+                NearbyDriver(it.num("lat")?.toDouble() ?: 0.0, it.num("lng")?.toDouble() ?: 0.0, it.num("distanceKm")?.toDouble() ?: 0.0, it.num("etaMin")?.toInt() ?: 0,
+                    it["vehicle"] as? String, it["offered"] == true) })
+    }
+    override suspend fun tripRoute(tripId: String): TripRoute? {
+        val r = call("trip_route", mapOf("tripId" to tripId))
+        return TripRoute(r["leg"] as? String, (r["path"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.map { TripPlace("", it.num("lat")?.toDouble() ?: 0.0, it.num("lng")?.toDouble() ?: 0.0) },
+            r.num("distanceM")?.toInt() ?: 0, r.num("durationS")?.toInt() ?: 0)
+    }
+    override suspend fun tripShareContacts(tripId: String): Boolean { val r = call("trip_shareContacts", mapOf("tripId" to tripId)); return r["atStart"] != true }
     @Suppress("UNCHECKED_CAST")
     override suspend fun riderTripOffers(): TripOffers {
         val r = call("rider_tripOffers", emptyMap())
