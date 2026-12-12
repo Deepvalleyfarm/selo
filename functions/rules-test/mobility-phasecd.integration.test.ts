@@ -193,7 +193,7 @@ describe("driver offers and negotiated fare (§5.2)", () => {
   it("an expired offer can't be chosen, and the passenger's proposed fare must be within the limits", async () => {
     await free(car1, car2);
     const base = await call(T.trip_quote, as(pax, { pickup: PICK, dropoff: DROP }));
-    const std = base.options.find((o: any) => o.categoryId === "ordinary").fareNgwee;
+    const std = base.options.find((o: any) => o.tier === "ordinary").fareNgwee;
     expect(base.booking).toMatchObject({ offers: true, scheduled: true, bookForOther: true, carpool: false });
     expect((await errOf(call(T.trip_request, as(pax, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", mode: "OFFERS", proposedFareNgwee: Math.round(std * 0.5) }))))?.message).toMatch(/between/);
     const r = await call(T.trip_request, as(pax, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", mode: "OFFERS", proposedFareNgwee: Math.round(std * 0.85) }));

@@ -289,7 +289,7 @@ describe("vehicle permission matrix (§16.5, §5)", () => {
     const c = (await call(M.admin_mobility_config, admin("super_admin", { set: { passengerVehicles: { ZM: ["Car", "SUV", "Motorbike", "Bicycle"] } }, confirm: "AUTHORISE" }))).config;
     expect(c.passengerVehicles.ZM).toEqual(["Car", "SUV", "Motorbike"]);
     const q2 = await call(T.trip_quote, as(pax, { pickup: PICK, dropoff: DROP }));
-    expect(q2.options.map((o: any) => o.categoryId)).toContain("bike");
+    expect(q2.options.map((o: any) => o.categoryId)).toContain("bike.Motorbike");
     await call(M.admin_mobility_config, admin("super_admin", { set: { passengerVehicles: {} } }));
     expect((await db.collection("auditLogs").where("action", "==", "mobility.config").get()).size).toBeGreaterThanOrEqual(2);
   });

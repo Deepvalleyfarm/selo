@@ -185,7 +185,7 @@ export const trip_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, as
   return { distanceKm: q.distanceKm, etaMin: q.etaMin, approximate: q.approximate, currency: q.currency, booking,
     driversAvailable: free === null ? null : Object.values(free).reduce((a, b) => Math.max(a, b), 0),
     noDriversNote: none ? NO_DRIVERS_NOW : null,
-    options: q.options.map((o) => ({ categoryId: o.categoryId, label: o.label, seats: o.seats, fareNgwee: o.fareNgwee,
+    options: q.options.map((o) => ({ categoryId: o.categoryId, tier: o.tier, vehicle: o.vehicle, label: o.label, seats: o.seats, fareNgwee: o.fareNgwee,
       // The current app shows the hint under each option: say when nobody with that vehicle is free nearby.
       hint: free !== null && !free[o.categoryId] ? [o.hint, "No drivers free nearby right now"].filter(Boolean).join(" · ") : o.hint,
       driversAvailable: free === null ? null : free[o.categoryId] ?? 0,

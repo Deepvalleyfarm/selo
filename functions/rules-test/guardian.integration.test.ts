@@ -279,10 +279,12 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
   it("quote lists the published passenger categories; request holds the price the passenger saw", async () => {
     const q = await call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }));
     // Bike rides need motorcycles authorised for passengers in the country (Mobility Control Centre); off by default.
-    expect(q.options.map((o: any) => o.categoryId)).toEqual(["ordinary", "comfort"]);
-    const [saloon, suv] = q.options.map((o: any) => o.fareNgwee);
+    // One option per ride type and passenger vehicle (Car, SUV by default), e.g. "ordinary.Car".
+    expect([...new Set(q.options.map((o: any) => o.tier))]).toEqual(["ordinary", "comfort"]);
+    expect(q.options.map((o: any) => o.categoryId)).toEqual(["ordinary.Car", "ordinary.SUV", "comfort.Car", "comfort.SUV"]);
+    const saloon = q.options.find((o: any) => o.tier === "ordinary").fareNgwee, suv = q.options.find((o: any) => o.tier === "comfort").fareNgwee;
     expect(saloon).toBeLessThan(suv);
-    const car = q.options.find((o: any) => o.categoryId === "ordinary");
+    const car = q.options.find((o: any) => o.tier === "ordinary");
     expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee + 1 }))))?.code).toBe("aborted");
     const r = await call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee, shareWithContacts: true }));
     tripId = r.tripId;
