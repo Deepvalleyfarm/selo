@@ -439,6 +439,9 @@ service cloud.firestore {
     match /platformRevenue/{id} { allow read: if adminIn(['finance', 'analyst']); allow write: if false; }
     match /archive/{id} { allow read: if adminIn(['analyst', 'compliance']); }
 
+    // Blue tick (sellerBadge.ts): applications, ID numbers, payments and fees go through badge_* / admin_badge_* only.
+    match /sellerBadges/{uid} { allow read, write: if false; match /private/{doc} { allow read, write: if false; } }
+    match /sellerBadgePayments/{id} { allow read, write: if false; }
     // Back office only
     match /kycQueue/{uid} { allow read: if adminIn(['compliance']); }
     match /moderationQueue/{id} { allow read: if adminIn(['moderator']); }

@@ -355,6 +355,13 @@ interface Backend {
     suspend fun riderTripStart(tripId: String, pin: String): String = throw BackendException(TRIPS_OFF)
     /** Returns the new status: COMPLETED or AWAITING_CONFIRMATION. */
     suspend fun riderTripEnd(tripId: String, lat: Double?, lng: Double?): String = throw BackendException(TRIPS_OFF)
+
+    /* Blue tick (paid Verified Seller badge) */
+    suspend fun blueTick(): BlueTickInfo = throw BackendException("The blue tick needs the live app.")
+    /** Uploads any new document photos, then saves; returns what's still missing. */
+    suspend fun blueTickSave(d: BlueTickDraft, onProgress: (String) -> Unit = {}): List<String> = throw BackendException("The blue tick needs the live app.")
+    /** Pays the non-refundable fee (or resubmits free after "more information needed"); returns the message to show. */
+    suspend fun blueTickSubmit(msisdn: String?, acceptNonRefundable: Boolean): String = throw BackendException("The blue tick needs the live app.")
 }
 
 const val GUARDIAN_OFF = "Guardian isn't switched on in your country yet."

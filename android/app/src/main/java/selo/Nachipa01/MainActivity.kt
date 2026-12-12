@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
 
     /** Delivery-code notifications open the protected code screen: selo://code/{kind}/{id}. */
     private fun codeLink(i: Intent?): String? = i?.getStringExtra("deepLink")?.let { l ->
+        if (l.startsWith("selo://seller/bluetick")) return@let "bluetick"
         if (l.startsWith("selo://seller/orders")) { state.sellerTabRequest.value = "orders"; return@let null }
         if (l.startsWith("selo://rider/demand")) { state.riderScreenRequest.value = "demand"; return@let null }
         if (l.startsWith("selo://rider/zones")) { state.riderScreenRequest.value = "zones"; return@let null }

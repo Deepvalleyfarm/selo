@@ -17,6 +17,7 @@ import Providers from "./pages/Providers";
 import Growth from "./pages/Growth";
 import Automotive from "./pages/Automotive";
 import RealEstate from "./pages/RealEstate";
+import BlueTick from "./pages/BlueTick";
 import Config from "./pages/Config";
 import Content from "./pages/Content";
 import Disputes from "./pages/Disputes";
@@ -48,7 +49,7 @@ function Gate() {
   if (!admin) return <Login />;
   return <Routes>
     <Route element={<Layout />}>
-      <Route index element={<Overview />} /><Route path="users" element={<Users />} /><Route path="kyc" element={<Kyc />} />
+      <Route index element={<Overview />} /><Route path="users" element={<Users />} /><Route path="kyc" element={<Kyc />} /><Route path="blue-tick" element={<BlueTick />} />
       <Route path="orders" element={<Orders />} /><Route path="riders" element={<Riders />} /><Route path="demand" element={<Demand />} /><Route path="tariffs" element={<Tariffs />} /><Route path="franchise" element={<Franchise />} /><Route path="franchise/:tab" element={<Franchise />} /><Route path="safety" element={<Safety />} /><Route path="mobility" element={<Mobility />} /><Route path="rider-cover" element={<RiderCover />} /><Route path="sms-coupons" element={<SmsCoupons />} /><Route path="restaurants" element={<Restaurants />} /><Route path="restaurant-ops" element={<RestaurantOps />} /><Route path="logistics" element={<LogisticsControl />} /><Route path="providers" element={<Providers />} /><Route path="growth" element={<Growth />} /><Route path="automotive" element={<Automotive />} /><Route path="realestate" element={<RealEstate />} /><Route path="integrations" element={<OpenNetwork />} /><Route path="zones" element={<Zones />} />
       <Route path="payouts" element={<Payouts />} /><Route path="disputes" element={<Disputes />} /><Route path="social-fund" element={<SocialFund />} />
       <Route path="listings" element={<Listings />} /><Route path="content" element={<Content />} /><Route path="notify" element={<Notify />} />

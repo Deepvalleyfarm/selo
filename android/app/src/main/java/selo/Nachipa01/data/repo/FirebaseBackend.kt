@@ -1501,6 +1501,41 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         return TripRoute(r["leg"] as? String, (r["path"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.map { TripPlace("", it.num("lat")?.toDouble() ?: 0.0, it.num("lng")?.toDouble() ?: 0.0) },
             r.num("distanceM")?.toInt() ?: 0, r.num("durationS")?.toInt() ?: 0)
     }
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun blueTick(): BlueTickInfo {
+        val r = call("badge_get", emptyMap())
+        val t = r["tick"] as? Map<String, Any?> ?: emptyMap()
+        val a = r["application"] as? Map<String, Any?>
+        return BlueTickInfo(r["open"] == true, r["feeText"] as? String, (r["validityDays"] as? Number)?.toInt() ?: 365, r["reviewText"] as? String ?: "1 to 7 days",
+            r["nonRefundable"] as? String ?: "", t["on"] == true, t["state"] as? String ?: "NONE", (t["untilMs"] as? Number)?.toLong(), (t["daysLeft"] as? Number)?.toInt() ?: 0,
+            t["legacy"] == true, r["canEdit"] == true, r["whyNot"] as? String, (r["benefits"] as? List<String>).orEmpty(),
+            a?.let { x -> BlueTickApplication(x["status"] as? String ?: "DRAFT", x["statusLabel"] as? String ?: "", (x["cycle"] as? Number)?.toInt() ?: 1, x["entity"] as? String,
+                x["legalName"] as? String ?: "", x["tradingName"] as? String ?: "", x["idType"] as? String ?: "NRC", x["idNumberMasked"] as? String, x["tpin"] as? String ?: "",
+                x["registrationNumber"] as? String ?: "", x["physicalAddress"] as? String ?: "", x["town"] as? String ?: "", x["email"] as? String ?: "",
+                (x["directors"] as? List<Map<String, Any?>>).orEmpty().map { (it["name"] as? String ?: "") to (it["hasId"] == true) }, x["licenceNotApplicable"] == true,
+                x["licenceType"] as? String ?: "", (x["docs"] as? Map<String, Any?>).orEmpty().mapValues { it.value == true }, x["reason"] as? String, x["paid"] == true,
+                x["paymentFailure"] as? String, (x["reviewDueByMs"] as? Number)?.toLong(), (x["missing"] as? List<String>).orEmpty()) })
+    }
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun blueTickSave(d: BlueTickDraft, onProgress: (String) -> Unit): List<String> {
+        val uid = uid() ?: throw BackendException("Please log in again.")
+        suspend fun up(key: String, uri: android.net.Uri): String { val ref = storage.reference.child("kyc/$uid/bluetick-$key-${UUID.randomUUID()}.jpg"); ref.putPhoto(uri); return ref.path }
+        if (d.docs.isNotEmpty() || d.directors?.any { it.third != null } == true) onProgress("Uploading documents")
+        val docs = d.docs.mapValues { (k, u) -> up(k, u) }
+        val dirs = d.directors?.mapIndexed { i, (name, id, uri) -> mapOf("name" to name, "idNumber" to id.ifBlank { null }, "idDoc" to uri?.let { up("director$i", it) }) }
+        onProgress("Saving")
+        val r = call("badge_save", buildMap {
+            d.entity?.let { put("entity", it) }; d.legalName?.let { put("legalName", it) }; d.tradingName?.let { put("tradingName", it) }
+            d.idType?.let { put("idType", it) }; d.idNumber?.takeIf { it.isNotBlank() }?.let { put("idNumber", it) }; d.tpin?.let { put("tpin", it) }
+            d.registrationNumber?.let { put("registrationNumber", it) }; d.physicalAddress?.let { put("physicalAddress", it) }; d.town?.let { put("town", it) }
+            d.email?.let { put("email", it) }; d.licenceNotApplicable?.let { put("licenceNotApplicable", it) }; d.licenceType?.let { put("licenceType", it) }
+            if (docs.isNotEmpty()) put("docs", docs); dirs?.let { put("directors", it) }
+        })
+        return (r["missing"] as? List<String>).orEmpty()
+    }
+    override suspend fun blueTickSubmit(msisdn: String?, acceptNonRefundable: Boolean): String =
+        call("badge_submit", mapOf("msisdn" to msisdn, "acceptNonRefundable" to acceptNonRefundable))["message"] as? String ?: "Submitted."
+
     override suspend fun tripShareContacts(tripId: String): Boolean { val r = call("trip_shareContacts", mapOf("tripId" to tripId)); return r["atStart"] != true }
     @Suppress("UNCHECKED_CAST")
     override suspend fun riderTripOffers(): TripOffers {

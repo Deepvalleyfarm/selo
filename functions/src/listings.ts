@@ -167,7 +167,7 @@ export const listing_publish = onCall({ timeoutSeconds: 120 }, async (req) => {
   const status = d.asDraft || !approved ? "draft" : "pending_review";
   const loc = listingLocation(d, seller);
   await db.doc(`listings/${listingId}`).set({
-    sellerUid, sellerName: (await import("./shops")).businessName(seller), sellerVerified: seller.kycStatus === "VERIFIED",
+    sellerUid, sellerName: (await import("./shops")).businessName(seller), sellerVerified: await (await import("./sellerBadge")).sellerTick(seller),
     agentUid: role === "AGENT" ? uid : null, shard,
     title: str(d.title, "title", 80), description: String(d.description ?? "").slice(0, 1200), priceNgwee, discountPct, discountNgwee,
     // Local-currency commerce: a listing is priced in its seller's country currency (minor units in priceNgwee).

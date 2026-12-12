@@ -34,7 +34,7 @@ export const shop_profile = onCall(async (req) => {
   const ls = await db.collection("listings").where("sellerUid", "==", uid).where("status", "==", "live").orderBy("publishedAt", "desc").limit(60).get()
     .catch(() => db.collection("listings").where("sellerUid", "==", uid).where("status", "==", "live").limit(60).get());
   return {
-    sellerUid: uid, name: businessName(u), verified: u.kycStatus === "VERIFIED", photoUrl: u.photoUrl ?? null, bannerUrl: u.coverUrl ?? null,
+    sellerUid: uid, name: businessName(u), verified: await (await import("./sellerBadge")).sellerTick(u), photoUrl: u.photoUrl ?? null, bannerUrl: u.coverUrl ?? null,
     address: store.address ?? u.location?.address ?? u.area ?? "", district: u.district ?? "", memberSince: u.memberSince ?? null,
     listings: ls.docs.map((d) => { const x = d.data(); return { promo: x.promo && (x.promo.endsAt == null || x.promo.endsAt > Date.now()) ? x.promo : null, id: d.id, title: x.title, priceNgwee: x.priceNgwee ?? 0, discountPct: x.discountPct ?? 0,
       discountNgwee: x.discountNgwee ?? 0, thumbUrl: x.thumbUrl ?? null, videoUrl: x.videoUrl ?? null, mediaType: x.mediaType ?? "photo", photoUrls: x.photoUrls ?? [],

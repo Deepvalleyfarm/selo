@@ -9,7 +9,9 @@ const GLOBAL_CONFIG = ["rules-test/tariffs.integration.test.ts"];
 // The passenger-trip suites each reset config/trips, config/mobility and config/guardian (and ridemap takes every
 // driver offline): run them one at a time, after everything else, so they never race each other.
 const EXCLUSIVE = ["rules-test/guardian.integration.test.ts", "rules-test/mobility.integration.test.ts",
-  "rules-test/mobility-phasecd.integration.test.ts", "rules-test/mobility-ridemap.integration.test.ts"];
+  "rules-test/mobility-phasecd.integration.test.ts", "rules-test/mobility-ridemap.integration.test.ts",
+  // opens the paid blue tick for ZM (config/sellerBadge) and clears legacy ticks on listings
+  "rules-test/sellerBadge.integration.test.ts"];
 export default defineConfig({
   test: {
     testTimeout: 20000,

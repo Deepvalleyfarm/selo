@@ -12,7 +12,7 @@ import { onCall } from "../activity";
 import { db } from "../config";
 import { operatorLabel } from "../domain";
 
-export type ReceiptKind = "order" | "parcel" | "boost" | "story" | "registration" | "trip" | "vehicle" | "property" | "property_fee";
+export type ReceiptKind = "order" | "parcel" | "boost" | "story" | "registration" | "trip" | "vehicle" | "property" | "property_fee" | "blue_tick_fee";
 export interface ReceiptParty { type: "seller" | "agent" | "rider" | "selonachipa" | "dealer"; name: string; uid?: string | null; via?: string | null }
 export interface ReceiptLine { label: string; amountNgwee: number; onBehalfOf?: string }
 export interface ReceiptInput { reference: string; kind: ReceiptKind; refId: string; payerUid: string; payerName: string; payerMsisdn: string;
