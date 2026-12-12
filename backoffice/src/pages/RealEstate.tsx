@@ -32,8 +32,7 @@ const Cc = ({ cc, set }: { cc: string; set: (v: string) => void }) =>
 export default function RealEstate() {
   const [sub, setSub] = useState<Sub>("Overview");
   return <>
-    <div className="banner">Real Estate is <b>off</b> in every country until a Super Admin approves a configuration that turns it on. Property payments stay off until the
-      country's <b>authorised escrow arrangement</b> is recorded (partner and reference) and confirmed, then payments are enabled separately. Released money needs two different finance approvals.</div>
+    <StatusBanner />
     <div className="tabs" role="tablist">{SUB.map((t) => <button key={t} role="tab" aria-selected={sub === t} className={sub === t ? "on" : ""} onClick={() => setSub(t)}>{t}</button>)}</div>
     {sub === "Overview" && <Overview go={setSub} />}
     {sub === "Sellers" && <Sellers />}
@@ -46,6 +45,21 @@ export default function RealEstate() {
     {sub === "Fees & settings" && <Settings />}
     {sub === "Reports" && <Reports />}
   </>;
+}
+
+/** What's actually on: live countries in green; the "off" explanation only while no country is live, or for countries still off. */
+function StatusBanner() {
+  const [cs, setCs] = useState<{ code: string; enabled: boolean; paymentsEnabled: boolean; escrowConfirmed: boolean }[] | null>(null);
+  useEffect(() => { callAdmin<any>("admin_re_overview", {}).then((d) => setCs(d.countries ?? [])).catch(() => setCs(null)); }, []);
+  if (!cs) return null;
+  const live = cs.filter((c) => c.enabled);
+  if (!live.length) return <div className="banner">Real Estate is <b>off</b> in every country until a Super Admin approves a configuration that turns it on. Property payments stay off until the
+    country's <b>authorised escrow arrangement</b> is recorded (partner and reference) and confirmed, then payments are enabled separately. Released money needs two different finance approvals.</div>;
+  const noPay = live.filter((c) => !c.paymentsEnabled);
+  return <div className={`banner ${noPay.length ? "" : "ok"}`}>Real Estate is <b>live</b> in the app in {live.map((c) => c.code).join(", ")}
+    {live.some((c) => c.paymentsEnabled) && <>, with property payments on in {live.filter((c) => c.paymentsEnabled).map((c) => c.code).join(", ")}</>}.
+    {noPay.length > 0 && <> Payments are still off in {noPay.map((c) => c.code).join(", ")} until the escrow arrangement is confirmed and payments are enabled.</>}
+    {" "}Released money needs two different finance approvals.</div>;
 }
 
 /* ------------------------------------------------------------------ overview */
