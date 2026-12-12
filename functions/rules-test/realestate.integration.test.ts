@@ -102,7 +102,7 @@ beforeAll(async () => {
 });
 
 describe("configuration: versioned, maker-checker, typed confirmations, escrow before payments", () => {
-  it("ships off; a draft needs a different super admin; TURN ON, ESCROW CONFIRMED and ENABLE PAYMENTS are required", async () => {
+  it("ships off; an escrow/payments draft needs a different super admin; TURN ON, ESCROW CONFIRMED and ENABLE PAYMENTS are required", async () => {
     const cfg = (await call(AD.admin_re_config, admin("finance"))).config;
     expect(cfg.countries.ZM).toMatchObject({ enabled: false, paymentsEnabled: false });
     expect(cfg.countries.ZM.escrow.confirmed).toBe(false);
@@ -120,6 +120,35 @@ describe("configuration: versioned, maker-checker, typed confirmations, escrow b
     const after = (await call(AD.admin_re_config, admin("finance"))).config.countries.ZM;
     expect(after.escrow).toMatchObject({ confirmed: true, confirmedBy: `sa2-${T}`, partnerName: "Test Escrow Bank" });
     expect((await db.collection("auditLogs").where("action", "==", "re_config_approved").limit(1).get()).size).toBe(1);
+  });
+  it("one Super Admin can activate Real Estate for the app and approve feature changes alone; money stays two-person", async () => {
+    const home = async () => (await call(L.re_home, user(`re_viewer_${T}`, "BUYER", { countryCode: "ZM" }))).enabled;
+    expect(await home()).toBe(true);
+    // only a Super Admin can use the switch; closing hides Real Estate in the app and switches payments off
+    expect((await errOf(call(AD.admin_re_activate, admin("operations", "ops1", { countryCode: "ZM", enabled: false }))))?.code).toBe("permission-denied");
+    expect((await errOf(call(AD.admin_re_activate, admin("finance", "fin1", { countryCode: "ZM", enabled: false }))))?.code).toBe("permission-denied");
+    await call(AD.admin_re_activate, admin("super_admin", "sa1", { countryCode: "ZM", enabled: false }));
+    expect(await home()).toBe(false);
+    let zm = (await call(AD.admin_re_config, admin("finance"))).config.countries.ZM;
+    expect(zm).toMatchObject({ enabled: false, paymentsEnabled: false });
+    // opening needs the typed TURN ON, from one Super Admin, and leaves payments off
+    expect((await errOf(call(AD.admin_re_activate, admin("super_admin", "sa1", { countryCode: "ZM", enabled: true }))))?.message).toMatch(/TURN ON/);
+    const r = await call(AD.admin_re_activate, admin("super_admin", "sa1", { countryCode: "ZM", enabled: true, confirm: "turn on" }));
+    expect(r.enabled).toBe(true);
+    expect(await home()).toBe(true);
+    zm = (await call(AD.admin_re_config, admin("finance"))).config.countries.ZM;
+    expect(zm).toMatchObject({ enabled: true, paymentsEnabled: false });
+    expect((await db.collection("auditLogs").where("action", "==", "re_activated").get()).size).toBeGreaterThanOrEqual(1);
+    // a feature change (fees) drafted and approved by the same Super Admin
+    let cfg = (await call(AD.admin_re_config, admin("finance"))).config;
+    const fee = await call(AD.admin_re_configDraft, admin("super_admin", "sa1", { config: { ...cfg, countries: { ...cfg.countries, ZM: { ...cfg.countries.ZM, featured: { ...cfg.countries.ZM.featured, days: cfg.countries.ZM.featured.days + 1 } } } }, note: "longer featured" }));
+    await call(AD.admin_re_configApprove, admin("super_admin", "sa1", { id: fee.id }));
+    // switching property payments back on is money: the drafter can't approve it, a different Super Admin can
+    cfg = (await call(AD.admin_re_config, admin("finance"))).config;
+    const pay = await call(AD.admin_re_configDraft, admin("super_admin", "sa1", { config: { ...cfg, countries: { ...cfg.countries, ZM: { ...cfg.countries.ZM, paymentsEnabled: true } } }, note: "payments back on" }));
+    expect((await errOf(call(AD.admin_re_configApprove, admin("super_admin", "sa1", { id: pay.id, confirm: "ENABLE PAYMENTS" }))))?.message).toMatch(/different Super Admin/);
+    await call(AD.admin_re_configApprove, admin("super_admin", "sa2", { id: pay.id, confirm: "ENABLE PAYMENTS" }));
+    expect((await call(AD.admin_re_config, admin("finance"))).config.countries.ZM).toMatchObject({ enabled: true, paymentsEnabled: true });
   });
 });
 

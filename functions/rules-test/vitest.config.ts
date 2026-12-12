@@ -6,15 +6,17 @@ import { defineConfig } from "vitest/config";
  * (credit limits, approval limits) flake depending on timing.
  */
 const GLOBAL_CONFIG = ["rules-test/tariffs.integration.test.ts"];
-// mobility-ridemap takes every driver offline and resets the trips/mobility/Guardian config: it runs last, alone.
-const EXCLUSIVE = ["rules-test/mobility-ridemap.integration.test.ts"];
+// The passenger-trip suites each reset config/trips, config/mobility and config/guardian (and ridemap takes every
+// driver offline): run them one at a time, after everything else, so they never race each other.
+const EXCLUSIVE = ["rules-test/guardian.integration.test.ts", "rules-test/mobility.integration.test.ts",
+  "rules-test/mobility-phasecd.integration.test.ts", "rules-test/mobility-ridemap.integration.test.ts"];
 export default defineConfig({
   test: {
     testTimeout: 20000,
     projects: [
       { extends: true, test: { name: "shared", include: ["rules-test/**/*.test.ts"], exclude: [...GLOBAL_CONFIG, ...EXCLUSIVE], sequence: { groupOrder: 0 } } },
       { extends: true, test: { name: "global-config", include: GLOBAL_CONFIG, sequence: { groupOrder: 1 } } },
-      { extends: true, test: { name: "exclusive", include: EXCLUSIVE, sequence: { groupOrder: 2 } } },
+      ...EXCLUSIVE.map((f, i) => ({ extends: true, test: { name: `trips-${i + 1}`, include: [f], sequence: { groupOrder: 2 + i } } })),
     ],
   },
 });

@@ -7,7 +7,7 @@ import { Kpi, Panel, Pill, Table, useAction } from "../lib/ui";
 /**
  * Real Estate Management Centre. Seller verification and property document review are separate; listing moderation;
  * transactions with escrow decisions (maker-checker); bank payments (maker-checker); disputes; rentals; third-party
- * payables; versioned fees, commission and country switches (draft → a different super admin approves, with typed
+ * payables; versioned fees, commission and country switches (draft → a super admin approves, with typed
  * confirmations); reconciliation and CSV reports. Every action calls an admin_re_* callable that checks the role and
  * writes the audit log. Nothing here holds money: the escrow ledger and the authorised partner arrangement do.
  */
@@ -402,7 +402,14 @@ function Settings() {
   const N = (label: string, path: string, opts: { money?: boolean; help?: string; step?: number } = {}) => <Field label={label} help={opts.help}>
     <input type="number" step={opts.step ?? (opts.money ? 0.01 : 1)} disabled={!canDraft} value={opts.money ? (Number(get(path) ?? 0) / 100) : Number(get(path) ?? 0)}
       onChange={(e) => set(path, opts.money ? Math.round(Number(e.target.value || 0) * 100) : Number(e.target.value || 0))} /></Field>;
-  const draft = async () => { const note = reasonFor("Create a draft? Nothing changes until a different Super Admin approves it."); if (note && await run("admin_re_configDraft", { config: c, note }, "Draft created. Ask another Super Admin to approve it.")) load(); };
+  const draft = async () => { const note = reasonFor("Create a draft? Nothing changes until a Super Admin approves it."); if (note && await run("admin_re_configDraft", { config: c, note }, sa ? "Draft created. Approve it below to make it live." : "Draft created. A Super Admin approves it.")) load(); };
+  // Escrow or payment changes stay two-person (a different Super Admin approves); everything else one Super Admin can approve.
+  const money = (x: any) => x.changes.some((s: string) => /paymentsEnabled: false → true|\.escrow/.test(s) || (/^countries\.[A-Z]{2}: — →/.test(s) && /"paymentsEnabled":true|"confirmed":true/.test(s)));
+  const activate = async (on: boolean) => {
+    if (on) { const t = prompt(`Open Real Estate in ${cc}? Listings and property discovery become available in the app there (payments stay as they are).\nType TURN ON to confirm:`); if (!t) return;
+      if (await run("admin_re_activate", { countryCode: cc, enabled: true, confirm: t }, `Real Estate is now open in ${cc}.`)) load(); }
+    else if (confirm(`Close Real Estate in ${cc}? It disappears from the app there and property payments are switched off.`) && await run("admin_re_activate", { countryCode: cc, enabled: false }, `Real Estate closed in ${cc}.`)) load();
+  };
   const approve = async (x: any) => {
     const needs = [x.changes.some((s: string) => /\.enabled: false → true/.test(s)) && "TURN ON", x.changes.some((s: string) => /escrow\.confirmed: false → true/.test(s)) && "ESCROW CONFIRMED",
       x.changes.some((s: string) => /paymentsEnabled: false → true/.test(s)) && "ENABLE PAYMENTS"].filter(Boolean) as string[];
@@ -415,11 +422,21 @@ function Settings() {
   const ex = d.examples?.[cc];
   return <>
     <Msg />
+    <Panel title={`Real Estate in the app · ${cc}`}>
+      <div className="row" style={{ alignItems: "center" }}>
+        {was.enabled ? <Pill tone="ok">Open · listings and discovery live in the app</Pill> : <Pill tone="warn">Off · hidden in the app</Pill>}
+        {was.paymentsEnabled ? <Pill tone="ok">Payments on</Pill> : <Pill tone="grey">Payments off</Pill>}
+        {sa ? (was.enabled ? <button className="btn sm out" disabled={busy} onClick={() => activate(false)}>Close Real Estate in {cc}</button>
+          : <button className="btn sm" disabled={busy} onClick={() => activate(true)}>Activate Real Estate in {cc}</button>)
+          : <span className="mute">Only a Super Admin can activate Real Estate.</span>}
+      </div>
+      <p className="mute">One Super Admin can activate Real Estate and approve feature changes on their own. Recording the escrow arrangement and switching on property payments still need a second, different Super Admin.</p>
+    </Panel>
     <Panel title="Drafts waiting approval">
       <Table<any> rows={(d.drafts ?? []).filter((x: any) => x.status === "PENDING")} empty="No pending drafts." cols={[
         { h: "Changes", r: (r) => <ul style={{ margin: 0 }}>{r.changes.slice(0, 12).map((s: string, i: number) => <li key={i}><code>{s}</code></li>)}{r.changes.length > 12 && <li>…and {r.changes.length - 12} more</li>}</ul> },
         { h: "Note", r: (r) => r.note || "—" }, { h: "By", r: (r) => String(r.by).slice(0, 12) }, { h: "When", r: (r) => when(r.createdAtMs) },
-        { h: "", r: (r) => <div className="row">{sa && <button className="btn sm" disabled={busy || r.by === admin?.uid} title={r.by === admin?.uid ? "A different Super Admin must approve." : ""} onClick={() => approve(r)}>Approve</button>}
+        { h: "", r: (r) => <div className="row">{sa && <button className="btn sm" disabled={busy || (r.by === admin?.uid && money(r))} title={r.by === admin?.uid && money(r) ? "Escrow and payment changes need a different Super Admin." : ""} onClick={() => approve(r)}>Approve</button>}
           {canDraft && <button className="btn sm out" disabled={busy} onClick={async () => { const n = prompt("Reject reason:"); if (n && await run("admin_re_configReject", { id: r.id, note: n }, "Rejected.")) load(); }}>Reject</button>}</div> }]} />
     </Panel>
     <Panel title={`Country: ${cc} (live version ${d.config.version ?? 0})`} right={<div className="row">

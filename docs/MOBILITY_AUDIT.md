@@ -199,3 +199,8 @@ Everything extends the existing trip engine, escrow ledger, Lipila routing, disp
 - The booking screen loads a fresh Guardian status. With no verified contacts, the dead checkbox is replaced by a "Verify / Add trusted contacts" row that opens Guardian. The live trip screen has a "Share with my trusted contacts" button.
 
 **Tests:** `rules-test/mobility-ridemap.integration.test.ts` has 6 end-to-end scenarios covering the items above.
+
+## Real Estate activation by one Super Admin
+- New callable `admin_re_activate`, for Super Admins only. One Super Admin can open Real Estate in a country (typed TURN ON) so listings and discovery appear in the app, or close it, which hides it in the app and switches property payments off. Each change is saved as a new config version and audited.
+- Config drafts: a Super Admin may now approve their own draft (fees, features, opening a country). Recording or changing the escrow arrangement, and switching on property payments, still need a **different** Super Admin.
+- Back office: the Real Estate config page has a "Real Estate in the app" panel with Activate / Close.

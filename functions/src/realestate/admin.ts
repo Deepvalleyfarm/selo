@@ -4,8 +4,8 @@
  *   moderator   — listing moderation, reports and fraud flags (cannot move money)
  *   finance     — holds, bank payments, escrow decisions; every release/refund decision needs a second, different
  *                 finance or super admin to confirm (maker-checker)
- *   super_admin — configuration: drafted as a new version, approved by a different super admin, with typed
- *                 confirmations to open a country, take payments, or record the escrow arrangement
+ *   super_admin — configuration: drafted as a new version and approved with typed confirmations. One super admin
+ *                 can open a country and its features alone; escrow and payments need a different super admin
  * Everything is audited (auditLogs).
  */
 import { FieldValue } from "firebase-admin/firestore";
@@ -16,7 +16,7 @@ import { db } from "../config";
 import { isFailed, isSuccessful, lipila } from "../lipila";
 import { audit, notify, requireAdmin } from "../util";
 import { HOLDING, RE_DEFAULTS, RELEASE_HELP, configProblems, countryCfg, reWithDefaults, shareExample, type ReConfig } from "./core";
-import { R, card, clearReCache, docStatus, idOf, money, now, reConfig, text, txnSummary } from "./store";
+import { R, card, clearReCache, currencyFor, docStatus, idOf, money, now, reConfig, text, txnSummary } from "./store";
 import { PAY } from "./seller";
 import { onPropertyPayment, refundTxn, settleTxn } from "./deals";
 import { afterPublish, alertSavers } from "./listings";
@@ -466,7 +466,7 @@ function diff(a: any, b: any, path = ""): string[] {
   return [`${path}: ${s(a)} → ${s(b)}`];
 }
 
-/** Draft a new version (finance or super admin). It changes nothing until another super admin approves it. */
+/** Draft a new version (finance or super admin). It changes nothing until a super admin approves it. */
 export const admin_re_configDraft = onCall(async (req) => {
   const a = requireAdmin(req, "super_admin", "finance");
   const next: ReConfig = reWithDefaults(req.data?.config);
@@ -481,8 +481,16 @@ export const admin_re_configDraft = onCall(async (req) => {
   return { id: ref.id, changes };
 });
 
+/** Does this change record/alter an escrow arrangement or switch on property payments in any country? */
+export function touchesMoney(cur: ReConfig, next: ReConfig): boolean {
+  return Object.entries(next.countries).some(([cc, c]) => {
+    const was = countryCfg(cur, cc);
+    return (c.paymentsEnabled && !was.paymentsEnabled) || JSON.stringify(c.escrow ?? {}) !== JSON.stringify(was.escrow ?? {});
+  });
+}
+
 /**
- * Approve a draft (a different super admin). Typed confirmations: TURN ON to open a country; ESCROW CONFIRMED to record
+ * Approve a draft (a super admin; the one who drafted it may approve it unless it touches money, see touchesMoney). Typed confirmations: TURN ON to open a country; ESCROW CONFIRMED to record
  * the escrow arrangement (partner name and arrangement reference required); ENABLE PAYMENTS to take purchase money.
  */
 export const admin_re_configApprove = onCall(async (req) => {
@@ -491,10 +499,13 @@ export const admin_re_configApprove = onCall(async (req) => {
   const ds = await db.doc(`reConfig/main/drafts/${id}`).get();
   const d = ds.data();
   if (!d || d.status !== "PENDING") throw new HttpsError("failed-precondition", "This draft isn't waiting for approval.");
-  if (d.by === a.uid) throw new HttpsError("permission-denied", "A different super admin must approve this change.");
   const cur = await reConfig(true);
   if ((cur.version ?? 0) !== d.baseVersion) throw new HttpsError("failed-precondition", "The configuration changed since this draft was made. Draft it again.");
   const next = reWithDefaults(d.config);
+  // One Super Admin can activate Real Estate and its features (opening a country, fees, listings, discovery) on their own,
+  // with the typed confirmation. Money stays two-person: recording the escrow arrangement or switching on property
+  // payments still needs a different Super Admin from the one who drafted it.
+  if (d.by === a.uid && touchesMoney(cur, next)) throw new HttpsError("permission-denied", "This draft records an escrow arrangement or switches on property payments: a different Super Admin must approve it.");
   const confirm = new Set(String(req.data?.confirm ?? "").toUpperCase().split(/[,;]/).map((s) => s.trim()).filter(Boolean));
   for (const [cc, c] of Object.entries(next.countries)) {
     const was = countryCfg(cur, cc);
@@ -517,6 +528,36 @@ export const admin_re_configApprove = onCall(async (req) => {
   await audit(a, "re_config_approved", "reConfig/main", { version: cur.version }, { version, changes: d.changes, draftBy: d.by });
   return { version };
 });
+/**
+ * One-step switch for a Super Admin: open (TURN ON) or close Real Estate in a country, so listings and discovery are
+ * available in the app there. Saved as a new configuration version like any approved draft. Payments are untouched.
+ */
+export const admin_re_activate = onCall(async (req) => {
+  const a = requireAdmin(req, "super_admin");
+  const cc = String(req.data?.countryCode ?? "").toUpperCase();
+  if (!/^[A-Z]{2}$/.test(cc)) throw new HttpsError("invalid-argument", "Choose a country.");
+  const on = req.data?.enabled === true;
+  if (on && String(req.data?.confirm ?? "").trim().toUpperCase() !== "TURN ON") throw new HttpsError("failed-precondition", `Type TURN ON to open Real Estate in ${cc}.`);
+  if (on) await currencyFor(cc); // the country must be open for local commerce (Zambia always is)
+  const cur = await reConfig(true);
+  const was = countryCfg(cur, cc);
+  if (was.enabled === on) return { version: cur.version ?? 0, unchanged: true };
+  const next = reWithDefaults(JSON.parse(JSON.stringify(cur)));
+  next.countries[cc] = { ...was, enabled: on, paymentsEnabled: on ? was.paymentsEnabled : false };
+  const problems = configProblems(next);
+  if (problems.length) throw new HttpsError("invalid-argument", problems.join(" "));
+  const version = (cur.version ?? 0) + 1;
+  const changes = [`countries.${cc}.enabled: ${was.enabled} → ${on}`, ...(!on && was.paymentsEnabled ? [`countries.${cc}.paymentsEnabled: true → false`] : [])];
+  const note = String(req.data?.note ?? "").slice(0, 300) || (on ? `Real Estate opened in ${cc}` : `Real Estate closed in ${cc}`);
+  const batch = db.batch();
+  batch.set(R.config(), { ...JSON.parse(JSON.stringify(next)), version, updatedBy: a.uid, updatedAtMs: now() });
+  batch.set(R.version(version), { version, config: JSON.parse(JSON.stringify(next)), before: JSON.parse(JSON.stringify(cur)), by: a.uid, approvedBy: a.uid, atMs: now(), note, changes });
+  await batch.commit();
+  clearReCache();
+  await audit(a, on ? "re_activated" : "re_deactivated", "reConfig/main", { version: cur.version, enabled: was.enabled }, { version, enabled: on, countryCode: cc });
+  return { version, enabled: on };
+});
+
 export const admin_re_configReject = onCall(async (req) => {
   const a = requireAdmin(req, "super_admin", "finance");
   const id = String(req.data?.id ?? "").slice(0, 40);
