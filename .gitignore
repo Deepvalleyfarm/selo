@@ -5,3 +5,4 @@ firebase-debug.log*
 service-account*.json
 sa.json
 *.apk
+*.apk.idsig
