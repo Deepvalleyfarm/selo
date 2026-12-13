@@ -1320,7 +1320,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             (r["contacts"] as? List<Map<*, *>>).orEmpty().map { GuardianContact(it["id"] as? String ?: "", it["name"] as? String ?: "", it["relation"] as? String ?: "other",
                 it["phone"] as? String ?: "", it["status"] as? String ?: "pending", it["verified"] == true, it["imported"] == true) },
             (r["maxContacts"] as? Number)?.toInt() ?: 3, r["silentSos"] == true, r["hasDistressPin"] == true,
-            o?.let { GuardianIncident(it["id"] as? String ?: "", it["kind"] as? String ?: "sos", it["state"] as? String ?: "open", it["shareUrl"] as? String ?: "", n(it["contactsNotified"])) },
+            o?.let { GuardianIncident(it["id"] as? String ?: "", it["kind"] as? String ?: "sos", it["state"] as? String ?: "open", it["shareUrl"] as? String ?: "", n(it["contactsNotified"]), it["mapsUrl"] as? String ?: "") },
             (r["emergencyNumbers"] as? List<Map<*, *>>).orEmpty().map { EmergencyNumber(it["label"] as? String ?: "", it["number"] as? String ?: "") })
     }
     override suspend fun guardianAddContact(name: String, phone: String, relation: String) =
@@ -1340,7 +1340,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun guardianSos(lat: Double?, lng: Double?, accuracy: Float?, kind: String, silent: Boolean, tripId: String?, note: String): GuardianSosResult? {
         val r = call("guardian_sos", mapOf("lat" to lat, "lng" to lng, "accuracy" to accuracy, "kind" to kind, "silent" to silent, "tripId" to tripId, "note" to note))
         val id = r["incidentId"] as? String ?: return null
-        return GuardianSosResult(id, r["shareUrl"] as? String ?: "", (r["contactsNotified"] as? Number)?.toInt() ?: 0, (r["contactsVerified"] as? Number)?.toInt() ?: 0, r["kind"] as? String ?: kind)
+        return GuardianSosResult(id, r["shareUrl"] as? String ?: "", (r["contactsNotified"] as? Number)?.toInt() ?: 0, (r["contactsVerified"] as? Number)?.toInt() ?: 0, r["kind"] as? String ?: kind, r["mapsUrl"] as? String ?: "")
     }
     override suspend fun guardianUpdate(incidentId: String, lat: Double?, lng: Double?, accuracy: Float?, safe: Boolean) {
         call("guardian_sosUpdate", if (safe) mapOf("incidentId" to incidentId, "safe" to true) else mapOf("incidentId" to incidentId, "lat" to lat, "lng" to lng, "accuracy" to accuracy))

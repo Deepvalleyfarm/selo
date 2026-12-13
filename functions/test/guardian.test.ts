@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_GUARDIAN, canMoveIncident, configProblems, contactProblem, deviceMayClose, digitsDifferent, distressPinProblem, guardianOn, legacyStatus, levelAfterRaise,
-  linkLive, locationPurgeBefore, maskPhone, mergeConfig, numbersFor, numbersLine, smsAllowance, sosContactSms, staffMove,
+  linkLive, locationPurgeBefore, maskPhone, mergeConfig, numbersFor, numbersLine, smsAllowance, sosContactSms, sosLocationSms, mapsLinkOf, staffMove,
 } from "../src/guardian/model";
 import {
   canMoveTrip, driverProblem, endOutcome, metres, mergeTrips, overdueAfterMin, passengerOptions, ridePriceProblems, tripFare, tripsOn, tripsProblems, type RideType, rideAreaOn, countriesWithRidesOn, driverClass, driverServesTier,
@@ -106,6 +106,15 @@ describe("Guardian contacts and the distress PIN (recommendation 4)", () => {
     expect(s).toContain("on a trip with Chanda, plate ABC 1234");
     expect(s).toContain("Police 999");
     expect(maskPhone("+260971234567")).toBe("+260971•••67");
+  });
+  it("SOS SMS carries a Google Maps link for the exact saved position, then the live page", () => {
+    const maps = mapsLinkOf({ lat: -15.416712, lng: 28.283301 });
+    expect(maps).toBe("https://maps.google.com/?q=-15.416712,28.283301");
+    const s = sosContactSms("Bupe", "", "https://x/s/abc", [], null, maps);
+    expect(s).toContain("Location: https://maps.google.com/?q=-15.416712,28.283301 Live updates: https://x/s/abc");
+    expect(sosContactSms("Bupe", "", "https://x/s/abc", [], null, null)).toContain("Location not available yet. Live page: https://x/s/abc");
+    expect(sosLocationSms("Bupe", maps!, "https://x/s/abc")).toContain(maps!);
+    for (const bad of [null, {}, { lat: null, lng: 28 }, { lat: 0, lng: 0 }, { lat: 95, lng: 28 }, { lat: "x", lng: 1 }]) expect(mapsLinkOf(bad as any)).toBeNull();
   });
 });
 

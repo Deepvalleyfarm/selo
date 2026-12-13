@@ -1,5 +1,6 @@
 package selo.Nachipa01.ui.screens.rider
 
+import selo.Nachipa01.data.model.guardianShareText
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Canvas
@@ -84,7 +85,7 @@ fun SafetyCentreScreen(back: () -> Unit, open: (String) -> Unit) {
                     alert = r; st = st?.copy(openAlertId = r.alertId, openAlertUrl = r.shareUrl)
                     if (kind == "SOS") app.ok(if (r.contactNotified) "SOS sent · ${r.contactName ?: "your emergency contact"} has your live location" else "SOS sent to SeloNaChipa operations")
                     else ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, "My live location (SeloNaChipa rider): ${r.shareUrl}\nMap: ${r.mapsUrl}"), "Share my location"))
+                        .putExtra(Intent.EXTRA_TEXT, guardianShareText(r.mapsUrl, r.shareUrl)), "Share my location"))
                 }.onFailure { app.fail((it.message ?: "Couldn't send.") + " If you're in danger call ${app.guardian.value?.emergencyNumbers?.firstOrNull()?.number ?: "999"} now.") }
                 sending = null
             }

@@ -157,8 +157,18 @@ export function contactProblem(c: { name?: unknown; phone: string | null; relati
 export const contactInviteSms = (who: string, whoMsisdn: string, code: string) =>
   `SeloNaChipa: ${who} (${whoMsisdn}) wants to add you as an emergency contact. You'd get an SMS with their location if they press SOS. If you agree, give them this code: ${code}. Ignore this message to say no.`;
 
-export const sosContactSms = (who: string, msisdn: string, link: string, numbers: EmergencyNumber[], trip?: { plate?: string | null; driver?: string | null } | null) =>
-  `SeloNaChipa SAFETY ALERT: ${who}${msisdn ? ` (${msisdn})` : ""} needs help${trip ? ` on a trip${trip.driver ? ` with ${trip.driver}` : ""}${trip.plate ? `, plate ${trip.plate}` : ""}` : ""}. Live location: ${link} Call them, or ${numbersLine(numbers)}.`;
+/** Google Maps link for an exact position (opens the Maps app on any phone). Null when there is no position. */
+export const mapsLink = (lat: number, lng: number) => `https://maps.google.com/?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
+export const mapsLinkOf = (p: { lat?: unknown; lng?: unknown } | null | undefined): string | null => {
+  const lat = Number(p?.lat), lng = Number(p?.lng);
+  return p?.lat != null && p?.lng != null && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0) ? mapsLink(lat, lng) : null;
+};
+
+/** The SOS text to emergency contacts: the exact position the alert was raised from as a Maps link, then the live page. */
+export const sosContactSms = (who: string, msisdn: string, link: string, numbers: EmergencyNumber[], trip?: { plate?: string | null; driver?: string | null } | null, maps?: string | null) =>
+  `SeloNaChipa SAFETY ALERT: ${who}${msisdn ? ` (${msisdn})` : ""} needs help${trip ? ` on a trip${trip.driver ? ` with ${trip.driver}` : ""}${trip.plate ? `, plate ${trip.plate}` : ""}` : ""}. ${maps ? `Location: ${maps} Live updates: ${link}` : `Location not available yet. Live page: ${link}`} Call them, or ${numbersLine(numbers)}.`;
+/** Sent once when an alert raised without a position gets its first one. */
+export const sosLocationSms = (who: string, maps: string, link: string) => `SeloNaChipa SAFETY ALERT: ${who}'s location: ${maps} Live updates: ${link}`;
 export const safeContactSms = (who: string) => `SeloNaChipa: ${who} has marked themselves SAFE. Thank you.`;
 
 /* ------------------------------------------------------------------ distress PIN */

@@ -14,11 +14,12 @@ import { onCall } from "./activity";
 import { SMS_API_KEY, TRACKING_BASE_URL, db, SMS_SECRETS } from "./config";
 import { sendSms } from "./sms";
 import { audit, notify, requireAdmin, requireUser } from "./util";
+import { mapsLink, mapsLinkOf } from "./guardian/model";
+export { mapsLink };
 
 const base = () => { try { return TRACKING_BASE_URL.value().replace(/\/t\/?$/, ""); } catch { return "https://mabala-f2d65.web.app"; } };
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const isLL = (v: any) => v && Number.isFinite(Number(v.lat)) && Number.isFinite(Number(v.lng)) && Math.abs(Number(v.lat)) <= 90 && Math.abs(Number(v.lng)) <= 180;
-export const mapsLink = (lat: number, lng: number) => `https://maps.google.com/?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
 
 export const LESSONS = ["helmet", "night", "robbery", "weather", "road", "cash", "first-aid"] as const;
 /**
@@ -61,7 +62,7 @@ export const rider_sos = onCall({ secrets: [...SMS_SECRETS, SMS_API_KEY] }, asyn
     const r = await G.raiseIncident({ uid, kind: kind === "SHARE" ? "share" : "sos", lat: Number(req.data.lat), lng: Number(req.data.lng), accuracy: Number(req.data?.accuracy) || null,
       note: req.data?.note, orderId: typeof req.data?.orderId === "string" ? req.data.orderId.slice(0, 40) : null, source: "rider_sos" });
     const first = (await db.collection(`users/${uid}/guardianContacts`).where("status", "==", "verified").limit(1).get()).docs[0];
-    return { alertId: r.incidentId, shareUrl: r.shareUrl, mapsUrl: mapsLink(Number(req.data.lat), Number(req.data.lng)), contactNotified: r.contactsNotified > 0,
+    return { alertId: r.incidentId, shareUrl: r.shareUrl, mapsUrl: r.mapsUrl, contactNotified: r.contactsNotified > 0,
       hasContact: r.contactsVerified > 0, contactName: first?.get("name") ?? null, contactsNotified: r.contactsNotified };
   }
   const at = { lat: Number(req.data.lat), lng: Number(req.data.lng) };
@@ -115,11 +116,13 @@ export const sos_view = onRequest(async (req, res) => {
   if (!a || !M.linkLive({ state: a.state, status: a.status, closedAtMs: a.closedAtMs ?? a.closedAt?.toMillis?.() ?? null, linkRevoked: a.linkRevoked === true }, gcfg, Date.now())) {
     res.status(404).set("Cache-Control", "no-store").send("This link has expired."); return;
   }
-  // Riders: their live position. Everyone else: the incident's latest position (app updates).
-  const live = a.status === "OPEN" && a.riderUid ? (await db.doc(`riderLocations/${a.riderUid}`).get()).data() : null;
+  // The position stored on the alert (the one sent with the SOS, then the app's updates) — the same one the contacts'
+  // SMS and the Safety Command Centre use. A rider's tracked position is only a fallback when the alert has none.
+  const own = mapsLinkOf(a);
+  const live = !own && a.status === "OPEN" && a.riderUid ? (await db.doc(`riderLocations/${a.riderUid}`).get()).data() : null;
+  const maps = own ?? mapsLinkOf(live);
   const emergency = M.numbersLine(M.numbersFor(gcfg, a.countryCode ?? "ZM"));
   const isRider = !!a.riderUid || a.role === "RIDER";
-  const lat = Number(live?.lat ?? a.lat), lng = Number(live?.lng ?? a.lng);
   const when = ((live?.at ?? a.updatedAt) as Timestamp | undefined)?.toDate().toLocaleString("en-GB", { timeZone: "Africa/Lusaka", timeStyle: "short", dateStyle: "medium" }) ?? "";
   res.set("Cache-Control", "no-store").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 ${a.status === "OPEN" ? '<meta http-equiv="refresh" content="20">' : ""}<meta name="robots" content="noindex"><title>${a.kind === "SHARE" || a.kind === "share" ? "Shared location" : "SOS"} · SeloNaChipa</title>
@@ -130,7 +133,7 @@ a.btn{display:block;text-align:center;background:#C8102E;color:#fff;padding:14px
 <h2>${esc(a.riderName || a.name)}</h2><p>${isRider ? `Verified SeloNaChipa rider${a.plate ? ` · plate <b>${esc(a.plate)}</b>` : ""}` : "SeloNaChipa user"}</p>
 ${a.trip ? `<p>On a SeloNaChipa trip${a.trip.driver ? ` with <b>${esc(a.trip.driver)}</b>` : ""}${a.trip.plate ? ` · plate <b>${esc(a.trip.plate)}</b>` : ""}${a.trip.vehicle ? ` · ${esc(a.trip.vehicle)}` : ""}</p>` : ""}
 <p class="m">Last position ${esc(when)}${a.note ? ` · “${esc(a.note)}”` : ""}</p>
-<a class="btn" href="${mapsLink(lat, lng)}">Open location in Maps</a>
+${maps ? `<a class="btn" href="${maps}">Open location in Maps</a><p class="m">${esc(maps.split("q=")[1] ?? "")}</p>` : `<p><b>Location not available yet.</b> This page refreshes as soon as their phone sends it.</p>`}
 ${(a.riderMsisdn || a.msisdn) && a.status === "OPEN" ? `<a class="btn" style="background:#111" href="tel:${esc(a.riderMsisdn || a.msisdn)}">Call ${esc(String(a.riderName || a.name || "them").split(" ")[0])}</a>` : ""}
 <p class="m">Emergency: ${esc(emergency)} · SeloNaChipa support +260 978 070 734</p></div></body></html>`);
 });

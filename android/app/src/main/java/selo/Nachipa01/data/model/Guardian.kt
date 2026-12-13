@@ -3,14 +3,18 @@ package selo.Nachipa01.data.model
 /** Guardian (personal safety) — emergency contacts, SOS for every role, silent SOS, distress PIN. Off until switched on per country. */
 data class EmergencyNumber(val label: String, val number: String)
 data class GuardianContact(val id: String, val name: String, val relation: String, val phone: String, val status: String, val verified: Boolean, val imported: Boolean)
-data class GuardianIncident(val id: String, val kind: String, val state: String, val shareUrl: String, val contactsNotified: Int)
+data class GuardianIncident(val id: String, val kind: String, val state: String, val shareUrl: String, val contactsNotified: Int, val mapsUrl: String = "")
 data class GuardianStatus(
     val on: Boolean = false, val tripsOn: Boolean = false, val contacts: List<GuardianContact> = emptyList(), val maxContacts: Int = 3,
     val silentSos: Boolean = false, val hasDistressPin: Boolean = false, val openIncident: GuardianIncident? = null,
     val emergencyNumbers: List<EmergencyNumber> = emptyList(),
 )
 /** A visible SOS / share. A silent SOS returns null (nothing on screen). */
-data class GuardianSosResult(val incidentId: String, val shareUrl: String, val contactsNotified: Int, val contactsVerified: Int, val kind: String)
+data class GuardianSosResult(val incidentId: String, val shareUrl: String, val contactsNotified: Int, val contactsVerified: Int, val kind: String, val mapsUrl: String = "")
+
+/** What the person shares: the exact position saved with the alert as a Google Maps link, then the live page. */
+fun guardianShareText(mapsUrl: String, shareUrl: String): String =
+    if (mapsUrl.isNotBlank()) "My location: $mapsUrl\nLive updates on SeloNaChipa: $shareUrl" else "My live location on SeloNaChipa: $shareUrl"
 data class ContactVerifyResult(val verified: Boolean, val attemptsLeft: Int?)
 
 val GUARDIAN_RELATIONS = listOf("parent", "partner", "sibling", "child", "relative", "friend", "colleague", "other")

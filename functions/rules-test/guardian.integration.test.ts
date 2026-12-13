@@ -134,6 +134,14 @@ describe("SOS for a buyer", () => {
     const sent = sink.slice(before).filter((s) => s.eventType === "GUARDIAN_SOS");
     expect(sent.map((s) => s.to)).toEqual([C1]);
     expect(sent[0].text).toContain("Police 999 / Ambulance 991");
+    // The SMS points at the exact position sent with the SOS, the same one stored on the alert and returned to the app.
+    expect(sent[0].text).toContain("Location: https://maps.google.com/?q=-15.420000,28.290000 Live updates: ");
+    expect(r.mapsUrl).toBe("https://maps.google.com/?q=-15.420000,28.290000");
+    // The live page behind the SMS link opens the same position.
+    let html = "";
+    const res: any = { status: () => res, set: () => res, send: (b: string) => { html = b; } };
+    await (S.sos_view as any)({ path: `/s/${(await db.doc(`sosAlerts/${incident}`).get()).get("token")}` }, res);
+    expect(html).toContain('href="https://maps.google.com/?q=-15.420000,28.290000"');
     const a = (await db.doc(`sosAlerts/${incident}`).get()).data()!;
     expect(a).toMatchObject({ uid: buyer, kind: "sos", state: "open", status: "OPEN", level: 2, countryCode: "ZM", guardian: true });
     const notices = await db.collection(`sosAlerts/${incident}/notices`).get();
@@ -152,6 +160,20 @@ describe("SOS for a buyer", () => {
     await call(G.guardian_sosUpdate, as(buyer, { incidentId: incident, safe: true }));
     expect((await db.doc(`sosAlerts/${incident}`).get()).get("status")).toBe("SAFE");
     expect(sink.slice(before).some((s) => s.to === C1 && /SAFE/.test(s.text))).toBe(true);
+  });
+  it("an SOS raised without a position texts the Maps link once the first position arrives", async () => {
+    const before = sink.length;
+    const r = await call(G.guardian_sos, as(buyer, {}));
+    expect(r.mapsUrl).toBeNull();
+    expect(sink.slice(before).find((x) => x.to === C1)?.text).toContain("Location not available yet");
+    await call(G.guardian_sosUpdate, as(buyer, { incidentId: r.incidentId, lat: -15.4301, lng: 28.3002, accuracy: 12 }));
+    await call(G.guardian_sosUpdate, as(buyer, { incidentId: r.incidentId, lat: -15.4302, lng: 28.3003, accuracy: 12 }));
+    const follow = sink.slice(before).filter((x) => x.eventType === "GUARDIAN_SOS_LOCATION");
+    expect(follow.map((x) => x.to)).toEqual([C1]);
+    expect(follow[0].text).toContain("https://maps.google.com/?q=-15.430100,28.300200");
+    await call(G.guardian_sosUpdate, as(buyer, { incidentId: r.incidentId, safe: true }));
+    // Give back the 3 messages this test used so later tests see the same daily SMS count as before.
+    for (const d of (await db.collection("guardianUsage").where("uid", "==", buyer).get()).docs) await d.ref.update({ sms: Math.max(0, Number(d.get("sms") ?? 0) - 3) });
   });
   it("SMS caps: with a 1-message incident cap, the second contact is recorded as capped", async () => {
     await turnOn({ sms: { perIncident: 1, perUserPerDay: 12, platformPerDay: 2000, otpPerContactPerDay: 3 } });

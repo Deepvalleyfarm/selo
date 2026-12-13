@@ -25,7 +25,7 @@ import { sendSms } from "../sms";
 import { audit, notify, requireAdmin, requireUser } from "../util";
 import {
   CONTACT_CODE_ATTEMPTS, CONTACT_CODE_MINUTES, LEVEL_NAMES, MAX_CONTACTS, configProblems, contactInviteSms, contactProblem, deviceMayClose, digitsDifferent,
-  distressPinProblem, guardianOn, levelAfterRaise, isTerminal, legacyStatus, locationPurgeBefore, maskPhone, mergeConfig, numbersFor, safeContactSms, smsAllowance, sosContactSms, staffMove,
+  distressPinProblem, guardianOn, levelAfterRaise, isTerminal, legacyStatus, locationPurgeBefore, maskPhone, mergeConfig, numbersFor, safeContactSms, smsAllowance, sosContactSms, sosLocationSms, mapsLinkOf, staffMove,
   type GuardianConfig, type IncidentKind, type IncidentState, type Level, type StaffAction,
 } from "./model";
 
@@ -86,7 +86,7 @@ export const guardian_status = onCall(async (req) => {
   const [cs, sec, open] = await Promise.all([contacts(uid).orderBy("createdAt").get(), db.doc(`users/${uid}/private/security`).get(), openIncidentOf(uid, role)]);
   const o = open?.data();
   // Silent and distress incidents are never revealed on the device.
-  const visible = o && deviceMayClose(o.kind) ? { id: open!.id, kind: o.kind, state: o.state ?? "open", shareUrl: `${base()}/s/${o.token}`, contactsNotified: o.contactsNotified ?? 0 } : null;
+  const visible = o && deviceMayClose(o.kind) ? { id: open!.id, kind: o.kind, state: o.state ?? "open", shareUrl: `${base()}/s/${o.token}`, mapsUrl: mapsLinkOf(o), contactsNotified: o.contactsNotified ?? 0 } : null;
   return { on: true, tripsOn: trips, role, contacts: cs.docs.map((d) => publicContact(d.id, d.data())), maxContacts: MAX_CONTACTS, silentSos: u.guardian?.silentSos === true,
     hasDistressPin: typeof sec.get("distressPinHash") === "string", openIncident: visible, emergencyNumbers: numbersFor(cfg, cc) };
 });
@@ -188,7 +188,7 @@ const SEVERITY: Record<IncidentKind, number> = { share: 0, journey_check: 0, sos
 
 export interface RaiseInput { uid: string; kind: IncidentKind; lat?: number | null; lng?: number | null; accuracy?: number | null; note?: string | null;
   tripId?: string | null; orderId?: string | null; parcelId?: string | null; source: "app" | "login" | "rider_sos" | "trip" }
-export interface RaiseResult { incidentId: string; shareUrl: string; reused: boolean; contactsNotified: number; contactsVerified: number; kind: IncidentKind }
+export interface RaiseResult { incidentId: string; shareUrl: string; mapsUrl: string | null; reused: boolean; contactsNotified: number; contactsVerified: number; kind: IncidentKind }
 
 async function areaOf(lat: number | null, lng: number | null, cc: string) {
   if (lat == null || lng == null) return { cityId: null, zoneId: null, chain: [`country:${cc}`] };
@@ -248,14 +248,17 @@ export async function raiseIncident(i: RaiseInput): Promise<RaiseResult> {
   if (at) await ref.collection("track").add({ lat: at.lat, lng: at.lng, accuracy: i.accuracy ?? null, at: FieldValue.serverTimestamp() });
   const link = `${base()}/s/${token}`;
   const cs = (await contacts(i.uid).where("status", "==", "verified").get()).docs;
-  let notified = Number((await ref.get()).get("contactsNotified") ?? 0);
-  if (kind !== "share" && !(await ref.get()).get("contactNotified")) {
+  const now = (await ref.get()).data() ?? {};
+  // The position saved on the alert is the one every link points at: SMS, share text, live page and Command Centre.
+  const maps = mapsLinkOf(now);
+  let notified = Number(now.contactsNotified ?? 0);
+  if (kind !== "share" && !now.contactNotified) {
     notified = await notifyContacts(ref, i.uid, cs.map((d) => ({ id: d.id, phone: d.get("phone") as string, name: d.get("name") as string })),
-      () => sosContactSms(u.fullName || "A SeloNaChipa user", u.msisdn ?? "", link, numbersFor(cfg, cc), trip), cfg, "GUARDIAN_SOS");
-    await ref.update({ contactNotified: notified > 0, contactsNotified: notified });
+      () => sosContactSms(u.fullName || "A SeloNaChipa user", u.msisdn ?? "", link, numbersFor(cfg, cc), trip, maps), cfg, "GUARDIAN_SOS");
+    await ref.update({ contactNotified: notified > 0, contactsNotified: notified, contactsGotLocation: notified > 0 && !!maps });
     await db.collection("opsAlerts").add({ type: "GUARDIAN_SOS", kind, uid: i.uid, alertId: ref.id, lat: at?.lat ?? null, lng: at?.lng ?? null, link, countryCode: cc, createdAt: FieldValue.serverTimestamp() });
   }
-  return { incidentId: ref.id, shareUrl: link, reused, contactsNotified: notified, contactsVerified: cs.length, kind };
+  return { incidentId: ref.id, shareUrl: link, mapsUrl: maps, reused, contactsNotified: notified, contactsVerified: cs.length, kind };
 }
 
 /**
@@ -300,6 +303,23 @@ export const guardian_sos = onCall(SECRETS, async (req) => {
   return r;
 });
 
+/**
+ * Contacts were told about an alert raised without a position: once the first position arrives, text them its Maps
+ * link (once per alert, within the SMS caps).
+ */
+async function sendFirstLocation(ref: DocumentReference, who: string) {
+  const claimed = await db.runTransaction(async (tx) => {
+    const a = (await tx.get(ref)).data();
+    if (!a || !a.contactNotified || a.contactsGotLocation || !a.uid || !mapsLinkOf(a)) return null;
+    tx.update(ref, { contactsGotLocation: true });
+    return a;
+  });
+  if (!claimed) return;
+  const maps = mapsLinkOf(claimed)!, link = `${base()}/s/${claimed.token}`;
+  const cs = (await contacts(claimed.uid).where("status", "==", "verified").get()).docs.map((d) => ({ id: d.id, phone: d.get("phone") as string, name: d.get("name") as string }));
+  await notifyContacts(ref, claimed.uid, cs, () => sosLocationSms(who, maps, link), await loadGuardian(), "GUARDIAN_SOS_LOCATION");
+}
+
 /** Location updates while an incident is open, and "I'm safe" (not for silent / distress incidents). */
 export const guardian_sosUpdate = onCall(SECRETS, async (req) => {
   const { uid } = requireUser(req);
@@ -311,7 +331,8 @@ export const guardian_sosUpdate = onCall(SECRETS, async (req) => {
     if (isTerminal(a.state ?? "open")) return { ok: true, closed: true };
     await ref.update({ lat: Number(req.data.lat), lng: Number(req.data.lng), updatedAt: FieldValue.serverTimestamp() });
     await ref.collection("track").add({ lat: Number(req.data.lat), lng: Number(req.data.lng), accuracy: Number(req.data.accuracy) || null, at: FieldValue.serverTimestamp() });
-    return { ok: true };
+    await sendFirstLocation(ref, u.fullName || "A SeloNaChipa user");
+    return { ok: true, mapsUrl: mapsLinkOf(req.data) };
   }
   if (req.data?.safe !== true) throw new HttpsError("invalid-argument", "Nothing to update.");
   if (!deviceMayClose(a.kind)) throw new HttpsError("not-found", "Alert not found.");
@@ -337,6 +358,7 @@ export const guardian_ping = onCall(async (req) => {
   if (open && open.get("guardian") === true) {
     await open.ref.update({ lat: Number(req.data.lat), lng: Number(req.data.lng), updatedAt: FieldValue.serverTimestamp() });
     await open.ref.collection("track").add({ lat: Number(req.data.lat), lng: Number(req.data.lng), accuracy: Number(req.data.accuracy) || null, at: FieldValue.serverTimestamp() });
+    await sendFirstLocation(open.ref, String(open.get("name") || "A SeloNaChipa user"));
   }
   return { ok: true };
 });

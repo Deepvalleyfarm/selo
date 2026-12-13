@@ -112,7 +112,7 @@ fun GuardianScreen(onBack: () -> Unit) {
                     if (silent) haptic.performHapticFeedback(HapticFeedbackType.LongPress) // nothing on screen by design
                     else if (r != null) {
                         if (kind == "share") ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_TEXT, "My live location on SeloNaChipa: ${r.shareUrl}"), "Share my live location"))
+                            .putExtra(Intent.EXTRA_TEXT, guardianShareText(r.mapsUrl, r.shareUrl)), "Share my live location"))
                         else app.ok(if (r.contactsNotified > 0) "SOS sent · ${r.contactsNotified} contact${if (r.contactsNotified == 1) "" else "s"} told" else "SOS sent to the SeloNaChipa safety team")
                         reload()
                     }
@@ -160,7 +160,7 @@ fun GuardianScreen(onBack: () -> Unit) {
                     Text("Your location keeps updating while this is open.", color = Color.White.copy(.9f), fontSize = 13.sp, textAlign = TextAlign.Center)
                     EmergencyNumbersRow(numbers, light = true)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button({ ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "My live location on SeloNaChipa: ${open.shareUrl}"), "Share link")) },
+                        Button({ ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, guardianShareText(open.mapsUrl, open.shareUrl)), "Share link")) },
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White)) { Text("Share link", color = Selo.Red, fontWeight = FontWeight.Bold) }
                         Button({ scope.launch { app.attempt("Marked safe. Your contacts have been told.") { app.backend.guardianUpdate(open.id, safe = true) }; reload() } },
                             colors = ButtonDefaults.buttonColors(containerColor = Selo.GreenDark)) { Text("I'm safe", fontWeight = FontWeight.Bold) }
