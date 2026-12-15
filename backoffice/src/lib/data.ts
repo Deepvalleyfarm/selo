@@ -104,6 +104,17 @@ const demoFns: Record<string, (d: any) => unknown> = {
   ...successionDemoFns,
   ...countryDemoFns,
   ...mobilityDemoFns,
+  // Agency commissions (demo): the spec's worked example: K10,000 sale, 5% commission, 10% platform fee on the commission.
+  agency_feeConfigs: () => ({ platformDefaultPct: 10, delegations: [],
+    configs: [{ id: "demo_global", type: "PERCENT", pct: 10, countryCode: null, category: null, sellerCategory: null, minMinor: null, maxMinor: null, effectiveFromMs: Date.now() - 864e5, expiresAtMs: null, enabled: true }],
+    history: [{ id: "h1", atMs: Date.now() - 864e5, adminEmail: "demo admin", countryCode: null, category: null, sellerCategory: null, previous: null,
+      next: { type: "PERCENT", pct: 10 }, effectiveFromMs: Date.now() - 864e5, reason: "Demo starting fee" }] }),
+  agency_reconciliation: (d) => {
+    const row = { transactionRef: "demo-order-1", sellerName: "Demo seller", agentUid: "demo-agent", currency: "ZMW", purchaseMinor: 1000000, sellerProceedsMinor: 1000000,
+      rate: "5%", grossCommissionMinor: 50000, platformFeeMinor: 5000, netCommissionMinor: 45000, status: "CREDITED", statusLabel: "Credited to Agent Ledger", issues: [] };
+    return { groupBy: d.groupBy ?? "status", totals: { issues: 0 }, issues: [], rows: [row],
+      groups: [{ key: "CREDITED", count: 1, purchaseMinor: 1000000, sellerProceedsMinor: 1000000, grossCommissionMinor: 50000, platformFeeMinor: 5000, netCommissionMinor: 45000, paidOutMinor: 0, issues: 0 }] };
+  },
   admin_growthConfig: () => ({ config: growthDemoCfg, updatedAt: null }),
   admin_growthOverview: () => ({ config: { enabled: true, accrualEnabled: true, campaignsEnabled: true, level2Enabled: false },
     liabilities: { availableNgwee: 1842050, reservedNgwee: 12000, pendingNgwee: 431200, outstandingNgwee: 2285250, debtNgwee: 3400 },

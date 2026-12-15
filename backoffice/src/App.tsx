@@ -34,6 +34,7 @@ import Notify from "./pages/Notify";
 import Orders from "./pages/Orders";
 import Overview from "./pages/Overview";
 import Payouts from "./pages/Payouts";
+import Agency from "./pages/Agency";
 import Reports from "./pages/Reports";
 import Riders from "./pages/Riders";
 import Demand from "./pages/Demand";
@@ -51,7 +52,7 @@ function Gate() {
     <Route element={<Layout />}>
       <Route index element={<Overview />} /><Route path="users" element={<Users />} /><Route path="kyc" element={<Kyc />} /><Route path="blue-tick" element={<BlueTick />} />
       <Route path="orders" element={<Orders />} /><Route path="riders" element={<Riders />} /><Route path="demand" element={<Demand />} /><Route path="tariffs" element={<Tariffs />} /><Route path="franchise" element={<Franchise />} /><Route path="franchise/:tab" element={<Franchise />} /><Route path="safety" element={<Safety />} /><Route path="mobility" element={<Mobility />} /><Route path="rider-cover" element={<RiderCover />} /><Route path="sms-coupons" element={<SmsCoupons />} /><Route path="restaurants" element={<Restaurants />} /><Route path="restaurant-ops" element={<RestaurantOps />} /><Route path="logistics" element={<LogisticsControl />} /><Route path="providers" element={<Providers />} /><Route path="growth" element={<Growth />} /><Route path="automotive" element={<Automotive />} /><Route path="realestate" element={<RealEstate />} /><Route path="integrations" element={<OpenNetwork />} /><Route path="zones" element={<Zones />} />
-      <Route path="payouts" element={<Payouts />} /><Route path="disputes" element={<Disputes />} /><Route path="social-fund" element={<SocialFund />} />
+      <Route path="payouts" element={<Payouts />} /><Route path="agency" element={<Agency />} /><Route path="disputes" element={<Disputes />} /><Route path="social-fund" element={<SocialFund />} />
       <Route path="listings" element={<Listings />} /><Route path="content" element={<Content />} /><Route path="notify" element={<Notify />} />
       <Route path="config" element={<Config />} /><Route path="reports" element={<Reports />} /><Route path="audit" element={<Audit />} /><Route path="activity" element={<Activity />} />
       <Route path="admins" element={<Admins />} /><Route path="promotions" element={<Promotions />} />
