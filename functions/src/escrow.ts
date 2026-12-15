@@ -199,9 +199,11 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
     growthCredit = await reserveCredits(uid, "order", id, rest ? "restaurant" : "product", grossNgwee, undefined, com.currency).catch((e) => { logger.warn("growth reserve failed", id, String(e)); return 0; });
   }
   const totalNgwee = grossNgwee - growthCredit;
+  // Agency: the listing's agent, the agreement in force and the commissionable value, fixed at purchase. The buyer still pays the seller.
+  const agency = await (await import("./agency/engine")).agencyForCheckout(listings, sellerUid, lines, q.goodsNgwee, seller);
   const orderDoc = {
     buyerUid: uid, buyerName: buyer.fullName ?? "", buyerMsisdn: buyer.msisdn ?? "", sellerUid, countryCode: com.countryCode, currency: com.currency, sellerName: seller.storeName ?? seller.fullName ?? "",
-    agentUid: listings[0].get("agentUid") ?? null, items: lines, goodsNgwee: q.goodsNgwee,
+    agentUid: listings[0].get("agentUid") ?? null, ...(agency ? { agency } : {}), items: lines, goodsNgwee: q.goodsNgwee,
     pricing: { fullNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, applied: priced.applied }, deliveryNgwee: q.deliveryNgwee,
     serviceFeeNgwee: q.serviceFeeNgwee, processingFeeNgwee: q.processingFeeNgwee, totalNgwee, grossTotalNgwee: grossNgwee, growthCreditNgwee: growthCredit, distanceKm, paymentStatus: "PENDING", pickup: shopPickupLine(seller, !!rest?.branchGeo) || (seller.landmark ?? seller.area ?? ""),
     pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee,

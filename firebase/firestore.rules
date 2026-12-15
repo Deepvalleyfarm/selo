@@ -30,6 +30,13 @@ service cloud.firestore {
 
     match /stores/{uid} { allow read: if signedIn(); allow write: if me(uid) && role() == 'SELLER'; }
     match /agentLinks/{id} { allow read: if signedIn() && (resource.data.agentUid == request.auth.uid || resource.data.sellerUid == request.auth.uid) || admin(); }
+    // Agency commissions (agency/engine.ts): server-written only. Each party reads its own commission records; the agent never
+    // reads the seller's ledger. Postings, fee configuration and its history are back-office only.
+    match /agencyCommissions/{id} { allow read: if signedIn() && (resource.data.agentUid == request.auth.uid || resource.data.sellerUid == request.auth.uid) || admin(); allow write: if false; }
+    match /agencyLedger/{id} { allow read: if adminIn(['finance']); allow write: if false; }
+    match /agencyFeeConfigs/{id} { allow read: if adminIn(['finance']); allow write: if false; }
+    match /agencyFeeConfigHistory/{id} { allow read: if adminIn(['finance']); allow write: if false; }
+    match /agencyFeeDelegations/{id} { allow read: if adminIn(['finance']); allow write: if false; }
 
     // Marketing Centre campaigns: written only by campaign_* functions (prices are worked out on the server).
     // SeloNachipa Open Network: partners, credentials, events, ledgers — server-written; Super Admin reads

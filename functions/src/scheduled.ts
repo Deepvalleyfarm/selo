@@ -4,8 +4,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { DB_ID, LIPILA_API_KEY, db, loadConfig, SMS_SECRETS } from "./config";
 import { broadcastConfigChange } from "./admin";
-import { agentCommission } from "./domain";
-import { autoCancelUnconfirmed, broadcast, disburse, PACKED_ROUND, refund, retryPayout } from "./escrow";
+import { autoCancelUnconfirmed, broadcast, PACKED_ROUND, refund, retryPayout } from "./escrow";
 import { isSellerConfirmed } from "./order-lifecycle";
 import { notify } from "./util";
 
@@ -114,24 +113,14 @@ export const scheduled_payoutRetry = onSchedule({ schedule: "every 5 minutes", s
   for (const p of due.docs) await retryPayout(p.id);
 });
 
-/** Agent commissions settle daily at midnight Lusaka time, net of the platform cut. */
-export const scheduled_agentSettlement = onSchedule({ schedule: "0 0 * * *", timeZone: "Africa/Lusaka", secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async () => {
-  const cfg = await loadConfig();
-  const since = Timestamp.fromMillis(Date.now() - 86_400_000);
-  const orders = await db.collection("orders").where("state", "==", "DELIVERED").where("deliveredAt", ">=", since).get();
-  const byAgent = new Map<string, number>();
-  for (const o of orders.docs) {
-    const agent = o.get("agentUid"); if (!agent || o.get("agentSettled")) continue;
-    const link = await db.collection("agentLinks").where("agentUid", "==", agent).where("sellerUid", "==", o.get("sellerUid")).limit(1).get();
-    const rate = link.docs[0]?.get("commissionPct") ?? 10;
-    byAgent.set(agent, (byAgent.get(agent) ?? 0) + agentCommission(o.get("goodsNgwee"), rate, cfg).net);
-    await o.ref.update({ agentSettled: true });
-  }
-  const date = new Date().toISOString().slice(0, 10);
-  for (const [agent, net] of byAgent) {
-    const u = (await db.doc(`users/${agent}`).get()).data();
-    if (u?.payoutWallet && net > 0) await disburse(`SELO-AGC-${agent.slice(0, 8)}-${date}`, "agent_commission", agent, net, u.payoutWallet, undefined, { currency: String(u.currency ?? "ZMW") });
-  }
+/**
+ * Agent commissions (agency/engine.ts) are earned per sale, inside the seller's settlement, and credited to the agent's
+ * commission ledger; agents withdraw like everyone else. This job no longer pays anyone directly: it re-checks every
+ * commission that can still move (missed triggers, commissions waiting for seller funds). Name kept so deploys don't delete it.
+ */
+export const scheduled_agentSettlement = onSchedule({ schedule: "every 30 minutes", timeZone: "Africa/Lusaka" }, async () => {
+  const r = await (await import("./agency/engine")).sweep();
+  if (r.changed) console.log("agency sweep", r);
 });
 
 /** Resets rider "today" counters and rolls the 7-day Social Fund chart at 00:05 Lusaka. */

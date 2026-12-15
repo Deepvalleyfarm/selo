@@ -5,6 +5,8 @@
  */
 import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { db } from "./config";
+import { reserveInTx } from "./agency/engine";
+import { buyerRef } from "./agency/rules";
 
 export type OrderKind = "parcel" | "order";
 export type LedgerType = "HELD" | "RELEASED" | "REFUNDED";
@@ -50,13 +52,22 @@ export const statusField = (kind: OrderKind) => (kind === "parcel" ? "status" : 
  */
 export function creditSellerInTx(tx: Transaction, orderId: string, o: FirebaseFirestore.DocumentData, amountNgwee: number,
   meta: { note: string; by?: string; platformFeeNgwee?: number; countOrder?: boolean }) {
+  // Buyer → seller: the purchase is always credited to the actual seller, never to the agent who listed it.
+  if (o.agentUid && o.agentUid === o.sellerUid) throw new Error(`order ${orderId}: agent and seller are the same account`);
   if (amountNgwee > 0) writeLedger(tx, { kind: "order", orderId, type: "RELEASED", leg: "seller_proceeds", party: "seller", partyUid: o.sellerUid,
     amountNgwee, note: `${meta.note} · to Selo Ledger`, by: meta.by ?? "system" });
   const inc = FieldValue.increment(amountNgwee);
-  tx.set(db.doc(`sellerStats/${o.sellerUid}`), { earningsNgwee: inc, todayNgwee: inc, monthNgwee: inc,
+  // Agency sale: the agent's commission is set aside from these proceeds as a separate, visible obligation (agency/engine.ts).
+  const reserved = o.agency ? reserveInTx(tx, orderId, o, amountNgwee) : 0;
+  tx.set(db.doc(`sellerStats/${o.sellerUid}`), { earningsNgwee: FieldValue.increment(amountNgwee - reserved), todayNgwee: inc, monthNgwee: inc,
     ...(meta.countOrder !== false ? { monthOrders: FieldValue.increment(1) } : {}), lastCreditAt: FieldValue.serverTimestamp() }, { merge: true });
   tx.set(db.collection(`ledgers/${o.sellerUid}/entries`).doc(`sale_${orderId}`), { type: "sale_credit", kind: "order", orderId, gross: o.goodsNgwee ?? 0,
     platformFee: meta.platformFeeNgwee ?? 0, net: amountNgwee, item: (o.items ?? []).map((i: { title: string; qty: number }) => `${i.qty} × ${i.title}`).join(", "),
+    // Seller ledger purchase record: buyer, listings, agent attribution (metadata only), delivery, payment and settlement.
+    buyerRef: o.buyerUid ? buyerRef(o.buyerUid) : null, listingIds: (o.items ?? []).map((i: { listingId?: string }) => i.listingId).filter((x: unknown): x is string => typeof x === "string"),
+    agentUid: o.agency?.agentUid ?? o.agentUid ?? null, agencyAgreementId: o.agency?.agreementId ?? null, commissionSetAsideNgwee: reserved,
+    deliveryNgwee: o.deliveryNgwee ?? 0, taxesNgwee: o.taxNgwee ?? 0, escrowStatus: "RELEASED", paymentMethod: "mobile_money", currency: o.currency ?? "ZMW",
+    status: "CREDITED", settlementRef: `sale_${orderId}`,
     note: meta.note, at: FieldValue.serverTimestamp() });
   tx.update(db.doc(`orders/${orderId}`), { sellerPayoutStatus: "CREDITED", sellerCreditedAt: FieldValue.serverTimestamp(), sellerCreditNgwee: amountNgwee });
 }
