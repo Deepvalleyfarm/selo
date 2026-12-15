@@ -137,7 +137,7 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit, startAt: Plac
             BookingMap(pickup, dropoff, setStops, q, choice, nearby, Modifier.fillMaxSize())
             MapRoundButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", Modifier.align(Alignment.TopStart).padding(14.dp)) { onBack() }
             if (!forOther) MapRoundButton(Icons.Outlined.MyLocation, "Find me again", Modifier.align(Alignment.BottomEnd).padding(14.dp)) { scope.launch { locate() } }
-            DriversPill(nearby, locating && pickup == null, Modifier.align(Alignment.TopCenter).padding(top = 18.dp))
+            DriversPill(nearby, locating && pickup == null, Modifier.align(Alignment.TopCenter).padding(top = 22.dp, start = 76.dp, end = 12.dp))
         }
         // ---------------------------------------------------------------- sheet
         Column(Modifier.fillMaxWidth().shadow(16.dp, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
