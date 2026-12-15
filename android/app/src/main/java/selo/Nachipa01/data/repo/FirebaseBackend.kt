@@ -1362,7 +1362,17 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             (b["accounts"] as? List<Map<*, *>>).orEmpty().map { RideAccount(it["orgId"] as String, it["name"] as? String ?: "", it["requireReference"] == true) })
         return TripQuote(r.num("distanceKm")?.toDouble() ?: 0.0, r.num("etaMin")?.toInt() ?: 0, r["approximate"] == true, r["currency"] as? String ?: "ZMW",
             (r["options"] as? List<Map<*, *>>).orEmpty().map { TripOption(it["categoryId"] as String, it["label"] as? String ?: "", it.num("seats")?.toInt() ?: 1, it.num("fareNgwee")?.toLong() ?: 0,
-                it["hint"] as? String ?: "", it.num("platformFeeNgwee")?.toLong() ?: 0) }, booking, r["noDriversNote"] as? String)
+                it["hint"] as? String ?: "", it.num("platformFeeNgwee")?.toLong() ?: 0, it.num("pickupEtaMin")?.toInt(), it.num("driversAvailable")?.toInt()) }, booking, r["noDriversNote"] as? String,
+            (r["path"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.map { TripPlace("", it.num("lat")?.toDouble() ?: 0.0, it.num("lng")?.toDouble() ?: 0.0) },
+            nearbyOf(r["nearbyDrivers"]))
+    }
+    private fun nearbyOf(v: Any?) = (v as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.map {
+        NearbyDriver(it.num("lat")?.toDouble() ?: 0.0, it.num("lng")?.toDouble() ?: 0.0, it.num("distanceKm")?.toDouble() ?: 0.0, it.num("etaMin")?.toInt() ?: 0, it["vehicle"] as? String, false) }
+    override suspend fun rideNearby(pickup: Place): RideNearby? {
+        val r = call("ride_nearby", mapOf("pickup" to pickup.toTripPlace()))
+        val p = r["pickup"] as? Map<*, *> ?: return null
+        return RideNearby(pickup.copy(lat = p.num("lat")?.toDouble() ?: pickup.lat, lng = p.num("lng")?.toDouble() ?: pickup.lng, cityId = p["cityId"] as? String ?: pickup.cityId),
+            r.num("radiusKm")?.toDouble() ?: 8.0, r.num("available")?.toInt() ?: 0, r.num("nearestEtaMin")?.toInt(), nearbyOf(r["drivers"]), r["bookForOther"] == true)
     }
     override suspend fun rideAvailability(lat: Double?, lng: Double?): RideAvailability {
         val r = call("ride_availability", if (lat != null && lng != null) mapOf("lat" to lat, "lng" to lng) else emptyMap())

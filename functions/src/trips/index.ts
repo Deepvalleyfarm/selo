@@ -180,15 +180,22 @@ export const trip_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, as
   const q = await quoteFor(cc, c, pick, await place(req.data?.dropoff, "destination", cc), seats, await stopsOf(req.data?.stops, cc, mob.booking));
   const booking = { ...bookingOptions(mob, cc), accounts: Md.corporateOn(mob.booking, cc) ? await rideAccounts(uid) : [] };
   // How many free drivers could take each option right now, so nobody books blind when the area is empty.
-  const free = pick.cityId ? await driversFreeNow(pick.cityId, uid, cc, q.options).catch(() => null) : null;
+  const near = pick.cityId ? await freeDriversNear(pick.cityId, uid, cc, q.options, { lat: pick.lat, lng: pick.lng }).catch(() => null) : null;
+  const free = near?.count ?? null;
   const none = free !== null && q.options.every((o) => !free[o.categoryId]);
+  const drop = await place(req.data?.dropoff, "destination", cc);
+  const stopPts = await stopsOf(req.data?.stops, cc, mob.booking);
+  const path = await previewPath([pick, ...stopPts, drop].map((p) => ({ lat: p.lat, lng: p.lng })));
   return { distanceKm: q.distanceKm, etaMin: q.etaMin, approximate: q.approximate, currency: q.currency, booking,
     driversAvailable: free === null ? null : Object.values(free).reduce((a, b) => Math.max(a, b), 0),
     noDriversNote: none ? NO_DRIVERS_NOW : null,
+    path: path.map((p) => ({ lat: Math.round(p.lat * 1e5) / 1e5, lng: Math.round(p.lng * 1e5) / 1e5 })), nearbyDrivers: near?.drivers.map(({ options: _o, ...d }) => d) ?? [],
     options: q.options.map((o) => ({ categoryId: o.categoryId, tier: o.tier, vehicle: o.vehicle, label: o.label, seats: o.seats, fareNgwee: o.fareNgwee,
       // The current app shows the hint under each option: say when nobody with that vehicle is free nearby.
       hint: free !== null && !free[o.categoryId] ? [o.hint, "No drivers free nearby right now"].filter(Boolean).join(" · ") : o.hint,
       driversAvailable: free === null ? null : free[o.categoryId] ?? 0,
+      // Minutes for the nearest free driver with this vehicle to reach the pickup (null when none is placed nearby).
+      pickupEtaMin: near?.etaMin[o.categoryId] ?? null,
       platformFeeNgwee: o.platformFeeNgwee, driverEarningsNgwee: o.driverEarningsNgwee })) };
 });
 
@@ -508,17 +515,78 @@ async function eligibleDrivers(t: any) {
 export const NO_DRIVERS_NOW = "No drivers are free near your pickup right now. You can still book: we keep looking and ask drivers as they come online " +
   "(nothing is charged until your driver arrives). Or schedule the ride for later, try another car type, or try again in a few minutes.";
 
-/** Free drivers in the city right now for each quote option (same checks as dispatch, without a trip yet). */
-async function driversFreeNow(cityId: string, passengerUid: string, cc: string, options: { categoryId: string; tier: string; vehicle: string }[]) {
+/**
+ * Free drivers who could take a ride from [at] right now (same checks as dispatch, without a trip): per option how many
+ * are free in the city and the nearest one's minutes to the pickup, plus the nearby ones for the map (positions rounded
+ * to ~100 m, no names or numbers). Drivers whose last position is older than 15 minutes aren't placed on the map.
+ */
+async function freeDriversNear(cityId: string, passengerUid: string, cc: string, options: { categoryId: string; tier: string; vehicle: string }[], at: { lat: number; lng: number } | null) {
   const mob = { cfg: await loadMobility(), nowMs: Date.now() };
   const online = await db.collection("riderPresence").where("isOnline", "==", true).limit(300).get();
   const ids = online.docs.filter((r) => (r.get("activeCount") ?? 0) === 0).map((r) => r.id).filter((u) => u !== passengerUid);
-  const [areas, users] = ids.length ? await Promise.all([db.getAll(...ids.map((u) => db.doc(`riderAreas/${u}`))), db.getAll(...ids.map((u) => db.doc(`users/${u}`)))]) : [[], []];
-  const inCity = ids.map((u, i) => ({ u, a: areas[i]?.data(), r: users[i]?.data() })).filter((x) => x.a?.cityId === cityId);
-  const out: Record<string, number> = {};
-  for (const o of options) out[o.categoryId] = inCity.filter((x) => !tripDriverProblem(x.r, { countryCode: cc, passengerUid, categoryVehicles: [o.vehicle], categoryId: o.tier }, x.u, 0, mob)).length;
-  return out;
+  const [areas, users, locs] = ids.length ? await Promise.all([db.getAll(...ids.map((u) => db.doc(`riderAreas/${u}`))), db.getAll(...ids.map((u) => db.doc(`users/${u}`))),
+    at ? db.getAll(...ids.map((u) => db.doc(`riderLocations/${u}`))) : Promise.resolve([])]) : [[], [], []];
+  const inCity = ids.map((u, i) => ({ u, a: areas[i]?.data(), r: users[i]?.data(), l: (locs as any[])[i]?.data() })).filter((x) => x.a?.cityId === cityId);
+  const count: Record<string, number> = {}, etaMin: Record<string, number | null> = {};
+  const placed = new Map<string, { lat: number; lng: number; km: number; vehicle: string | null; options: string[] }>();
+  for (const o of options) {
+    const ok = inCity.filter((x) => !tripDriverProblem(x.r, { countryCode: cc, passengerUid, categoryVehicles: [o.vehicle], categoryId: o.tier }, x.u, 0, mob));
+    count[o.categoryId] = ok.length; etaMin[o.categoryId] = null;
+    if (!at) continue;
+    for (const x of ok) {
+      const l = x.l;
+      if (!l || !Number.isFinite(l.lat) || !Number.isFinite(l.lng) || mob.nowMs - Number(l.lastAcceptedAt ?? 0) > 15 * 60_000) continue;
+      const km = metres(at, { lat: l.lat, lng: l.lng }) / 1000;
+      if (km > NEARBY_KM) continue;
+      const e = driveMinutes(km);
+      if (etaMin[o.categoryId] === null || e < etaMin[o.categoryId]!) etaMin[o.categoryId] = e;
+      const p = placed.get(x.u) ?? { lat: l.lat, lng: l.lng, km, vehicle: (x.r?.vehicle as string) ?? null, options: [] as string[] };
+      p.options.push(o.categoryId); placed.set(x.u, p);
+    }
+  }
+  const drivers = [...placed.values()].sort((a, b) => a.km - b.km).slice(0, 25).map((d) => ({ lat: Math.round(d.lat * 1000) / 1000, lng: Math.round(d.lng * 1000) / 1000,
+    distanceKm: Math.round(d.km * 10) / 10, etaMin: driveMinutes(d.km), vehicle: d.vehicle, options: d.options }));
+  return { count, etaMin, drivers };
 }
+/** Rough city driving time to the pickup (25 km/h, at least 2 minutes). */
+const driveMinutes = (km: number) => Math.max(2, Math.round((km / 25) * 60));
+
+/** Road route for the booking map: pickup → stops → destination. SeloNav, then Google, then straight lines. */
+async function previewPath(pts: { lat: number; lng: number }[]): Promise<{ lat: number; lng: number }[]> {
+  try {
+    const out: { lat: number; lng: number }[] = [];
+    const nav = await import("../nav/selonav");
+    let ownAll = true;
+    for (let i = 1; i < pts.length && ownAll; i++) {
+      const own = await nav.learnedRouteBetween(pts[i - 1], pts[i], 0.6).catch(() => null);
+      if (own?.path?.length) out.push(...own.path); else ownAll = false;
+    }
+    if (ownAll && out.length >= 2) return out;
+    const { computeRoute } = await import("../maps/client");
+    const r = await computeRoute(pts, await loadConfig(), ["DRIVE"]).catch(() => null);
+    if (r?.polyline) return (await import("../maps/geo-math")).decodePolyline(r.polyline);
+  } catch (e) { logger.warn("trip preview path", String(e)); }
+  return pts;
+}
+
+/**
+ * Before booking: the free drivers around the passenger's pickup, for the map, and whether rides are on here. Only
+ * for passengers; positions rounded to ~100 m with no names or numbers.
+ */
+export const ride_nearby = onCall(async (req) => {
+  const { uid } = requireUser(req);
+  const { cc, c } = await passengerCtx(uid, req.data?.pickup);
+  const pick = await place(req.data?.pickup, "pickup", cc);
+  const t = await ridesFor(c, cc);
+  const mob = await loadMobility();
+  const vehicles = passengerVehiclesFor(mob, cc);
+  const cats = authorisedRides(t.cats, vehicles).filter((x) => x.active);
+  const options = cats.flatMap((o) => RIDE_TIER_VEHICLES[o.id as RideTier].filter((v) => vehicles.includes(v)).map((v) => ({ categoryId: `${o.id}.${v}`, tier: o.id, vehicle: v })));
+  const near = await freeDriversNear(pick.cityId!, uid, cc, options, { lat: pick.lat, lng: pick.lng });
+  return { pickup: { label: pick.label, lat: pick.lat, lng: pick.lng, cityId: pick.cityId, cityName: pick.cityName }, radiusKm: NEARBY_KM,
+    available: near.drivers.length, nearestEtaMin: near.drivers[0]?.etaMin ?? null, drivers: near.drivers.map(({ options: _o, ...d }) => d),
+    bookForOther: Md.bookForOtherOn(mob.booking, cc) };
+});
 
 export async function offerTrip(id: string) {
   const t = (await tref(id).get()).data();

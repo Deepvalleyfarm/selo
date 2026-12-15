@@ -156,6 +156,32 @@ describe("finding a driver map and live route", () => {
   });
 });
 
+describe("before booking: drivers around the detected pickup, route and pickup times on the quote", () => {
+  it("shows free drivers near the pickup (rounded, no names), the nearest one's minutes, and each car type's pickup time", async () => {
+    await online(car, suv);
+    await db.doc(`riderLocations/${car}`).set({ lat: -15.41234, lng: 28.28765, lastAcceptedAt: Date.now() });
+    await db.doc(`riderLocations/${suv}`).set({ lat: -15.44, lng: 28.33, lastAcceptedAt: Date.now() });
+    const n = await call(T.ride_nearby, as(pax, { pickup: PICK }));
+    expect(n.pickup).toMatchObject({ lat: PICK.lat, lng: PICK.lng, cityId });
+    expect(n.available).toBe(2);
+    expect(n.drivers[0]).toEqual({ lat: -15.412, lng: 28.288, distanceKm: expect.any(Number), etaMin: expect.any(Number), vehicle: "Car" });
+    expect(n.nearestEtaMin).toBe(n.drivers[0].etaMin);
+    expect(JSON.stringify(n)).not.toMatch(/Driver m|msisdn|\+260|mCar_|mSuv_/);
+    const q = await call(T.trip_quote, as(pax, { pickup: PICK, dropoff: DROP }));
+    const o = (id: string) => q.options.find((x: any) => x.categoryId === id);
+    expect(o("ordinary.Car").pickupEtaMin).toBe(n.drivers[0].etaMin);
+    expect(o("ordinary.SUV").pickupEtaMin).toBeGreaterThanOrEqual(o("ordinary.Car").pickupEtaMin);
+    // The route line for the map runs from the pickup to the destination.
+    expect(q.path.length).toBeGreaterThanOrEqual(2);
+    expect(q.path[0]).toEqual({ lat: PICK.lat, lng: PICK.lng });
+    expect(q.path[q.path.length - 1]).toEqual({ lat: DROP.lat, lng: DROP.lng });
+    expect(q.nearbyDrivers.length).toBe(2);
+    // A stale position (over 15 minutes) isn't placed on the map.
+    await db.doc(`riderLocations/${suv}`).set({ lat: -15.44, lng: 28.33, lastAcceptedAt: Date.now() - 20 * 60_000 });
+    expect((await call(T.ride_nearby, as(pax, { pickup: PICK }))).available).toBe(1);
+  });
+});
+
 describe("Guardian: share the trip with trusted contacts", () => {
   it("explains what's missing, then shares at the start (or now), each contact once", async () => {
     await call(G.admin_guardian_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true } }, confirm: "TURN ON" }));

@@ -308,6 +308,8 @@ interface Backend {
     suspend fun rideAvailability(lat: Double?, lng: Double?): RideAvailability = RideAvailability(false, false, "your area", false, TRIPS_OFF)
     /** "Tell us you want rides here": records demand for this area; returns the thank-you message. */
     suspend fun rideDemand(lat: Double?, lng: Double?): String = "Thanks. We've noted that you want rides here."
+    /** Free drivers around a pickup before booking (null when rides are off or unavailable). */
+    suspend fun rideNearby(pickup: Place): RideNearby? = null
     suspend fun tripRequest(pickup: Place, dropoff: Place, seats: Int, categoryId: String, expectedFareNgwee: Long, walletMsisdn: String, shareWithContacts: Boolean, note: String,
                             extras: TripExtras = TripExtras()): String = throw BackendException(TRIPS_OFF)
     /** Offers mode: the drivers' live offers on my ride, cheapest first; choosing one assigns that driver at that fare. */
