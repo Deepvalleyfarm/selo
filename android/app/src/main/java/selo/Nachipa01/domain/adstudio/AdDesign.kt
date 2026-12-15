@@ -36,6 +36,12 @@ object AdCatalogue {
     /** Icons for the specification strip (id|text). */
     val SPEC_ICONS = listOf(Opt("year", "Year"), Opt("km", "Mileage"), Opt("gear", "Gearbox"), Opt("fuel", "Fuel"), Opt("engine", "Engine"), Opt("drive", "Drivetrain"),
         Opt("seat", "Seats"), Opt("body", "Body"), Opt("colour", "Colour"), Opt("check", "Other"))
+    /** Real estate layouts, in the style of the leading property portals' listing cards, galleries and agent boards. */
+    val PROPERTY_LAYOUTS = listOf(Opt("listing_card", "Listing card"), Opt("gallery", "Photo gallery"), Opt("lightbox", "Lightbox"), Opt("just_listed", "Just listed"),
+        Opt("open_house", "Open house"), Opt("to_let", "To let board"), Opt("luxury_estate", "Luxury estate"), Opt("land_plot", "Land & plots"))
+    /** Icons for a property's facts strip (id|text). */
+    val PROPERTY_ICONS = listOf(Opt("bed", "Bedrooms"), Opt("bath", "Bathrooms"), Opt("area", "Floor area"), Opt("plot", "Plot / land"), Opt("park", "Parking"),
+        Opt("floors", "Floors"), Opt("pool", "Pool"), Opt("title", "Title / tenure"), Opt("home", "Units / type"), Opt("key", "Completion / furnishing"), Opt("check", "Other"))
     val FONTS = listOf(Opt("bold", "Bold"), Opt("condensed", "Condensed"), Opt("elegant", "Elegant serif"), Opt("rounded", "Friendly"), Opt("script", "Script"), Opt("mono", "Tech"))
     val TEXT_ANIMS = listOf(Opt("rise", "Rise"), Opt("pop", "Pop"), Opt("slide", "Slide in"), Opt("fade", "Fade"), Opt("type", "Typewriter"), Opt("none", "None"))
     val COLOURS = listOf("#B3121F", "#E11D48", "#F59E0B", "#FACC15", "#16A34A", "#0D9488", "#2563EB", "#7C3AED", "#111827", "#FFFFFF")
@@ -56,9 +62,15 @@ data class AdText(
     val tag: String = "",
     /** Finance line typed by the dealer, e.g. "From K4,500/month · 20% deposit". Never made up by Selo AI. */
     val finance: String = "",
+    /** Property ads: open-house date and time typed by the seller (never made up). */
+    val event: String = "",
 ) {
     val isCar: Boolean get() = layout in CAR_LAYOUT_IDS
-    companion object { val CAR_LAYOUT_IDS = setOf("showroom", "spec_bar", "dealer_sheet", "launch", "price_tag") }
+    val isProperty: Boolean get() = layout in PROPERTY_LAYOUT_IDS
+    companion object {
+        val CAR_LAYOUT_IDS = setOf("showroom", "spec_bar", "dealer_sheet", "launch", "price_tag")
+        val PROPERTY_LAYOUT_IDS = setOf("listing_card", "gallery", "lightbox", "just_listed", "open_house", "to_let", "luxury_estate", "land_plot")
+    }
 }
 
 data class AdDesign(
@@ -92,7 +104,7 @@ data class AdDesign(
         put("shots", JSONArray(shots.map { s -> JSONObject().put("source", s.source).put("camera", s.camera).put("effects", JSONArray(s.effects)).put("scene", s.scene ?: JSONObject.NULL).put("seconds", s.seconds.toDouble()) }))
         put("text", JSONObject().apply { with(text) { put("brand", brand); put("headline", headline); put("description", description); put("price", price); put("oldPrice", oldPrice); put("offer", offer)
             put("cta", cta); put("details", details); put("layout", layout); put("font", font); put("anim", anim); put("brandColour", brandColour); put("textColour", textColour)
-            put("showPrice", showPrice); put("showButton", showButton); put("specs", JSONArray(specs)); put("features", JSONArray(features)); put("tag", tag); put("finance", finance) } })
+            put("showPrice", showPrice); put("showButton", showButton); put("specs", JSONArray(specs)); put("features", JSONArray(features)); put("tag", tag); put("finance", finance); put("event", event) } })
     }
 
     companion object {
@@ -109,7 +121,7 @@ data class AdDesign(
                 AdText(t.optString("brand"), t.optString("headline"), t.optString("description"), t.optString("price"), t.optString("oldPrice"), t.optString("offer"), t.optString("cta", "Buy now"),
                     t.optString("details"), t.optString("layout", "poster"), t.optString("font", "bold"), t.optString("anim", "rise"), t.optString("brandColour", "#F59E0B"),
                     t.optString("textColour", "#FFFFFF"), t.optBoolean("showPrice", true), t.optBoolean("showButton", true),
-                    t.optJSONArray("specs").strings(), t.optJSONArray("features").strings(), t.optString("tag"), t.optString("finance")),
+                    t.optJSONArray("specs").strings(), t.optJSONArray("features").strings(), t.optString("tag"), t.optString("finance"), t.optString("event")),
                 j.optBoolean("endCard", true), j.optDouble("intensity", 1.0).toFloat(), j.optString("name"))
         }
     }
@@ -181,6 +193,8 @@ object SeloAiDirector {
         return when {
             Regex("vehicle|\\bcars?\\b|motor ?vehicle|bakkie|\\bsuv\\b|pick-?up|hatchback|sedan|toyota|nissan|honda|mazda|bmw|mercedes|isuzu|ford ranger|hilux|land cruiser|prado|fortuner").containsMatchIn(c) ->
                 CarAdDirector.ALL.filter { it.fits(CarAdDirector.Car(model = title)) }.map { CarAdDirector.resolved(it, CarAdDirector.Car(model = title)) }
+            Regex("real estate|property|propert|house for|apartment|\\bflat\\b|townhouse|bedroom|\\bplot\\b|\\bland\\b|\\bfarm for|office space|warehouse to|to let|for rent").containsMatchIn(c) ->
+                PropertyAdDirector.ALL.filter { it.fits(PropertyAdDirector.Property(title = title)) }.map { PropertyAdDirector.resolved(it, PropertyAdDirector.Property(title = title)) }
             Regex("ice cream|ice-cream|frozen|juice|drink|soda|water|smoothie|yogh?urt|milkshake|chill|beer").containsMatchIn(c) -> COLD + PROMO
             Regex("fast food|food|chicken|burger|pizza|chips|grill|braai|meat|sausage|nshima|salad|bread|cake|snack|restaurant").containsMatchIn(c) -> FOOD + PROMO
             Regex("hardware|building|construction|nail|cement|roof|pipe|liner|tank|plumb|tool|paint|timber|steel|iron sheet|brick|tile|fenc").containsMatchIn(c) -> HARDWARE + GENERAL.first()

@@ -98,6 +98,33 @@ Every approved change is a new version that keeps the full before and after conf
 - **Sellers.** Choose Seller type → Real estate. Setup has three steps (kinds, details and ID with payout number, then documents). The dashboard has six tabs (home, properties, offers, rentals, viewings, ledger). The Add property wizard has four steps (category and specs, location with 5 photos and a video, ownership documents, then publish and pay the fee). There are also listing actions (pause, renew, feature, sold or rented) and the Growth Network page.
 - **Links.** `selo://property/...` opens the right screen.
 
+## 6a. Selo AI Studio real estate templates (app 7.34.0)
+
+Sellers make a video ad for a property on the phone: **My properties → a listing → "Video ad · Selo AI Studio"**, or
+**"Make a video ad in Selo AI Studio"** on the photos step of the listing form (route `adstudio/property:<id>`).
+
+- **Layouts** (own SeloNaChipa design, in the style of the leading property portals and agencies): listing card with a facts
+  bar (size, plot, beds, baths), photo gallery with a thumbnail grid and Beds/Baths/Size/Plot columns, lightbox with a
+  coloured "House for sale in …" header and pager dots, "just listed" / "new price" board, open-house card, "to let" board
+  on posts, luxury estate frame, land & plots sheet.
+- **20 templates** chosen for the listing (`PropertyAdDirector`): rentals lead with the to-let board, land with the plot
+  sheet, commercial with the business gallery, developments with the development header, apartments with the city lightbox,
+  pools / 5+ bedrooms with the luxury frame, gardens with the garden board.
+- **Honesty rules**: every fact comes from the listing (`re_listing`, owner view adds `rawSpecs` and `previousPriceMinor`).
+  "New price" appears only when the listing's price history has a higher earlier price. The rental deposit and minimum term
+  come from the rental terms. A sale payment estimate and an open-house date/time appear only if the seller types them —
+  Selo AI never estimates repayments. Highlights are the listing's facilities plus real statuses (documents reviewed,
+  verified seller).
+- **Photos** are shown whole and full-frame with a gentle pan or push-in; property photos are never cut out or placed on a
+  drawn scene.
+- **Applying the ad**: `re_listingPromo({ listingId, videoPath, posterPath, design })` (owner only; `remove: true` takes it
+  down) copies the MP4 and poster to `listing-media/properties/<id>/promo-<ts>.*`, apart from the genuine photographs, and
+  saves the design. Buyers see it in `re_listing.media.promo` labelled "Seller's video ad (made with Selo AI Studio from the
+  listing photos)".
+- Tests: `PropertyAdsTest` (facts, fit rules, round trip, response parsing, renders every template and format to
+  `android/app/build/outputs/adstudio/property/`), and "Selo AI Studio video ad on a property" in
+  `functions/rules-test/realestate.integration.test.ts`.
+
 ## 7. Back office: Real Estate Management Centre (`/realestate`)
 
 The centre has these sections:

@@ -397,6 +397,7 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
                 if (id != null) OutlineButton("Write it for me (AI draft — you check it)") { act.run("re_aiDescribe", mapOf("id" to id)) { r -> f["description"] = r["description"].str(); if (f["title"].isNullOrBlank()) f["title"] = r["headline"].str()
                     r["missing"].ls().takeIf { it.isNotEmpty() }?.let { app.info("Adding these would help buyers: ${it.joinToString()}") } } }
                 Sub("Be accurate: claims are checked against your details. No “guaranteed title” or “no risk” wording.")
+                if (id != null && photos.isNotEmpty()) OutlineButton("Make a video ad in Selo AI Studio") { save { open("adstudio/property:$id") } }
                 BackNextRow(onBack = { step = 1 }, nextLabel = "Continue", loading = act.busy || uploading, nextEnabled = photos.isNotEmpty() && !f["town"].isNullOrBlank(), whyDisabled = "Add at least one photo and choose the town.", onNext = { save { step = 3 } })
             }
             3 -> {
@@ -466,6 +467,11 @@ fun PropertySellerListingScreen(id: String, onBack: () -> Unit, open: (String) -
             OutlineButton(if (c["purpose"] == "RENT") "Mark as rented elsewhere" else "Mark as sold elsewhere") { act.run("re_listingStatus", mapOf("id" to id, "action" to if (c["purpose"] == "RENT") "rented" else "sold"), "Updated.") { tick++ } } }
         if (st == "PAUSED") OutlineButton("Reactivate") { act.run("re_listingStatus", mapOf("id" to id, "action" to "reactivate"), "Live again.") { tick++ } }
         if (st in listOf("ACTIVE", "PAUSED", "EXPIRED")) OutlineButton("Renew for another period") { payFor = "renewal" }
+        if (st !in listOf("ARCHIVED", "SUSPENDED") && c["photoCount"].num() > 0) SeloCard(Modifier.clickable { open("adstudio/property:$id") }) {
+            Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Movie, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) { Text("Video ad · Selo AI Studio", fontWeight = FontWeight.Bold)
+                    Sub("Real estate templates — listing card, photo gallery, lightbox, just listed, open house, to let, luxury, land — made from your photos and details.") }
+                Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute) } }
         OutlineButton("Offers on this property") { open("propertySeller/offers") }
         if (st in listOf("DRAFT", "ACTIVE", "PAUSED", "SOLD", "RENTED", "EXPIRED", "REJECTED", "PENDING_PAYMENT")) TextButton({ act.run("re_listingStatus", mapOf("id" to id, "action" to "archive"), "Archived.") { onBack() } }) { Text("Archive", color = Selo.Mute) }
         payFor?.let { what -> SeloCard {

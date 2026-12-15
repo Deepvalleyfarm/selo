@@ -251,6 +251,37 @@ describe("listing, fee and moderation (Phase 2)", () => {
   });
 });
 
+describe("Selo AI Studio video ad on a property", () => {
+  it("only the owner adds it; it is copied apart from the photos, labelled for buyers and removable; a new price shows the old one", async () => {
+    const owner = await seller("Studio");
+    const id = await publish(owner, { priceMinor: K(320_000) });
+    const [video, poster] = await upload(owner, 2);
+    const other = await seller("Intruder");
+    const [ov, op] = await upload(other, 2);
+    expect((await errOf(call(L.re_listingPromo, user(other, "SELLER", { listingId: id, videoPath: ov, posterPath: op }))))?.code).toBe("permission-denied");
+    expect((await errOf(call(L.re_listingPromo, user(owner, "SELLER", { listingId: id, videoPath: ov, posterPath: op }))))?.code).toBe("invalid-argument");
+    const r = await call(L.re_listingPromo, user(owner, "SELLER", { listingId: id, videoPath: video, posterPath: poster, design: JSON.stringify({ text: { layout: "gallery" } }) }));
+    expect(r.ok).toBe(true);
+    const l = await listing(id);
+    expect(l.media.promo.videoPath).toMatch(new RegExp(`^listing-media/properties/${id}/promo-\\d+\\.mp4$`));
+    expect(l.media.photos).toHaveLength(3);
+    expect(l.adDesign).toContain("gallery");
+    const { getStorage } = await import("firebase-admin/storage");
+    expect((await getStorage().bucket().file(l.media.promo.videoPath).exists())[0]).toBe(true);
+    const det = await call(L.re_listing, user(`anon_${T}`, "BUYER", { id }));
+    expect(det.media.promo.label).toMatch(/Selo AI Studio/);
+    expect(det.media.photos).toHaveLength(3);
+    expect(det.rawSpecs).toBeUndefined();
+    await call(L.re_listingSave, user(owner, "SELLER", { id, priceMinor: K(300_000) }));
+    await call(L.re_listingSave, user(owner, "SELLER", { id, priceMinor: K(290_000) }));
+    const mine = await call(L.re_listing, user(owner, "SELLER", { id }));
+    expect(mine.previousPriceMinor).toBe(K(300_000));
+    expect(mine.rawSpecs.bedrooms).toBe(3);
+    await call(L.re_listingPromo, user(owner, "SELLER", { listingId: id, remove: true }));
+    expect((await call(L.re_listing, user(`anon_${T}`, "BUYER", { id }))).media.promo).toBeNull();
+  });
+});
+
 describe("offers, transaction, instalments and escrow (Phases 3–4)", () => {
   it("offers: too low is refused; counter; accepting creates one transaction and closes other offers", async () => {
     expect((await errOf(call(D.re_offer, user(X.buyer, "BUYER", { listingId: X.listing, amountMinor: K(100_000) }))))?.message).toMatch(/40%/);

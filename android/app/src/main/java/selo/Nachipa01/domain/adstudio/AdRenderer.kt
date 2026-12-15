@@ -48,7 +48,7 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
     private val c1 = col(d.sceneColour); private val c2 = col(d.sceneColour2)
     private val brand = col(d.text.brandColour); private val ink = col(d.text.textColour)
     private var shaderKey = ""; private var vignette: Shader? = null
-    private val car = CarAdLayer(d, object : CarAdLayer.Kit {
+    private val kit = object : CarAdLayer.Kit {
         override fun block(c: Canvas, text: String, left: Float, top: Float, width: Float, size: Float, face: Typeface, colour: Int, maxLines: Int, align: Layout.Alignment,
                            t: Float, k: Int, upper: Boolean, shadow: Boolean, spacing: Float) = this@AdRenderer.block(c, text, left, top, width, size, face, colour, maxLines, align, t, k, upper, shadow, spacing)
         override fun button(c: Canvas, left: Float, top: Float, width: Float, height: Float, u: Float, t: Float, k: Int, fill: Int, text: Int) =
@@ -56,19 +56,28 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
         override fun typeface(bold: Boolean) = this@AdRenderer.typeface(bold)
         override fun intro(t: Float, k: Int) = this@AdRenderer.intro(t, k)
         override fun sprite(c: Canvas, x: Float, y: Float, radius: Float, colour: Int, a: Float) = drawSprite(c, x, y, radius, colour, a)
-    })
+    }
+    private val car = CarAdLayer(d, kit)
+    private val prop = PropertyAdLayer(d, a, kit, car)
 
     fun draw(c: Canvas, w: Int, h: Int, t: Float) {
         if (shaderKey != "$w×$h") { shaderKey = "$w×$h"; vignette = RadialGradient(w / 2f, h / 2f, hypot(w / 2f, h / 2f), intArrayOf(0, 0, 0x8C000000.toInt()), floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP) }
         val tl = d.at(t)
         val u = min(w, h) / 1080f
         // imagery (graded) — current shot, plus the next one during a transition
+        if (tl.shot >= 0 && d.text.isProperty) prop.backdrop(c, w, h)   // panels stay true white/brand colour; only the photos are graded
         val lookPaint = lookFilter?.let { Paint().apply { colorFilter = it } }
         val layer = if (lookPaint != null) c.saveLayer(0f, 0f, w.toFloat(), h.toFloat(), lookPaint) else c.save()
         if (tl.shot < 0) endCard(c, w, h, tl.local, u)
+        else if (d.text.isProperty) {   // property photos: whole and full-bleed inside the layout's photo frame
+            val pr = prop.photoRect(w, h); val s = c.save()
+            path.reset(); path.addRoundRect(pr, prop.radius(u), prop.radius(u), Path.Direction.CW); c.clipPath(path); c.translate(pr.left, pr.top)
+            transition(c, max(2, pr.width().toInt()), max(2, pr.height().toInt()), t, tl, u)
+            c.restoreToCount(s)
+        }
         else transition(c, w, h, t, tl, u)
         c.restoreToCount(layer)
-        fill.reset(); fill.shader = vignette; c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), fill); fill.shader = null
+        if (!(d.text.isProperty && prop.panelled && tl.shot >= 0)) { fill.reset(); fill.shader = vignette; c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), fill); fill.shader = null }
         if (tl.shot >= 0) { val out = if (tl.next == -1) 1f - tl.transition else 1f; if (out > 0.02f) texts(c, w, h, t, u, out) }
     }
 
@@ -146,6 +155,10 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
         val scene = s.scene ?: d.scene
         val fx = s.effects.ifEmpty { d.effects }
         val cm = camera(s.camera, (local / max(0.1f, len)).coerceIn(0f, 1f), t, w)
+        if (d.text.isProperty) {   // never cut out or re-staged: the whole photo with a gentle move
+            c.save(); val k = max(1.06f, cm.s * 1.04f); c.translate(cm.dx * 0.5f, cm.dy * 0.5f); c.scale(k, k, w / 2f, h / 2f); cover(c, src.photo, w, h); c.restore()
+            val full = RectF(0f, 0f, w.toFloat(), h.toFloat()); effects(c, w, h, t, fx, full, u, false, null); effects(c, w, h, t, fx, full, u, true, null); return
+        }
         val subject = src.subject
         val box = productBox(w, h)
         // background (with parallax)
@@ -500,6 +513,7 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
         val x = d.text; val W = w.toFloat(); val H = h.toFloat(); val wide = w > h
         val s = c.saveLayerAlpha(0f, 0f, W, H, (out * 255).toInt())
         if (x.isCar) { car.texts(c, w, h, t, u); c.restoreToCount(s); return }
+        if (x.isProperty) { prop.texts(c, w, h, t, u); c.restoreToCount(s); return }
         when (x.layout) {
             "lower_third" -> {
                 val top = H * 0.64f

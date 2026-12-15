@@ -26,6 +26,13 @@ async function userOf(uid: string) { return (await db.doc(`users/${uid}`).get())
 /** Public map position: exact when the seller allows it, else rounded to about 1 km. */
 const fuzz = (g: { lat: number; lng: number }, approximate: boolean) => approximate ? { lat: Math.round(g.lat * 100) / 100, lng: Math.round(g.lng * 100) / 100 } : g;
 
+/** The price before the latest change, when the history has it and it was higher (for "new price" ads). */
+function prevPrice(l: any): number | null {
+  const h = (l.priceHistory ?? []) as { priceMinor: number }[];
+  const p = h.length >= 2 ? Number(h[h.length - 2].priceMinor) : null;
+  return p && l.priceMinor && p > l.priceMinor ? p : null;
+}
+
 async function sellerFor(uid: string) {
   const s = (await R.seller(uid).get()).data();
   if (!s) throw new HttpsError("failed-precondition", "Set up your Real Estate seller profile first (Seller profile → Real Estate).");
@@ -161,6 +168,32 @@ export const re_listingSave = onCall(async (req) => {
   if (cur && upd.priceMinor && upd.priceMinor !== cur.priceMinor && cur.status !== "DRAFT") await priceChanged(id, cur, upd.priceMinor);
   void c;
   return { id, problems };
+});
+
+/**
+ * Selo AI Studio video ad for a property: the owner's own ad (made on the phone from the listing's photos) is stored
+ * apart from the genuine photographs and shown to buyers with a label. remove: true takes it down.
+ */
+export const re_listingPromo = onCall(async (req) => {
+  const { uid } = requireUser(req, "SELLER");
+  const id = idOf(req.data?.listingId, "listing");
+  const ref = R.listing(id);
+  const cur = (await ref.get()).data();
+  if (!cur || cur.sellerUid !== uid) throw new HttpsError("permission-denied", "That isn't your listing.");
+  if (req.data?.remove === true) { await ref.update({ "media.promo": null, updatedAtMs: now() }); return { ok: true, removed: true }; }
+  if (["ARCHIVED", "SUSPENDED"].includes(cur.status)) throw new HttpsError("failed-precondition", "This listing can't be changed now.");
+  const videoPath = String(req.data?.videoPath ?? ""), posterPath = String(req.data?.posterPath ?? "");
+  if (!ownsUpload(uid, videoPath) || !ownsUpload(uid, posterPath)) throw new HttpsError("invalid-argument", "Upload the ad first.");
+  const design = typeof req.data?.design === "string" ? req.data.design.slice(0, 20_000) : null;
+  const bucket = getStorage().bucket();
+  const stamp = now();
+  const copy = async (src: string, dest: string) => {
+    await bucket.file(src.replace(/^\//, "")).copy(bucket.file(dest)).catch(() => { throw new HttpsError("failed-precondition", "The ad is still uploading. Try again in a moment."); });
+    return dest;
+  };
+  const [video, poster] = await Promise.all([copy(videoPath, `listing-media/properties/${id}/promo-${stamp}.mp4`), copy(posterPath, `listing-media/properties/${id}/promo-${stamp}.jpg`)]);
+  await ref.update({ "media.promo": { videoPath: video, posterPath: poster, atMs: stamp }, adDesign: design, updatedAtMs: now() });
+  return { ok: true, video: publicUrl(video), poster: publicUrl(poster) };
 });
 
 /** Checks before paying the listing fee: required details, photos, location and the seller's approval. */
@@ -437,7 +470,10 @@ export const re_listing = onCall(async (req) => {
     approximate: l.approximate !== false, exactAddress: entitled ? priv.get("exactAddress") ?? null : null, exactGps: entitled ? priv.get("gps") ?? null : null,
     rent: l.rent ?? null, availableFromMs: l.availableFromMs ?? null, interest: interestLabel(l.interest), tenure: l.tenure ?? l.specs?.tenure ?? null,
     media: { photos: (l.media?.photos ?? []).map((p: any, i: number) => ({ url: publicUrl(p.path), label: p.visualisation ? "Visualisation (AI staging)" : `${i + 1} / ${(l.media?.photos ?? []).length}`, visualisation: p.visualisation === true })),
-      video: l.media?.videoPath ? { url: publicUrl(l.media.videoPath), label: "Walk-around video" } : null },
+      video: l.media?.videoPath ? { url: publicUrl(l.media.videoPath), label: "Walk-around video" } : null,
+      promo: l.media?.promo?.videoPath ? { url: publicUrl(l.media.promo.videoPath), poster: l.media.promo.posterPath ? publicUrl(l.media.promo.posterPath) : null,
+        label: "Seller's video ad (made with Selo AI Studio from the listing photos)" } : null },
+    previousPriceMinor: prevPrice(l), rawSpecs: owner ? l.specs ?? {} : undefined,
     seller: sellerPublic(l.sellerUid, seller.data(), cfg), documents: docStatus(l), services: servicesView(l), servicesNote: SERVICE_DISCLAIMER,
     publishedAtMs: l.publishedAtMs ?? null, lastVerifiedAtMs: l.lastVerifiedAtMs ?? null, priceHistory: (l.priceHistory ?? []).slice(-6), saved: saved?.exists === true,
     myOffer: o ? { id: o.id, status: o.get("status"), amountMinor: o.get("amountMinor"), by: o.get("by"), expiresAtMs: o.get("expiresAtMs") } : null,
