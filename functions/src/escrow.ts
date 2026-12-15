@@ -11,6 +11,8 @@ import { DB_ID, LIPILA_API_KEY, LIPILA_WEBHOOK_SECRET, MAPS_API_KEY, PlatformCon
 import { acceptanceRate, haversineKm, withinWorkingHours, canTransition, collectionFailureReason, network, nextRetryMinutes, normaliseMsisdn, operatorLabel, OrderState, quote, split, deliveryFee } from "./domain";
 import { onPromoCollection } from "./promotions";
 import { creditSellerInTx, writeLedger, type Leg } from "./ledger";
+import { sellerCutInTx, sellerFeeMode } from "./payouts/withdrawalFees";
+import { sellerCut } from "./deliveryConfirmation";
 import { isFailed, isSuccessful, lipila } from "./lipila";
 import { recordNotificationChargeInTx } from "./franchise/buyerFees";
 import { DEFAULT_TOLERANCE_SECONDS, isSuccessStatus, parseSecrets, toPayload, verifyLipilaSignature } from "./payments/lipila-webhook";
@@ -828,22 +830,23 @@ export const rider_markCollected = onCall({ secrets: [...SMS_SECRETS, LIPILA_API
   const id = str(req.data?.orderId, "order");
   // Escrow rule: the seller is paid when the rider collects the order (into the seller's Selo Ledger); the rider is paid
   // only when the delivery is confirmed with the buyer's code (deliveryConfirmation.releaseInTx → rider's Selo Ledger).
+  const feeMode = await sellerFeeMode(); // seller commission at sale time (as before) or at withdrawal (payouts/withdrawalFees.ts)
   const o: Record<string, any> = await db.runTransaction(async (tx): Promise<Record<string, any>> => {
     const o = (await tx.get(orderRef(id))).data();
     if (!o || o.riderUid !== uid) throw new HttpsError("not-found", "Order not found.");
     move(tx, id, "RIDER_ASSIGNED", "PICKED_UP", { collectedAt: FieldValue.serverTimestamp(), collectionPhoto: req.data?.photoPath ?? null });
     const s = split(o.goodsNgwee, o.deliveryNgwee, o.feeSnapshot);
     const atPickup = !o.isParcel && (o.sellerPayoutStatus ?? "HELD") === "HELD";
+    let credited = 0;
     if (atPickup) {
-      writeLedger(tx, { kind: "order", orderId: id, type: "RELEASED", leg: "platform_fee", party: "platform", amountNgwee: s.platformFeeNgwee, note: "seller flat fee" });
-      creditSellerInTx(tx, id, o, s.sellerNetNgwee, { note: "rider collected the order", by: uid, platformFeeNgwee: s.platformFeeNgwee });
+      if (feeMode === "SALE") writeLedger(tx, { kind: "order", orderId: id, type: "RELEASED", leg: "platform_fee", party: "platform", amountNgwee: s.platformFeeNgwee, note: "seller flat fee" });
+      const back = feeMode === "WITHDRAWAL" ? sellerCutInTx(tx, feeMode, sellerCut(id, o, s.sellerNetNgwee, s.platformFeeNgwee)) : 0;
+      credited = s.sellerNetNgwee + back;
+      creditSellerInTx(tx, id, o, credited, { note: "rider collected the order", by: uid, platformFeeNgwee: feeMode === "SALE" ? s.platformFeeNgwee : 0, commissionDeferredNgwee: back });
     }
-    return { ...(o as Record<string, any>), atPickup };
+    return { ...(o as Record<string, any>), atPickup, credited };
   });
-  if (o.atPickup) {
-    const s = split(o.goodsNgwee, o.deliveryNgwee, o.feeSnapshot);
-    await notify(o.sellerUid, "Payment released", `Rider collected ${id}. ${fm(s.sellerNetNgwee, o.currency)} is now in your Selo Ledger.`, "PAYOUT");
-  }
+  if (o.atPickup) await notify(o.sellerUid, "Payment released", `Rider collected ${id}. ${fm(o.credited, o.currency)} is now in your Selo Ledger.`, "PAYOUT");
   await db.runTransaction(async (tx) => move(tx, id, "PICKED_UP", "IN_TRANSIT"));
   await notify(o.buyerUid, "Your order is on the way!", "You'll get a 5-digit delivery code when the rider arrives. Only share it once you have your order.", "IN_TRANSIT", `selo://orders/${id}`);
   // Pickup SMS only when the buyer opted in (and paid K1.50 or used a coupon); sent once, never blocks the pickup.
@@ -901,7 +904,8 @@ export const wallet_withdraw = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY
   const { uid, role } = requireUser(req, "RIDER", "SELLER", "AGENT");
   const { requestWithdrawal } = await import("./payments/withdrawals");
   const retryOf = typeof req.data?.retryOf === "string" ? req.data.retryOf.slice(0, 60) : null;
-  return requestWithdrawal(uid, role, String(req.data?.pin ?? ""), role === "RIDER" ? "rider" : role === "SELLER" ? "seller" : "agent", retryOf);
+  return requestWithdrawal(uid, role, String(req.data?.pin ?? ""), role === "RIDER" ? "rider" : role === "SELLER" ? "seller" : "agent", retryOf,
+    typeof req.data?.idempotencyKey === "string" ? req.data.idempotencyKey : null);
 });
 
 /** Wallet state for the withdraw button (balance, locked amount, in-flight withdrawal, minimum). */

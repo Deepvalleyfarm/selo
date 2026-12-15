@@ -350,6 +350,13 @@ service cloud.firestore {
     match /withdrawals/{id} { allow read: if (signedIn() && resource.data.uid == request.auth.uid) || adminIn(['finance', 'support']); }
     // Lipila full-balance withdrawals: the owner may read their own requests; status, balances and locks are server-only.
     match /withdrawal_requests/{id} { allow read: if (signedIn() && resource.data.user_id == request.auth.uid) || adminIn(['finance', 'support']); allow write: if false; }
+    // Seller withdrawal fees (payouts/withdrawalFees.ts): commission deferred to withdrawal, rules, journal — server-written only.
+    match /sellerFeeAccruals/{id} { allow read: if (signedIn() && resource.data.sellerUid == request.auth.uid) || adminIn(['finance']); allow write: if false; }
+    match /withdrawalFeeRules/{id} { allow read: if adminIn(['finance']); allow write: if false; }
+    match /withdrawalFeeRuleHistory/{id} { allow read: if adminIn(['finance']); allow write: if false; }
+    match /withdrawalFeeSettings/{id} { allow read: if adminIn(['finance']); allow write: if false; }
+    match /withdrawalJournal/{id} { allow read: if adminIn(['finance']); allow write: if false; }
+    match /gatewayCharges/{id} { allow read: if adminIn(['finance']); allow write: if false; }
     match /withdrawal_audit_log/{id} { allow read: if (signedIn() && resource.data.user_id == request.auth.uid) || adminIn(['finance', 'support']); allow write: if false; }
     // Lipila webhook store + Transaction Monitor: Super Admin only, written by functions only
     match /lipila_webhook_events/{id} { allow read: if adminIn([]); allow write: if false; }

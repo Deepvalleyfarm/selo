@@ -16,6 +16,8 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { DB_ID, LIPILA_API_KEY, db, loadConfig, SMS_SECRETS } from "../config";
 import { canTransition, split } from "../domain";
 import { creditSellerInTx, releaseGuard, writeLedger } from "../ledger";
+import { sellerCutInTx, sellerFeeMode } from "../payouts/withdrawalFees";
+import { sellerCut } from "../deliveryConfirmation";
 import { sendTemplate } from "../sms";
 import { notify, requireUser, str } from "../util";
 import {
@@ -252,20 +254,24 @@ export const merchant_order = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY]
  */
 async function releaseCollectionInTx(tx: Transaction, orderId: string, o: DocumentData, by: string): Promise<number> {
   const cfg = await loadConfig();
+  const feeMode = await sellerFeeMode();
   const guard = await tx.get(releaseGuard("order", orderId));
   if (guard.exists) throw new HttpsError("already-exists", "This order was already released.");
   const s = split(o.goodsNgwee, 0, o.feeSnapshot);
   const hold = Number((cfg as any).sellerDisputeHoldHours ?? 0);
-  writeLedger(tx, { kind: "order", orderId, type: "RELEASED", leg: "platform_fee", party: "platform", amountNgwee: s.platformFeeNgwee, note: "seller flat fee · collection", by });
+  // Withdrawal mode: the contract commission is not taken now; it accrues and is collected when the restaurant withdraws.
+  if (feeMode === "SALE") writeLedger(tx, { kind: "order", orderId, type: "RELEASED", leg: "platform_fee", party: "platform", amountNgwee: s.platformFeeNgwee, note: "seller flat fee · collection", by });
   let now = 0;
-  if (hold <= 0) now = s.sellerNetNgwee;
-  tx.set(db.doc(`platformRevenue/rev_release_order_${orderId}`), { source: "order_collection_fees", kind: "order", orderId, amountNgwee: s.platformFeeNgwee,
+  let back = 0;
+  if (feeMode === "SALE") tx.set(db.doc(`platformRevenue/rev_release_order_${orderId}`), { source: "order_collection_fees", kind: "order", orderId, amountNgwee: s.platformFeeNgwee,
     breakdown: { seller_platform_fee: s.platformFeeNgwee }, override: false, at: FieldValue.serverTimestamp() });
+  else if (hold <= 0) back = sellerCutInTx(tx, feeMode, sellerCut(orderId, { ...o, branchId: o.branchId ?? "counter" }, s.sellerNetNgwee, s.platformFeeNgwee));
+  if (hold <= 0) now = s.sellerNetNgwee + back;
   tx.create(releaseGuard("order", orderId), { kind: "order", orderId, riderUid: null, collection: true, by, override: false, at: FieldValue.serverTimestamp() });
   moveState(tx, orderId, o.state, "DELIVERED", { deliveredAt: FieldValue.serverTimestamp(), escrowStatus: "RELEASED", riderPayoutStatus: "NONE",
-    ...(hold > 0 ? { sellerPayoutStatus: "HELD_DISPUTE_WINDOW" } : {}), ...(hold > 0 ? { sellerReleaseAt: Timestamp.fromMillis(Date.now() + hold * 3_600_000) } : {}),
+    ...(hold > 0 ? { sellerPayoutStatus: "HELD_DISPUTE_WINDOW", sellerFeeMode: feeMode } : {}), ...(hold > 0 ? { sellerReleaseAt: Timestamp.fromMillis(Date.now() + hold * 3_600_000) } : {}),
     verification: { method: "pickup_code", by }, completeAfter: Timestamp.fromMillis(Date.now() + Number((cfg as any).disputeWindowHours ?? 24) * 3_600_000) });
-  if (hold <= 0) creditSellerInTx(tx, orderId, o, now, { note: "collected at counter", by, platformFeeNgwee: s.platformFeeNgwee });
+  if (hold <= 0) creditSellerInTx(tx, orderId, o, now, { note: "collected at counter", by, platformFeeNgwee: feeMode === "SALE" ? s.platformFeeNgwee : 0, commissionDeferredNgwee: back });
   return now;
 }
 

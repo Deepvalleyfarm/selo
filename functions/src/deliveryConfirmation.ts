@@ -24,6 +24,7 @@ import {
 } from "./parcel-rules";
 import { sendSms, sendTemplate } from "./sms";
 import { notify, requireAdmin, requireUser, securityEvent, str } from "./util";
+import { sellerCutInTx, sellerFeeMode, type FeeMode } from "./payouts/withdrawalFees";
 
 /* ------------------------------------------------------------------ shared plumbing */
 
@@ -209,6 +210,7 @@ export async function verifyDeliveryCodeCore(inp: VerifyInput, deps: Deps = live
   const code = String(inp.code ?? "").replace(/\D/g, "");
   const pos = await riderPosition(inp.riderUid, inp.position);
   const t = now();
+  const feeMode = await sellerFeeMode(); // seller commission at sale time or at withdrawal (payouts/withdrawalFees.ts)
   const out = await db.runTransaction(async (tx) => {
     const ref = docRef(inp.kind, inp.id);
     // all reads first (Firestore transactions), including the wallet the release may credit
@@ -237,7 +239,7 @@ export async function verifyDeliveryCodeCore(inp: VerifyInput, deps: Deps = live
     }
     // verified → release in the same transaction
     const w = withCover(wSnap.data() ?? {}, coverSnap.data());
-    const post = releaseInTx(tx, inp.kind, inp.id, d, w, cfg, { by: `rider:${inp.riderUid}`, override: false,
+    const post = releaseInTx(tx, inp.kind, inp.id, d, w, cfg, { by: `rider:${inp.riderUid}`, override: false, feeMode,
       verification: { verifiedAt: Timestamp.fromMillis(t), riderGeo: pos.at ?? null, positionSource: pos.source, channel: cur?.channel ?? null, attempts: next?.attempts ?? 1 } });
     return { kind: "released" as const, earnings: post.riderEarningsNgwee, post };
   });
@@ -269,7 +271,7 @@ export function withCover(w: DocumentData, cover: DocumentData | undefined): Doc
 }
 
 export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: DocumentData, w: DocumentData, cfg: PlatformConfig,
-  o: { by: string; override: boolean; reason?: string; verification?: Record<string, unknown> }): ReleasePost {
+  o: { by: string; override: boolean; reason?: string; verification?: Record<string, unknown>; feeMode?: FeeMode }): ReleasePost {
   const v = view(kind, d);
   const riderUid = v.riderUid!;
   const L = (leg: Parameters<typeof writeLedger>[1]["leg"], party: Parameters<typeof writeLedger>[1]["party"], amount: number, extra: Partial<Parameters<typeof writeLedger>[1]> = {}) =>
@@ -292,12 +294,15 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
     revenue.rider_platform_fee = s.riderPlatformFeeNgwee; revenue.hero_bonus = -bonus;
     const sellerPolicy = d.feeSnapshot?.sellerReleaseOn ?? cfg.sellerReleaseOn;
     if (!d.isParcel && d.sellerPayoutStatus === "HELD") {
-      L("platform_fee", "platform", s.platformFeeNgwee, { note: "seller flat fee" }); revenue.seller_platform_fee = s.platformFeeNgwee;
+      const mode: FeeMode = o.feeMode ?? "SALE";
+      // Withdrawal mode: the seller's cut is not taken (or recognised) now; it accrues and is collected on withdrawal.
+      if (mode === "SALE") { L("platform_fee", "platform", s.platformFeeNgwee, { note: "seller flat fee" }); revenue.seller_platform_fee = s.platformFeeNgwee; }
       // Normally already credited at pickup; orders collected before that rule (or under a dispute hold) are credited here.
       if ((sellerPolicy === "delivery_code" || sellerPolicy === "pickup") && (cfg.sellerDisputeHoldHours ?? 0) <= 0) {
-        creditSellerInTx(tx, id, d, s.sellerNetNgwee, { note: "delivery confirmed", by: o.by, platformFeeNgwee: s.platformFeeNgwee });
-        seller = { uid: d.sellerUid, amountNgwee: s.sellerNetNgwee, wallet: "" };
-      } else tx.update(docRef(kind, id), { sellerPayoutStatus: "HELD_DISPUTE_WINDOW",
+        const back = mode === "WITHDRAWAL" ? sellerCutInTx(tx, mode, sellerCut(id, d, s.sellerNetNgwee, s.platformFeeNgwee)) : 0;
+        creditSellerInTx(tx, id, d, s.sellerNetNgwee + back, { note: "delivery confirmed", by: o.by, platformFeeNgwee: mode === "SALE" ? s.platformFeeNgwee : 0, commissionDeferredNgwee: back });
+        seller = { uid: d.sellerUid, amountNgwee: s.sellerNetNgwee + back, wallet: "" };
+      } else tx.update(docRef(kind, id), { sellerPayoutStatus: "HELD_DISPUTE_WINDOW", sellerFeeMode: mode,
         sellerReleaseAt: Timestamp.fromMillis(now() + (cfg.sellerDisputeHoldHours ?? 0) * 3_600_000) });
     }
   }
@@ -505,6 +510,7 @@ export async function overrideDeliveryCore(kind: OrderKind, id: string, admin: {
   if (reason.trim().length < 10) throw new HttpsError("invalid-argument", "Give a reason of at least 10 characters.");
   if (!evidence.length) throw new HttpsError("invalid-argument", "Attach evidence: call log, photo or chat reference.");
   const cfg = await loadConfig();
+  const feeMode = await sellerFeeMode(); // seller commission at sale time or at withdrawal (payouts/withdrawalFees.ts)
   const out = await db.runTransaction(async (tx) => {
     const ref = docRef(kind, id);
     const [snap, guard] = await Promise.all([tx.get(ref), tx.get(releaseGuard(kind, id))]);
@@ -520,7 +526,7 @@ export async function overrideDeliveryCore(kind: OrderKind, id: string, admin: {
       w.pendingNgwee = (w.pendingNgwee ?? 0) + (kind === "parcel" ? d.fees.riderEarningsNgwee : split(d.goodsNgwee, d.deliveryNgwee, d.feeSnapshot).riderNetNgwee);
       w.activeCount = (w.activeCount ?? 0) + 1;
     }
-    const post = releaseInTx(tx, kind, id, d, w, cfg, { by: `admin:${admin.email}`, override: true, reason });
+    const post = releaseInTx(tx, kind, id, d, w, cfg, { by: `admin:${admin.email}`, override: true, reason, feeMode });
     tx.set(db.collection("admin_audit_log").doc(), { action: "delivery.override", kind, orderId: id, actorUid: admin.uid, actorEmail: admin.email, actorRole: admin.role,
       reason, evidence, fromStatus: v.status, riderUid: v.riderUid, riderEarningsNgwee: post.riderEarningsNgwee, at: FieldValue.serverTimestamp() });
     return post;
@@ -619,7 +625,18 @@ export const scheduled_deliveryConfirmation = onSchedule({ schedule: "every 1 mi
     await db.runTransaction(async (tx) => {
       const fresh = (await tx.get(o.ref)).data();
       if (fresh?.sellerPayoutStatus !== "HELD_DISPUTE_WINDOW") return;
-      creditSellerInTx(tx, o.id, fresh, s.sellerNetNgwee, { note: "after dispute hold" });
+      // The mode was fixed when the order was delivered (sale-time revenue was already recorded then in SALE mode).
+      const back = fresh.sellerFeeMode === "WITHDRAWAL" ? sellerCutInTx(tx, "WITHDRAWAL", sellerCut(o.id, fresh, s.sellerNetNgwee, s.platformFeeNgwee)) : 0;
+      creditSellerInTx(tx, o.id, fresh, s.sellerNetNgwee + back, { note: "after dispute hold", commissionDeferredNgwee: back });
     });
   }
 });
+
+
+/** The accrual for a marketplace/restaurant order's seller cut; the revenue record is written only when it's collected. */
+export function sellerCut(orderId: string, d: DocumentData, netNgwee: number, cutNgwee: number) {
+  const restaurant = !!d.branchId || !!d.feeSnapshot?.restaurant;
+  return { sellerUid: d.sellerUid, kind: "order", orderId, key: orderId, creditedMinor: netNgwee, cutMinor: cutNgwee, currency: d.currency ?? "ZMW", countryCode: d.countryCode ?? "ZM",
+    revenues: [{ id: `seller_fee_order_${orderId}`, data: { source: restaurant ? "order_collection_fees" : "order_fees", kind: "order", orderId, countryCode: d.countryCode ?? "ZM",
+      currency: d.currency ?? "ZMW", amountNgwee: cutNgwee, breakdown: { seller_platform_fee: cutNgwee } } }], note: restaurant ? "restaurant contract commission" : "seller platform fee" };
+}

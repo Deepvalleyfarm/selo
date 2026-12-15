@@ -26,6 +26,7 @@ import {
 } from "./core";
 import { A, autoConfig, currencyFor, idOf, money, newOrderId, shortName, text, timeline } from "./store";
 import { availableAgainAlert, orderSummary } from "./market";
+import { sellerCutInTx, sellerFeeMode, type FeeMode } from "../payouts/withdrawalFees";
 
 export const PAY = { secrets: [...SMS_SECRETS, LIPILA_API_KEY, SMS_API_KEY, DELIVERY_CODE_SECRET] };
 const now = () => Date.now();
@@ -416,29 +417,35 @@ export const auto_accept = onCall(async (req) => {
  * The release itself, in the caller's transaction: escrow → dealer's Selo Ledger (net), commission and fee → platform,
  * third-party services → owed to each provider. Guarded so it can happen only once.
  */
-function settleInTx(tx: Transaction, id: string, o: any, by: string, lines: QuoteLine[], extra: Record<string, unknown>, to: OrderStatus, guardExists: boolean, force = false) {
+function settleInTx(tx: Transaction, id: string, o: any, by: string, lines: QuoteLine[], extra: Record<string, unknown>, to: OrderStatus, guardExists: boolean, force = false, feeMode: FeeMode = "SALE") {
   if (guardExists) throw new HttpsError("already-exists", "This order was already settled.");
   const s = settlement(lines, o.feeSnapshot);
   const L = (leg: any, party: any, amount: number, x: Record<string, unknown> = {}) => amount > 0 &&
     writeLedger(tx, { kind: "vehicle", orderId: id, type: "RELEASED", leg, party, amountNgwee: amount, by, ...x });
-  L("seller_proceeds", "seller", s.netMinor, { partyUid: o.dealerUid, note: `${o.number} · to Selo Ledger` });
-  L("commission", "platform", s.commissionMinor + s.serviceCommissionMinor);
-  L("platform_fee", "platform", s.platformFeeMinor);
+  // Withdrawal mode: the dealer is credited the full eligible amount; commission + platform fee accrue and are collected on withdrawal.
+  const deferred = feeMode === "WITHDRAWAL";
+  const credited = s.netMinor + (deferred ? s.platformMinor : 0);
+  // What the dealer actually received into the Selo Ledger now (stored on the order and shown in notifications).
+  const out = deferred ? { ...s, netMinor: credited, commissionDeferredMinor: s.platformMinor } : s;
+  L("seller_proceeds", "seller", credited, { partyUid: o.dealerUid, note: `${o.number} · to Selo Ledger` });
+  if (!deferred) { L("commission", "platform", s.commissionMinor + s.serviceCommissionMinor); L("platform_fee", "platform", s.platformFeeMinor); }
   for (const t of s.thirdParty) {
     L("third_party_service", "provider", t.amountMinor, { note: `${t.label} · ${t.provider}` });
     tx.set(A.payable(id, t.serviceId ?? t.label.replace(/\W+/g, "_").slice(0, 30)), { orderId: id, number: o.number, label: t.label, provider: t.provider, amountMinor: t.amountMinor,
       currency: o.currency, countryCode: o.countryCode, status: "OWED", createdAtMs: now() });
   }
-  const inc = FieldValue.increment(s.netMinor);
+  const inc = FieldValue.increment(credited);
   tx.set(db.doc(`sellerStats/${o.dealerUid}`), { earningsNgwee: inc, todayNgwee: inc, monthNgwee: inc, monthOrders: FieldValue.increment(1), lastCreditAt: FieldValue.serverTimestamp() }, { merge: true });
   tx.set(db.doc(`ledgers/${o.dealerUid}/entries/vehicle_${id}`), { type: "sale_credit", kind: "vehicle", orderId: id, gross: s.vehicleMinor + s.dealerServicesMinor,
-    platformFee: s.platformMinor, commission: s.commissionMinor + s.serviceCommissionMinor, net: s.netMinor, item: o.vehicleTitle, currency: o.currency, note: `${o.number} · vehicle sale`, at: FieldValue.serverTimestamp() });
-  tx.set(db.doc(`platformRevenue/rev_release_vehicle_${id}`), { source: "vehicle_sales", kind: "vehicle", orderId: id, countryCode: o.countryCode, currency: o.currency, amountNgwee: s.platformMinor,
-    breakdown: { commission: s.commissionMinor, service_commission: s.serviceCommissionMinor, platform_fee: s.platformFeeMinor }, at: FieldValue.serverTimestamp() });
-  tx.create(db.doc(`escrow_releases/vehicle_${id}`), { kind: "vehicle", orderId: id, dealerUid: o.dealerUid, netMinor: s.netMinor, by, at: FieldValue.serverTimestamp() });
-  moveOrder(tx, id, o.status, to, { escrowStatus: to === "PARTLY_REFUNDED" ? "PARTLY_REFUNDED" : "RELEASED", settlement: s, settledAtMs: now(), closedAtMs: now(), disputeOpen: false, ...extra }, by, force ? "ESCROW_RELEASED_BY_SELONACHIPA" : "ESCROW_RELEASED", force);
+    platformFee: deferred ? 0 : s.platformMinor, commission: deferred ? 0 : s.commissionMinor + s.serviceCommissionMinor, net: credited, balanceDelta: credited,
+    commissionDeferredMinor: deferred ? s.platformMinor : 0, item: o.vehicleTitle, currency: o.currency, note: `${o.number} · vehicle sale`, at: FieldValue.serverTimestamp() });
+  sellerCutInTx(tx, feeMode, { sellerUid: o.dealerUid, kind: "vehicle", orderId: id, key: id, creditedMinor: s.netMinor, cutMinor: s.platformMinor, currency: o.currency, countryCode: o.countryCode,
+    note: "vehicle commission + platform fee", revenues: [{ id: `rev_release_vehicle_${id}`, data: { source: "vehicle_sales", kind: "vehicle", orderId: id, countryCode: o.countryCode, currency: o.currency,
+      amountNgwee: s.platformMinor, breakdown: { commission: s.commissionMinor, service_commission: s.serviceCommissionMinor, platform_fee: s.platformFeeMinor } } }] });
+  tx.create(db.doc(`escrow_releases/vehicle_${id}`), { kind: "vehicle", orderId: id, dealerUid: o.dealerUid, netMinor: credited, by, at: FieldValue.serverTimestamp() });
+  moveOrder(tx, id, o.status, to, { escrowStatus: to === "PARTLY_REFUNDED" ? "PARTLY_REFUNDED" : "RELEASED", settlement: out, settledAtMs: now(), closedAtMs: now(), disputeOpen: false, ...extra }, by, force ? "ESCROW_RELEASED_BY_SELONACHIPA" : "ESCROW_RELEASED", force);
   setVehicle(tx, o.vehicleId, to, id);
-  return s;
+  return out;
 }
 
 /**
@@ -453,6 +460,7 @@ export const auto_confirmDelivery = onCall(PAY, async (req) => {
   const o0 = await loadOrder(id);
   if (!isDealer(o0, uid)) throw new HttpsError("not-found", "Order not found.");
   const c = await cfgFor(o0.countryCode);
+  const feeMode = await sellerFeeMode();
   const r = await db.runTransaction(async (tx) => {
     const [os, cs, g] = await Promise.all([tx.get(A.order(id)), tx.get(A.code(id)), tx.get(db.doc(`escrow_releases/vehicle_${id}`))]);
     const o = os.data()!, k = cs.data();
@@ -469,7 +477,7 @@ export const auto_confirmDelivery = onCall(PAY, async (req) => {
       return { ok: false as const, error: locked ? "Wrong code. The code is now locked and SeloNaChipa will review this handover." : `Wrong code. ${c.codeMaxAttempts - attempts} ${c.codeMaxAttempts - attempts === 1 ? "try" : "tries"} left.`, locked };
     }
     tx.update(cs.ref, { used: true, usedAtMs: now(), enc: FieldValue.delete(), iv: FieldValue.delete(), tag: FieldValue.delete() });
-    const s = settleInTx(tx, id, o, uid, o.lines, { completedAtMs: now() }, "COMPLETED", g.exists);
+    const s = settleInTx(tx, id, o, uid, o.lines, { completedAtMs: now() }, "COMPLETED", g.exists, false, feeMode);
     return { ok: true as const, s, o };
   });
   if (!r.ok) {
@@ -484,6 +492,7 @@ export const auto_confirmDelivery = onCall(PAY, async (req) => {
 
 /** Admin release (dispute decided for the dealer, or a locked code reviewed) — same settlement, no code. */
 export async function adminRelease(id: string, by: string, note: string) {
+  const feeMode = await sellerFeeMode();
   const r = await db.runTransaction(async (tx) => {
     const [os, g] = await Promise.all([tx.get(A.order(id)), tx.get(db.doc(`escrow_releases/vehicle_${id}`))]);
     const o = os.data();
@@ -491,7 +500,7 @@ export async function adminRelease(id: string, by: string, note: string) {
     if (o.receivedMinor < o.totalMinor || !["LOCKED"].includes(o.escrowStatus)) throw new HttpsError("failed-precondition", "Only a fully paid order with money locked in escrow can be released.");
     if (!["FUNDED", "HANDOVER_STARTED", "ACCEPTED", "DISPUTED"].includes(o.status)) throw new HttpsError("failed-precondition", "This order can't be released now.");
     // A SeloNaChipa decision may complete the sale from any of these states (no code); the audit trail records who and why.
-    const s = settleInTx(tx, id, o, by, o.lines, { completedAtMs: now(), releasedByAdmin: by, releaseNote: note, hold: null }, "COMPLETED", g.exists, true);
+    const s = settleInTx(tx, id, o, by, o.lines, { completedAtMs: now(), releasedByAdmin: by, releaseNote: note, hold: null }, "COMPLETED", g.exists, true, feeMode);
     return { o, s };
   });
   await notify(r.o.dealerUid, "Sale completed", `${money(r.s.netMinor, r.o.currency)} added to your Selo Ledger (${note}).`, "AUTO_SETTLED", dl(id)).catch(() => undefined);
@@ -501,6 +510,7 @@ export async function adminRelease(id: string, by: string, note: string) {
 
 /** Partial outcome: the buyer gets `refundMinor` back (from the car price first), the rest settles to the dealer. */
 export async function adminPartial(id: string, refundMinor: number, by: string, note: string) {
+  const feeMode = await sellerFeeMode();
   const r = await db.runTransaction(async (tx) => {
     const [os, g, pays] = await Promise.all([tx.get(A.order(id)), tx.get(db.doc(`escrow_releases/vehicle_${id}`)), tx.get(A.payments(id).where("status", "==", "CONFIRMED"))]);
     const o = os.data();
@@ -518,7 +528,7 @@ export async function adminPartial(id: string, refundMinor: number, by: string, 
     writeLedger(tx, { kind: "vehicle", orderId: id, type: "REFUNDED", leg: "refund", party: "payer", partyUid: o.buyerUid, amountNgwee: refundMinor, by, note });
     if (!["FUNDED", "HANDOVER_STARTED", "ACCEPTED", "DISPUTED"].includes(o.status)) throw new HttpsError("failed-precondition", "This order can't be split now.");
     const s = settleInTx(tx, id, o, by, lines.filter((l) => l.amountMinor > 0),
-      { refundedMinor: FieldValue.increment(refundMinor), partialRefundMinor: refundMinor, releaseNote: note, hold: null }, "PARTLY_REFUNDED", g.exists, true);
+      { refundedMinor: FieldValue.increment(refundMinor), partialRefundMinor: refundMinor, releaseNote: note, hold: null }, "PARTLY_REFUNDED", g.exists, true, feeMode);
     const wallet = pays.docs.sort((a, b) => b.get("seq") - a.get("seq"))[0]?.get("msisdn") ?? o.walletMsisdn;
     return { o, s, wallet };
   });

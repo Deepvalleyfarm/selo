@@ -18,6 +18,7 @@ import { db } from "../config";
 import { collectionFailureReason, network, operatorLabel } from "../domain";
 import { disburse } from "../escrow";
 import { writeLedger } from "../ledger";
+import { sellerCutInTx, sellerFeeMode } from "../payouts/withdrawalFees";
 import { isFailed, isSuccessful, lipila } from "../lipila";
 import { notify, requireUser } from "../util";
 import { splitInstallments } from "../auto/core";
@@ -378,6 +379,7 @@ export async function onPropertyPayment(reference: string, ok: boolean, status: 
     return;
   }
   const cfg = await reConfig();
+  const feeMode = await sellerFeeMode();
   const out = await db.runTransaction(async (tx) => {
     const [ts, ps] = await Promise.all([tx.get(R.txn(id)), tx.get(R.payment(id, reference))]);
     const t = ts.data(), p = ps.data();
@@ -416,11 +418,13 @@ export async function onPropertyPayment(reference: string, ok: boolean, status: 
       if (applied > 0) {
         const com = c.commission.rentalBasis === "EACH_PAYMENT" ? rentalCommission(t.commission ?? c.commission, applied) : 0;
         const net = applied - com;
-        writeLedger(tx, { kind: "property", orderId: id, type: "RELEASED", leg: "seller_proceeds", party: "seller", partyUid: t.sellerUid, amountNgwee: net, ref: reference, note: `${id} · rent ${month} · to Selo Ledger` });
-        if (com > 0) writeLedger(tx, { kind: "property", orderId: id, type: "RELEASED", leg: "commission", party: "platform", amountNgwee: com, ref: reference });
-        creditSeller(tx, t, net, `rent_${reference}`, { gross: applied, commission: com, note: `${id} · rent ${month}` });
-        if (com > 0) tx.set(db.doc(`platformRevenue/rev_property_rent_${reference}`), { source: "property_rental_commission", kind: "property", orderId: id, countryCode: t.countryCode, currency: t.currency,
-          amountNgwee: com, breakdown: { rental_commission: com }, at: FieldValue.serverTimestamp() });
+        // Commission: taken now (SALE) or deferred to the landlord's next withdrawal (WITHDRAWAL) — never both.
+        const back = sellerCutInTx(tx, feeMode, { sellerUid: t.sellerUid, kind: "property", orderId: id, key: `rent_${reference}`, creditedMinor: net, cutMinor: com, currency: t.currency, countryCode: t.countryCode,
+          note: "rental commission", revenues: [{ id: `rev_property_rent_${reference}`, data: { source: "property_rental_commission", kind: "property", orderId: id, countryCode: t.countryCode, currency: t.currency,
+            amountNgwee: com, breakdown: { rental_commission: com } } }] });
+        writeLedger(tx, { kind: "property", orderId: id, type: "RELEASED", leg: "seller_proceeds", party: "seller", partyUid: t.sellerUid, amountNgwee: net + back, ref: reference, note: `${id} · rent ${month} · to Selo Ledger` });
+        if (com > 0 && feeMode === "SALE") writeLedger(tx, { kind: "property", orderId: id, type: "RELEASED", leg: "commission", party: "platform", amountNgwee: com, ref: reference });
+        creditSeller(tx, t, net + back, `rent_${reference}`, { gross: applied, commission: com, deferred: back, note: `${id} · rent ${month}` });
         upd.rentPaidMonths = FieldValue.arrayUnion(month);
         upd.rentReceivedMinor = FieldValue.increment(applied);
       }
@@ -449,16 +453,16 @@ export async function onPropertyPayment(reference: string, ok: boolean, status: 
   const received = purpose === "PROPERTY" ? (t.receivedMinor ?? 0) + applied : 0;
   await notify(t.buyerUid, to === "FULLY_PAID" ? "Fully paid — held until completion" : "Payment confirmed",
     purpose === "PROPERTY" ? `${money(applied, t.currency)} confirmed. ${money(received, t.currency)} of ${money(t.priceMinor, t.currency)} paid and held.` : `${money(applied, t.currency)} confirmed for ${label}.`, "RE_PAYMENT", dl(id)).catch(() => undefined);
-  await notify(t.sellerUid, to === "FULLY_PAID" ? "Fully paid" : "Payment received", purpose === "RENT" ? `${money(applied, t.currency)} rent from ${t.buyerName} is in your Selo Ledger (less commission).`
+  await notify(t.sellerUid, to === "FULLY_PAID" ? "Fully paid" : "Payment received", purpose === "RENT" ? `${money(applied, t.currency)} rent from ${t.buyerName} is in your Selo Ledger${feeMode === "SALE" ? " (less commission)" : ""}.`
     : `${t.buyerName} paid ${money(applied, t.currency)} toward ${t.listingTitle}. It's held until completion.${to === "FULLY_PAID" ? " Complete the transfer obligations next." : ""}`, "RE_PAYMENT", dl(id)).catch(() => undefined);
 }
 
 /** Seller's Selo Ledger: balance + statement line (the same structures as every other seller credit). */
-function creditSeller(tx: Transaction, t: any, net: number, key: string, x: { gross: number; commission: number; note: string; countDeal?: boolean }) {
+function creditSeller(tx: Transaction, t: any, net: number, key: string, x: { gross: number; commission: number; note: string; countDeal?: boolean; deferred?: number }) {
   const inc = FieldValue.increment(net);
   tx.set(db.doc(`sellerStats/${t.sellerUid}`), { earningsNgwee: inc, todayNgwee: inc, monthNgwee: inc, ...(x.countDeal ? { monthOrders: FieldValue.increment(1) } : {}), lastCreditAt: FieldValue.serverTimestamp() }, { merge: true });
   tx.set(db.doc(`ledgers/${t.sellerUid}/entries/property_${key}`), { type: "sale_credit", kind: "property", orderId: t.id ?? t.number, gross: x.gross, commission: x.commission, platformFee: x.commission,
-    net, item: t.listingTitle, currency: t.currency, note: x.note, at: FieldValue.serverTimestamp() });
+    net, balanceDelta: net, ...(x.deferred ? { commissionDeferredMinor: x.deferred, commission: 0, platformFee: 0 } : {}), item: t.listingTitle, currency: t.currency, note: x.note, at: FieldValue.serverTimestamp() });
 }
 
 /** Pays money back to a wallet in pieces no bigger than the per-transaction limit (each its own payout; idempotent). */
@@ -614,6 +618,7 @@ export async function reviewRelease(id: string) {
  */
 export async function settleTxn(id: string, by: string, opts: { refundMinor?: number; force?: boolean; auto?: boolean; note?: string } = {}) {
   const cfg = await reConfig();
+  const feeMode = await sellerFeeMode();
   const out = await db.runTransaction(async (tx) => {
     const [ts, guard] = await Promise.all([tx.get(R.txn(id)), tx.get(db.doc(`escrow_releases/property_${id}`))]);
     const t = ts.data();
@@ -645,29 +650,31 @@ export async function settleTxn(id: string, by: string, opts: { refundMinor?: nu
     const wallets = refund > 0 ? await walletsFor(tx, id, refund, t.walletMsisdn ?? null) : []; // last read: everything after this writes
     const L = (leg: any, party: any, amount: number, x: Record<string, unknown> = {}) => amount > 0 && writeLedger(tx, { kind: "property", orderId: id, type: "RELEASED", leg, party, amountNgwee: amount, by, ...x });
     if (refund > 0) writeLedger(tx, { kind: "property", orderId: id, type: "REFUNDED", leg: "refund", party: "payer", partyUid: t.buyerUid, amountNgwee: refund, by, note: opts.note ?? "partial outcome" });
-    const sellerNet = sale.sellerNetMinor + svcSellerNet;
+    const back = sellerCutInTx(tx, feeMode, { sellerUid: t.sellerUid, kind: "property", orderId: id, key: `sale_${id}`, creditedMinor: sale.sellerNetMinor + svcSellerNet,
+      cutMinor: sale.commissionMinor + svcCommission, currency: t.currency, countryCode: t.countryCode, note: t.kind === "SERVICE" ? "service commission" : "property sale commission", revenues: [
+        { id: `rev_release_property_${id}`, data: { source: "property_sales", kind: "property", orderId: id, countryCode: t.countryCode, currency: t.currency, amountNgwee: sale.commissionMinor,
+          partnerSharePct: snap.growthPartnerPct, buyerReferrerPct: snap.buyerReferrerPct, breakdown: { commission: sale.commissionMinor } } },
+        { id: `rev_release_property_svc_${id}`, data: { source: "property_service_commission", kind: "property", orderId: id, countryCode: t.countryCode, currency: t.currency,
+          amountNgwee: svcCommission, breakdown: { service_commission: svcCommission } } }] });
+    const sellerNet = sale.sellerNetMinor + svcSellerNet + back;
     L("seller_proceeds", "seller", sellerNet, { partyUid: t.sellerUid, note: `${id} · to Selo Ledger` });
-    L("commission", "platform", sale.commissionMinor + svcCommission);
+    if (feeMode === "SALE") L("commission", "platform", sale.commissionMinor + svcCommission);
     for (const x of thirdParty) {
       L("third_party_service", "provider", x.amountMinor, { note: `${x.label} · ${x.provider}` });
       tx.set(R.payable(`${id}_${x.id}`), { txnId: id, label: x.label, provider: x.provider, amountMinor: x.amountMinor, currency: t.currency, countryCode: t.countryCode, status: "OWED", createdAtMs: now() });
     }
-    if (sellerNet > 0) creditSeller(tx, { ...t, id }, sellerNet, `sale_${id}`, { gross: releaseProp + (t.servicesReceivedMinor ?? 0), commission: sale.commissionMinor + svcCommission, note: `${id} · ${t.kind === "SERVICE" ? "services" : "property sale"}`, countDeal: true });
-    if (sale.commissionMinor > 0) tx.set(db.doc(`platformRevenue/rev_release_property_${id}`), { source: "property_sales", kind: "property", orderId: id, countryCode: t.countryCode, currency: t.currency,
-      amountNgwee: sale.commissionMinor, partnerSharePct: snap.growthPartnerPct, buyerReferrerPct: snap.buyerReferrerPct, breakdown: { commission: sale.commissionMinor }, at: FieldValue.serverTimestamp() });
-    if (svcCommission > 0) tx.set(db.doc(`platformRevenue/rev_release_property_svc_${id}`), { source: "property_service_commission", kind: "property", orderId: id, countryCode: t.countryCode, currency: t.currency,
-      amountNgwee: svcCommission, breakdown: { service_commission: svcCommission }, at: FieldValue.serverTimestamp() });
+    if (sellerNet > 0) creditSeller(tx, { ...t, id }, sellerNet, `sale_${id}`, { gross: releaseProp + (t.servicesReceivedMinor ?? 0), commission: sale.commissionMinor + svcCommission, deferred: back, note: `${id} · ${t.kind === "SERVICE" ? "services" : "property sale"}`, countDeal: true });
     tx.create(guard.ref, { kind: "property", orderId: id, sellerUid: t.sellerUid, netMinor: sellerNet, refundMinor: refund, by, at: FieldValue.serverTimestamp() });
     const to: TxnStatus = refund > 0 ? "PARTLY_REFUNDED" : "SETTLED";
-    const settlement = { ...sale, refundMinor: refund, servicesMinor: t.servicesReceivedMinor ?? 0, serviceCommissionMinor: svcCommission, serviceSellerNetMinor: svcSellerNet, thirdParty, sellerNetTotalMinor: sellerNet };
+    const settlement = { ...sale, refundMinor: refund, servicesMinor: t.servicesReceivedMinor ?? 0, serviceCommissionMinor: svcCommission, serviceSellerNetMinor: svcSellerNet, thirdParty, sellerNetTotalMinor: sellerNet, commissionDeferredMinor: back };
     move(tx, id, t.status, to, { settlement, settledAtMs: now(), closedAtMs: now(), disputeOpen: false, hold: null, settledBy: by, settleNote: opts.note ?? null, ...(refund > 0 ? { refundedMinor: FieldValue.increment(refund) } : {}) },
       by, opts.force ? "SETTLED_BY_DECISION" : "ESCROW_RELEASED", true);
     if (ls?.exists) tx.update(ls.ref, { status: "SOLD", activeTxnId: null, soldAtMs: now(), updatedAtMs: now() });
     tx.set(R.seller(t.sellerUid), { stats: { completedDeals: FieldValue.increment(1) } }, { merge: true });
     if (t.offerId) tx.update(R.offer(t.offerId), { status: "COMPLETED", updatedAtMs: now() });
-    return { t, sale, refund, wallets, sellerNet };
+    return { t, sale, refund, wallets, sellerNet, back };
   });
-  const { t, sale, refund, wallets, sellerNet } = out;
+  const { t, sale, refund, wallets, sellerNet, back } = out;
   let n = 0;
   for (const [msisdn, a] of wallets) await refundTo(id, `SELO-REF-RE-${id}-PART${++n}`, t.buyerUid, a, msisdn, t.currency, t.countryCode, "property_partial_refund");
   // Growth Network: the buyer's direct referrer earns the locked share of the commission (programme rules, budgets and fraud checks apply).
@@ -678,7 +685,7 @@ export async function settleTxn(id: string, by: string, opts: { refundMinor?: nu
       revenueNgwee: sale.commissionMinor, collectedNgwee: sale.commissionMinor, creditFundedNgwee: 0, currency: t.currency, countryCode: t.countryCode,
       ruleOverride: { l1Pct: pct, capNgwee: Math.floor((sale.commissionMinor * pct) / 100) } }).catch((e) => logger.warn("re growth accrue", String(e)));
   }
-  await notify(t.sellerUid, "Funds released", `${money(sellerNet, t.currency)} for ${t.listingTitle} is in your Selo Ledger.${sale.commissionMinor ? ` Commission ${money(sale.commissionMinor, t.currency)} was deducted as agreed.` : ""}`, "RE_SETTLED", dl(id)).catch(() => undefined);
+  await notify(t.sellerUid, "Funds released", `${money(sellerNet, t.currency)} for ${t.listingTitle} is in your Selo Ledger.${sale.commissionMinor && !back ? ` Commission ${money(sale.commissionMinor, t.currency)} was deducted as agreed.` : ""}`, "RE_SETTLED", dl(id)).catch(() => undefined);
   await notify(t.buyerUid, refund > 0 ? "Partly refunded and settled" : "Transaction settled", refund > 0 ? `${money(refund, t.currency)} is on its way back to you; the rest was released to the seller.` : `${t.listingTitle} is settled. Thank you for using SeloNaChipa. Leave a review for the seller.`, "RE_SETTLED", dl(id)).catch(() => undefined);
   return { sellerNetMinor: sellerNet, commissionMinor: sale.commissionMinor, refundMinor: refund };
 }
@@ -809,6 +816,7 @@ export const re_moveIn = onCall(async (req) => {
   const { uid } = requireUser(req);
   const id = idOf(req.data?.txnId, "transaction");
   if (req.data?.confirm !== true) throw new HttpsError("invalid-argument", "Confirm that you've moved in and received the keys.");
+  const feeMode = await sellerFeeMode();
   const t = await db.runTransaction(async (tx) => {
     const [ts, g] = await Promise.all([tx.get(R.txn(id)), tx.get(db.doc(`escrow_releases/property_${id}_movein`))]);
     const t = ts.data();
@@ -817,12 +825,13 @@ export const re_moveIn = onCall(async (req) => {
     const rentPaid = t.rentMinor * (1 + (t.advanceMonths ?? 0));
     const deposit = Math.min(t.depositMinor ?? 0, t.receivedMinor - rentPaid);
     const com = t.commission?.rentalBasis === "EACH_PAYMENT" ? Math.round((rentPaid * t.commission.rentalPct) / 100) : Math.round((t.rentMinor * (t.commission?.rentalPct ?? 0)) / 100);
-    const net = rentPaid - com;
+    const back = sellerCutInTx(tx, feeMode, { sellerUid: t.sellerUid, kind: "property", orderId: id, key: `movein_${id}`, creditedMinor: rentPaid - com, cutMinor: com, currency: t.currency, countryCode: t.countryCode,
+      note: "rental commission", revenues: [{ id: `rev_property_movein_${id}`, data: { source: "property_rental_commission", kind: "property", orderId: id, countryCode: t.countryCode, currency: t.currency,
+        amountNgwee: com, breakdown: { rental_commission: com } } }] });
+    const net = rentPaid - com + back;
     writeLedger(tx, { kind: "property", orderId: id, type: "RELEASED", leg: "seller_proceeds", party: "seller", partyUid: t.sellerUid, amountNgwee: net, by: uid, note: `${id} · rent on move-in · to Selo Ledger` });
-    if (com > 0) writeLedger(tx, { kind: "property", orderId: id, type: "RELEASED", leg: "commission", party: "platform", amountNgwee: com, by: uid });
-    creditSeller(tx, { ...t, id }, net, `movein_${id}`, { gross: rentPaid, commission: com, note: `${id} · first rent`, countDeal: true });
-    if (com > 0) tx.set(db.doc(`platformRevenue/rev_property_movein_${id}`), { source: "property_rental_commission", kind: "property", orderId: id, countryCode: t.countryCode, currency: t.currency,
-      amountNgwee: com, breakdown: { rental_commission: com }, at: FieldValue.serverTimestamp() });
+    if (com > 0 && feeMode === "SALE") writeLedger(tx, { kind: "property", orderId: id, type: "RELEASED", leg: "commission", party: "platform", amountNgwee: com, by: uid });
+    creditSeller(tx, { ...t, id }, net, `movein_${id}`, { gross: rentPaid, commission: com, deferred: back, note: `${id} · first rent`, countDeal: true });
     tx.create(g.ref, { kind: "property", orderId: id, part: "move_in", netMinor: net, depositHeldMinor: deposit, by: uid, at: FieldValue.serverTimestamp() });
     const month = new Date(t.moveInMs ?? now()).toISOString().slice(0, 7);
     move(tx, id, t.status, "ACTIVE_TENANCY", { movedInAtMs: now(), depositHeldMinor: deposit, rentPaidMonths: [month], tenancyEndsAtMs: (t.moveInMs ?? now()) + (t.months ?? 12) * 30 * DAY }, uid, "TENANT_MOVED_IN");

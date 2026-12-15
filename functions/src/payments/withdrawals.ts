@@ -24,6 +24,7 @@ import { logger } from "firebase-functions/v2";
 import { db, loadConfig } from "../config";
 import { isFailed, isSuccessful, lipila, lipilaConfig, toAccountNumber } from "../lipila";
 import { notify } from "../util";
+import { collectInTx, feeContext, priceAndReserveInTx, releaseInTx, withdrawalIdFor, type FeeSnapshot } from "../payouts/withdrawalFees";
 
 export type WStatus = "REQUESTED" | "PIN_VERIFIED" | "LOCKED" | "SUBMITTED" | "PENDING" | "COMPLETED" | "FAILED" | "MANUAL_REVIEW";
 export const TERMINAL: WStatus[] = ["COMPLETED", "FAILED"];
@@ -55,7 +56,14 @@ export function withdrawBlock(w: { availableNgwee: number; activeWithdrawalId?: 
 export interface WithdrawResult { withdrawalId: string; status: WStatus; amountNgwee: number; message: string }
 
 /** The whole request path (called by the wallet_withdraw callable). */
-export async function requestWithdrawal(uid: string, role: string, pin: string, actor: "rider" | "seller" | "agent", retryOf?: string | null): Promise<WithdrawResult> {
+export async function requestWithdrawal(uid: string, role: string, pin: string, actor: "rider" | "seller" | "agent", retryOf?: string | null, idempotencyKey?: string | null): Promise<WithdrawResult> {
+  // Idempotency: a repeated request with the same key returns the original withdrawal; it never locks or pays twice.
+  const key = typeof idempotencyKey === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(idempotencyKey) ? idempotencyKey : null;
+  if (key) {
+    const prior = (await reqRef(withdrawalIdFor(uid, key)).get()).data();
+    if (prior) return { withdrawalId: withdrawalIdFor(uid, key), status: prior.status, amountNgwee: prior.amount_ngwee ?? 0,
+      message: prior.status === "FAILED" ? prior.error_message ?? "Withdrawal failed" : "This withdrawal was already requested." };
+  }
   const cfg = await loadConfig();
   const minNgwee = Math.round(Number(cfg.minWithdrawal) * 100);
   const w = walletOf(role, uid);
@@ -66,12 +74,13 @@ export async function requestWithdrawal(uid: string, role: string, pin: string, 
   const account = userSnap.get("payoutWallet") as string | undefined;
   if (!account) throw new HttpsError("failed-precondition", "Add your mobile money number under Payout wallet first.");
 
-  // REQUESTED
-  const id = randomUUID();
+  // REQUESTED (create: two racing requests with the same key can't both start)
+  const id = key ? withdrawalIdFor(uid, key) : randomUUID();
   const referenceId = `SELO-WD-${randomUUID()}`;
-  await reqRef(id).set({ user_id: uid, rider_id: role === "RIDER" ? uid : null, role, reference_id: referenceId, lipila_identifier: null, amount_ngwee: available,
+  try { await reqRef(id).create({ user_id: uid, rider_id: role === "RIDER" ? uid : null, role, reference_id: referenceId, lipila_identifier: null, amount_ngwee: available,
     amount: available / 100, currency: "ZMW", account_number: toAccountNumber(account), status: "REQUESTED", lipila_response_raw: null, error_message: null,
-    wallet_doc: w.doc, wallet_field: w.field, retry_of: retryOf ?? null, recon_attempts: 0, created_at: FieldValue.serverTimestamp(), updated_at: FieldValue.serverTimestamp(), resolved_at: null });
+    wallet_doc: w.doc, wallet_field: w.field, retry_of: retryOf ?? null, idempotency_key: key, recon_attempts: 0, created_at: FieldValue.serverTimestamp(), updated_at: FieldValue.serverTimestamp(), resolved_at: null }); }
+  catch (e) { if (key && String((e as { code?: unknown }).code) === "6") throw new HttpsError("already-exists", "This withdrawal was already requested."); throw e; }
   await audit(null, id, uid, null, "REQUESTED", actor, { referenceId, retryOf: retryOf ?? null });
 
   // PIN (server-side, bcrypt). Wrong PIN → no lock, no Lipila call.
@@ -93,16 +102,25 @@ export async function requestWithdrawal(uid: string, role: string, pin: string, 
   await reqRef(id).update({ status: "PIN_VERIFIED", updated_at: FieldValue.serverTimestamp() });
   await audit(null, id, uid, "REQUESTED", "PIN_VERIFIED", actor);
 
-  // LOCK the full balance (one transaction; re-checks the in-flight guard and balance).
+  // Fees (docs/WITHDRAWAL_FEES.md): rules and the seller's category/territory are read first; pricing happens in the lock.
+  const fc = await feeContext(uid, role);
+  // LOCK the full balance (one transaction; re-checks the in-flight guard and balance) and price the deductions on it.
+  let fee: FeeSnapshot | null = null;
   const amount = await db.runTransaction(async (tx) => {
     const s = await tx.get(db.doc(w.doc));
     const bal = (s.get(w.field) as number | undefined) ?? 0;
-    const b = withdrawBlock({ availableNgwee: bal, activeWithdrawalId: s.get("activeWithdrawalId") }, minNgwee);
+    const priced = await priceAndReserveInTx(tx, id, uid, bal, fc);
+    let b = withdrawBlock({ availableNgwee: bal, activeWithdrawalId: s.get("activeWithdrawalId") }, minNgwee);
+    if (!b && priced.snap.netMinor <= 0) b = "Your balance doesn't cover the withdrawal charges yet.";
     if (b) { tx.update(reqRef(id), { status: "FAILED", error_message: b, updated_at: FieldValue.serverTimestamp(), resolved_at: FieldValue.serverTimestamp() });
       audit(tx, id, uid, "PIN_VERIFIED", "FAILED", "system", { reason: b }); return -1; }
     tx.set(db.doc(w.doc), { [w.field]: 0, lockedNgwee: FieldValue.increment(bal), activeWithdrawalId: id }, { merge: true });
-    tx.update(reqRef(id), { status: "LOCKED", amount_ngwee: bal, amount: bal / 100, balance_before: bal, updated_at: FieldValue.serverTimestamp() });
-    audit(tx, id, uid, "PIN_VERIFIED", "LOCKED", "system", { amountNgwee: bal });
+    // The fee snapshot is fixed here: later rule changes never recalculate this withdrawal.
+    tx.update(reqRef(id), { status: "LOCKED", amount_ngwee: bal, amount: bal / 100, balance_before: bal, fee: priced.snap, net_ngwee: priced.snap.netMinor,
+      disburse_ngwee: priced.snap.disburseMinor, updated_at: FieldValue.serverTimestamp() });
+    priced.write();
+    audit(tx, id, uid, "PIN_VERIFIED", "LOCKED", "system", { amountNgwee: bal, netNgwee: priced.snap.netMinor, deductionsNgwee: priced.snap.totalDeductionsMinor });
+    fee = priced.snap;
     return bal;
   });
   if (amount < 0) throw new HttpsError("failed-precondition", "Withdrawal in progress");
@@ -112,7 +130,8 @@ export async function requestWithdrawal(uid: string, role: string, pin: string, 
   await audit(null, id, uid, "LOCKED", "SUBMITTED", "system", { referenceId });
   // Balances are held in the account's own currency (local-currency commerce); kwacha for Zambian accounts.
   const currency = String((await db.doc(`users/${uid}`).get()).get("currency") ?? "ZMW");
-  const r = await lipila.disburse(referenceId, amount, account, `Selonachipa ${role.toLowerCase()} withdrawal - ${uid}`, currency);
+  const sendNgwee = (fee as FeeSnapshot | null)?.disburseMinor ?? amount;
+  const r = await lipila.disburse(referenceId, sendNgwee, account, `Selonachipa ${role.toLowerCase()} withdrawal - ${uid}`, currency);
   const raw = r.raw ?? null;
 
   if (r.ok && /pending/i.test(String(r.lipilaStatus ?? "Pending"))) {
@@ -146,13 +165,20 @@ export async function complete(id: string, raw: unknown, actor: "lipila" | "syst
   const done = await db.runTransaction(async (tx) => {
     const w = (await tx.get(reqRef(id))).data();
     if (!w || !canMove(w.status, "COMPLETED")) return null;
+    const collect = await collectInTx(tx, id, w); // reads first
+    const f = w.fee as FeeSnapshot | undefined;
     tx.set(db.doc(w.wallet_doc), { lockedNgwee: FieldValue.increment(-w.amount_ngwee), activeWithdrawalId: null }, { merge: true });
     tx.update(reqRef(id), { status: "COMPLETED", lipila_callback_raw: raw ?? null, error_message: null, updated_at: FieldValue.serverTimestamp(), resolved_at: FieldValue.serverTimestamp() });
-    tx.set(db.collection(`ledgers/${w.user_id}/entries`).doc(), { type: "withdrawal", gross: w.amount_ngwee, fee: 0, net: w.amount_ngwee, lipilaRef: w.reference_id, withdrawalId: id, at: FieldValue.serverTimestamp() });
+    // The statement line carries every deduction; the withdrawal screens show only the amount and status.
+    tx.set(db.collection(`ledgers/${w.user_id}/entries`).doc(`wd_${id}`), { type: "withdrawal", gross: w.amount_ngwee, commission: f?.commissionMinor ?? 0, withdrawalFee: f?.withdrawalFeeMinor ?? 0,
+      gatewayFee: f?.gatewayFeeMinor ?? 0, gatewayDeductedByGateway: f?.gatewayDeductsItself ?? false, fee: f?.totalDeductionsMinor ?? 0, net: f?.netMinor ?? w.amount_ngwee,
+      balanceDelta: -w.amount_ngwee, destination: w.account_number, status: "COMPLETED", lipilaRef: w.lipila_identifier ?? w.reference_id, reference: w.reference_id, withdrawalId: id,
+      currency: w.currency ?? "ZMW", rulesApplied: f ? Object.fromEntries(Object.entries(f.rules ?? {}).map(([k, r]) => [k, (r as { id: string }).id])) : {}, at: FieldValue.serverTimestamp() });
+    collect();
     audit(tx, id, w.user_id, w.status, "COMPLETED", actor, { ...meta, payload: raw ?? null });
     return w;
   });
-  if (done) await notify(done.user_id, "Withdrawal sent", `ZMW ${(done.amount_ngwee / 100).toFixed(2)} has been sent to ${done.account_number}${done.lipila_identifier ? ` (ref ${done.lipila_identifier})` : ""}.`, "WITHDRAWAL_COMPLETED").catch(() => undefined);
+  if (done) await notify(done.user_id, "Withdrawal sent", `Your withdrawal of ZMW ${(done.amount_ngwee / 100).toFixed(2)} has been sent to ${done.account_number}${done.lipila_identifier ? ` (ref ${done.lipila_identifier})` : ""}. Your statement shows the details.`, "WITHDRAWAL_COMPLETED").catch(() => undefined);
   return !!done;
 }
 
@@ -161,9 +187,11 @@ export async function fail(id: string, message: string, raw: unknown, actor: "li
   const done = await db.runTransaction(async (tx) => {
     const w = (await tx.get(reqRef(id))).data();
     if (!w || !canMove(w.status, "FAILED")) return null;
+    const release = await releaseInTx(tx, id, w); // reads first: nothing is collected on a failed withdrawal
     const locked = ["LOCKED", "SUBMITTED", "PENDING", "MANUAL_REVIEW"].includes(w.status);
     if (locked) tx.set(db.doc(w.wallet_doc), { [w.wallet_field]: FieldValue.increment(w.amount_ngwee), lockedNgwee: FieldValue.increment(-w.amount_ngwee), activeWithdrawalId: null }, { merge: true });
     tx.update(reqRef(id), { status: "FAILED", error_message: message, lipila_callback_raw: raw ?? null, updated_at: FieldValue.serverTimestamp(), resolved_at: FieldValue.serverTimestamp() });
+    release();
     audit(tx, id, w.user_id, w.status, "FAILED", actor, { ...meta, message, payload: raw ?? null, restored: locked });
     return locked ? w : null;
   });

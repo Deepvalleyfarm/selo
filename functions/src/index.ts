@@ -74,3 +74,4 @@ export * from "./country/commerce";
 export * from "./country/localAdmin";
 export * from "./dashboard/admin";
 export * from "./agency/engine";
+export * from "./payouts/withdrawalFees";
