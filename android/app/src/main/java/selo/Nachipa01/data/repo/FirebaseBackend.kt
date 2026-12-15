@@ -906,10 +906,14 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         }
     }
 
-    override suspend fun withdrawFull(pin: String): WithdrawOutcome {
-        val r = call("wallet_withdraw", mapOf("pin" to pin))
+    override suspend fun withdrawFull(pin: String): WithdrawOutcome = withdrawFull(pin, java.util.UUID.randomUUID().toString())
+    override suspend fun withdrawFull(pin: String, idempotencyKey: String): WithdrawOutcome {
+        val r = call("wallet_withdraw", mapOf("pin" to pin, "idempotencyKey" to idempotencyKey))
         return WithdrawOutcome(r["withdrawalId"] as String, r["status"] as? String ?: "PENDING", (r["amountNgwee"] as? Number)?.toLong() ?: 0, r["message"] as? String ?: "")
     }
+    override suspend fun walletStatement(fromMs: Long, toMs: Long): Map<*, *> = call("wallet_statement", mapOf("fromMs" to fromMs, "toMs" to toMs))
+    override suspend fun walletStatementCsv(fromMs: Long, toMs: Long): Pair<String, String> =
+        call("wallet_statement", mapOf("fromMs" to fromMs, "toMs" to toMs, "format" to "csv")).let { (it["filename"] as? String ?: "selo-statement.csv") to (it["csv"] as? String ?: "") }
     override suspend fun studioStart(listingId: String): String? = call("studio_start", mapOf("listingId" to listingId)).let { if (it["started"] == true) null else it["reason"] as? String }
     override suspend fun studioApply(listingId: String, apply: Boolean) { call("studio_apply", mapOf("listingId" to listingId, "apply" to apply)) }
     override suspend fun walletStatus(): WalletStatus {

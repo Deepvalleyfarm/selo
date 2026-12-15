@@ -159,6 +159,7 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("agencySales") { selo.Nachipa01.ui.screens.agent.AgencyScreen(true) { nav.popBackStack() } }
         composable("bluetick") { selo.Nachipa01.ui.screens.seller.BlueTickScreen { nav.popBackStack() } }
         composable("growth") { selo.Nachipa01.ui.screens.account.GrowthScreen { nav.popBackStack() } }
+        composable("statement") { selo.Nachipa01.ui.payments.StatementScreen { nav.popBackStack() } }
         composable("receipts") { selo.Nachipa01.ui.screens.account.ReceiptsScreen(null) { nav.popBackStack() } }
         composable("receipt/{refId}") { e -> selo.Nachipa01.ui.screens.account.ReceiptsScreen(e.arguments?.getString("refId")) { nav.popBackStack() } }
         composable(R.CODE) { e -> DeliveryCodeScreen(e.arguments?.getString("kind") ?: "order", e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }) }

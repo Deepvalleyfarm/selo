@@ -139,6 +139,12 @@ interface Backend {
     suspend fun targetBonus(targetNgwee: Long, weekNetNgwee: Long): TargetBonus? = TargetBonus.demo(targetNgwee, weekNetNgwee)
     /** Full-balance withdrawal (riders, sellers, agents). The server reads the balance; the PIN is checked server-side. */
     suspend fun withdrawFull(pin: String): WithdrawOutcome
+    /** Same, with an idempotency key: retrying the same request (double tap, lost connection) never withdraws twice. */
+    suspend fun withdrawFull(pin: String, idempotencyKey: String): WithdrawOutcome = withdrawFull(pin)
+    /** Selo Ledger statement for a period (server: wallet_statement); withdrawals carry their deductions. */
+    suspend fun walletStatement(fromMs: Long, toMs: Long): Map<*, *> = DemoStatement.statement(fromMs, toMs)
+    /** The same statement as CSV: file name and contents. */
+    suspend fun walletStatementCsv(fromMs: Long, toMs: Long): Pair<String, String> = DemoStatement.csv(fromMs, toMs)
     /** Balance, locked amount, minimum and any in-flight withdrawal (drives the Withdraw button). */
     suspend fun walletStatus(): WalletStatus
     /** Listing Studio: (re)produce the professional version, or switch between studio and original media. */

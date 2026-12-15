@@ -115,6 +115,24 @@ const demoFns: Record<string, (d: any) => unknown> = {
     return { groupBy: d.groupBy ?? "status", totals: { issues: 0 }, issues: [], rows: [row],
       groups: [{ key: "CREDITED", count: 1, purchaseMinor: 1000000, sellerProceedsMinor: 1000000, grossCommissionMinor: 50000, platformFeeMinor: 5000, netCommissionMinor: 45000, paidOutMinor: 0, issues: 0 }] };
   },
+  // Seller withdrawal fees (demo, illustrative values): switch off, a 1% withdrawal fee rule, no gateway fee configured.
+  wfees_config: () => ({ settings: { enabled: false }, labels: {},
+    rules: [{ id: "demo_wfee", component: "WITHDRAWAL_FEE", type: "PERCENT", pct: 1, enabled: true, effectiveFromMs: Date.now() - 864e5, expiresAtMs: null, countryCode: null }],
+    history: [{ id: "h1", ruleId: "demo_wfee", atMs: Date.now() - 864e5, adminEmail: "demo admin", previous: null, next: { component: "WITHDRAWAL_FEE", type: "PERCENT", pct: 1 }, reason: "Demo rule" }] }),
+  wfees_ruleSave: () => ({ id: "demo" }),
+  wfees_settingsSave: (d) => ({ enabled: !!d.enabled }),
+  wfees_dryRun: () => ({ note: "Dry run", rows: [
+    { sellerUid: "demo-seller-1", name: "Demo grocer", sellerCategory: "RETAIL", territoryId: null, countryCode: "ZM", balanceMinor: 120000, lockedMinor: 0, legacyMinor: 80000, commissionableMinor: 40000,
+      commissionMinor: 1000, withdrawalFeeMinor: 1200, gatewayFeeMinor: 0, netMinor: 117800, basis: "ACCRUED" },
+    { sellerUid: "demo-seller-2", name: "Demo restaurant", sellerCategory: "RESTAURANT", territoryId: null, countryCode: "ZM", balanceMinor: 54000, lockedMinor: 0, legacyMinor: 54000, commissionableMinor: 0,
+      commissionMinor: 0, withdrawalFeeMinor: 540, gatewayFeeMinor: 0, netMinor: 53460, basis: "ACCRUED" }] }),
+  wfees_report: (d) => {
+    const row = { id: "wd_demo", sellerUid: "demo-seller-1", role: "SELLER", status: "COMPLETED", reference: "SELO-WD-DEMO", atMs: Date.now() - 864e5, grossMinor: 75000, commissionMinor: 1000,
+      withdrawalFeeMinor: 750, gatewayFeeMinor: 0, netMinor: 73250, category: "RETAIL", territoryId: null, countryCode: "ZM", gateway: "lipila", basis: "ACCRUED" };
+    return { groupBy: d.groupBy ?? "status", rows: [row], issues: [],
+      groups: [{ key: "COMPLETED", count: 1, grossMinor: 75000, commissionMinor: 1000, withdrawalFeeMinor: 750, gatewayFeeMinor: 0, netMinor: 73250, pending: 0, failed: 0 }],
+      totals: { proceedsCreditedMinor: 87000, requests: 1, grossMinor: 75000, commissionMinor: 1000, withdrawalFeeMinor: 750, gatewayFeeMinor: 0, netMinor: 73250, pending: 0, failed: 0 } };
+  },
   admin_growthConfig: () => ({ config: growthDemoCfg, updatedAt: null }),
   admin_growthOverview: () => ({ config: { enabled: true, accrualEnabled: true, campaignsEnabled: true, level2Enabled: false },
     liabilities: { availableNgwee: 1842050, reservedNgwee: 12000, pendingNgwee: 431200, outstandingNgwee: 2285250, debtNgwee: 3400 },

@@ -54,6 +54,10 @@ fun WithdrawSheet(status: WalletStatus, payoutWallet: String?, onClose: (changed
     var result by remember { mutableStateOf<String?>(null) }
     var state by remember { mutableStateOf("PIN") }
     var amount by remember { mutableLongStateOf(status.availableNgwee) }
+    var reference by remember { mutableStateOf<String?>(null) }
+    // One key per withdrawal attempt: a retry after a timeout or a double tap is the same request, never a second payout.
+    val idempotencyKey = remember { java.util.UUID.randomUUID().toString() }
+    val dest = payoutWallet?.let(Validation::maskMsisdn) ?: "your payout wallet"
     // follow the in-flight withdrawal until Lipila confirms it
     LaunchedEffect(state) {
         while (state == "PENDING" || state == "SUBMITTED") {
@@ -61,7 +65,7 @@ fun WithdrawSheet(status: WalletStatus, payoutWallet: String?, onClose: (changed
             val s = runCatching { app.backend.walletStatus() }.getOrNull() ?: continue
             when {
                 s.active == null && s.lockedNgwee == 0L -> { state = if (s.availableNgwee >= amount && amount > 0) "FAILED" else "COMPLETED"
-                    result = if (state == "COMPLETED") "${Fees.formatK(amount)} has been sent to ${payoutWallet?.let(Validation::maskMsisdn) ?: "your wallet"}."
+                    result = if (state == "COMPLETED") "Your withdrawal of ${Fees.formatK(amount)} has been sent to $dest. Your statement shows the details."
                         else "The withdrawal didn't go through and your balance has been restored. Check your notifications for the provider's reason." }
                 s.active?.status == "MANUAL_REVIEW" -> { state = "MANUAL_REVIEW"; result = "We're confirming your withdrawal, this may take a few minutes longer." }
                 s.active?.status == "FAILED" -> { state = "FAILED"; result = s.active.message }
@@ -75,7 +79,7 @@ fun WithdrawSheet(status: WalletStatus, payoutWallet: String?, onClose: (changed
                 when (state) {
                     "PIN" -> {
                         Text(Fees.formatK(amount), fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = Selo.Green)
-                        Text("Your whole available balance goes to ${payoutWallet?.let(Validation::maskMsisdn) ?: "your payout wallet"} by mobile money.", color = Selo.Mute, fontSize = 13.sp)
+                        Text("Your whole available balance goes to $dest by mobile money. Any charges appear on your statement.", color = Selo.Mute, fontSize = 13.sp)
                         Text("Enter your 5-digit PIN to confirm", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         PinInput(pin, { pin = it; error = null }, length = 5, error = error != null)
                         ErrorText(error)
@@ -89,12 +93,16 @@ fun WithdrawSheet(status: WalletStatus, payoutWallet: String?, onClose: (changed
                     "MANUAL_REVIEW" -> NoteBox(result ?: "We're confirming your withdrawal, this may take a few minutes longer.", Tone.WARN)
                     else -> NoteBox(result ?: "The withdrawal failed. Your balance has been restored.", Tone.BRAND)
                 }
+                if (state != "PIN") {
+                    Text("Destination: $dest", color = Selo.Mute, fontSize = 12.sp)
+                    reference?.let { Text("Reference: ${it.takeLast(12).uppercase()}", color = Selo.Mute, fontSize = 12.sp) }
+                }
             }
         },
         confirmButton = {
             if (state == "PIN") Button({ busy = true; error = null; scope.launch {
-                runCatching { app.backend.withdrawFull(pin) }
-                    .onSuccess { r -> amount = r.amountNgwee; state = r.status; result = r.message }
+                runCatching { app.backend.withdrawFull(pin, idempotencyKey) }
+                    .onSuccess { r -> amount = r.amountNgwee; reference = r.id; state = r.status; result = r.message }
                     .onFailure { error = it.message ?: "Something went wrong. Try again."; pin = "" }
                 busy = false } }, enabled = !busy && pin.length == 5, colors = ButtonDefaults.buttonColors(containerColor = Selo.Red)) { Text(if (busy) "Sending…" else "Withdraw") }
             else TextButton({ onClose(true) }) { Text("Close", color = Selo.Red) }

@@ -82,7 +82,8 @@ fun SellerShell(nav: NavHostController, initialTab: String = "home", onLogout: (
                         WalletCard("Selo Ledger", "Your earnings balance", stats.earningsNgwee, listOf(
                             QuickAction(Icons.AutoMirrored.Outlined.Logout, if (wallet?.active != null) "In progress" else "Withdraw") {
                                 val b = wallet?.block; if (b == null && wallet != null) withdrawing = true else app.toast.value = b ?: "Checking your balance…" }, QuickAction(Icons.Outlined.Add, "New listing") { app.resetListingFlow(); nav.navigate("addListing") },
-                            QuickAction(Icons.Outlined.Inventory2, "Orders (${stats.toPack})") { tab = "orders" }))
+                            QuickAction(Icons.Outlined.Inventory2, "Orders (${stats.toPack})") { tab = "orders" },
+                            QuickAction(Icons.Outlined.Receipt, "Statement") { nav.navigate("statement") }))
                         GrowRow(onMarketing = { nav.navigate("marketing") }, onAds = { nav.navigate("adgen") }, onReport = { nav.navigate("report") })
                         MyPromotions(onOpen = { nav.navigate("promotion/${it.id}") })
                         dash?.let { Performance(it) } ?: Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Selo.Red) }
