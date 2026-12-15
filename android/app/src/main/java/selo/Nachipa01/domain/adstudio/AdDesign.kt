@@ -38,10 +38,12 @@ object AdCatalogue {
         Opt("seat", "Seats"), Opt("body", "Body"), Opt("colour", "Colour"), Opt("check", "Other"))
     /** Real estate layouts, in the style of the leading property portals' listing cards, galleries and agent boards. */
     val PROPERTY_LAYOUTS = listOf(Opt("listing_card", "Listing card"), Opt("gallery", "Photo gallery"), Opt("lightbox", "Lightbox"), Opt("just_listed", "Just listed"),
-        Opt("open_house", "Open house"), Opt("to_let", "To let board"), Opt("luxury_estate", "Luxury estate"), Opt("land_plot", "Land & plots"))
+        Opt("open_house", "Open house"), Opt("to_let", "To let board"), Opt("luxury_estate", "Luxury estate"), Opt("land_plot", "Land & plots"),
+        Opt("land_sheet", "Land data sheet"), Opt("farm_board", "Farm board"), Opt("commercial_sheet", "Commercial sheet"))
     /** Icons for a property's facts strip (id|text). */
     val PROPERTY_ICONS = listOf(Opt("bed", "Bedrooms"), Opt("bath", "Bathrooms"), Opt("area", "Floor area"), Opt("plot", "Plot / land"), Opt("park", "Parking"),
-        Opt("floors", "Floors"), Opt("pool", "Pool"), Opt("title", "Title / tenure"), Opt("home", "Units / type"), Opt("key", "Completion / furnishing"), Opt("check", "Other"))
+        Opt("floors", "Floors"), Opt("pool", "Pool"), Opt("title", "Title / tenure"), Opt("home", "Units / type"), Opt("key", "Completion / furnishing"),
+        Opt("water", "Water"), Opt("power", "Electricity"), Opt("road", "Road access"), Opt("check", "Other"))
     val FONTS = listOf(Opt("bold", "Bold"), Opt("condensed", "Condensed"), Opt("elegant", "Elegant serif"), Opt("rounded", "Friendly"), Opt("script", "Script"), Opt("mono", "Tech"))
     val TEXT_ANIMS = listOf(Opt("rise", "Rise"), Opt("pop", "Pop"), Opt("slide", "Slide in"), Opt("fade", "Fade"), Opt("type", "Typewriter"), Opt("none", "None"))
     val COLOURS = listOf("#B3121F", "#E11D48", "#F59E0B", "#FACC15", "#16A34A", "#0D9488", "#2563EB", "#7C3AED", "#111827", "#FFFFFF")
@@ -64,12 +66,14 @@ data class AdText(
     val finance: String = "",
     /** Property ads: open-house date and time typed by the seller (never made up). */
     val event: String = "",
+    /** Property ads: details table as "Label|Value" (land, farm and commercial data sheets), from the listing only. */
+    val rows: List<String> = emptyList(),
 ) {
     val isCar: Boolean get() = layout in CAR_LAYOUT_IDS
     val isProperty: Boolean get() = layout in PROPERTY_LAYOUT_IDS
     companion object {
         val CAR_LAYOUT_IDS = setOf("showroom", "spec_bar", "dealer_sheet", "launch", "price_tag")
-        val PROPERTY_LAYOUT_IDS = setOf("listing_card", "gallery", "lightbox", "just_listed", "open_house", "to_let", "luxury_estate", "land_plot")
+        val PROPERTY_LAYOUT_IDS = setOf("listing_card", "gallery", "lightbox", "just_listed", "open_house", "to_let", "luxury_estate", "land_plot", "land_sheet", "farm_board", "commercial_sheet")
     }
 }
 
@@ -104,7 +108,7 @@ data class AdDesign(
         put("shots", JSONArray(shots.map { s -> JSONObject().put("source", s.source).put("camera", s.camera).put("effects", JSONArray(s.effects)).put("scene", s.scene ?: JSONObject.NULL).put("seconds", s.seconds.toDouble()) }))
         put("text", JSONObject().apply { with(text) { put("brand", brand); put("headline", headline); put("description", description); put("price", price); put("oldPrice", oldPrice); put("offer", offer)
             put("cta", cta); put("details", details); put("layout", layout); put("font", font); put("anim", anim); put("brandColour", brandColour); put("textColour", textColour)
-            put("showPrice", showPrice); put("showButton", showButton); put("specs", JSONArray(specs)); put("features", JSONArray(features)); put("tag", tag); put("finance", finance); put("event", event) } })
+            put("showPrice", showPrice); put("showButton", showButton); put("specs", JSONArray(specs)); put("features", JSONArray(features)); put("tag", tag); put("finance", finance); put("event", event); put("rows", JSONArray(rows)) } })
     }
 
     companion object {
@@ -121,7 +125,7 @@ data class AdDesign(
                 AdText(t.optString("brand"), t.optString("headline"), t.optString("description"), t.optString("price"), t.optString("oldPrice"), t.optString("offer"), t.optString("cta", "Buy now"),
                     t.optString("details"), t.optString("layout", "poster"), t.optString("font", "bold"), t.optString("anim", "rise"), t.optString("brandColour", "#F59E0B"),
                     t.optString("textColour", "#FFFFFF"), t.optBoolean("showPrice", true), t.optBoolean("showButton", true),
-                    t.optJSONArray("specs").strings(), t.optJSONArray("features").strings(), t.optString("tag"), t.optString("finance"), t.optString("event")),
+                    t.optJSONArray("specs").strings(), t.optJSONArray("features").strings(), t.optString("tag"), t.optString("finance"), t.optString("event"), t.optJSONArray("rows").strings()),
                 j.optBoolean("endCard", true), j.optDouble("intensity", 1.0).toFloat(), j.optString("name"))
         }
     }

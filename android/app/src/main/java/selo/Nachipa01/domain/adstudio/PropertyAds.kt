@@ -18,7 +18,26 @@ object PropertyAdDirector {
         val offPlan: Boolean = false, val developmentName: String = "", val propertyUse: String = "", val facilities: List<String> = emptyList(),
         val price: String = "", val wasPrice: String = "", val deposit: String = "", val minMonths: Int? = null, val seller: String = "", val verified: Boolean = false,
         val docsReviewed: Boolean = false, val suburb: String = "", val town: String = "", val province: String = "",
+        // Land, farm and commercial details (blank = not provided)
+        val dimensions: String = "", val road: String = "", val electricity: String = "", val water: String = "", val subdivision: String = "",
+        val zoning: String = "", val tenancy: String = "", val loading: String = "", val storage: String = "", val power: String = "", val suitableFor: String = "",
+        val accessibility: String = "",
+        /** Asking price divided by the listed size, e.g. "≈ K75,000 / acre" (arithmetic on the listing, never an estimate of value). */
+        val pricePer: String = "",
     ) {
+        /** A detail that says something (not blank, "none", "no" or "n/a"). */
+        fun has(v: String) = v.isNotBlank() && !Regex("^(none|no|n/?a|nil|not available)\\b", RegexOption.IGNORE_CASE).containsMatchIn(v.trim())
+        val hasWater get() = has(water) || facilities.any { Regex("borehole|water tank|dam", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+        val hasBorehole get() = facilities.any { it.equals("Borehole", true) } || Regex("borehole", RegexOption.IGNORE_CASE).containsMatchIn(water)
+        val isServiced get() = isLand && has(electricity) && hasWater
+        val isTitled get() = tenure.startsWith("Title deed", true) || tenure.startsWith("Certificate of title", true)
+        val isResidentialLand get() = isLand && !isFarm && (landUse.isBlank() || landUse.equals("Residential", true) || landUse.equals("Mixed use", true))
+        val isCommercialLand get() = isLand && Regex("commercial|industrial|mixed", RegexOption.IGNORE_CASE).containsMatchIn(landUse)
+        private val useText get() = "$title $propertyUse $suitableFor"
+        val isOffice get() = isCommercial && Regex("office", RegexOption.IGNORE_CASE).containsMatchIn(useText)
+        val isWarehouse get() = isCommercial && (category == "INDUSTRIAL" || Regex("warehouse|industrial|factory|storage|depot|workshop", RegexOption.IGNORE_CASE).containsMatchIn(useText))
+        val isRetail get() = isCommercial && Regex("shop|retail|mall|showroom|store|restaurant", RegexOption.IGNORE_CASE).containsMatchIn(useText)
+        val isTenanted get() = isCommercial && has(tenancy) && !Regex("vacant|empty", RegexOption.IGNORE_CASE).containsMatchIn(tenancy)
         val isRent get() = purpose == "RENT"
         val isLand get() = category == "LAND" || category == "AGRICULTURAL"
         val isFarm get() = category == "AGRICULTURAL" || Regex("farm|smallholding|agric", RegexOption.IGNORE_CASE).containsMatchIn(title)
@@ -94,6 +113,42 @@ object PropertyAdDirector {
             fits = { !it.isLand }),
         PropertyStyle(s("re_garden_green", "Garden green", "#FFFFFF", "#F0FDF4", "just_listed", "rounded", "#16A34A", "{title}", "{place}", look = "warm"),
             fits = { it.facilities.any { f -> f.equals("Garden", true) } }, boost = { 2 }),
+
+        // ---------------- Land: data sheets and plot boards, like the leading land marketplaces' listing pages
+        PropertyStyle(s("re_land_sheet", "Land data sheet", "#F7F5EF", "#EDE9DD", "land_sheet", "condensed", "#3F6212", "{kind} {purpose} in {where}", "{place}", "Enquire now", look = "warm"),
+            fits = { it.isLand }, boost = { 7 }),
+        PropertyStyle(s("re_land_build", "Build your dream home", "#FFFFFF", "#F3F4F6", "land_sheet", "rounded", "#B45309", "Build your dream home", "{place}", "Enquire now", look = "bright"),
+            fits = { it.isResidentialLand }, boost = { 6 }),
+        PropertyStyle(s("re_land_serviced", "Serviced plot", "#0F3D2E", "#052E16", "land_plot", "condensed", "#4ADE80", "Serviced plot in {where}", "{place}", "Enquire now", text = "#FFFFFF"),
+            tag = "Water & power", fits = { it.isServiced }, boost = { 8 }),
+        PropertyStyle(s("re_land_titled", "Titled land", "#14532D", "#052E16", "land_plot", "condensed", "#FDE047", "{kind} {purpose} in {where}", "{place}", "Enquire now", text = "#FFFFFF"),
+            tag = "Title deed", fits = { it.isLand && it.isTitled }, boost = { 5 }),
+        PropertyStyle(s("re_land_secure", "Your piece of land", "#0F172A", "#020617", "land_plot", "bold", "#F59E0B", "Your piece of {where}", "{place}", "Enquire now", text = "#FFFFFF",
+            fx = listOf("god_rays"), look = "cinematic"), fits = { it.isLand }, boost = { 3 }),
+        PropertyStyle(s("re_land_commercial", "Commercial land", "#0B1F3A", "#06142A", "land_sheet", "condensed", "#38BDF8", "Commercial land {purpose} in {where}", "{place}", "Arrange a site visit",
+            text = "#FFFFFF"), fits = { it.isCommercialLand }, boost = { 8 }),
+
+        // ---------------- Farms: farm boards with land, water and power tiles
+        PropertyStyle(s("re_farm_board", "Farm board", "#3F2A14", "#1C1208", "farm_board", "condensed", "#A3E635", "{kind} {purpose} in {where}", "{place}", "Arrange a farm visit",
+            text = "#FFFFFF", look = "warm"), fits = { it.isLand }, boost = { if (it.isFarm) 9 else 1 }),
+        PropertyStyle(s("re_farm_water", "Borehole on site", "#0C4A6E", "#082F49", "farm_board", "condensed", "#38BDF8", "{kind} {purpose} in {where}", "{place}", "Arrange a farm visit",
+            text = "#FFFFFF"), tag = "Borehole on site", fits = { it.isLand && it.hasBorehole }, boost = { if (it.isFarm) 8 else 3 }),
+        PropertyStyle(s("re_farm_grow", "Room to grow", "#FEF3C7", "#FDE68A", "land_sheet", "rounded", "#92400E", "Room to grow in {where}", "{place}", "Arrange a farm visit", look = "warm"),
+            fits = { it.isLand }, boost = { if (it.isFarm) 7 else 0 }),
+
+        // ---------------- Commercial: data sheets with a sale/lease bar and key metrics, like the commercial property portals
+        PropertyStyle(s("re_comm_sheet", "Commercial data sheet", "#0F172A", "#020617", "commercial_sheet", "condensed", "#F59E0B", "{title}", "{place}", "Arrange a site visit",
+            text = "#FFFFFF"), fits = { it.isCommercial }, boost = { 7 }),
+        PropertyStyle(s("re_comm_lease", "For lease", "#FFFFFF", "#F3F4F6", "commercial_sheet", "condensed", "#1D4ED8", "{kind} to let in {where}", "{place}", "Arrange a site visit"),
+            tag = "For lease", fits = { it.isCommercial && it.isRent }, boost = { 9 }),
+        PropertyStyle(s("re_comm_office", "Office space", "#111827", "#030712", "commercial_sheet", "bold", "#38BDF8", "Office space in {where}", "{place}", "Arrange a site visit",
+            text = "#FFFFFF", look = "cool"), fits = { it.isOffice }, boost = { 8 }),
+        PropertyStyle(s("re_comm_warehouse", "Warehouse & industrial", "#1C1917", "#0C0A09", "commercial_sheet", "condensed", "#FACC15", "{kind} {purpose} in {where}", "{place}",
+            "Arrange a site visit", text = "#FFFFFF"), fits = { it.isWarehouse }, boost = { 8 }),
+        PropertyStyle(s("re_comm_retail", "Retail & shop", "#FFFFFF", "#FDF2F8", "commercial_sheet", "rounded", "#DB2777", "Retail space in {where}", "{place}", "Arrange a site visit",
+            look = "bright"), fits = { it.isRetail }, boost = { 8 }),
+        PropertyStyle(s("re_comm_tenanted", "Tenanted investment", "#064E3B", "#022C22", "land_sheet", "condensed", "#34D399", "{title}", "{place}", "Request the details", text = "#FFFFFF"),
+            tag = "Tenanted", fits = { it.isTenanted && !it.isRent }, boost = { 7 }),
     )
 
     /** Templates that fit this property, best first. */
@@ -119,6 +174,9 @@ object PropertyAdDirector {
                 if (p.tenure.isNotBlank()) add("title|${p.tenure.substringBefore(" (")}")
                 if (p.survey.isNotBlank()) add("check|${p.survey}")
                 if (p.landUse.isNotBlank()) add("home|${p.landUse}")
+                if (p.hasWater) add("water|${if (p.has(p.water)) p.water.take(18) else "Borehole"}")
+                if (p.has(p.electricity)) add("power|${p.electricity.take(18)}")
+                if (p.has(p.road)) add("road|${p.road.take(18)}")
             }
             p.isCommercial -> {
                 if (p.floorArea.isNotBlank()) add("area|${p.floorArea}")
@@ -141,7 +199,28 @@ object PropertyAdDirector {
                 p.parking?.takeIf { it > 0 }?.let { add("park|$it Parking") }
             }
         }
-    }.take(5)
+    }.take(6)
+
+    /** Details table ("Label|Value") for the land, farm and commercial data sheets — every value is from the listing. */
+    fun rows(p: Property): List<String> = buildList {
+        fun row(label: String, v: String?) { if (v != null && p.has(v)) add("$label|${v.trim().take(40)}") }
+        fun n(label: String, v: Int?, unit: String = "") { if (v != null && v > 0) add("$label|$v$unit") }
+        when {
+            p.isLand -> {
+                row("Size", p.plot); row("Dimensions", p.dimensions); row("Land use", p.landUse); row("Tenure", p.tenure.substringBefore(" ("))
+                row("Survey", p.survey); row("Road access", p.road); row("Water", p.water.ifBlank { if (p.hasBorehole) "Borehole" else "" }); row("Electricity", p.electricity)
+                row("Subdivision", p.subdivision)
+                if (p.isFarm) row("Improvements", p.facilities.filter { it !in listOf("Borehole") }.take(3).joinToString(", "))
+            }
+            p.isCommercial -> {
+                row("Building size", p.floorArea); row("Land size", p.plot); row("Use", p.propertyUse); n("Floors", p.floors); n("Units", p.units)
+                n("Parking", p.parking, " bays"); row("Power", p.power); row("Loading", p.loading); row("Storage", p.storage); row("Zoning", p.zoning)
+                row("Tenancy", p.tenancy); row("Suitable for", p.suitableFor); row("Access", p.accessibility)
+            }
+            p.isDevelopment -> { n("Units", p.units); n("Bedrooms", p.bedrooms); row("Unit size", p.floorArea); row("Completion", p.completion); if (p.offPlan) add("Stage|Off-plan") }
+            else -> { n("Bedrooms", p.bedrooms); n("Bathrooms", p.bathrooms); row("Floor area", p.floorArea); row("Plot", p.plot); n("Parking", p.parking); row("Furnishing", p.furnishing) }
+        }
+    }.take(10)
 
     /** Highlights from the listing's facilities and real statuses only. */
     fun features(p: Property): List<String> = buildList {
@@ -171,11 +250,13 @@ object PropertyAdDirector {
             // The rental deposit is a listing fact; a sale payment estimate is only ever the seller's own words.
             finance = keep?.finance ?: rentTerms(p),
             event = keep?.event ?: "",
+            rows = keep?.rows?.takeIf { it.isNotEmpty() } ?: rows(p),
             price = keep?.price?.takeIf { it.isNotBlank() } ?: p.price,
             oldPrice = keep?.oldPrice?.takeIf { it.isNotBlank() } ?: p.wasPrice,
-            offer = "",
             brand = keep?.brand?.takeIf { it.isNotBlank() } ?: p.seller.take(28),
             details = keep?.details?.takeIf { it.isNotBlank() } ?: p.place.take(60),
+            // the price-per-area line sits under the price on data sheets (finance is the seller's own payment line)
+            offer = p.pricePer,
         ))
 
     fun rentTerms(p: Property): String = if (!p.isRent) "" else listOfNotNull(p.deposit.takeIf { it.isNotBlank() }?.let { "Deposit $it" },
@@ -210,6 +291,19 @@ object PropertyAdDirector {
             deposit = (rent["depositMinor"] as? Number)?.toLong()?.takeIf { it > 0 }?.let { money(it, cur) } ?: "", minMonths = (rent["minMonths"] as? Number)?.toInt(),
             seller = (seller["name"] as? String) ?: (seller["businessName"] as? String) ?: "",
             verified = seller["verified"] == true || badges["verified"] == true, docsReviewed = l["docsReviewed"] == true,
-            suburb = (l["suburb"] as? String).orEmpty(), town = (l["town"] as? String).orEmpty(), province = (l["province"] as? String).orEmpty())
+            suburb = (l["suburb"] as? String).orEmpty(), town = (l["town"] as? String).orEmpty(), province = (l["province"] as? String).orEmpty(),
+            dimensions = str("dimensions"), road = str("roadFrontage").ifBlank { str("roadAccess") }, electricity = str("electricity"), water = str("water"),
+            subdivision = str("subdivision"), zoning = str("zoning"), tenancy = str("tenancy"), loading = str("loading"), storage = str("storage"),
+            power = str("electricityCapacity"), suitableFor = str("suitableFor"), accessibility = str("accessibility"),
+            pricePer = pricePer(price, (sp[when { commercial -> "buildingSize"; category == "LAND" || category == "AGRICULTURAL" -> "landArea"; else -> "" }] as? Map<String, Any?>), cur, period, money))
+    }
+
+    /** "≈ K75,000 / acre" from the asking price and the listed size (land per acre or hectare, commercial per m² or ft²). */
+    fun pricePer(priceMinor: Long?, area: Map<String, Any?>?, cur: String, period: String, money: (Long, String) -> String): String {
+        val v = (area?.get("value") as? Number)?.toDouble() ?: return ""
+        if (priceMinor == null || priceMinor <= 0 || v <= 0 || v == 1.0) return ""
+        val unit = when (area["unit"]) { "acre" -> "acre"; "hectare" -> "ha"; "m2" -> "m²"; "ft2" -> "ft²"; else -> return "" }
+        val per = Math.round(priceMinor / v)
+        return "≈ ${money(per, cur)} / $unit" + period.replace(" / ", " per ").let { if (it.isBlank()) "" else " ${it.trim()}" }
     }
 }

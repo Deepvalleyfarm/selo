@@ -24,6 +24,16 @@ class PropertyAdsTest {
     private val plot = PropertyAdDirector.Property(title = "One acre plot in Chongwe", purpose = "SALE", category = "LAND", plot = "1 acre", tenure = "Title deed (freehold)",
         survey = "Surveyed", landUse = "Residential", price = "K150,000", seller = "Chongwe Land Co", town = "Chongwe")
 
+    private val farm = PropertyAdDirector.Property(title = "Forty hectare farm in Mkushi", purpose = "SALE", category = "AGRICULTURAL", plot = "40 ha", tenure = "Title deed (freehold)",
+        landUse = "Agricultural", water = "Borehole and dam", electricity = "ZESCO single phase", road = "Gravel road, 2 km off the T2", facilities = listOf("Borehole", "Farmhouse", "Barn"),
+        price = "K2,400,000", pricePer = "≈ K60,000 / ha", seller = "Central Farm Agents", town = "Mkushi")
+    private val office = PropertyAdDirector.Property(title = "Office floor on Great East Road", category = "COMMERCIAL", propertyUse = "Offices", floorArea = "650 m²",
+        floors = 1, parking = 18, power = "Three phase, standby generator", zoning = "Commercial", price = "K6,500,000", pricePer = "≈ K10,000 / m²", seller = "Great East Properties", town = "Lusaka")
+    private val warehouse = PropertyAdDirector.Property(title = "Warehouse in Lusaka South industrial area", category = "INDUSTRIAL", floorArea = "2,000 m²", plot = "1.5 acres",
+        loading = "2 dock doors, 6 m eaves", power = "Three phase", parking = 12, price = "K12,000,000", seller = "LS Industrial", town = "Lusaka")
+    private val shopToLet = PropertyAdDirector.Property(title = "Shop on Cha Cha Cha Road", purpose = "RENT", category = "COMMERCIAL", propertyUse = "Retail", floorArea = "120 m²",
+        price = "K18,000 / month", deposit = "K36,000", seller = "Town Lettings", town = "Lusaka")
+
     /** Simple drawn "photos": an exterior, a living room and a garden (no real photos in unit tests). */
     private fun photos(): List<Bitmap> {
         fun pic(sky: Int, wall: Int, ground: Int, roof: Int, interior: Boolean): Bitmap {
@@ -67,10 +77,51 @@ class PropertyAdsTest {
         assertTrue("re_new_price" in PropertyAdDirector.styles(house.copy(wasPrice = "K3,400,000")).map { it.style.id }.take(1))
         assertEquals("re_to_let", PropertyAdDirector.styles(flatToLet).first().style.id)
         assertTrue("re_apartment" in PropertyAdDirector.styles(flatToLet).map { it.style.id }.take(3))
-        assertTrue(PropertyAdDirector.styles(plot).first().style.id in setOf("re_land", "re_farm"))
+        assertTrue(PropertyAdDirector.styles(plot).first().style.id.startsWith("re_land"))
         assertFalse(PropertyAdDirector.styles(plot).any { it.style.id == "re_luxury" })
-        assertEquals("re_commercial", PropertyAdDirector.styles(PropertyAdDirector.Property(title = "Office space in Cairo Road", category = "COMMERCIAL")).first().style.id)
-        assertTrue(PropertyAdDirector.ALL.size >= 18)
+        assertTrue(PropertyAdDirector.styles(PropertyAdDirector.Property(title = "Office space in Cairo Road", category = "COMMERCIAL")).first().style.layout == "commercial_sheet")
+        assertTrue(PropertyAdDirector.ALL.size >= 30)
+    }
+
+    @Test fun landFarmAndCommercialTemplatesFitTheListing() {
+        fun ids(p: PropertyAdDirector.Property) = PropertyAdDirector.styles(p).map { it.style.id }
+        assertEquals("re_farm_board", ids(farm).first())
+        assertTrue("re_farm_water" in ids(farm).take(3))                          // borehole is in the listing
+        assertFalse("re_land_serviced" in ids(plot)); assertFalse("re_farm_water" in ids(plot))   // no water or power listed → never claimed
+        val serviced = plot.copy(water = "Council water", electricity = "ZESCO connected")
+        assertEquals("re_land_serviced", ids(serviced).first())
+        assertTrue("re_land_titled" in ids(plot)); assertFalse("re_land_titled" in ids(plot.copy(tenure = "Customary")))
+        assertEquals("re_comm_office", ids(office).first()); assertEquals("re_comm_warehouse", ids(warehouse).first()); assertEquals("re_comm_lease", ids(shopToLet).first())
+        assertTrue("re_comm_retail" in ids(shopToLet).take(3))
+        assertFalse("re_comm_lease" in ids(office)); assertFalse("re_comm_tenanted" in ids(office))
+        assertTrue("re_comm_tenanted" in ids(office.copy(tenancy = "Let to a bank until 2029")))
+        assertFalse("re_comm_tenanted" in ids(office.copy(tenancy = "Vacant")))
+        assertFalse(ids(house).any { it.startsWith("re_comm_") || it.startsWith("re_farm_") || it.startsWith("re_land_") })
+        // the details table holds only what the listing says
+        assertEquals(listOf("Size|40 ha", "Land use|Agricultural", "Tenure|Title deed", "Road access|Gravel road, 2 km off the T2", "Water|Borehole and dam",
+            "Electricity|ZESCO single phase", "Improvements|Farmhouse, Barn"), PropertyAdDirector.rows(farm))
+        assertEquals(listOf("Size|1 acre", "Land use|Residential", "Tenure|Title deed", "Survey|Surveyed"), PropertyAdDirector.rows(plot))
+        assertEquals("Building size|650 m²", PropertyAdDirector.rows(office).first()); assertTrue("Parking|18 bays" in PropertyAdDirector.rows(office))
+        assertFalse(PropertyAdDirector.rows(office.copy(power = "None")).any { it.startsWith("Power") })
+        val d = PropertyAdDirector.design(farm, 3)
+        assertEquals("farm_board", d.text.layout); assertEquals("≈ K60,000 / ha", d.text.offer); assertEquals(PropertyAdDirector.rows(farm), d.text.rows)
+        val edited = d.copy(text = d.text.copy(rows = listOf("Soil|Red loam")))
+        val again = PropertyAdDirector.restyle(edited, PropertyAdDirector.ALL.first { it.style.id == "re_farm_grow" }, farm)
+        assertEquals(listOf("Soil|Red loam"), again.text.rows)                   // the seller's table survives a template change
+        assertEquals(again.text, AdDesign.fromJson(JSONObject(again.toJson().toString())).text)
+    }
+
+    @Test fun pricePerAreaIsPlainArithmetic() {
+        val money = { m: Long, _: String -> "K%,d".format(m / 100) }
+        assertEquals("≈ K60,000 / ha", PropertyAdDirector.pricePer(240_000_000L, mapOf("value" to 40, "unit" to "hectare"), "ZMW", "", money))
+        assertEquals("≈ K150 / m² per month", PropertyAdDirector.pricePer(1_800_000L, mapOf("value" to 120, "unit" to "m2"), "ZMW", " / month", money))
+        assertEquals("", PropertyAdDirector.pricePer(15_000_000L, mapOf("value" to 1, "unit" to "acre"), "ZMW", "", money))     // same as the price
+        assertEquals("", PropertyAdDirector.pricePer(15_000_000L, mapOf("value" to 3, "unit" to "plots"), "ZMW", "", money))    // unknown unit
+        assertEquals("", PropertyAdDirector.pricePer(null, mapOf("value" to 3, "unit" to "acre"), "ZMW", "", money))
+        val l = mapOf("title" to "Farm", "category" to "AGRICULTURAL", "priceMinor" to 240_000_000L, "currency" to "ZMW",
+            "rawSpecs" to mapOf("landArea" to mapOf("value" to 40, "unit" to "hectare"), "water" to "Borehole", "electricityCapacity" to "11 kV line"))
+        val p = PropertyAdDirector.fromListing(l, money)
+        assertEquals("≈ K60,000 / ha", p.pricePer); assertEquals("Borehole", p.water); assertTrue(p.hasBorehole)
     }
 
     @Test fun designIsFilledAndRoundTrips() {
@@ -116,7 +167,13 @@ class PropertyAdsTest {
         val sheet = Bitmap.createBitmap(tw * cols, th * ((all.size + cols - 1) / cols), Bitmap.Config.ARGB_8888); val sc = Canvas(sheet)
         all.forEachIndexed { i, ps ->
             val p = when { ps.fits(house.copy(wasPrice = "K3,400,000")) && ps.style.id != "re_apartment" -> house.copy(wasPrice = if (ps.style.id == "re_new_price") "K3,400,000" else "")
-                ps.fits(flatToLet) -> flatToLet; ps.fits(plot) -> plot
+                ps.fits(flatToLet) -> flatToLet
+                ps.style.id.startsWith("re_farm") -> farm
+                ps.style.id == "re_land_serviced" -> plot.copy(water = "Council water", electricity = "ZESCO connected", road = "Tarred road", pricePer = "≈ K150,000 / acre")
+                ps.style.id == "re_land_commercial" -> plot.copy(title = "Two acre commercial plot on Kafue Road", landUse = "Commercial", plot = "2 acres", road = "Tarred road frontage")
+                ps.fits(plot) -> plot
+                ps.fits(office) -> office; ps.fits(warehouse) -> warehouse; ps.fits(shopToLet) -> shopToLet
+                ps.style.id == "re_comm_tenanted" -> office.copy(tenancy = "Let to a bank until 2029")
                 else -> PropertyAdDirector.Property(title = "Office park on Great East Road", category = if (ps.style.id == "re_development") "DEVELOPMENT" else "COMMERCIAL",
                     floorArea = "1,200 m²", plot = "2 acres", floors = 3, parking = 40, units = 24, offPlan = true, developmentName = "Acacia Gardens", propertyUse = "Offices",
                     price = "K18,500,000", seller = "Great East Properties", town = "Lusaka") }
@@ -130,7 +187,7 @@ class PropertyAdsTest {
         }
         FileOutputStream(File(out, "_all.png")).use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
         for (layout in AdCatalogue.PROPERTY_LAYOUTS.map { it.id }) for (aspect in listOf("9:16", "1:1", "16:9")) {
-            val base = PropertyAdDirector.design(house, 4)
+            val base = PropertyAdDirector.design(when (layout) { "farm_board" -> farm; "land_sheet" -> plot; "commercial_sheet" -> office; else -> house }, 4)
             val d = base.copy(aspect = aspect, text = base.text.copy(layout = layout, tag = if (layout == "just_listed") "Just listed" else ""))
             val (w, h) = d.size(640); val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); AdRenderer(d, a).draw(Canvas(b), w, h, 3.0f)
             FileOutputStream(File(out, "_format-$layout-${aspect.replace(':', 'x')}.png")).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }

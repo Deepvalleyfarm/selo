@@ -125,6 +125,29 @@ Sellers make a video ad for a property on the phone: **My properties → a listi
   `android/app/build/outputs/adstudio/property/`), and "Selo AI Studio video ad on a property" in
   `functions/rules-test/realestate.integration.test.ts`.
 
+### Land, farm and commercial templates (app 7.35.0)
+
+Three more layouts follow the conventions of the main land, farm and commercial property portals: a photo, then a data sheet of the facts buyers filter on.
+
+| Layout | Used for | What it shows |
+|---|---|---|
+| `land_sheet` (Land data sheet) | Plots, stands, residential and commercial land | Photo, headline, place, price, price per area, a two-column details table (size, dimensions, land use, tenure, survey, road access, water, electricity, subdivision) |
+| `farm_board` (Farm board) | Farms and smallholdings (`AGRICULTURAL`) | Photo with an organic edge, price per hectare or acre, icon tiles for land size, tenure, use, water, electricity and road access |
+| `commercial_sheet` (Commercial sheet) | Offices, warehouses, industrial, retail | Photo, a For sale / For lease bar, price per m², metric tiles (building size, land size, use, floors, units, parking bays, power, loading, storage, zoning, tenancy) |
+
+15 new templates (35 in total) are picked by what the listing says:
+
+- **Land:** Land data sheet, Build your dream home (residential land), Serviced plot (only when the listing gives both water and electricity), Titled land (only when tenure is a title deed or certificate of title), Your piece of land, Commercial land (land use is commercial, industrial or mixed).
+- **Farms:** Farm board, Borehole on site (only when a borehole is listed in facilities or water), Room to grow.
+- **Commercial:** Commercial data sheet, For lease (rent listings), Office space, Warehouse & industrial, Retail & shop, Tenanted investment (only when the listing names a tenant; never for "vacant").
+
+Honesty rules:
+
+- Every badge ("Water & power", "Title deed", "Borehole on site", "Tenanted", "For lease") is shown only when the listing data supports it. A detail of "none", "no" or "n/a" counts as not provided.
+- The price-per-area line ("≈ K60,000 / ha") is the asking price divided by the listed size. It is not a valuation. It is left out when the size is 1, the unit is unknown or there is no price.
+- The details table is filled from the listing. The seller can edit, add or remove rows in the studio (up to 10), and the edits are kept when they switch template.
+- No server change: `re_listing` already returns `rawSpecs` to the owner.
+
 ## 7. Back office: Real Estate Management Centre (`/realestate`)
 
 The centre has these sections:

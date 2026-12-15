@@ -421,10 +421,24 @@ private fun PropertyTextFields(t: AdText, set: (AdText.() -> AdText) -> Unit) {
             IconButton({ set { copy(specs = specs.filterIndexed { j, _ -> j != i }) } }) { Icon(Icons.Outlined.Close, "Remove", tint = Selo.Mute) }
         }
     }
-    if (t.specs.size < 5) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (t.specs.size < 6) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         AdCatalogue.PROPERTY_ICONS.filter { o -> t.specs.none { it.startsWith("${o.id}|") } }.forEach { o -> SeloChip("+ ${o.label}", false) { set { copy(specs = specs + "${o.id}|") } } }
     }
     SeloField("Highlights (one per line)", t.features.joinToString("\n"), { v -> set { copy(features = v.split('\n').map { it.take(34) }.take(6)) } }, singleLine = false)
+    if (t.layout in setOf("land_sheet", "farm_board", "commercial_sheet")) {
+        if (t.offer.startsWith("≈")) Text("Price per area: ${t.offer} — worked out from your listing's price and size.", color = Selo.Mute, fontSize = 11.sp)
+        Text("Details table", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text("Shown on the land, farm and commercial sheets. Filled from your listing; edit or remove anything.", color = Selo.Mute, fontSize = 11.sp)
+        t.rows.forEachIndexed { i, row ->
+            val label = row.substringBefore('|'); val value = row.substringAfter('|', "")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SeloField("Label", label, { v -> set { copy(rows = rows.toMutableList().also { it[i] = "${v.take(20).replace("|", "")}|$value" }) } }, Modifier.weight(0.9f))
+                SeloField("Value", value, { v -> set { copy(rows = rows.toMutableList().also { it[i] = "$label|${v.take(28).replace("|", "")}" }) } }, Modifier.weight(1.1f))
+                IconButton({ set { copy(rows = rows.filterIndexed { j, _ -> j != i }) } }) { Icon(Icons.Outlined.Close, "Remove", tint = Selo.Mute) }
+            }
+        }
+        if (t.rows.size < 10) SeloChip("+ Add a row", false) { set { copy(rows = rows + "|") } }
+    }
 }
 
 /** Car ad fields: badge, finance line, specification strip and highlights. */

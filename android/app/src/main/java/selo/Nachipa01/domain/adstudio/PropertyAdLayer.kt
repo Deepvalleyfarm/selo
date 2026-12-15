@@ -32,7 +32,8 @@ class PropertyAdLayer(private val d: AdDesign, private val a: AdAssets, private 
     private val n = a.sources.size
 
     /** Layouts with a solid panel around the photo (the rest are full-bleed). */
-    val panelled: Boolean get() = x.layout in setOf("listing_card", "gallery")
+    val panelled: Boolean get() = x.layout in setOf("listing_card", "gallery", "land_sheet", "farm_board", "commercial_sheet")
+    private val rows = x.rows.mapNotNull { r -> val l = r.substringBefore('|').trim(); val v = r.substringAfter('|', "").trim(); if (l.isBlank() || v.isBlank()) null else l to v }
 
     /** Where the photo shots are drawn. */
     fun photoRect(w: Int, h: Int): RectF {
@@ -40,6 +41,10 @@ class PropertyAdLayer(private val d: AdDesign, private val a: AdAssets, private 
         return when (x.layout) {
             "listing_card" -> if (wide) RectF(W * 0.03f, H * 0.06f, W * 0.6f, H * 0.94f) else RectF(W * 0.04f, H * (if (H / W > 1.5f) 0.17f else 0.2f), W * 0.96f, H * (if (H / W > 1.5f) 0.57f else 0.655f))
             "gallery" -> if (wide) RectF(0f, 0f, W * 0.56f, H * (if (n >= 2) 0.74f else 1f)) else RectF(0f, 0f, W, H * (if (H / W < 1.15f) (if (n >= 2) 0.36f else 0.44f) else if (n >= 2) 0.45f else 0.54f))
+            "land_sheet", "commercial_sheet", "farm_board" -> if (wide) RectF(0f, 0f, W * 0.52f, H) else {
+                val sq = H / W < 1.15f
+                RectF(0f, 0f, W, H * when (x.layout) { "farm_board" -> if (sq) 0.42f else 0.5f; "commercial_sheet" -> if (sq) 0.34f else 0.4f; else -> if (sq) 0.38f else 0.44f })
+            }
             else -> RectF(0f, 0f, W, H)
         }
     }
@@ -158,6 +163,34 @@ class PropertyAdLayer(private val d: AdDesign, private val a: AdAssets, private 
                 if (cta()) k.button(c, W * 0.2f, min(y + 34 * u, H - 150 * u), W * 0.6f, 84 * u, u, t, 5, accent, onAccent())
                 footer(c, W, H, u, t, 0xB3FFFFFF.toInt(), inset = 40 * u)
             }
+            "land_sheet", "commercial_sheet", "farm_board" -> {
+                val left = if (wide) W * 0.56f else W * 0.05f; val cw = if (wide) W * 0.41f else W * 0.9f
+                var y = if (wide) H * 0.06f else pr.bottom
+                if (x.layout == "farm_board" && !wide) {   // organic edge over the photo
+                    path.reset(); path.moveTo(0f, pr.bottom - 26 * u)
+                    for (i in 0 until 4) path.quadTo(W * (i + 0.5f) / 4, pr.bottom - 26 * u + (if (i % 2 == 0) -18 else 18) * u, W * (i + 1) / 4, pr.bottom - 26 * u)
+                    path.lineTo(W, pr.bottom + 2 * u); path.lineTo(0f, pr.bottom + 2 * u); path.close(); fill.reset(); fill.isAntiAlias = true; fill.color = panel; c.drawPath(path, fill)
+                }
+                if (x.layout == "commercial_sheet") {
+                    val label = x.tag.ifBlank { if (x.price.contains("/")) "For lease" else "For sale" }
+                    val bh = 72 * u
+                    if (wide) { y = labelBlock(c, label, left, y, 34 * u, u, t, 0) + 22 * u }
+                    else { val e = k.intro(t, 0); fill.reset(); fill.color = accent; fill.alpha = (255 * e).toInt(); c.drawRect(0f, y, W * e, y + bh, fill)
+                        smallCaps(c, label, W * 0.05f, y + bh / 2 + 11 * u, 30 * u, onAccent(), t, 0, W * 0.6f, spacing = 0.18f)
+                        dots(c, W * 0.85f, y + bh / 2, u, t); y += bh }
+                } else {
+                    if (!wide) { tagPill(c, 22 * u, 22 * u, u, t); dots(c, W / 2, pr.bottom - (if (x.layout == "farm_board") 58 else 26) * u, u, t) }
+                    else if (x.tag.isNotBlank()) { tagPill(c, left, y, u, t); y += 74 * u }
+                }
+                val ctaTop = H - (if (wide) 136 else 150) * u
+                y = infoBlock(c, left, y + (if (wide) 0f else 26 * u), cw, u, t)
+                when (x.layout) {
+                    "farm_board" -> tiles(c, specs, left, y + 22 * u, cw, ctaTop - 18 * u, u, t, 3)
+                    else -> table(c, rows.filter { !it.first.startsWith("Price per") }, left, y + 18 * u, cw, ctaTop - 18 * u, u, t, 3, boxed = x.layout == "commercial_sheet")
+                }
+                if (cta()) k.button(c, left, ctaTop, cw, (if (wide) 76 else 92) * u, u, t, 5, accent, onAccent())
+                if (wide) footer(c, W, H, u, t, mute, centreX = left + cw / 2) else footer(c, W, H, u, t, mute)
+            }
             "land_plot" -> {
                 scrim(c, W, H, wide)
                 val left = if (wide) W * 0.05f else W * 0.06f; val cw = if (wide) W * 0.5f else W * 0.88f
@@ -168,7 +201,7 @@ class PropertyAdLayer(private val d: AdDesign, private val a: AdAssets, private 
                     y = k.block(c, area.substringAfter('|'), left, y, cw, 120 * u, black, Color.WHITE, 1, Layout.Alignment.ALIGN_NORMAL, t, 0, true, true, 0f) + 8 * u
                 }
                 val rest = specs.filter { it != area }
-                if (rest.isNotEmpty()) y = pills(c, rest.map { it.substringAfter('|') }, left, y + 6 * u, cw, u, t, 1) + 18 * u
+                if (rest.isNotEmpty()) y = pills(c, rest.take(if (wide) 5 else 4).map { it.substringAfter('|') }, left, y + 6 * u, cw, u, t, 1) + 18 * u
                 y = k.block(c, x.headline, left, y, cw, 42 * u, k.typeface(true), Color.WHITE, 2, Layout.Alignment.ALIGN_NORMAL, t, 2, false, true, 0f)
                 if (x.details.isNotBlank()) { locationLine(c, x.details, left, y + 40 * u, cw, 28 * u, 0xE6FFFFFF.toInt(), t, 2); y += 48 * u }
                 priceAndCta(c, left, y + 20 * u, cw, u, t, 3, Color.WHITE)
@@ -317,7 +350,8 @@ class PropertyAdLayer(private val d: AdDesign, private val a: AdAssets, private 
     private fun split(s: String): Triple<String, String, String> {
         val icon = s.substringBefore('|', "check"); val text = s.substringAfter('|').trim()
         val iconLabel = when (icon) { "area" -> "Floor area"; "plot" -> "Plot"; "title" -> "Tenure"; "park" -> "Parking"; "floors" -> "Floors"; "home" -> if (Regex("^\\d").containsMatchIn(text)) "Units" else "Use"
-            "key" -> "Status"; "pool" -> "Pool"; "bed" -> "Beds"; "bath" -> "Baths"; else -> "" }
+            "key" -> "Status"; "pool" -> "Pool"; "bed" -> "Beds"; "bath" -> "Baths"; "water" -> "Water"; "power" -> "Electricity"; "road" -> "Road access"
+            "check" -> "Survey"; else -> "" }
         if (icon == "area" || icon == "plot") return Triple(icon, text, iconLabel)
         val m = Regex("^([\\d.,]+)\\s+(.+)$").find(text)
         return if (m != null) Triple(icon, m.groupValues[1], m.groupValues[2]) else Triple(icon, text, iconLabel)
@@ -492,6 +526,66 @@ class PropertyAdLayer(private val d: AdDesign, private val a: AdAssets, private 
         c.drawText(s, centreX - tp.measureText(s) / 2, H - 20 * u - inset, tp)
     }
 
+    /** Headline, place, price with the price-per-area line and the seller's payment line, for the data sheets. Returns the bottom. */
+    private fun infoBlock(c: Canvas, left: Float, top: Float, cw: Float, u: Float, t: Float): Float {
+        var y = k.block(c, x.headline, left, top, cw, 44 * u, k.typeface(true), ink, 2, Layout.Alignment.ALIGN_NORMAL, t, 1, false, false, 0f)
+        if (x.details.isNotBlank()) { locationLine(c, x.details, left, y + 40 * u, cw, 28 * u, mute, t, 1); y += 50 * u }
+        if (x.showPrice && x.price.isNotBlank()) y = priceLine(c, left, y + 68 * u, 60 * u, if (isLight(panel)) ink else accent, cw, u, t, 2, oldInline = true)
+        val per = x.offer.takeIf { it.startsWith("≈") }
+        if (per != null && x.showPrice) { line(c, per, left, y + 30 * u, 26 * u, medium, mute, cw, t, 2); y += 38 * u }
+        if (x.finance.isNotBlank()) { line(c, x.finance, left, y + 34 * u, 26 * u, medium, mute, cw, t, 3); y += 40 * u }
+        return y
+    }
+
+    /** Two-column details table (label over value), as many rows as fit; boxed = commercial metric tiles. */
+    private fun table(c: Canvas, items: List<Pair<String, String>>, left: Float, top: Float, cw: Float, bottom: Float, u: Float, t: Float, k0: Int, boxed: Boolean) {
+        if (items.isEmpty()) return
+        val cellH = 84 * u; val gap = if (boxed) 10 * u else 0f
+        val fit = ((bottom - top + gap) / (cellH + gap)).toInt().coerceAtLeast(0) * 2
+        val shown = items.take(fit); if (shown.isEmpty()) return
+        val colW = (cw - gap) / 2
+        val tile = if (isLight(panel)) blend(panel, Color.BLACK, 0.045f) else blend(panel, Color.WHITE, 0.08f)
+        shown.forEachIndexed { i, (label, value) ->
+            val e = k.intro(t, k0 + i / 4); if (e <= 0f) return@forEachIndexed
+            val cx0 = left + (i % 2) * (colW + gap); val cy0 = top + (i / 2) * (cellH + gap) + (1 - e) * 16 * u
+            if (boxed) { fill.reset(); fill.isAntiAlias = true; fill.color = tile; fill.alpha = (255 * e).toInt(); r.set(cx0, cy0, cx0 + colW, cy0 + cellH); c.drawRoundRect(r, 14 * u, 14 * u, fill) }
+            else {
+                stroke.reset(); stroke.isAntiAlias = true; stroke.style = Paint.Style.STROKE; stroke.color = ink; stroke.alpha = (38 * e).toInt(); stroke.strokeWidth = 2 * u
+                c.drawLine(cx0, cy0 + cellH, cx0 + colW - 14 * u, cy0 + cellH, stroke)
+                if (i % 2 == 1) c.drawLine(cx0 - 10 * u, cy0 + 14 * u, cx0 - 10 * u, cy0 + cellH - 14 * u, stroke)
+            }
+            val pad = if (boxed) 18 * u else (if (i % 2 == 1) 8 * u else 0f)
+            tp.reset(); tp.isAntiAlias = true; tp.typeface = black; tp.textSize = 18 * u; tp.letterSpacing = 0.14f; tp.color = if (boxed || !isLight(panel)) mute else accent; tp.alpha = (230 * e).toInt()
+            c.drawText(ellipsize(label.uppercase(), colW - pad * 2), cx0 + pad, cy0 + 32 * u, tp)
+            tp.typeface = Typeface.create("sans-serif", Typeface.BOLD); tp.letterSpacing = 0f; tp.color = ink; tp.alpha = (255 * e).toInt(); tp.textSize = 30 * u
+            while (tp.measureText(value) > colW - pad * 2 && tp.textSize > 21 * u) tp.textSize *= 0.94f
+            c.drawText(ellipsize(value, colW - pad * 2), cx0 + pad, cy0 + 68 * u, tp)
+        }
+    }
+
+    /** Icon tiles in three columns (farm board): land, water, power, tenure, road, use. */
+    private fun tiles(c: Canvas, items: List<String>, left: Float, top: Float, cw: Float, bottom: Float, u: Float, t: Float, k0: Int) {
+        if (items.isEmpty()) return
+        val gap = 12 * u; val cols = 3; val tw = (cw - gap * (cols - 1)) / cols
+        val wantRows = if (items.size > cols) 2 else 1
+        val th = ((bottom - top - gap * (wantRows - 1)) / wantRows).coerceAtMost(128 * u)
+        val fitRows = if (th >= 100 * u) wantRows else ((bottom - top + gap) / (128 * u + gap)).toInt().coerceIn(0, 1)
+        val tile = if (isLight(panel)) blend(panel, Color.BLACK, 0.05f) else blend(panel, Color.WHITE, 0.09f)
+        items.take(fitRows * cols).forEachIndexed { i, s ->
+            val e = k.intro(t, k0 + i / cols); if (e <= 0f) return@forEachIndexed
+            val (icon, value, label) = split(s)
+            val x0 = left + (i % cols) * (tw + gap); val y0 = top + (i / cols) * (th + gap) + (1 - e) * 18 * u
+            fill.reset(); fill.isAntiAlias = true; fill.color = tile; fill.alpha = (255 * e).toInt(); r.set(x0, y0, x0 + tw, y0 + th); c.drawRoundRect(r, 16 * u, 16 * u, fill)
+            val th = if (fitRows == wantRows) th else 128 * u; val sh = th / (128 * u)
+            icon(c, icon, x0 + tw / 2, y0 + 34 * u * sh, 36 * u * sh.coerceAtLeast(0.85f), accent, u, e)
+            tp.reset(); tp.isAntiAlias = true; tp.typeface = black; tp.color = ink; tp.alpha = (255 * e).toInt(); tp.textSize = 27 * u
+            while (tp.measureText(value) > tw - 16 * u && tp.textSize > 16 * u) tp.textSize *= 0.93f
+            val v = ellipsize(value, tw - 16 * u); c.drawText(v, x0 + tw / 2 - tp.measureText(v) / 2, y0 + 86 * u * sh, tp)
+            tp.typeface = medium; tp.color = mute; tp.alpha = (220 * e).toInt(); tp.textSize = 19 * u
+            val l = ellipsize(label, tw - 16 * u); c.drawText(l, x0 + tw / 2 - tp.measureText(l) / 2, y0 + 113 * u * sh, tp)
+        }
+    }
+
     /* ================================================================== property icons (line drawings) */
 
     fun icon(c: Canvas, id: String, cx: Float, cy: Float, size: Float, colour: Int, u: Float, a: Float) {
@@ -537,6 +631,14 @@ class PropertyAdLayer(private val d: AdDesign, private val a: AdAssets, private 
                 path.cubicTo(cx - s * 0.72f, cy - s * 0.75f, cx - s * 0.38f, cy - s * 1.0f, cx, cy - s * 1.0f); path.cubicTo(cx + s * 0.38f, cy - s * 1.0f, cx + s * 0.72f, cy - s * 0.75f, cx + s * 0.72f, cy - s * 0.3f)
                 path.cubicTo(cx + s * 0.72f, cy + s * 0.05f, cx + s * 0.3f, cy + s * 0.45f, cx, cy + s * 0.95f); path.close(); c.drawPath(path, fill)
                 fill.color = if (isLight(colour)) 0xFF111827.toInt() else Color.WHITE; fill.alpha = (255 * a).toInt(); c.drawCircle(cx, cy - s * 0.3f, s * 0.26f, fill) }
+            "water" -> { path.reset(); path.moveTo(cx, cy - s * 0.95f); path.cubicTo(cx + s * 0.25f, cy - s * 0.5f, cx + s * 0.7f, cy, cx + s * 0.7f, cy + s * 0.3f)
+                path.cubicTo(cx + s * 0.7f, cy + s * 0.72f, cx + s * 0.38f, cy + s * 0.95f, cx, cy + s * 0.95f); path.cubicTo(cx - s * 0.38f, cy + s * 0.95f, cx - s * 0.7f, cy + s * 0.72f, cx - s * 0.7f, cy + s * 0.3f)
+                path.cubicTo(cx - s * 0.7f, cy, cx - s * 0.25f, cy - s * 0.5f, cx, cy - s * 0.95f); path.close(); c.drawPath(path, stroke)
+                c.drawArc(RectF(cx - s * 0.4f, cy - s * 0.05f, cx + s * 0.1f, cy + s * 0.65f), 100f, 80f, false, stroke) }
+            "power" -> { path.reset(); path.moveTo(cx + s * 0.15f, cy - s * 0.95f); path.lineTo(cx - s * 0.55f, cy + s * 0.12f); path.lineTo(cx - s * 0.02f, cy + s * 0.12f)
+                path.lineTo(cx - s * 0.15f, cy + s * 0.95f); path.lineTo(cx + s * 0.55f, cy - s * 0.12f); path.lineTo(cx + s * 0.02f, cy - s * 0.12f); path.close(); c.drawPath(path, stroke) }
+            "road" -> { c.drawLine(cx - s * 0.35f, cy - s * 0.9f, cx - s * 0.85f, cy + s * 0.9f, stroke); c.drawLine(cx + s * 0.35f, cy - s * 0.9f, cx + s * 0.85f, cy + s * 0.9f, stroke)
+                for (i in 0 until 3) c.drawLine(cx, cy - s * 0.75f + i * s * 0.6f, cx, cy - s * 0.5f + i * s * 0.6f, stroke) }
             else -> car.specIcon(c, id, cx, cy, size, colour, u, a)
         }
     }
