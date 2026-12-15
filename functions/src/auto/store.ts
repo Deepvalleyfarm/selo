@@ -160,6 +160,8 @@ export function mediaView(v: any) {
     enhanced: v.ad?.status === "APPROVED" ? (v.media?.enhanced ?? []).filter((m: any) => m?.url).map((m: any) => ({ url: m.url, slot: m.slot, label: "AI-enhanced", kind: "AI_ENHANCED" })) : [],
     creatives: v.ad?.status === "APPROVED" ? v.ad?.creatives ?? null : null,
     video: v.media?.videoPath ? { url: publicUrl(v.media.videoPath), label: "Walkaround video (seller's own)" } : null,
+    promo: v.media?.promo?.videoPath ? { url: publicUrl(v.media.promo.videoPath), poster: v.media.promo.posterPath ? publicUrl(v.media.promo.posterPath) : null,
+      label: "Dealer's video ad (made with Selo AI Studio from the dealer's photos)" } : null,
   };
 }
 

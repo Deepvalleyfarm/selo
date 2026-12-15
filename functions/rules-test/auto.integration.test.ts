@@ -509,3 +509,28 @@ describe("25. Super Admin reports reconcile with the underlying transactions", (
     expect((await errOf(call(AD.admin_auto_dealer, as("analyst", { uid: "x" }))))?.code).toBe("permission-denied");
   });
 });
+
+describe("Selo AI Studio video ad on a car", () => {
+  it("only the dealer can attach it; buyers see it labelled apart from the walkaround video; it can be removed", async () => {
+    const d = await dealer(`promo${n++}`);
+    const other = await dealer(`promoX${n++}`);
+    const id = await listCar(d, 150_000);
+    const [video, poster] = await upload(d, 2);
+    // Someone else's uploads, or another dealer, are refused.
+    expect((await errOf(call(M.auto_vehiclePromo, user(other, "SELLER", { vehicleId: id, videoPath: video, posterPath: poster }))))?.code).toBe("permission-denied");
+    const [ov, op] = await upload(other, 2);
+    expect((await errOf(call(M.auto_vehiclePromo, user(d, "SELLER", { vehicleId: id, videoPath: ov, posterPath: op }))))?.code).toBe("invalid-argument");
+    const r = await call(M.auto_vehiclePromo, user(d, "SELLER", { vehicleId: id, videoPath: video, posterPath: poster, design: JSON.stringify({ text: { layout: "showroom" } }) }));
+    expect(r.ok).toBe(true);
+    const v = await vehicle(id);
+    expect(v.media.promo.videoPath).toMatch(new RegExp(`^listing-media/vehicles/${id}/promo-\\d+\\.mp4$`));
+    expect(v.media.videoPath ?? null).toBeNull();   // the seller's own walkaround slot is untouched
+    const b = await buyer(`promoB${n++}`);
+    const view = await call(M.auto_vehicle, user(b, "BUYER", { id }));
+    expect(view.media.promo.url).toContain(encodeURIComponent(v.media.promo.videoPath));
+    expect(view.media.promo.label).toMatch(/video ad/i);
+    expect(view.media.video).toBeNull();
+    await call(M.auto_vehiclePromo, user(d, "SELLER", { vehicleId: id, remove: true }));
+    expect((await call(M.auto_vehicle, user(b, "BUYER", { id }))).media.promo).toBeNull();
+  });
+});

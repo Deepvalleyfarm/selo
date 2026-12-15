@@ -215,6 +215,7 @@ private fun DealerCars(open: (String) -> Unit, tick: Int) {
             if (st in listOf("AVAILABLE", "PAUSED", "DRAFT")) SeloChip("Sold elsewhere", false) { go("sold_elsewhere", "Marked sold") }
             if (st in listOf("AVAILABLE", "PAUSED", "DRAFT", "SOLD")) SeloChip("Archive", false) { go("archive", "Archived") }
             SeloChip("View as buyer", false) { open("car/$id") }
+            SeloChip("Video ad · Selo AI Studio", false) { open("adstudio/vehicle:$id") }
         }
     }
     if (r["vehicles"].l().isEmpty()) Sub("No cars yet. Add your first car — it takes about five minutes.")
@@ -391,6 +392,8 @@ private fun AdStep(id: String?, existing: Map<String, Any?>?, ad: Map<String, An
     var head by remember(ad) { mutableStateOf(ad?.get("ad").m()["headline"].s()) }
     var desc by remember(ad) { mutableStateOf(ad?.get("ad").m()["description"].s()) }
     if (id == null) { NoteBox("Save the car first.", Tone.WARN); return }
+    val app = LocalAppState.current
+    OutlineButton("Make a video ad in Selo AI Studio", sub = "Car dealer templates: showroom hero, stock page, dealer sheet, price tag and more") { app.navRequest.value = "adstudio/vehicle:$id" }
     if (ad == null) {
         Promises(forDealer = true)
         PrimaryButton("Generate my AI advert", sub = "Takes up to a minute. Light and colour only; every claim is checked against your details.", loading = act.busy) {

@@ -48,6 +48,15 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
     private val c1 = col(d.sceneColour); private val c2 = col(d.sceneColour2)
     private val brand = col(d.text.brandColour); private val ink = col(d.text.textColour)
     private var shaderKey = ""; private var vignette: Shader? = null
+    private val car = CarAdLayer(d, object : CarAdLayer.Kit {
+        override fun block(c: Canvas, text: String, left: Float, top: Float, width: Float, size: Float, face: Typeface, colour: Int, maxLines: Int, align: Layout.Alignment,
+                           t: Float, k: Int, upper: Boolean, shadow: Boolean, spacing: Float) = this@AdRenderer.block(c, text, left, top, width, size, face, colour, maxLines, align, t, k, upper, shadow, spacing)
+        override fun button(c: Canvas, left: Float, top: Float, width: Float, height: Float, u: Float, t: Float, k: Int, fill: Int, text: Int) =
+            this@AdRenderer.button(c, left, top, width, height, u, t, k, fillColour = fill, textColour = text)
+        override fun typeface(bold: Boolean) = this@AdRenderer.typeface(bold)
+        override fun intro(t: Float, k: Int) = this@AdRenderer.intro(t, k)
+        override fun sprite(c: Canvas, x: Float, y: Float, radius: Float, colour: Int, a: Float) = drawSprite(c, x, y, radius, colour, a)
+    })
 
     fun draw(c: Canvas, w: Int, h: Int, t: Float) {
         if (shaderKey != "$w×$h") { shaderKey = "$w×$h"; vignette = RadialGradient(w / 2f, h / 2f, hypot(w / 2f, h / 2f), intArrayOf(0, 0, 0x8C000000.toInt()), floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP) }
@@ -181,6 +190,11 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
             "split" -> if (wide) RectF(w * 0.06f, h * 0.14f, w * 0.48f, h * 0.86f) else RectF(w * 0.18f, h * 0.1f, w * 0.82f, h * 0.5f)
             "minimal" -> RectF(w * 0.14f, h * 0.3f, w * 0.86f, h * 0.76f)
             "promo" -> RectF(w * 0.1f, h * 0.27f, w * 0.9f, h * 0.7f)
+            "showroom" -> if (wide) RectF(w * 0.2f, h * 0.3f, w * 0.8f, h * 0.8f) else RectF(w * 0.03f, h * 0.33f, w * 0.97f, h * 0.72f)
+            "spec_bar" -> if (wide) RectF(w * 0.03f, h * 0.1f, w * 0.6f, h * 0.74f) else RectF(w * 0.03f, h * 0.3f, w * 0.97f, h * 0.64f)
+            "dealer_sheet" -> if (wide) RectF(w * 0.03f, h * 0.2f, w * 0.55f, h * 0.7f) else RectF(w * 0.09f, h * 0.185f, w * 0.91f, h * 0.465f)
+            "launch" -> if (wide) RectF(w * 0.46f, h * 0.12f, w * 0.97f, h * 0.7f) else RectF(w * 0.04f, h * 0.37f, w * 0.96f, h * 0.7f)
+            "price_tag" -> if (wide) RectF(w * 0.3f, h * 0.16f, w * 0.97f, h * 0.8f) else RectF(w * 0.04f, h * 0.24f, w * 0.96f, h * 0.62f)
             else -> RectF(w * 0.1f, h * (if (wide) 0.25f else 0.3f), w * 0.9f, h * (if (wide) 0.8f else 0.74f))
         }
     }
@@ -288,7 +302,7 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
                 fill.shader = LinearGradient(0f, H * 0.7f, 0f, H * 0.74f, 0x55FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP); c.drawRect(0f, H * 0.7f, W, H * 0.74f, fill); fill.shader = null
                 bokeh(c, w, h, t, u, 10, warm = true, alphaK = 0.35f)
             }
-            else -> c.drawColor(c1)
+            else -> if (!car.scene(c, w, h, t, scene, u)) c.drawColor(c1)
         }
     }
 
@@ -485,6 +499,7 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
     private fun texts(c: Canvas, w: Int, h: Int, t: Float, u: Float, out: Float) {
         val x = d.text; val W = w.toFloat(); val H = h.toFloat(); val wide = w > h
         val s = c.saveLayerAlpha(0f, 0f, W, H, (out * 255).toInt())
+        if (x.isCar) { car.texts(c, w, h, t, u); c.restoreToCount(s); return }
         when (x.layout) {
             "lower_third" -> {
                 val top = H * 0.64f

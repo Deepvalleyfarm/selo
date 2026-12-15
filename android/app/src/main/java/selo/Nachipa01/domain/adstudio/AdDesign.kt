@@ -28,6 +28,14 @@ object AdCatalogue {
     val LOOKS = listOf(Opt("vivid", "Vivid"), Opt("natural", "Natural"), Opt("warm", "Warm"), Opt("cool", "Cool"), Opt("cinematic", "Cinematic"), Opt("moody", "Moody"),
         Opt("bright", "Bright & airy"), Opt("vintage", "Vintage"), Opt("bw", "Black & white"))
     val LAYOUTS = listOf(Opt("poster", "Poster"), Opt("lower_third", "Lower third"), Opt("promo", "Promo burst"), Opt("minimal", "Minimal luxe"), Opt("split", "Split card"))
+    /** Car-dealer layouts: specification strip, price panel, feature checklist, dealer badge. */
+    val CAR_LAYOUTS = listOf(Opt("showroom", "Showroom hero"), Opt("spec_bar", "Spec bar"), Opt("dealer_sheet", "Dealer sheet"), Opt("launch", "Launch board"), Opt("price_tag", "Price tag"))
+    /** Car scenes, drawn on the phone (no stock photos). */
+    val CAR_SCENES = listOf(Opt("sky_city", "Sky & skyline"), Opt("showroom_floor", "Showroom floor"), Opt("hangar", "Hangar & tarmac"), Opt("road", "Open road"),
+        Opt("dunes", "Dunes"), Opt("night_city", "City at night"), Opt("studio", "White studio"), Opt("spotlight", "Spotlight stage"))
+    /** Icons for the specification strip (id|text). */
+    val SPEC_ICONS = listOf(Opt("year", "Year"), Opt("km", "Mileage"), Opt("gear", "Gearbox"), Opt("fuel", "Fuel"), Opt("engine", "Engine"), Opt("drive", "Drivetrain"),
+        Opt("seat", "Seats"), Opt("body", "Body"), Opt("colour", "Colour"), Opt("check", "Other"))
     val FONTS = listOf(Opt("bold", "Bold"), Opt("condensed", "Condensed"), Opt("elegant", "Elegant serif"), Opt("rounded", "Friendly"), Opt("script", "Script"), Opt("mono", "Tech"))
     val TEXT_ANIMS = listOf(Opt("rise", "Rise"), Opt("pop", "Pop"), Opt("slide", "Slide in"), Opt("fade", "Fade"), Opt("type", "Typewriter"), Opt("none", "None"))
     val COLOURS = listOf("#B3121F", "#E11D48", "#F59E0B", "#FACC15", "#16A34A", "#0D9488", "#2563EB", "#7C3AED", "#111827", "#FFFFFF")
@@ -40,7 +48,18 @@ data class AdText(
     val brand: String = "", val headline: String = "", val description: String = "", val price: String = "", val oldPrice: String = "", val offer: String = "",
     val cta: String = "Buy now", val details: String = "", val layout: String = "poster", val font: String = "bold", val anim: String = "rise",
     val brandColour: String = "#F59E0B", val textColour: String = "#FFFFFF", val showPrice: Boolean = true, val showButton: Boolean = true,
-)
+    /** Car ads: specification strip as "icon|text" (icons from [AdCatalogue.SPEC_ICONS]). */
+    val specs: List<String> = emptyList(),
+    /** Car ads: feature highlights (checklist). Only what the dealer entered. */
+    val features: List<String> = emptyList(),
+    /** Small badge, e.g. "Certified pre-owned", "Demo vehicle", "Just arrived". */
+    val tag: String = "",
+    /** Finance line typed by the dealer, e.g. "From K4,500/month · 20% deposit". Never made up by Selo AI. */
+    val finance: String = "",
+) {
+    val isCar: Boolean get() = layout in CAR_LAYOUT_IDS
+    companion object { val CAR_LAYOUT_IDS = setOf("showroom", "spec_bar", "dealer_sheet", "launch", "price_tag") }
+}
 
 data class AdDesign(
     val aspect: String = "9:16", val shots: List<AdShot> = listOf(AdShot(0)), val scene: String = "poster", val sceneColour: String = "#B3121F",
@@ -73,7 +92,7 @@ data class AdDesign(
         put("shots", JSONArray(shots.map { s -> JSONObject().put("source", s.source).put("camera", s.camera).put("effects", JSONArray(s.effects)).put("scene", s.scene ?: JSONObject.NULL).put("seconds", s.seconds.toDouble()) }))
         put("text", JSONObject().apply { with(text) { put("brand", brand); put("headline", headline); put("description", description); put("price", price); put("oldPrice", oldPrice); put("offer", offer)
             put("cta", cta); put("details", details); put("layout", layout); put("font", font); put("anim", anim); put("brandColour", brandColour); put("textColour", textColour)
-            put("showPrice", showPrice); put("showButton", showButton) } })
+            put("showPrice", showPrice); put("showButton", showButton); put("specs", JSONArray(specs)); put("features", JSONArray(features)); put("tag", tag); put("finance", finance) } })
     }
 
     companion object {
@@ -89,7 +108,8 @@ data class AdDesign(
                 j.optString("sceneColour2", "#1F0A0A"), j.optJSONArray("effects").strings(), j.optString("transition", "flash"), j.optString("look", "vivid"),
                 AdText(t.optString("brand"), t.optString("headline"), t.optString("description"), t.optString("price"), t.optString("oldPrice"), t.optString("offer"), t.optString("cta", "Buy now"),
                     t.optString("details"), t.optString("layout", "poster"), t.optString("font", "bold"), t.optString("anim", "rise"), t.optString("brandColour", "#F59E0B"),
-                    t.optString("textColour", "#FFFFFF"), t.optBoolean("showPrice", true), t.optBoolean("showButton", true)),
+                    t.optString("textColour", "#FFFFFF"), t.optBoolean("showPrice", true), t.optBoolean("showButton", true),
+                    t.optJSONArray("specs").strings(), t.optJSONArray("features").strings(), t.optString("tag"), t.optString("finance")),
                 j.optBoolean("endCard", true), j.optDouble("intensity", 1.0).toFloat(), j.optString("name"))
         }
     }
@@ -159,6 +179,8 @@ object SeloAiDirector {
     fun styles(category: String, title: String): List<Style> {
         val c = "$category $title".lowercase()
         return when {
+            Regex("vehicle|\\bcars?\\b|motor ?vehicle|bakkie|\\bsuv\\b|pick-?up|hatchback|sedan|toyota|nissan|honda|mazda|bmw|mercedes|isuzu|ford ranger|hilux|land cruiser|prado|fortuner").containsMatchIn(c) ->
+                CarAdDirector.ALL.filter { it.fits(CarAdDirector.Car(model = title)) }.map { CarAdDirector.resolved(it, CarAdDirector.Car(model = title)) }
             Regex("ice cream|ice-cream|frozen|juice|drink|soda|water|smoothie|yogh?urt|milkshake|chill|beer").containsMatchIn(c) -> COLD + PROMO
             Regex("fast food|food|chicken|burger|pizza|chips|grill|braai|meat|sausage|nshima|salad|bread|cake|snack|restaurant").containsMatchIn(c) -> FOOD + PROMO
             Regex("hardware|building|construction|nail|cement|roof|pipe|liner|tank|plumb|tool|paint|timber|steel|iron sheet|brick|tile|fenc").containsMatchIn(c) -> HARDWARE + GENERAL.first()

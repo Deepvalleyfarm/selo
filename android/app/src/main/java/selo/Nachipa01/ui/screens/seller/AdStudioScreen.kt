@@ -90,6 +90,9 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
     var exportProgress by remember { mutableStateOf<Float?>(null) }
     var result by remember { mutableStateOf<AdExporter.Result?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
+    // Car dealers: "vehicle:<id>" opens the studio on a car from the dealer's stock, with the car templates.
+    val vehicleId = listingId.removePrefix("vehicle:").takeIf { listingId.startsWith("vehicle:") }
+    var car by remember { mutableStateOf<CarAdDirector.Car?>(null) }
 
     suspend fun rebuildAssets(bitmaps: List<Bitmap>) {
         status = "Selo AI is cutting out your product…"
@@ -100,6 +103,21 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
 
     // Load the listing, its photos, the saved design (phone first, then the one stored with the listing), cut-outs.
     LaunchedEffect(listingId) {
+        if (vehicleId != null) {
+            val v = runCatching { app.backend.auto("auto_vehicle", mapOf("id" to vehicleId)) as? Map<*, *> }.getOrNull()
+            @Suppress("UNCHECKED_CAST") val vm = (v as? Map<String, Any?>).orEmpty()
+            if (vm.isEmpty()) { status = "Couldn't open this car. Check your connection and try again."; return@LaunchedEffect }
+            val c = CarAdDirector.fromVehicle(vm, ::adMoney).also { car = it }
+            val saved = AdDraftStore.load(ctx, listingId)
+            extraUris = saved?.second.orEmpty()
+            @Suppress("UNCHECKED_CAST") val originals = ((vm["media"] as? Map<String, Any?>)?.get("originals") as? List<Map<String, Any?>>).orEmpty()
+            val urls = originals.mapNotNull { it["url"] as? String }
+            val bitmaps = withContext(Dispatchers.IO) { urls.take(5).mapNotNull { loadUrl(it) } + extraUris.mapNotNull { loadUri(ctx, Uri.parse(it)) } }
+            photos = bitmaps
+            if (bitmaps.isEmpty()) { status = "Add a photo of your car to start."; return@LaunchedEffect }
+            design = saved?.first?.also { restored = true } ?: CarAdDirector.design(c, bitmaps.size)
+            rebuildAssets(bitmaps); return@LaunchedEffect
+        }
         val l = runCatching { app.backend.listing(listingId) }.getOrNull()
         listing = l
         val saved = AdDraftStore.load(ctx, listingId)
@@ -139,9 +157,9 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
     fun update(jump: Float? = null, f: AdDesign.() -> AdDesign) { design = design?.f(); if (jump != null) time = jump.coerceIn(0f, (design?.totalSeconds ?: 1f) - 0.05f) }
 
     Column(Modifier.fillMaxSize().background(Color(0xFF0F0F14))) {
-        SeloHeader("Selo AI Ad Studio", listing?.title ?: "Animated ad", onBack = onBack)
+        SeloHeader("Selo AI Ad Studio", car?.fullName?.ifBlank { null } ?: listing?.title ?: "Animated ad", onBack = onBack)
         val d = design; val a = assets
-        if (result != null && d != null) { ResultView(result!!, listingId, d, onEdit = { result = null; playing = true }, onDone = onBack); return@Column }
+        if (result != null && d != null) { ResultView(result!!, listingId, vehicleId, d, onEdit = { result = null; playing = true }, onDone = onBack); return@Column }
         if (d == null || a == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
@@ -170,10 +188,13 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
         }
         Column(Modifier.weight(0.54f).fillMaxWidth().background(Color.White).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (tab) {
-                0 -> StylesTab(d, a, listing) { s -> update(0.2f) { SeloAiDirector.restyle(this, s) }; restored = false }
+                0 -> if (car != null) CarStylesTab(d, a, car!!) { cs -> update(0.2f) { CarAdDirector.restyle(this, cs, car!!) }; restored = false }
+                    else StylesTab(d, a, listing) { s -> update(0.2f) { SeloAiDirector.restyle(this, s) }; restored = false }
                 1 -> {
-                    Group("Scene") { Chips(AdCatalogue.SCENES, d.scene) { id -> update { copy(scene = id, shots = shots.map { it.copy(scene = null) }) } } }
-                    if (d.scene in listOf("colour", "gradient", "poster", "spotlight", "fresh", "party", "sunburst")) {
+                    val carMode = car != null || d.text.isCar
+                    if (carMode) Group("Car scenes") { Chips(AdCatalogue.CAR_SCENES, d.scene) { id -> update { copy(scene = id, shots = shots.map { it.copy(scene = null) }) } } }
+                    Group(if (carMode) "More scenes" else "Scene") { Chips(AdCatalogue.SCENES.filter { s -> !carMode || AdCatalogue.CAR_SCENES.none { it.id == s.id } }, d.scene) { id -> update { copy(scene = id, shots = shots.map { it.copy(scene = null) }) } } }
+                    if (d.scene in listOf("colour", "gradient", "poster", "spotlight", "fresh", "party", "sunburst", "showroom_floor", "road", "night_city")) {
                         Group("Colour") { Swatches(d.sceneColour) { c -> update { copy(sceneColour = c) } } }
                         Group("Second colour") { Swatches(d.sceneColour2) { c -> update { copy(sceneColour2 = c) } } }
                     }
@@ -206,7 +227,7 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
                     }
                     Group("Strength") { Slider(d.intensity, { v -> update { copy(intensity = v) } }, valueRange = 0.4f..1.6f, colors = SliderDefaults.colors(thumbColor = Selo.Red, activeTrackColor = Selo.Red)) }
                 }
-                4 -> TextTab(d) { f -> update(1.6f, f) }
+                4 -> TextTab(d, car != null) { f -> update(1.6f, f) }
                 else -> {
                     Group("Colour look") { Chips(AdCatalogue.LOOKS, d.look) { id -> update { copy(look = id) } } }
                     Group("Format") { Chips(AdCatalogue.ASPECTS, d.aspect) { id -> update { copy(aspect = id) } } }
@@ -225,6 +246,7 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
                 }
             }
             Text("Made on your phone by Selo AI — no data used until you upload it.", color = Selo.Mute, fontSize = 11.sp)
+            if (car != null) Text("Your car is shown as photographed. Selo AI only places it on a drawn scene; the specification, price and highlights come from your listing.", color = Selo.Mute, fontSize = 11.sp)
         }
     }
 }
@@ -256,6 +278,34 @@ private fun StylesTab(d: AdDesign, a: AdAssets, l: selo.Nachipa01.data.model.Lis
     Group("More styles") { StyleRow(more, d, a, onPick) }
 }
 
+/** Car prices on adverts are whole amounts: "K185,000", "KES 1,250,000". */
+internal fun adMoney(minor: Long, code: String): String {
+    val d = Fees.digits(code); var pow = 1L; repeat(d) { pow *= 10 }
+    val whole = "%,d".format(java.util.Locale.UK, minor / pow)
+    return if (code == "ZMW") "K$whole" else "$code $whole"
+}
+
+@Composable
+private fun CarStylesTab(d: AdDesign, a: AdAssets, car: CarAdDirector.Car, onPick: (CarAdDirector.CarStyle) -> Unit) {
+    val all = remember(car) { CarAdDirector.styles(car) }
+    Text("Car dealer templates — showroom heroes, stock pages, dealer sheets and price boards, filled from your car's details. Tap one to try it.", color = Selo.Mute, fontSize = 12.sp)
+    Group("Best for this car") { CarStyleRow(all.take(6), d, a, car, onPick) }
+    Group("More dealer templates") { CarStyleRow(all.drop(6), d, a, car, onPick) }
+}
+
+@Composable
+private fun CarStyleRow(styles: List<CarAdDirector.CarStyle>, d: AdDesign, a: AdAssets, car: CarAdDirector.Car, onPick: (CarAdDirector.CarStyle) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        styles.forEach { cs ->
+            val thumb = remember(cs.style.id, d.text.price, d.text.finance, d.shots.firstOrNull()?.source, a) { styleThumb(CarAdDirector.restyle(d, cs, car).copy(aspect = "4:5"), a) }
+            Column(Modifier.width(120.dp).clickable { onPick(cs) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Image(thumb.asImageBitmap(), cs.style.label, Modifier.size(120.dp, 150.dp).clip(RoundedCornerShape(10.dp)).border(if (d.name == cs.style.label) 3.dp else 0.dp, Selo.Red, RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                Text(cs.style.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+            }
+        }
+    }
+}
+
 @Composable
 private fun StyleRow(styles: List<SeloAiDirector.Style>, d: AdDesign, a: AdAssets, onPick: (SeloAiDirector.Style) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -271,15 +321,17 @@ private fun StyleRow(styles: List<SeloAiDirector.Style>, d: AdDesign, a: AdAsset
 
 private fun styleThumb(d: AdDesign, a: AdAssets): Bitmap {
     val (w, h) = d.size(360); val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-    AdRenderer(d, a).draw(android.graphics.Canvas(b), w, h, 2.2f.coerceAtMost(d.shots.first().seconds - 0.2f)); return b
+    AdRenderer(d, a).draw(android.graphics.Canvas(b), w, h, (if (d.text.isCar) 2.6f else 2.2f).coerceAtMost(d.shots.first().seconds - 0.2f)); return b
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TextTab(d: AdDesign, update: (AdDesign.() -> AdDesign) -> Unit) {
+private fun TextTab(d: AdDesign, forCar: Boolean, update: (AdDesign.() -> AdDesign) -> Unit) {
     val t = d.text
     fun set(f: AdText.() -> AdText) = update { copy(text = text.f()) }
-    Group("Layout") { Chips(AdCatalogue.LAYOUTS, t.layout) { id -> set { copy(layout = id) } } }
+    if (forCar || t.isCar) Group("Car layout") { Chips(AdCatalogue.CAR_LAYOUTS, t.layout) { id -> set { copy(layout = id) } } }
+    Group(if (forCar || t.isCar) "Other layouts" else "Layout") { Chips(AdCatalogue.LAYOUTS, t.layout) { id -> set { copy(layout = id) } } }
+    if (forCar || t.isCar) CarTextFields(t) { f -> set(f) }
     Group("Font") { Chips(AdCatalogue.FONTS, t.font) { id -> set { copy(font = id) } } }
     Group("Text animation") { Chips(AdCatalogue.TEXT_ANIMS, t.anim) { id -> set { copy(anim = id) } } }
     SeloField("Headline", t.headline, { v -> set { copy(headline = v.take(32)) } }, placeholder = "e.g. Crispy goodness")
@@ -292,7 +344,7 @@ private fun TextTab(d: AdDesign, update: (AdDesign.() -> AdDesign) -> Unit) {
         SeloField("Button text", t.cta, { v -> set { copy(cta = v.take(18)) } }, Modifier.weight(1f))
         SeloField("Offer (e.g. -20%)", t.offer, { v -> set { copy(offer = v.take(10)) } }, Modifier.weight(1f))
     }
-    SeloField("Shop / brand name", t.brand, { v -> set { copy(brand = v.take(28)) } })
+    SeloField(if (forCar) "Dealer name" else "Shop / brand name", t.brand, { v -> set { copy(brand = v.take(28)) } })
     SeloField("Details line (location, phone)", t.details, { v -> set { copy(details = v.take(70)) } })
     Group("Accent colour (headline, price, button)") { Swatches(t.brandColour) { c -> set { copy(brandColour = c) } } }
     Group("Text colour") { Swatches(t.textColour) { c -> set { copy(textColour = c) } } }
@@ -300,10 +352,34 @@ private fun TextTab(d: AdDesign, update: (AdDesign.() -> AdDesign) -> Unit) {
         Switch(t.showButton, { v -> set { copy(showButton = v) } }); Text("  Show Buy button", fontSize = 13.sp) }
 }
 
+/** Car ad fields: badge, finance line, specification strip and highlights. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CarTextFields(t: AdText, set: (AdText.() -> AdText) -> Unit) {
+    SeloField("Badge (optional)", t.tag, { v -> set { copy(tag = v.take(26)) } }, placeholder = "e.g. Certified pre-owned, Demo vehicle")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("Just arrived", "Certified pre-owned", "Demo vehicle", "Low mileage", "One owner", "Now reduced").forEach { b -> SeloChip(b, t.tag == b) { set { copy(tag = if (tag == b) "" else b) } } }
+    }
+    SeloField("Finance line (optional)", t.finance, { v -> set { copy(finance = v.take(48)) } }, placeholder = "e.g. From K4,500/month · 20% deposit")
+    Text("Only add finance terms you really offer. Leave it empty if you don't offer finance.", color = Selo.Mute, fontSize = 11.sp)
+    Text("Specification strip", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    t.specs.forEachIndexed { i, sp ->
+        val icon = sp.substringBefore('|', "check"); val txt = sp.substringAfter('|')
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SeloField(AdCatalogue.label(AdCatalogue.SPEC_ICONS, icon), txt, { v -> set { copy(specs = specs.toMutableList().also { it[i] = "$icon|${v.take(22)}" }) } }, Modifier.weight(1f))
+            IconButton({ set { copy(specs = specs.filterIndexed { j, _ -> j != i }) } }) { Icon(Icons.Outlined.Close, "Remove", tint = Selo.Mute) }
+        }
+    }
+    if (t.specs.size < 6) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        AdCatalogue.SPEC_ICONS.filter { o -> t.specs.none { it.startsWith("${o.id}|") } }.forEach { o -> SeloChip("+ ${o.label}", false) { set { copy(specs = specs + "${o.id}|") } } }
+    }
+    SeloField("Highlights (one per line)", t.features.joinToString("\n"), { v -> set { copy(features = v.split('\n').map { it.take(34) }.take(6)) } }, singleLine = false)
+}
+
 /* ---------------------------------------------------------------- result */
 
 @Composable
-private fun ResultView(r: AdExporter.Result, listingId: String, d: AdDesign, onEdit: () -> Unit, onDone: () -> Unit) {
+private fun ResultView(r: AdExporter.Result, listingId: String, vehicleId: String?, d: AdDesign, onEdit: () -> Unit, onDone: () -> Unit) {
     val app = LocalAppState.current; val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }; var msg by remember { mutableStateOf<String?>(null) }; var applied by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -312,12 +388,13 @@ private fun ResultView(r: AdExporter.Result, listingId: String, d: AdDesign, onE
         DisposableEffect(player) { onDispose { player.release() } }
         AndroidView({ PlayerView(it).apply { this.player = player; useController = false } }, Modifier.fillMaxWidth().aspectRatio(r.width / r.height.toFloat()).clip(RoundedCornerShape(12.dp)).background(Color.Black))
         msg?.let { Text(it, fontSize = 13.sp, color = if (applied) Selo.GreenDark else Selo.Red) }
-        PrimaryButton(if (applied) "On your listing ✓" else "Use on my listing", color = Selo.Green, loading = busy, enabled = !busy && !applied) {
+        PrimaryButton(if (applied) (if (vehicleId != null) "On your car advert ✓" else "On your listing ✓") else if (vehicleId != null) "Use on my car advert" else "Use on my listing", color = Selo.Green, loading = busy, enabled = !busy && !applied) {
             busy = true; msg = null
             scope.launch {
                 runCatching {
                     val paths = app.backend.uploadMedia(listOf(Uri.fromFile(r.video), Uri.fromFile(r.poster))) { }
-                    app.backend.motion("motion_applyLocal", mapOf("listingId" to listingId, "videoPath" to paths[0], "posterPath" to paths[1], "design" to d.toJson().toString(), "apply" to true))
+                    if (vehicleId != null) app.backend.auto("auto_vehiclePromo", mapOf("vehicleId" to vehicleId, "videoPath" to paths[0], "posterPath" to paths[1], "design" to d.toJson().toString()))
+                    else app.backend.motion("motion_applyLocal", mapOf("listingId" to listingId, "videoPath" to paths[0], "posterPath" to paths[1], "design" to d.toJson().toString(), "apply" to true))
                 }.onSuccess { applied = true; msg = "Buyers now see this ad on your listing. You can come back and edit it any time." }
                     .onFailure { msg = "Couldn't upload the ad. Check your connection and try again." }
                 busy = false
@@ -327,7 +404,7 @@ private fun ResultView(r: AdExporter.Result, listingId: String, d: AdDesign, onE
             val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", r.video)
             ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share your ad"))
         }
-        if (applied) OutlineButton("Promote it as a Feed Story") { app.navRequest.value = "promote/$listingId/story" }
+        if (applied && vehicleId == null) OutlineButton("Promote it as a Feed Story") { app.navRequest.value = "promote/$listingId/story" }
         OutlineButton("Keep editing") { onEdit() }
         TextButton(onDone) { Text("Done", color = Selo.Mute) }
     }

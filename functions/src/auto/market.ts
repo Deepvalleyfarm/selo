@@ -412,6 +412,31 @@ export async function availableAgainAlert(id: string) {
 }
 
 /** Pause, reactivate, mark sold elsewhere, archive. A car with an active purchase can't be changed or removed. */
+/**
+ * The dealer's promotional video ad from Selo AI Studio (made on the phone from the dealer's own photos and details).
+ * Kept apart from the walkaround video so buyers always know which is the seller's own footage and which is an ad.
+ */
+export const auto_vehiclePromo = onCall(async (req) => {
+  const { uid } = requireUser(req, "SELLER");
+  const id = idOf(req.data?.vehicleId, "vehicle");
+  const ref = A.vehicle(id);
+  const cur = (await ref.get()).data();
+  if (!cur || cur.dealerUid !== uid) throw new HttpsError("permission-denied", "That isn't your listing.");
+  if (req.data?.remove === true) { await ref.update({ "media.promo": null, updatedAtMs: now() }); return { ok: true, removed: true }; }
+  const videoPath = String(req.data?.videoPath ?? ""), posterPath = String(req.data?.posterPath ?? "");
+  if (!ownsUpload(uid, videoPath) || !ownsUpload(uid, posterPath)) throw new HttpsError("invalid-argument", "Upload the ad first.");
+  const design = typeof req.data?.design === "string" ? req.data.design.slice(0, 20_000) : null;
+  const bucket = getStorage().bucket();
+  const stamp = now();
+  const copy = async (src: string, dest: string) => {
+    await bucket.file(src.replace(/^\//, "")).copy(bucket.file(dest)).catch(() => { throw new HttpsError("failed-precondition", "The ad is still uploading. Try again in a moment."); });
+    return dest;
+  };
+  const [video, poster] = await Promise.all([copy(videoPath, `listing-media/vehicles/${id}/promo-${stamp}.mp4`), copy(posterPath, `listing-media/vehicles/${id}/promo-${stamp}.jpg`)]);
+  await ref.update({ "media.promo": { videoPath: video, posterPath: poster, atMs: stamp }, adDesign: design, updatedAtMs: now() });
+  return { ok: true, video: publicUrl(video), poster: publicUrl(poster) };
+});
+
 export const auto_vehicleStatus = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER");
   const id = idOf(req.data?.vehicleId, "vehicle");

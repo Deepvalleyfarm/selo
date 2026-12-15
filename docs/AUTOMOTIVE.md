@@ -82,6 +82,21 @@ Nothing is released on a timer.
 - `selo://cars/orders/{id}` and `selo://cars/thread/{id}`
 - `selo://dealer…`
 
+### Selo AI Studio car templates (app 7.33.0)
+
+Dealers open **Selo AI Studio** from *My cars → Video ad* or from the AI advert step. The studio loads the car's own
+photos and details and offers 21 car templates: showroom sky hero, online stock page (spec bar), dealer sheet (gold and
+clean), certified pre-owned, festive season, hangar and tarmac, off-road (dunes), workhorse bakkie, family SUV,
+luxury night, sport launch, just arrived, price drop, weekend special, hybrid and electric, low mileage, brand new,
+first car, city nights and open road. Five car layouts (showroom, spec bar, dealer sheet, launch board, price tag) and
+six drawn scenes (sky and skyline, showroom floor, hangar, open road, dunes, city at night) can be mixed freely.
+
+Rules: every word comes from the listing. Specs and highlights are taken from the car's details. Finance lines appear
+only if the dealer types them. "Price drop" is offered only when the car has a "was" price, "Low mileage" only under
+50,000 km, "Brand new" only for brand-new cars, and "Hybrid & electric" only for those fuels. The car is shown as
+photographed and placed on a drawn scene. The finished video is stored as `media.promo` by `auto_vehiclePromo`,
+apart from the seller's walkaround video, and buyers see it labelled "Dealer's video ad".
+
 ## 6. Back office
 
 **Main → Automotive Control Centre** (`/automotive`) has these tabs:

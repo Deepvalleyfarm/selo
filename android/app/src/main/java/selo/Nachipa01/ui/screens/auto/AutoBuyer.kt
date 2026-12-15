@@ -124,6 +124,7 @@ fun CarDetailScreen(id: String, onBack: () -> Unit, open: (String) -> Unit) {
         }
         if (enhanced.isNotEmpty()) Sub("AI enhancement adjusts only light and colour. Always check the original photos.")
         media["video"].m()["url"]?.s()?.takeIf { it.isNotBlank() }?.let { url -> OutlineButton("Watch walkaround video") { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+        media["promo"].m()["url"]?.s()?.takeIf { it.isNotBlank() }?.let { url -> OutlineButton("Watch the dealer's video ad", sub = "Made by the dealer with Selo AI Studio from their own photos") { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
         SeloCard {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(v["priceText"].s(), color = Selo.Red, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp)
