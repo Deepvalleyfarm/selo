@@ -24,6 +24,7 @@ import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { logger } from "firebase-functions/v2";
 import { DB_ID, db, loadConfig } from "../config";
 import { audit, notify, requireAdmin, requireUser, str } from "../util";
+import { normaliseMsisdn } from "../domain";
 import {
   type AgreementTerms, type CommissionStatus, type FeeConfig, type FeeSnapshot, type Posting, type ReconRow, EARNED, FINAL, STATUS_LABEL,
   buyerRef, canMoveCommission, earnPostings, grossCommission, payoutPostings, platformFee, reconcile, releasePostings, reservePostings,
@@ -96,7 +97,8 @@ const ROLE_OF: Record<string, "SELLER" | "AGENT"> = { SELLER: "SELLER", AGENT: "
 export const agency_agreementPropose = onCall(async (req) => {
   const { uid, role } = requireUser(req, "SELLER", "AGENT");
   const d = req.data ?? {};
-  const msisdn = str(d.counterpartyMsisdn, "phone number", 20).replace(/\s/g, "");
+  const raw = str(d.counterpartyMsisdn, "phone number", 20);
+  const msisdn = normaliseMsisdn(raw) ?? raw.replace(/\s/g, "");
   const other = await db.collection("users").where("msisdn", "==", msisdn).limit(1).get();
   const o = other.docs[0];
   const want = role === "AGENT" ? "SELLER" : "AGENT";

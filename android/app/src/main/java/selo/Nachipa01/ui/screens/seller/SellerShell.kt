@@ -430,6 +430,13 @@ private fun SellerSettings(onLogout: () -> Unit, onRestaurant: () -> Unit = {}) 
         }
         Sub("Verified sellers show a blue tick in the feed and rank higher in search. Paid yearly, vetted by our team in 1–7 days.")
     }
+    H("Sales agents", 16)
+    SeloCard(Modifier.clickable { app.navRequest.value = "agency" }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Handshake, null, tint = Selo.Red); Text("  Agents & agreements", Modifier.weight(1f)); Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
+        }
+        Sub("Let an agent list for you on agreed commission. Buyers always pay you; the commission is set aside only when a sale is delivered.")
+    }
     saved?.let { NoteBox(it, Tone.OK) }
     PrimaryButton("Save settings") { scope.launch {
         runCatching { app.backend.saveSellerSettings(mapOf("storeName" to name, "province" to province, "district" to district, "businessTags" to tags.toList(),

@@ -50,6 +50,8 @@ interface Backend {
     val isDemo: Boolean
     /** Growth Network (growth_* callables). The server does every calculation; demo mode shows sample data. */
     suspend fun growth(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoGrowth.answer(name)
+    /** Seller–agent agency (agency_* callables): agreements, the agent's My Sales & Transactions, the seller's agent-attributed sales. */
+    suspend fun agency(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoAgency.answer(name, data)
     /** Motion Studio (motion_* callables): animated ads from a listing's media. Demo mode shows the catalogue and a sample. */
     suspend fun motion(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoGrowth.motion(name)
     /** Automotive marketplace (auto_* callables): dealers, cars, offers, installments, escrow handover. Demo mode shows samples. */

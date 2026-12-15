@@ -155,6 +155,8 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("report/{month}") { e -> selo.Nachipa01.ui.screens.account.PerformanceReportScreen(e.arguments?.getString("month")) { nav.popBackStack() } }
         composable("legal/{doc}") { e -> selo.Nachipa01.ui.screens.account.LegalScreen(e.arguments?.getString("doc")) { nav.popBackStack() } }
         composable("adstudio/{id}") { e -> selo.Nachipa01.ui.screens.seller.AdStudioScreen(e.arguments?.getString("id") ?: "") { nav.popBackStack() } }
+        composable("agency") { selo.Nachipa01.ui.screens.agent.AgencyScreen(false) { nav.popBackStack() } }
+        composable("agencySales") { selo.Nachipa01.ui.screens.agent.AgencyScreen(true) { nav.popBackStack() } }
         composable("bluetick") { selo.Nachipa01.ui.screens.seller.BlueTickScreen { nav.popBackStack() } }
         composable("growth") { selo.Nachipa01.ui.screens.account.GrowthScreen { nav.popBackStack() } }
         composable("receipts") { selo.Nachipa01.ui.screens.account.ReceiptsScreen(null) { nav.popBackStack() } }

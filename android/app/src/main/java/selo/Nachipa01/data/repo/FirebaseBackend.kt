@@ -377,6 +377,10 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     /** Growth Network callables (growth_*): the screens read the maps directly; the server does every calculation. */
     override suspend fun growth(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
+    override suspend fun agency(name: String, data: Map<String, Any?>): Map<*, *> {
+        require(name.startsWith("agency_")) { "not an agency call" }
+        return call(name, data)
+    }
     override suspend fun motion(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
     override suspend fun auto(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
     override suspend fun property(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)

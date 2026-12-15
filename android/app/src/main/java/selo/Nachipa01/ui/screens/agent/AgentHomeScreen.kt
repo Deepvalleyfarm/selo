@@ -1,5 +1,6 @@
 package selo.Nachipa01.ui.screens.agent
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -50,13 +51,15 @@ fun AgentHomeScreen(onLogout: () -> Unit, onAddListing: () -> Unit) {
                 }
                 Text(if (approved) "Your tools" else "Unlocks after approval", fontWeight = FontWeight.ExtraBold)
             }
-            val tools = listOf<Triple<ImageVector, String, String>>(
-                Triple(Icons.Outlined.GroupAdd, "Onboard a seller", "In person, on their phone"), Triple(Icons.Outlined.Add, "List for a seller", "Video or photos"),
-                Triple(Icons.Outlined.Link, "Referral links", "selo.zm/a/…"), Triple(Icons.Outlined.Payments, "Commissions", "Daily payouts"))
+            // Agreements with sellers and My Sales & Transactions (agency/engine.ts). Commission is credited after delivery, never paid by the buyer to the agent.
+            val tools = listOf<Pair<Triple<ImageVector, String, String>, String?>>(
+                Triple(Icons.Outlined.GroupAdd, "Seller agreements", "Propose · accept · end") to "agency", Triple(Icons.Outlined.Add, "List for a seller", "Needs an active agreement") to null,
+                Triple(Icons.Outlined.Link, "Referral links", "selo.zm/a/…") to "growth", Triple(Icons.Outlined.Payments, "My sales & commissions", "Credited after delivery") to "agencySales")
             tools.chunked(2).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { (i, t, s) ->
-                        SeloCard(Modifier.weight(1f).alpha(if (approved) 1f else .45f)) {
+                    row.forEach { (tile, route) -> val (i, t, s) = tile
+                        SeloCard(Modifier.weight(1f).alpha(if (approved) 1f else .45f).clickable {
+                            if (!approved) app.info("Unlocks once your agent account is approved.") else if (route != null) app.navRequest.value = route else onAddListing() }) {
                             Icon(i, null, tint = Selo.Red); Text(t, fontWeight = FontWeight.ExtraBold, color = Selo.Red); Text(s, color = Selo.Mute)
                         }
                     }
