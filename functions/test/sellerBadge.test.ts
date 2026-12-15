@@ -59,3 +59,14 @@ describe("blue tick rules", () => {
     expect(B.reminderDue(NOW - 1, NOW)).toBe(null);
   });
 });
+
+describe("conversion report (verified vs unverified)", () => {
+  const r = (verified: boolean, byAgent: boolean, views: number, orders: number, carts = 0): B.ConvRow => ({ verified, byAgent, views, taps: views / 10, carts, enquiries: 0, orders });
+  it("computes per-view rates and lift; null lift without data", () => {
+    const rep = B.conversionReport([r(true, false, 100, 4, 8), r(true, true, 100, 2), r(false, false, 200, 3), r(false, true, 0, 0)]);
+    expect(rep.verified.listings).toBe(2); expect(rep.verified.orderRate).toBe(0.03); expect(rep.unverified.orderRate).toBe(0.015);
+    expect(rep.lift.order).toBe(2); expect(rep.lift.enquiry).toBe(null);
+    expect(rep.agentVerified.listings).toBe(1); expect(rep.agentUnverified.views).toBe(0);
+    expect(B.conversionReport([]).lift.order).toBe(null);
+  });
+});

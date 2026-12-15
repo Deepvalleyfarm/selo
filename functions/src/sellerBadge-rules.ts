@@ -117,3 +117,29 @@ export const STATUS_LABEL: Record<BadgeStatus, string> = {
 };
 
 export const NON_REFUNDABLE_NOTE = "The fee pays for vetting and is non-refundable, including if your application isn't approved.";
+
+/* ------------------------------------------------- conversion: verified vs not (measured, never promised) */
+
+export interface ConvRow { verified: boolean; byAgent: boolean; views: number; taps: number; carts: number; enquiries: number; orders: number }
+export interface ConvGroup { listings: number; views: number; taps: number; carts: number; enquiries: number; orders: number;
+  tapRate: number; cartRate: number; enquiryRate: number; orderRate: number }
+const ratio = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 10_000) / 10_000 : 0);
+
+export function convGroup(rows: ConvRow[]): ConvGroup {
+  const t = rows.reduce((s, r) => ({ views: s.views + r.views, taps: s.taps + r.taps, carts: s.carts + r.carts, enquiries: s.enquiries + r.enquiries,
+    orders: s.orders + r.orders }), { views: 0, taps: 0, carts: 0, enquiries: 0, orders: 0 });
+  return { listings: rows.length, ...t, tapRate: ratio(t.taps, t.views), cartRate: ratio(t.carts, t.views), enquiryRate: ratio(t.enquiries, t.views),
+    orderRate: ratio(t.orders, t.views) };
+}
+
+/** Rates are per view. `lift` is verified ÷ unverified order rate (null until both groups have views and orders). */
+export function conversionReport(rows: ConvRow[]) {
+  const verified = convGroup(rows.filter((r) => r.verified)), unverified = convGroup(rows.filter((r) => !r.verified));
+  const lift = (a: number, b: number) => (a > 0 && b > 0 ? Math.round((a / b) * 100) / 100 : null);
+  return {
+    verified, unverified,
+    agentVerified: convGroup(rows.filter((r) => r.byAgent && r.verified)), agentUnverified: convGroup(rows.filter((r) => r.byAgent && !r.verified)),
+    lift: { tap: lift(verified.tapRate, unverified.tapRate), cart: lift(verified.cartRate, unverified.cartRate),
+      enquiry: lift(verified.enquiryRate, unverified.enquiryRate), order: lift(verified.orderRate, unverified.orderRate) },
+  };
+}

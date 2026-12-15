@@ -138,6 +138,11 @@ fun FeedCard(l: Listing, active: Boolean, liked: Boolean, saved: Boolean, follow
                 Text(if (following) "Following" else "Follow", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.border(1.dp, Color.White, RoundedCornerShape(50)).clickable { actions.onFollow() }.padding(horizontal = 10.dp, vertical = 3.dp))
             }
+            if (l.postedByAgent) Row(verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.background(Color.Black.copy(.45f), RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                Text(postedByLabel(l), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                if (l.agentVerified) Icon(Icons.Filled.Verified, "Verified agent", tint = Color(0xFF4FC3F7), modifier = Modifier.padding(start = 3.dp).size(13.dp))
+            }
             Text(l.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp)
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(Fees.formatK(l.offerPriceNgwee).removeSuffix(".00"), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
@@ -251,3 +256,6 @@ fun aiExplanation(l: Listing): String? = when {
     l.aiEnhanced -> "This video was edited with AI: framing, colour, captions and voiceover. The product footage is the seller's own."
     else -> null
 }
+
+/** "Posted by agent Chanda" (or "Posted by an agent" for older listings without the name). */
+fun postedByLabel(l: Listing) = if (l.agentName.isNotBlank()) "Posted by agent ${l.agentName}" else "Posted by an agent"

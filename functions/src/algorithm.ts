@@ -179,7 +179,13 @@ export interface CandidateListing {
   province?: string; district?: string; embedding: number[]; priceNgwee?: number;
   stats: { views: number; likes: number; shares: number; enquiries: number; saves: number; notInterested: number; watchMs: number; watchTotalMs: number };
   sellerEngagementRate: number; viralityScore: number; discountPct?: number;
+  /** Blue tick on the seller, or on the agent who posted it. */
+  verified?: boolean;
 }
+
+/** Default lift for verified (blue tick) sellers and agents; platformConfig/main.verifiedRankBoost overrides (0–0.5). */
+export const DEFAULT_VERIFIED_BOOST = 0.15;
+export const verifiedBoostOf = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(0.5, n)) : DEFAULT_VERIFIED_BOOST; };
 
 /** Per-listing signal estimates (Bayesian-smoothed rates so new listings aren't punished). */
 export function signalsFor(l: CandidateListing, buyerVec: number[]): Record<Signal, number> {
@@ -231,9 +237,13 @@ export function retrieve(inp: RetrievalInput): { candidates: CandidateListing[];
   return { candidates: [...taken.values()], sources };
 }
 
-/** Stage 2: score, then spread sellers so the same seller never appears twice in a row. */
-export function rank(cands: CandidateListing[], buyerVec: number[], w: Weights, count: number): { listing: CandidateListing; score: number }[] {
-  const scored = cands.map((l) => ({ listing: l, score: score(l, buyerVec, w) })).sort((a, b) => b.score - a.score);
+/**
+ * Stage 2: score, then spread sellers so the same seller never appears twice in a row.
+ * Verified (blue tick) listings get a multiplicative lift — a tie-breaker that compounds with real engagement, not a
+ * pin to the top: a weak verified listing still ranks below a strong unverified one.
+ */
+export function rank(cands: CandidateListing[], buyerVec: number[], w: Weights, count: number, verifiedBoost = 0): { listing: CandidateListing; score: number }[] {
+  const scored = cands.map((l) => ({ listing: l, score: score(l, buyerVec, w) * (l.verified ? 1 + verifiedBoost : 1) })).sort((a, b) => b.score - a.score);
   const out: typeof scored = [], rest = [...scored];
   while (out.length < count && rest.length) {
     const prev = out.at(-1)?.listing.sellerUid;

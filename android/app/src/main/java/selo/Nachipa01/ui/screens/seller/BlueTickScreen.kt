@@ -2,6 +2,7 @@ package selo.Nachipa01.ui.screens.seller
 
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,7 +46,7 @@ fun BlueTickScreen(onBack: () -> Unit) {
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(reload) { runCatching { app.backend.blueTick() }.onSuccess { info = it; err = null }.onFailure { err = it.message } }
     Column(Modifier.fillMaxSize().background(Selo.Surface)) {
-        SeloHeader("Blue tick", "Verified seller badge", onBack = onBack)
+        SeloHeader("Blue tick", if (app.session.value?.role == selo.Nachipa01.data.model.Role.AGENT) "Verified agent badge" else "Verified seller badge", onBack = onBack)
         val x = info
         if (x == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { if (err != null) NoteBox(err!!, Tone.BRAND) else CircularProgressIndicator(color = Selo.Red) }
@@ -243,5 +244,30 @@ private fun DocRow(label: String, key: String, a: BlueTickApplication?, photos: 
             Text(if (local) "New photo · saved when you tap Save or Pay" else if (onServer) "Uploaded" else "Not added", color = Selo.Mute, fontSize = 12.sp)
         }
         TextButton(pick) { Text(if (onServer || local) "Replace" else "Add", color = Selo.Red, fontWeight = FontWeight.Bold) }
+    }
+}
+
+/** Entry card to the blue tick (seller profile and agent home). */
+@Composable
+fun BlueTickEntryCard(agent: Boolean) {
+    val app = LocalAppState.current
+    var tick by remember { mutableStateOf<selo.Nachipa01.data.model.BlueTickInfo?>(null) }
+    LaunchedEffect(Unit) { tick = runCatching { app.backend.blueTick() }.getOrNull() }
+    SeloCard(Modifier.clickable { app.navRequest.value = "bluetick" }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val on = tick?.tickOn ?: false
+            Icon(if (on) Icons.Filled.Verified else Icons.Outlined.Verified, null, tint = if (on) Color(0xFF1D9BF0) else Selo.Mute)
+            Text("  " + when {
+                tick == null -> "Blue tick"
+                on && tick!!.legacy -> "Verified with NRC and TPIN"
+                on -> "Blue tick active · ${tick!!.daysLeft} days left"
+                tick!!.app?.status == "IN_REVIEW" -> "Blue tick · being vetted"
+                tick!!.open -> "Get the blue tick · ${tick!!.feeText ?: ""} a year"
+                else -> "Blue tick · coming soon"
+            }, Modifier.weight(1f))
+            Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
+        }
+        Sub(if (agent) "Verified agents show a blue tick on every listing they post, and those listings rank higher in the feed and search. Paid yearly, vetted by our team in 1–7 days."
+            else "Verified sellers show a blue tick in the feed, and their listings rank higher in the feed and search. Paid yearly, vetted by our team in 1–7 days.")
     }
 }

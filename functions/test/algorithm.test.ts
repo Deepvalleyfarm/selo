@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   abBucket, compositeKey, cosine, DEFAULT_GUARDRAILS, DEFAULT_MIX, DEFAULT_WEIGHTS, defaultCohortState, embedListing, eventProblem,
   guardrailState, interestVector, jumpHash, kmeans, microTune, pickWinner, queryTokens, rank, retrieve, score, searchTokens, suggestPrice,
-  uuidv7, uuidv7Time, weightVariants, type CandidateListing,
+  uuidv7, uuidv7Time, verifiedBoostOf, DEFAULT_VERIFIED_BOOST, weightVariants, type CandidateListing,
 } from "../src/algorithm";
 
 const NOW = Date.UTC(2026, 10, 25, 12);
@@ -95,6 +95,18 @@ describe("ranking", () => {
     const ranked = rank(all.slice(0, 50), all[0].embedding, DEFAULT_WEIGHTS, 20);
     expect(ranked).toHaveLength(20);
     ranked.slice(1).forEach((r, i) => expect(r.listing.sellerUid).not.toBe(ranked[i].listing.sellerUid));
+  });
+  it("lifts verified (seller or agent) listings: wins ties, does not beat much stronger unverified listings", () => {
+    const a = mk(1, { sellerUid: "sa" }), b = mk(1, { id: "lv", sellerUid: "sb", verified: true });
+    expect(rank([a, b], a.embedding, DEFAULT_WEIGHTS, 2, 0.15)[0].listing.id).toBe("lv");
+    expect(rank([a, b], a.embedding, DEFAULT_WEIGHTS, 2)[0].score).toBe(rank([a, b], a.embedding, DEFAULT_WEIGHTS, 2)[1].score); // boost 0 = old behaviour
+    const strong = mk(3, { id: "strong", sellerUid: "sc", stats: { views: 100, likes: 40, shares: 20, enquiries: 15, saves: 10, notInterested: 0, watchMs: 55_000, watchTotalMs: 60_000 } });
+    const weak = mk(4, { id: "weak", sellerUid: "sd", verified: true, stats: { views: 100, likes: 0, shares: 0, enquiries: 0, saves: 0, notInterested: 30, watchMs: 2_000, watchTotalMs: 60_000 } });
+    expect(rank([weak, strong], strong.embedding, DEFAULT_WEIGHTS, 2, 0.15)[0].listing.id).toBe("strong");
+  });
+  it("clamps the configured verified boost", () => {
+    expect(verifiedBoostOf(undefined)).toBe(DEFAULT_VERIFIED_BOOST);
+    expect(verifiedBoostOf(2)).toBe(0.5); expect(verifiedBoostOf(-1)).toBe(0); expect(verifiedBoostOf(0)).toBe(0); expect(verifiedBoostOf("x")).toBe(DEFAULT_VERIFIED_BOOST);
   });
 });
 

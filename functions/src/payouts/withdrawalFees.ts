@@ -142,7 +142,7 @@ export async function collectInTx(tx: Transaction, withdrawalId: string, w: Fire
 }
 
 /** In the FAILED transaction: nothing was collected; the reserved accruals go back to OPEN. */
-export async function releaseInTx(tx: Transaction, withdrawalId: string, w: FirebaseFirestore.DocumentData) {
+export async function releaseWithdrawalInTx(tx: Transaction, withdrawalId: string, w: FirebaseFirestore.DocumentData) {
   const ids = ((w.fee as FeeSnapshot | undefined)?.accrualIds ?? []);
   const accs = ids.length ? await Promise.all(ids.map((id) => tx.get(ACCRUALS().doc(id)))) : [];
   return () => { for (const s of accs) if (s.exists && s.get("withdrawalId") === withdrawalId && s.get("status") === "RESERVED") tx.update(s.ref, { status: "OPEN", withdrawalId: null }); };

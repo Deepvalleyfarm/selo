@@ -118,6 +118,8 @@ data class Listing(
     // v6.1 discovery fields
     val mediaType: String = if (videoUrl != null) "video" else "photo", val photoUrls: List<String> = emptyList(),
     val sellerVerified: Boolean = false, val condition: String = "", val availability: String = "In Stock",
+    /** Posted by an agent on the seller's behalf: buyers always see it, with the agent's own blue tick. */
+    val postedByAgent: Boolean = false, val agentName: String = "", val agentVerified: Boolean = false,
     val province: String = "", val district: String = "", val tags: List<String> = emptyList(),
     /** Seller's place for buyers, e.g. "Kabwata Market, Stand 14, Lusaka". */ val locationLabel: String = "",
     val likes: Int = 0, val shares: Int = 0, val enquiries: Int = 0, val discountPct: Double = 0.0, val discountNgwee: Long = 0,
@@ -151,8 +153,9 @@ data class FeedGuard(val minutesToday: Int = 0, val warn: Boolean = false, val c
 data class FeedPage(val sessionId: String, val items: List<Listing>, val variant: String = "control", val cohort: Int = 0, val guard: FeedGuard = FeedGuard())
 data class Rail(val id: String, val title: String, val items: List<Listing>)
 data class SearchFilters(val minNgwee: Long? = null, val maxNgwee: Long? = null, val province: String? = null, val district: String? = null,
-                         val condition: String? = null, val mediaType: String? = null, val availability: String? = null, val category: String? = null) {
-    val active get() = listOfNotNull(minNgwee, maxNgwee, province, district, condition, mediaType, availability, category).size
+                         val condition: String? = null, val mediaType: String? = null, val availability: String? = null, val category: String? = null,
+                         val verifiedOnly: Boolean = false) {
+    val active get() = listOfNotNull(minNgwee, maxNgwee, province, district, condition, mediaType, availability, category).size + (if (verifiedOnly) 1 else 0)
 }
 data class SearchResult(val results: List<Listing>, val alsoSearched: List<String>)
 data class Wishlist(val id: String, val name: String, val itemIds: List<String>)

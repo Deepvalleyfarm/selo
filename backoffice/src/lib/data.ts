@@ -97,6 +97,16 @@ const mobilityDemoFns: Record<string, (d: any) => unknown> = {
 };
 const demoFns: Record<string, (d: any) => unknown> = {
   ...liveMapDemoFns,
+  // Demo only: illustrative counts so the panel renders. Production numbers come from live listing counters.
+  admin_badge_conversion: () => {
+    const g = (listings: number, views: number, taps: number, carts: number, enquiries: number, orders: number) =>
+      ({ listings, views, taps, carts, enquiries, orders, tapRate: taps / views, cartRate: carts / views, enquiryRate: enquiries / views, orderRate: orders / views });
+    const verified = g(40, 10_000, 1_400, 420, 300, 150), unverified = g(260, 52_000, 5_200, 1_300, 1_040, 520);
+    return { verified, unverified, agentVerified: g(6, 1_500, 200, 60, 45, 21), agentUnverified: g(30, 6_000, 540, 140, 110, 54),
+      lift: { tap: 1.4, cart: 1.68, enquiry: 1.5, order: 1.5 }, sample: 300, countryCode: "ZM", verifiedRankBoost: 0.15,
+      note: "Demo data. Observed rates per view on live listings." };
+  },
+  admin_badge_stamp_agents: () => ({ ok: true, scanned: 36, stamped: 12 }),
   ...dashboardDemoFns,
   ...tariffDemoFns,
   ...franchiseDemoFns,

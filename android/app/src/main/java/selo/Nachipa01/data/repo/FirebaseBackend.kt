@@ -588,6 +588,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             category = this["category"] as? String ?: "", zone = this["district"] as? String ?: "", thumbUrl = this["thumbUrl"] as? String,
             videoUrl = this["videoUrl"] as? String, mediaType = this["mediaType"] as? String ?: "photo",
             photoUrls = (this["photoUrls"] as? List<String>) ?: emptyList(), sellerVerified = this["sellerVerified"] == true,
+            postedByAgent = this["postedBy"] == "AGENT" || this["agent"] is Map<*, *>,
+            agentName = ((this["agent"] as? Map<*, *>)?.get("name") as? String) ?: "", agentVerified = (this["agent"] as? Map<*, *>)?.get("verified") == true,
             condition = this["condition"] as? String ?: "", availability = this["availability"] as? String ?: "In Stock",
             // Without these every feed/search/shop product looked sold out (Buy and Add to Cart hidden).
             stock = n("stock")?.toInt() ?: 99, stockTracked = this["stockTracked"] == true, status = this["status"] as? String ?: "live",
@@ -646,7 +648,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     private suspend fun liveSearch(query: String, filters: SearchFilters): SearchResult {
         val r = call("search_listings", mapOf("q" to query, "filters" to mapOf("minNgwee" to filters.minNgwee, "maxNgwee" to filters.maxNgwee,
             "province" to filters.province, "district" to filters.district, "condition" to filters.condition, "mediaType" to filters.mediaType,
-            "availability" to filters.availability, "category" to filters.category)))
+            "availability" to filters.availability, "category" to filters.category, "verifiedOnly" to filters.verifiedOnly)))
         return SearchResult(r.listings("results"), (r["alsoSearched"] as? List<String>) ?: emptyList())
     }
 

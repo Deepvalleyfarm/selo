@@ -191,6 +191,8 @@ fun SearchScreen(onOpen: (Listing) -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("video" to "Video", "photo" to "Photo").forEach { (v, n) -> SeloChip(n, f.mediaType == v) { f = f.copy(mediaType = if (f.mediaType == v) null else v) } } }
             Text("Availability", fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Taxonomy.AVAILABILITY.forEach { a -> SeloChip(a, f.availability == a) { f = f.copy(availability = if (f.availability == a) null else a) } } }
+            Text("Sellers", fontWeight = FontWeight.SemiBold)
+            SeloChip("✓ Verified sellers and agents only", f.verifiedOnly) { f = f.copy(verifiedOnly = !f.verifiedOnly) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlineButton("Clear", Modifier.weight(1f)) { filters = SearchFilters(); showFilters = false; run(q, SearchFilters()) }
                 PrimaryButton("Show results", Modifier.weight(1.4f)) {

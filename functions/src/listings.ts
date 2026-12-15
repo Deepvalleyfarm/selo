@@ -141,6 +141,8 @@ export const listing_publish = onCall({ timeoutSeconds: 120 }, async (req) => {
     if (link.empty) throw new HttpsError("permission-denied", "You don't manage this seller.");
   }
   const seller = (await db.doc(`users/${sellerUid}`).get()).data() ?? {};
+  // Posted by an agent: buyers always see who posted it and whether that agent is verified.
+  const agent = role === "AGENT" ? (await db.doc(`users/${uid}`).get()).data() ?? {} : null;
   const mediaType = d.mediaType === "video" ? "video" : "photo";
   const video = typeof d.videoPath === "string" ? d.videoPath : null;
   const photos = ((d.photoPaths ?? []) as string[]).slice(0, mediaType === "photo" ? 4 : 1);
@@ -168,7 +170,8 @@ export const listing_publish = onCall({ timeoutSeconds: 120 }, async (req) => {
   const loc = listingLocation(d, seller);
   await db.doc(`listings/${listingId}`).set({
     sellerUid, sellerName: (await import("./shops")).businessName(seller), sellerVerified: await (await import("./sellerBadge")).sellerTick(seller),
-    agentUid: role === "AGENT" ? uid : null, shard,
+    agentUid: role === "AGENT" ? uid : null, shard, postedBy: role === "AGENT" ? "AGENT" : "SELLER",
+    ...(agent ? { agentName: String(agent.fullName ?? agent.storeName ?? "").slice(0, 80), agentVerified: await (await import("./sellerBadge")).sellerTick(agent) } : {}),
     title: str(d.title, "title", 80), description: String(d.description ?? "").slice(0, 1200), priceNgwee, discountPct, discountNgwee,
     // Local-currency commerce: a listing is priced in its seller's country currency (minor units in priceNgwee).
     countryCode: String(seller.countryCode ?? "ZM"), currency: String(seller.currency ?? "ZMW"),
@@ -253,8 +256,10 @@ export async function adjustStock(items: { listingId: string; qty: number }[], s
     await db.runTransaction(async (tx) => {
       const ref = db.doc(`listings/${i.listingId}`);
       const l = (await tx.get(ref)).data();
-      if (!l || l.stockTracked !== true) return;
-      tx.update(ref, { stock: Math.max(0, Number(l.stock ?? 0) + sign * i.qty), updatedAt: FieldValue.serverTimestamp() });
+      if (!l) return;
+      // Paid orders per listing (conversion: verified vs not, back office Blue tick → Conversion).
+      if (l.stockTracked !== true) { tx.update(ref, { "stats.orders": FieldValue.increment(-sign) }); return; }
+      tx.update(ref, { stock: Math.max(0, Number(l.stock ?? 0) + sign * i.qty), "stats.orders": FieldValue.increment(-sign), updatedAt: FieldValue.serverTimestamp() });
     }).catch((e) => logger.warn("stock adjust failed", i.listingId, String(e)));
   }
 }

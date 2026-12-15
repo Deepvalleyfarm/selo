@@ -24,6 +24,8 @@ export const DEFAULT_CONFIG = {
   shareLinkExpiryDays: 3, minAppVersion: 1,
   // v6.2 paid promotions (kwacha) and how often a boost may appear
   boostLocalPerDay: 20, boostRegionalPerDay: 45, boostNationalPerDay: 90, storyPrice24h: 10, boostFrequencyCap: 3, boostSlotsPerPage: 2,
+  /** Feed/search lift for listings by blue-tick sellers or agents (0–0.5; 0 turns it off). */
+  verifiedRankBoost: 0.15,
   unpaidOrderCancelMin: 30, signupOtpRequired: true,
   // Lipila withdrawals: wait this long for the callback before reconciling with a status lookup
   withdrawalWebhookTimeoutSec: 300,

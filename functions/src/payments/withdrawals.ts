@@ -24,7 +24,7 @@ import { logger } from "firebase-functions/v2";
 import { db, loadConfig } from "../config";
 import { isFailed, isSuccessful, lipila, lipilaConfig, toAccountNumber } from "../lipila";
 import { notify } from "../util";
-import { collectInTx, feeContext, priceAndReserveInTx, releaseInTx, withdrawalIdFor, type FeeSnapshot } from "../payouts/withdrawalFees";
+import { collectInTx, feeContext, priceAndReserveInTx, releaseWithdrawalInTx, withdrawalIdFor, type FeeSnapshot } from "../payouts/withdrawalFees";
 
 export type WStatus = "REQUESTED" | "PIN_VERIFIED" | "LOCKED" | "SUBMITTED" | "PENDING" | "COMPLETED" | "FAILED" | "MANUAL_REVIEW";
 export const TERMINAL: WStatus[] = ["COMPLETED", "FAILED"];
@@ -187,7 +187,7 @@ export async function fail(id: string, message: string, raw: unknown, actor: "li
   const done = await db.runTransaction(async (tx) => {
     const w = (await tx.get(reqRef(id))).data();
     if (!w || !canMove(w.status, "FAILED")) return null;
-    const release = await releaseInTx(tx, id, w); // reads first: nothing is collected on a failed withdrawal
+    const release = await releaseWithdrawalInTx(tx, id, w); // reads first: nothing is collected on a failed withdrawal
     const locked = ["LOCKED", "SUBMITTED", "PENDING", "MANUAL_REVIEW"].includes(w.status);
     if (locked) tx.set(db.doc(w.wallet_doc), { [w.wallet_field]: FieldValue.increment(w.amount_ngwee), lockedNgwee: FieldValue.increment(-w.amount_ngwee), activeWithdrawalId: null }, { merge: true });
     tx.update(reqRef(id), { status: "FAILED", error_message: message, lipila_callback_raw: raw ?? null, updated_at: FieldValue.serverTimestamp(), resolved_at: FieldValue.serverTimestamp() });

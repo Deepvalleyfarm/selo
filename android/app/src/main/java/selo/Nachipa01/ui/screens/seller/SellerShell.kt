@@ -413,24 +413,7 @@ private fun SellerSettings(onLogout: () -> Unit, onRestaurant: () -> Unit = {}) 
         SwitchRow("Algorithm performance alerts", nAlgo, { nAlgo = it }, sub = "e.g. a listing is trending or getting skipped")
     }
     H("Verified seller badge", 16)
-    var tick by remember { mutableStateOf<selo.Nachipa01.data.model.BlueTickInfo?>(null) }
-    LaunchedEffect(Unit) { tick = runCatching { app.backend.blueTick() }.getOrNull() }
-    SeloCard(Modifier.clickable { app.navRequest.value = "bluetick" }) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val on = tick?.tickOn ?: false
-            Icon(if (on) Icons.Filled.Verified else Icons.Outlined.Verified, null, tint = if (on) Color(0xFF1D9BF0) else Selo.Mute)
-            Text("  " + when {
-                tick == null -> "Blue tick"
-                on && tick!!.legacy -> "Verified with NRC and TPIN"
-                on -> "Blue tick active · ${tick!!.daysLeft} days left"
-                tick!!.app?.status == "IN_REVIEW" -> "Blue tick · being vetted"
-                tick!!.open -> "Get the blue tick · ${tick!!.feeText ?: ""} a year"
-                else -> "Blue tick · coming soon"
-            }, Modifier.weight(1f))
-            Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
-        }
-        Sub("Verified sellers show a blue tick in the feed and rank higher in search. Paid yearly, vetted by our team in 1–7 days.")
-    }
+    BlueTickEntryCard(agent = false)
     H("Sales agents", 16)
     SeloCard(Modifier.clickable { app.navRequest.value = "agency" }) {
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -61,17 +61,22 @@ async function currencyOf(cc: string) {
   return ctx?.currency ?? "ZMW";
 }
 
-/** Keep the denormalised tick on the seller's listings in step. */
+/**
+ * Keep the denormalised tick in step: on the user's own listings (sellerVerified) and on listings they posted as an
+ * agent for other sellers (agentVerified). Agents get the same blue tick as sellers.
+ */
 export async function syncListings(uid: string, on: boolean) {
   let n = 0;
-  for (;;) {
-    const q = await db.collection("listings").where("sellerUid", "==", uid).where("sellerVerified", "==", !on).limit(400).get();
-    if (q.empty) break;
-    const b = db.batch();
-    q.docs.forEach((d) => b.update(d.ref, { sellerVerified: on }));
-    await b.commit();
-    n += q.size;
-    if (q.size < 400) break;
+  for (const [by, field] of [["sellerUid", "sellerVerified"], ["agentUid", "agentVerified"]] as const) {
+    for (;;) {
+      const q = await db.collection("listings").where(by, "==", uid).where(field, "==", !on).limit(400).get();
+      if (q.empty) break;
+      const b = db.batch();
+      q.docs.forEach((d) => b.update(d.ref, { [field]: on }));
+      await b.commit();
+      n += q.size;
+      if (q.size < 400) break;
+    }
   }
   return n;
 }
@@ -93,13 +98,15 @@ function view(a: Record<string, any> | undefined, u: Record<string, any>, c: B.B
     reviewText: `${c.reviewDaysMin} to ${c.reviewDaysMax} days`, nonRefundable: B.NON_REFUNDABLE_NOTE,
     tick: { ...t, on: B.tickOn(u, c.open, now()), legacy: !c.open && u.kycStatus === "VERIFIED" && t.state !== "ACTIVE" && t.state !== "EXPIRING" },
     canEdit: edit.ok, whyNot: edit.why ?? null, application,
-    benefits: ["Blue tick next to your name in the feed, search and your shop", "Ranks higher in search", "Buyers see you've been vetted by SeloNaChipa"],
+    benefits: u.role === "AGENT"
+      ? ["Blue tick next to your name on every listing you post for sellers", "Your listings rank higher in the feed and search", "Buyers and sellers see you've been vetted by SeloNaChipa"]
+      : ["Blue tick next to your name in the feed, search and your shop", "Your listings rank higher in the feed and search", "Buyers see you've been vetted by SeloNaChipa"],
   };
 }
 
 async function sellerOf(uid: string) {
   const u = (await db.doc(`users/${uid}`).get()).data();
-  if (!u || !["SELLER", "AGENT"].includes(u.role)) throw new HttpsError("permission-denied", "The blue tick is for sellers.");
+  if (!u || !["SELLER", "AGENT"].includes(u.role)) throw new HttpsError("permission-denied", "The blue tick is for sellers and agents.");
   return u;
 }
 
@@ -368,6 +375,47 @@ export const admin_badge_revoke = onCall(async (req) => {
   return { ok: true };
 });
 
+/**
+ * Conversion of verified (blue tick) vs unverified listings, from the listing counters (views, detail taps, add to
+ * cart, enquiries, paid orders). Measured, not promised: the back office shows it as observed rates per view.
+ */
+export const admin_badge_conversion = onCall(async (req) => {
+  requireAdmin(req, ...REVIEWERS, "operations", "analyst");
+  const cc = typeof req.data?.countryCode === "string" && /^[A-Z]{2}$/.test(req.data.countryCode) ? req.data.countryCode : null;
+  let q = db.collection("listings").where("status", "==", "live") as FirebaseFirestore.Query;
+  if (cc) q = q.where("countryCode", "==", cc);
+  const snap = await q.orderBy("publishedAt", "desc").limit(5000).get();
+  const n = (v: unknown) => (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : 0);
+  const rows: B.ConvRow[] = snap.docs.map((d) => {
+    const x = d.data(), st = x.stats ?? {};
+    return { verified: x.sellerVerified === true || x.agentVerified === true, byAgent: x.postedBy === "AGENT" || !!x.agentUid,
+      views: n(st.views), taps: n(st.taps), carts: n(st.carts), enquiries: n(st.enquiries), orders: n(st.orders) };
+  });
+  const cfg = await import("./config").then((m) => m.loadConfig());
+  return { ...B.conversionReport(rows), sample: rows.length, countryCode: cc, verifiedRankBoost: cfg.verifiedRankBoost ?? null,
+    note: "Observed rates per view on live listings. Cart and order counters start when this release is deployed." };
+});
+
+/** Stamp who-posted-it on older agent listings (agentName, agentVerified, postedBy). Idempotent. */
+export const admin_badge_stamp_agents = onCall(async (req) => {
+  const a = requireAdmin(req, ...REVIEWERS);
+  const snap = await db.collection("listings").where("agentUid", ">", "").limit(2000).get();
+  const agents = new Map<string, Record<string, any>>();
+  let stamped = 0, b = db.batch(), inBatch = 0;
+  for (const d of snap.docs) {
+    const uid = String(d.get("agentUid"));
+    if (!agents.has(uid)) agents.set(uid, (await db.doc(`users/${uid}`).get()).data() ?? {});
+    const u = agents.get(uid)!;
+    const want = { postedBy: "AGENT", agentName: String(u.fullName ?? u.storeName ?? "").slice(0, 80), agentVerified: await sellerTick(u) };
+    if (d.get("postedBy") === want.postedBy && d.get("agentName") === want.agentName && d.get("agentVerified") === want.agentVerified) continue;
+    b.update(d.ref, want); stamped++;
+    if (++inBatch === 400) { await b.commit(); b = db.batch(); inBatch = 0; }
+  }
+  if (inBatch) await b.commit();
+  await audit(a, "blue_tick_stamp_agents", "listings", null, { stamped, scanned: snap.size }, ip(req));
+  return { ok: true, scanned: snap.size, stamped };
+});
+
 /** Fees and switches per country. Super Admin only; opening needs a fee and the typed confirmation "OPEN". */
 export const admin_badge_config = onCall(async (req) => {
   const a = requireAdmin(req, "super_admin");
@@ -399,20 +447,22 @@ export const admin_badge_config = onCall(async (req) => {
 export async function clearLegacyTicks(cc: string, max = 5000) {
   let n = 0;
   const seen = new Map<string, boolean>();
-  for (;;) {
-    const q = await db.collection("listings").where("countryCode", "==", cc).where("sellerVerified", "==", true).limit(300).get();
-    if (q.empty) break;
-    const b = db.batch();
-    let changed = 0;
-    for (const d of q.docs) {
-      const s = String(d.get("sellerUid") ?? "");
-      if (!seen.has(s)) seen.set(s, Number((await db.doc(`users/${s}`).get()).get("blueTick.untilMs") ?? 0) > now());
-      if (!seen.get(s)) { b.update(d.ref, { sellerVerified: false }); changed++; }
+  for (const [by, field] of [["sellerUid", "sellerVerified"], ["agentUid", "agentVerified"]] as const) {
+    for (;;) {
+      const q = await db.collection("listings").where("countryCode", "==", cc).where(field, "==", true).limit(300).get();
+      if (q.empty) break;
+      const b = db.batch();
+      let changed = 0;
+      for (const d of q.docs) {
+        const s = String(d.get(by) ?? "");
+        if (!seen.has(s)) seen.set(s, Number((await db.doc(`users/${s}`).get()).get("blueTick.untilMs") ?? 0) > now());
+        if (!seen.get(s)) { b.update(d.ref, { [field]: false }); changed++; }
+      }
+      if (!changed) break;
+      await b.commit();
+      n += changed;
+      if (n >= max || q.size < 300) break;
     }
-    if (!changed) break;
-    await b.commit();
-    n += changed;
-    if (n >= max || q.size < 300) break;
   }
   return n;
 }

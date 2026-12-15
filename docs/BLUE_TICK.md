@@ -56,3 +56,35 @@ Scheduler: `scheduled_sellerBadges` (every 6 hours: expiry, reminders, stale pay
 `test/sellerBadge.test.ts` (rules) and `rules-test/sellerBadge.integration.test.ts` (closed → open, legacy ticks cleared,
 KYC checks, payment failure and retry, duplicate payment returned, request info → free resubmission, approve, business
 directors, reject keeps the fee, reminders, expiry, revoke).
+
+## Agents, agent-posted listings and the verified ranking lift (7.38.0)
+
+**Agents get the blue tick on the same terms as sellers.** Same application, same non-refundable fee, same vetting
+queue. An agent's tick shows on every listing they post for a seller (`listings.agentVerified`), kept in step by
+`syncListings`, which now updates both `sellerVerified` (listings where `sellerUid` is the user) and `agentVerified`
+(listings where `agentUid` is the user). Opening the paid programme clears legacy ticks on both fields. Agents reach it
+from the agent home screen; sellers from their profile.
+
+**Every listing an agent posts says so.** `listing_publish` stamps `postedBy: "AGENT"`, `agentName` and `agentVerified`.
+Buyers see:
+- in the feed, a "Posted by agent <name>" pill under the seller name, with the agent's own tick;
+- on the detail page, a "Posted by" row and a note: "You pay through SeloNaChipa, never to the agent directly".
+
+Listings published before this release carry only `agentUid`. They still show "Posted by an agent".
+**Back office → Blue tick → Label older agent listings** (`admin_badge_stamp_agents`, compliance or Super Admin) adds
+the name and tick. It is idempotent.
+
+**Ranking lift.** Verified listings (seller or agent) get a multiplicative lift in the personalised feed (`rank`) and in
+search relevance. It is set by `platformConfig/default.verifiedRankBoost`: the default is 0.15, it is clamped to 0–0.5, and
+0 turns it off. It is a tie-breaker that compounds with real engagement, not a pin: a weak verified listing still ranks
+below a strong unverified one (unit-tested). Search also has a "Verified sellers and agents only" filter
+(`filters.verifiedOnly`). Cars and property discovery already weighted verification separately (`marketRank.ts`).
+
+**Measured, not promised.** New counters: `stats.carts` (add to cart, from behaviour events) and `stats.orders` (paid
+orders, decremented on refund; counted on every listing, while stock moves only when it is tracked). **Back office →
+Blue tick → Conversion** (`admin_badge_conversion`) compares verified with unverified live listings, and agents'
+listings separately. For each group it shows detail-tap, add-to-cart, enquiry and paid-order rates per view, plus the
+verified ÷ unverified lift. Cart and order counters start from deployment, so early figures are thin. Tune
+`verifiedRankBoost` on what this shows.
+
+New index: `listings (status, countryCode, publishedAt desc)`.

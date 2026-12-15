@@ -52,7 +52,7 @@ object DemoData {
         l("l1", "s1", "Mama Bupe's Veg", "Fresh Chongwe tomatoes – 5 kg bag", "Firm, deep-red tomatoes picked this morning in Chongwe. Ideal for relish and stews. Packed at Soweto Market, stall 14.", 8_000, "Fresh produce", "Soweto", true, 0xFFB0281A, 0xFFF2B33D, 820, 4100, tags = listOf("tomatoes", "chongwe")).copy(aiEnhanced = true, promoLabel = "Buy 1 Get 1 Free", promoType = "BOGO", promoEndsAt = System.currentTimeMillis() + 2 * 86_400_000),
         l("l2", "s1", "Mama Bupe's Veg", "Rape bundle, freshly cut", "Tender rape leaves cut at dawn. Bundle feeds a family of four.", 1_000, "Fresh produce", "Soweto", false, 0xFF1B5E20, 0xFF7CB342, 140, 900),
         l("l3", "s2", "Bashi Tembo Electronics", "Smartphone 128 GB, dual SIM", "Dual SIM, 6.5\" screen, 5000 mAh battery. One-year shop warranty.", 245_000, "Phones & accessories", "Lusaka CBD", true, 0xFF1A1A2E, 0xFF4B3B8F, 2300, 11000, disc = 8.0, tags = listOf("phone", "smartphone")).copy(aiEnhanced = true, aiGeneratedMotion = true),
-        l("l4", "s3", "Comesa Fashions", "Chitenge fabric, 6 yards", "Wax print chitenge in three colourways. Ideal for outfits and headwraps.", 12_000, "Fashion", "Comesa", false, 0xFF86198F, 0xFFDB2777, 610, 3200, tags = listOf("chitenge", "fabric")),
+        l("l4", "s3", "Comesa Fashions", "Chitenge fabric, 6 yards", "Wax print chitenge in three colourways. Ideal for outfits and headwraps.", 12_000, "Fashion", "Comesa", false, 0xFF86198F, 0xFFDB2777, 610, 3200, tags = listOf("chitenge", "fabric")).copy(postedByAgent = true, agentName = "Chanda Mwila", agentVerified = true),
         l("l5", "s4", "Kwacha Grill", "Nshima & grilled chicken combo", "Quarter chicken, nshima and village chicken relish. Delivered hot in 30 minutes.", 7_500, "Fast food", "Kabwata", true, 0xFF9A3412, 0xFFF59E0B, 1450, 6400, disc = 10.0).copy(promoLabel = "Limited time · 20% off", promoType = "FLASH", promoEndsAt = System.currentTimeMillis() + 5 * 3_600_000),
         l("l6", "s5", "SunPower Zambia", "Solar lantern + phone charger kit", "10 W panel, two LED lanterns and USB charging. Ready for load-shedding.", 65_000, "Electronics", "Kitwe", true, 0xFF065F46, 0xFF0D9488, 980, 5200, province = "Copperbelt"),
         l("l7", "s6", "Chilenje Furniture Works", "Solid mukwa coffee table", "Hand-made mukwa hardwood table, 120 × 60 cm, oil finish.", 180_000, "Furniture", "Chilenje", false, 0xFF5D4037, 0xFFBCAAA4, 220, 1500, avail = "Made to Order"),
@@ -359,7 +359,7 @@ class DemoBackend : Backend {
             .filter { l -> (filters.minNgwee == null || l.priceNgwee >= filters.minNgwee) && (filters.maxNgwee == null || l.priceNgwee <= filters.maxNgwee) &&
                 (filters.province == null || l.province == filters.province) && (filters.condition == null || l.condition == filters.condition) &&
                 (filters.mediaType == null || l.mediaType == filters.mediaType) && (filters.availability == null || l.availability == filters.availability) &&
-                (filters.category == null || l.category == filters.category) }
+                (filters.category == null || l.category == filters.category) && (!filters.verifiedOnly || l.sellerVerified || l.agentVerified) }
         val also = mapOf("tom" to listOf("onions", "rape", "potatoes"), "pho" to listOf("speaker", "charger", "earphones"), "chi" to listOf("fabric", "shirt"))
             .entries.firstOrNull { (k, _) -> toks.firstOrNull()?.startsWith(k) == true }?.value ?: listOf("tomatoes", "phone", "chitenge")
         return SearchResult(res, also)

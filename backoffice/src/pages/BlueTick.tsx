@@ -94,6 +94,7 @@ export default function BlueTick() {
         </div>
       </div>
     </Panel>}
+    <Conversion canStamp={admin?.role === "super_admin" || admin?.role === "compliance"} />
     {admin?.role === "super_admin" && <Settings />}
   </>;
 }
@@ -128,5 +129,38 @@ function Settings() {
       <button className="btn" disabled={busy || (openIt && !(Number(fee) > 0))} onClick={save}>Save</button>
     </div>
     <p className="mute">Currently: {cur ? (cur.open ? `open · fee ${cur.feeMinor / 100} · ${cur.validityDays} days` : "closed (sellers keep the old NRC/TPIN tick)") : "—"}. The fee is non-refundable and shown to sellers before they pay.</p>
+  </Panel>;
+}
+
+/** Verified vs unverified conversion, measured from listing counters. Observed, never promised. */
+function Conversion({ canStamp }: { canStamp: boolean }) {
+  const [cc, setCc] = useState("ZM"), [r, setR] = useState<any>(null);
+  const { busy, run, Msg } = useAction();
+  const load = () => callAdmin("admin_badge_conversion", { countryCode: cc }).then(setR).catch((e) => setR({ error: (e as Error).message }));
+  useEffect(() => { setR(null); load(); }, [cc]);
+  const pct = (v?: number) => (v == null ? "—" : `${(v * 100).toFixed(2)}%`);
+  const x = (v?: number | null) => (v == null ? "not enough data" : `${v}×`);
+  const groups: [string, any][] = r && !r.error ? [["Verified (seller or agent)", r.verified], ["Not verified", r.unverified], ["Posted by verified agents", r.agentVerified], ["Posted by unverified agents", r.agentUnverified]] : [];
+  return <Panel title="Conversion: verified vs not verified" right={<div className="row">
+    <select value={cc} onChange={(e) => setCc(e.target.value)}>{["ZM", "MW", "TZ", "ZW", "BW", "MZ"].map((c) => <option key={c}>{c}</option>)}</select>
+    {canStamp && <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_badge_stamp_agents", {}, "Older agent listings now show who posted them.")) load(); }}>Label older agent listings</button>}
+  </div>}>
+    <Msg />
+    {r?.error ? <div className="empty">{r.error}</div> : !r ? <div className="empty">Loading…</div> : <>
+      <div className="kpis">
+        <Kpi label="Order rate lift" value={x(r.lift?.order)} note="verified ÷ not verified, per view" />
+        <Kpi label="Add-to-cart lift" value={x(r.lift?.cart)} />
+        <Kpi label="Enquiry lift" value={x(r.lift?.enquiry)} />
+        <Kpi label="Ranking lift" value={r.verifiedRankBoost == null ? "—" : `+${Math.round(r.verifiedRankBoost * 100)}%`} note="platformConfig verifiedRankBoost" />
+      </div>
+      <Table<any> rows={groups.map(([name, g]) => ({ id: name, name, ...g }))} empty="No live listings." cols={[
+        { h: "Listings", r: (g) => <>{g.name}<div className="mute">{g.listings} listings</div></> },
+        { h: "Views", r: (g) => g.views.toLocaleString() },
+        { h: "Detail taps", r: (g) => pct(g.tapRate) },
+        { h: "Add to cart", r: (g) => pct(g.cartRate) },
+        { h: "Enquiries", r: (g) => pct(g.enquiryRate) },
+        { h: "Paid orders", r: (g) => pct(g.orderRate) }]} />
+      <div className="mute">{r.note} Sample: {r.sample} live listings. Verified listings get a ranking lift in the feed and search; this table measures whether buyers convert better, it doesn't promise it.</div>
+    </>}
   </Panel>;
 }

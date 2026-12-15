@@ -66,6 +66,7 @@ fun AgentHomeScreen(onLogout: () -> Unit, onAddListing: () -> Unit) {
                     }
                 }
             }
+            selo.Nachipa01.ui.screens.seller.BlueTickEntryCard(agent = true)
             if (approved) PrimaryButton("Add listing for a seller", onClick = onAddListing)
             else LockedNote("You'll get a push notification once approved.")
             selo.Nachipa01.ui.components.ParcelServicesCard()

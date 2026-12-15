@@ -11,6 +11,7 @@ import { DB_ID, db } from "./config";
 import {
   abBucket, cosine, DEFAULT_GUARDRAILS, DEFAULT_WEIGHTS, defaultCohortState, embedListing, eventProblem, guardrailState, queryTokens,
   rank, retrieve, searchTokens, type BehaviourEvent, type CandidateListing, type CohortState, type Guardrails, type Weights,
+  verifiedBoostOf,
 } from "./algorithm";
 import { normaliseMsisdn } from "./domain";
 import { loadConfig } from "./config";
@@ -47,6 +48,19 @@ export function toCandidate(d: DocumentSnapshot): CandidateListing {
     stats: { views: st.views ?? 0, likes: st.likes ?? 0, shares: st.shares ?? 0, enquiries: st.enquiries ?? 0, saves: st.saves ?? 0,
       notInterested: st.notInterested ?? 0, watchMs: st.watchMs ?? 0, watchTotalMs: st.watchTotalMs ?? 0 },
     sellerEngagementRate: x.sellerEngagementRate ?? 0, viralityScore: x.viralityScore ?? 0, discountPct: x.discountPct ?? 0,
+    verified: x.sellerVerified === true || x.agentVerified === true,
+  };
+}
+
+/**
+ * Who posted the listing. Anything an agent published for a seller says so, with the agent's own blue tick.
+ * Older agent listings carry only agentUid: they still show "Posted by an agent".
+ */
+export function postedByOf(x: Record<string, any>) {
+  const byAgent = x.postedBy === "AGENT" || (typeof x.agentUid === "string" && x.agentUid !== "");
+  return {
+    postedBy: byAgent ? "AGENT" : "SELLER",
+    agent: byAgent ? { uid: x.agentUid ?? null, name: String(x.agentName ?? ""), verified: x.agentVerified === true } : null,
   };
 }
 
@@ -66,7 +80,8 @@ export function publicListing(d: DocumentSnapshot, extra: Record<string, unknown
     // Marketing Centre deal badge (hidden the moment it expires, even before the scheduler clears it)
     promo: x.promo && (x.promo.endsAt == null || x.promo.endsAt > Date.now()) ? { label: x.promo.label, type: x.promo.type, endsAt: x.promo.endsAt ?? null } : null,
     // Open Network: sold on another platform's own checkout — the app shows "Buy on <platform>" and opens checkoutUrl
-    origin: x.origin?.checkoutUrl ? { platform: x.origin.partnerName ?? null, checkoutUrl: x.origin.checkoutUrl } : null, ...extra,
+    origin: x.origin?.checkoutUrl ? { platform: x.origin.partnerName ?? null, checkoutUrl: x.origin.checkoutUrl } : null,
+    ...postedByOf(x), ...extra,
   };
 }
 
@@ -98,7 +113,7 @@ export const onBehaviourEvent = onDocumentCreated({ document: "behaviourEvents/{
   const batch = db.batch();
   const inc = (n = 1) => FieldValue.increment(n);
   const statKey: Partial<Record<BehaviourEvent["type"], string>> = { listing_view: "views", like: "likes", share: "shares", enquiry_open: "enquiries",
-    save: "saves", not_interested: "notInterested", details_open: "taps", skip: "skips" };
+    save: "saves", not_interested: "notInterested", details_open: "taps", skip: "skips", add_to_cart: "carts" };
   const k = statKey[ev.type];
   const sign = ev.undone ? -1 : 1;
 
@@ -190,7 +205,7 @@ export const feed_next = onCall(async (req) => {
   const count = Math.min(20, Math.max(1, Number(req.data?.count) || 8));
   const sessionId = typeof req.data?.sessionId === "string" && /^[\w-]{8,64}$/.test(req.data.sessionId) ? req.data.sessionId : `ses_${Date.now()}_${uid.slice(0, 6)}`;
   const now = Date.now();
-  const [profSnap, algo, guard, pool0, cc] = await Promise.all([db.doc(`buyerProfiles/${uid}`).get(), loadAlgo(), loadGuardrails(), livePool(), countryOfUid(uid)]);
+  const [profSnap, algo, guard, pool0, cc, cfg] = await Promise.all([db.doc(`buyerProfiles/${uid}`).get(), loadAlgo(), loadGuardrails(), livePool(), countryOfUid(uid), loadConfig()]);
   const pool = pool0.filter((d) => sameCountry(d, cc));
   const prof = profSnap.data() ?? {};
   const cohort = Number(prof.cohort ?? 0);
@@ -212,7 +227,7 @@ export const feed_next = onCall(async (req) => {
   if (g.optimise) {
     const { candidates, sources } = retrieve({ all: candidatesAll, buyerVec, centroid: algo.centroids[cohort], province: prof.province, district: prof.district,
       shownAt, blockedListings, blockedSellers, now, mix: st.mix, categoryShare: st.categoryShare, typeBoost: st.typeBoost });
-    picked = rank(candidates, buyerVec, weights, count).map((r) => ({ ...r, source: sources[r.listing.id] }));
+    picked = rank(candidates, buyerVec, weights, count, verifiedBoostOf(cfg.verifiedRankBoost)).map((r) => ({ ...r, source: sources[r.listing.id] }));
   } else {
     // Past the daily cap: stop optimising — plain newest-first, no personalisation (PRD §6.4).
     picked = candidatesAll.filter((c) => !shownAt[c.id] && !blockedListings.has(c.id)).sort((a, b) => b.publishedAt - a.publishedAt)
@@ -226,7 +241,6 @@ export const feed_next = onCall(async (req) => {
   const organic = picked.map((p) => publicListing(byId.get(p.listing.id)!, { rankSource: p.source, rankScore: Math.round(p.score * 1000) / 1000 }));
 
   // v6.2 paid Boosts: matching buyers only, at slots 2 and 6, labelled Sponsored, capped per buyer per day
-  const cfg = await loadConfig();
   const pageIds = new Set(picked.map((p) => p.listing.id));
   const boosts = (await promosFor(uid, prof, "boost", byId, cfg.boostFrequencyCap))
     .filter((b) => sameCountry(b.doc, cc) && !pageIds.has(b.doc.id) && !blockedListings.has(b.doc.id) && !blockedSellers.has(b.promo.sellerUid)).slice(0, cfg.boostSlotsPerPage);
@@ -288,7 +302,7 @@ export const search_listings = onCall(async (req) => {
   const { uid } = requireUser(req);
   const q = String(req.data?.q ?? "").slice(0, 80);
   const f = (req.data?.filters ?? {}) as { minNgwee?: number; maxNgwee?: number; province?: string; district?: string; condition?: string;
-    mediaType?: string; availability?: string; category?: string };
+    mediaType?: string; availability?: string; category?: string; verifiedOnly?: boolean };
   const toks = queryTokens(q);
   let docs: DocumentSnapshot[];
   if (toks.length) {
@@ -301,14 +315,18 @@ export const search_listings = onCall(async (req) => {
     const x = d.data() ?? {}, price = x.priceNgwee ?? 0;
     return (f.minNgwee == null || price >= f.minNgwee) && (f.maxNgwee == null || price <= f.maxNgwee) && (!f.province || x.province === f.province)
       && (!f.district || x.district === f.district) && (!f.condition || x.condition === f.condition) && (!f.mediaType || x.mediaType === f.mediaType)
-      && (!f.availability || x.availability === f.availability) && (!f.category || x.category === f.category);
+      && (!f.availability || x.availability === f.availability) && (!f.category || x.category === f.category)
+      && (f.verifiedOnly !== true || x.sellerVerified === true || x.agentVerified === true);
   };
-  const rel = (d: DocumentSnapshot) => toks.filter((t) => String(d.get("title") ?? "").toLowerCase().includes(t)).length * 2 + (d.get("stats.likes") ?? 0) / 100;
+  const cfg = await loadConfig();
+  // Verified sellers and agents get the same multiplicative lift as in the feed (a tie-breaker, not a pin).
+  const lift = 1 + verifiedBoostOf(cfg.verifiedRankBoost);
+  const rel = (d: DocumentSnapshot) => (toks.filter((t) => String(d.get("title") ?? "").toLowerCase().includes(t)).length * 2 + (d.get("stats.likes") ?? 0) / 100 + 0.1)
+    * (d.get("sellerVerified") === true || d.get("agentVerified") === true ? lift : 1);
   const matching = docs.filter(ok).sort((a, b) => rel(b) - rel(a)).slice(0, 60);
   // v6.2: an active Boost on a matching listing is shown first (max 2), marked Sponsored
   const byId = new Map(matching.map((d) => [d.id, d]));
   const prof = (await db.doc(`buyerProfiles/${uid}`).get()).data() ?? {};
-  const cfg = await loadConfig();
   const boosted = (await promosFor(uid, { ...prof, recentSearches: [...(prof.recentSearches ?? []), q] }, "boost", byId, cfg.boostFrequencyCap)).slice(0, 2);
   const boostedIds = new Set(boosted.map((b) => b.doc.id));
   const results = [...boosted.map((b) => publicListing(b.doc, { promoId: b.promo.id, rankSource: "boost" })),

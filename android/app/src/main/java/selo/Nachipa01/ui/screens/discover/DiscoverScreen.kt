@@ -11,6 +11,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
@@ -176,10 +177,12 @@ private fun DetailsSheet(l: Listing, onBuy: () -> Unit, onAddToCart: () -> Unit,
     }
     Text(l.description, fontSize = 14.sp, lineHeight = 20.sp)
     aiExplanation(l)?.let { NoteBox(it, Tone.INFO, Icons.Outlined.AutoAwesome) }
+    trustNote(l)?.let { NoteBox(it, if (l.sellerVerified || l.agentVerified) Tone.OK else Tone.INFO, Icons.Filled.Verified) }
     SeloCard {
         KvRow("Condition", l.condition.ifBlank { "—" }); KvRow("Availability", l.availability)
         KvRow("Location", listOf(l.district, l.province).filter { it.isNotBlank() }.joinToString(", ").ifBlank { l.zone })
-        KvRow("Seller", l.sellerName + if (l.sellerVerified) " ✓" else "")
+        KvRow("Seller", l.sellerName + if (l.sellerVerified) " ✓ Verified" else "")
+        if (l.postedByAgent) KvRow("Posted by", (if (l.agentName.isNotBlank()) "Agent ${l.agentName}" else "An agent") + if (l.agentVerified) " ✓ Verified" else "")
         if (l.tags.isNotEmpty()) KvRow("Tags", l.tags.joinToString(" ") { "#$it" })
     }
     var qty by remember(l.id) { mutableIntStateOf(1) }
@@ -272,4 +275,13 @@ fun ListingDeepLinkScreen(id: String, onBuy: (Listing) -> Unit, onBack: () -> Un
         }
         else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
     }
+}
+
+/** Who posted this and who's vetted, in one line buyers can act on. */
+fun trustNote(l: Listing): String? = when {
+    l.postedByAgent && l.agentVerified && l.sellerVerified -> "Posted by a verified agent for a verified seller. Both were vetted by SeloNaChipa. You pay through SeloNaChipa, never to the agent directly."
+    l.postedByAgent && l.agentVerified -> "Posted by a verified agent for ${l.sellerName.ifBlank { "this seller" }}. The agent was vetted by SeloNaChipa. You pay through SeloNaChipa, never to the agent directly."
+    l.postedByAgent -> "Posted by an agent for ${l.sellerName.ifBlank { "this seller" }}. You pay through SeloNaChipa, never to the agent directly."
+    l.sellerVerified -> "Verified seller: identity and business checked by SeloNaChipa."
+    else -> null
 }
