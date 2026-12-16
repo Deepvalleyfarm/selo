@@ -67,6 +67,21 @@ class AdStudioTest {
         assertEquals(d, back)
     }
 
+    @Test fun carAndPropertyTemplatesOfferedOnAnyListing() {
+        val (photo, cut) = product()
+        val a = AdAssets(listOf(photo), listOf(cut))
+        val base = SeloAiDirector.design("Fresh produce", "Tomatoes 5 kg", "Firm red tomatoes.", "K80", 0.0, "Mama Bupe's", 1, "Soweto Market")
+        val cars = SeloAiDirector.styles("Vehicles", "Tomatoes 5 kg")
+        val homes = SeloAiDirector.styles("Real estate", "Tomatoes 5 kg")
+        assertTrue("car templates", cars.size >= 15)
+        assertTrue("property templates", homes.size >= 10)
+        for (s in cars + homes) {
+            assertTrue("${s.id} headline", !s.headline.isNullOrBlank())
+            for (t in listOfNotNull(s.headline, s.description, s.details)) assertTrue("${s.id}: $t", !t.contains('{'))
+            AdRenderer(SeloAiDirector.restyle(base, s), a).draw(Canvas(Bitmap.createBitmap(180, 320, Bitmap.Config.ARGB_8888)), 180, 320, 1.3f)
+        }
+    }
+
     @Test fun rendersCommercialFrames() {
         val (photo, cut) = product()
         val a = AdAssets(listOf(photo, photo), listOf(cut, cut))

@@ -298,6 +298,11 @@ private fun StylesTab(d: AdDesign, a: AdAssets, l: selo.Nachipa01.data.model.Lis
     Text("Selo AI styles for your product — tap one to try it. Your text and photos stay.", color = Selo.Mute, fontSize = 12.sp)
     Group("Recommended") { StyleRow(recommended, d, a, onPick) }
     Group("More styles") { StyleRow(more, d, a, onPick) }
+    // Car dealer and real estate templates are always on offer, not only when the listing looks like a car or a property.
+    val cars = remember(l) { SeloAiDirector.styles("Vehicles", l?.title ?: "").filter { s -> recommended.none { it.id == s.id } } }
+    val homes = remember(l) { SeloAiDirector.styles("Real estate", l?.title ?: "").filter { s -> recommended.none { it.id == s.id } } }
+    if (cars.isNotEmpty()) Group("Car dealer templates") { StyleRow(cars, d, a, onPick) }
+    if (homes.isNotEmpty()) Group("Real estate templates") { StyleRow(homes, d, a, onPick) }
 }
 
 /** Car prices on adverts are whole amounts: "K185,000", "KES 1,250,000". */
