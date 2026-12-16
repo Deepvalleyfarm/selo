@@ -470,12 +470,10 @@ private fun HandBackDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
         dismissButton = { TextButton(onDismiss) { Text("Keep the trip") } })
 }
 
-/** Icon for a ride type (bike, ordinary, comfort, luxury). */
+/** Icon for a ride ("<tier>.<car type>": ordinary, comfort, luxury × Car, SUV, Van). Rides are cars only. */
 internal fun rideIcon(id: String): androidx.compose.ui.graphics.vector.ImageVector = when {
-    id.endsWith(".Motorbike") -> Icons.Outlined.TwoWheeler
     id.endsWith(".Van") -> Icons.Outlined.AirportShuttle
     else -> when (id.substringBefore('.')) {
-    "bike" -> Icons.Outlined.TwoWheeler
     "comfort", "suv" -> Icons.Outlined.DirectionsCarFilled
     "luxury" -> Icons.Outlined.Star
     else -> Icons.Outlined.LocalTaxi

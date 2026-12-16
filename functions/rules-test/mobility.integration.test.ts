@@ -280,20 +280,21 @@ describe("onboarding and per-service approvals (§16.1–16.4)", () => {
 });
 
 describe("vehicle permission matrix (§16.5, §5)", () => {
-  it("no motorcycle, van or truck passengers by default; a Super Admin authorises with AUTHORISE", async () => {
+  it("no motorcycle, van or truck passengers by default; a Super Admin authorises with AUTHORISE; motorbikes never", async () => {
     const q = await call(T.trip_quote, as(pax, { pickup: PICK, dropoff: DROP }));
-    expect(q.options.map((o: any) => o.categoryId)).not.toContain("bike");
-    expect((await errOf(call(M.admin_mobility_config, admin("operations", { set: { passengerVehicles: { ZM: ["Car", "SUV", "Motorbike"] } } }))))?.message).toMatch(/Super Admin/);
-    expect((await errOf(call(M.admin_mobility_config, admin("super_admin", { set: { passengerVehicles: { ZM: ["Car", "SUV", "Motorbike"] } } }))))?.message).toMatch(/AUTHORISE/);
-    // bicycles can never be authorised
-    const c = (await call(M.admin_mobility_config, admin("super_admin", { set: { passengerVehicles: { ZM: ["Car", "SUV", "Motorbike", "Bicycle"] } }, confirm: "AUTHORISE" }))).config;
-    expect(c.passengerVehicles.ZM).toEqual(["Car", "SUV", "Motorbike"]);
+    expect(q.options.some((o: any) => /bike|Motorbike/.test(o.categoryId))).toBe(false);
+    expect((await errOf(call(M.admin_mobility_config, admin("operations", { set: { passengerVehicles: { ZM: ["Car", "SUV", "Van"] } } }))))?.message).toMatch(/Super Admin/);
+    expect((await errOf(call(M.admin_mobility_config, admin("super_admin", { set: { passengerVehicles: { ZM: ["Car", "SUV", "Van"] } } }))))?.message).toMatch(/AUTHORISE/);
+    // motorbikes and bicycles can never be authorised to carry passengers
+    const c = (await call(M.admin_mobility_config, admin("super_admin", { set: { passengerVehicles: { ZM: ["Car", "SUV", "Van", "Motorbike", "Bicycle"] } }, confirm: "AUTHORISE" }))).config;
+    expect(c.passengerVehicles.ZM).toEqual(["Car", "SUV", "Van"]);
     const q2 = await call(T.trip_quote, as(pax, { pickup: PICK, dropoff: DROP }));
-    expect(q2.options.map((o: any) => o.categoryId)).toContain("bike.Motorbike");
+    expect(q2.options.map((o: any) => o.categoryId)).toContain("ordinary.Van");
+    expect(q2.options.some((o: any) => /Motorbike/.test(o.categoryId))).toBe(false);
     await call(M.admin_mobility_config, admin("super_admin", { set: { passengerVehicles: {} } }));
     expect((await db.collection("auditLogs").where("action", "==", "mobility.config").get()).size).toBeGreaterThanOrEqual(2);
   });
-  it("a 1 kg parcel never goes to a van or truck; a 200 kg load never goes to a motorbike or car", async () => {
+  it("a 1 kg parcel goes by motorbike only (never a bicycle, car, van or truck); a 200 kg load never goes to a motorbike or car", async () => {
     for (const u of [car2, moto, van, truck, cyc]) await db.doc(`riderPresence/${u}`).set({ isOnline: true, activeCount: 0 }, { merge: true });
     const mk = async (id: string, band: string) => {
       await db.doc(`parcels/${id}`).set({ status: "AWAITING_RIDER", senderUid: pax, countryCode: "ZM", cityId, weightBand: band, broadcastRound: 2, notifiedRiders: [], declinedBy: [],
@@ -305,7 +306,8 @@ describe("vehicle permission matrix (§16.5, §5)", () => {
     expect(small).not.toContain(truck);
     expect(small).not.toContain(van);
     expect(small).not.toContain(car1); // approved for passengers only, not parcels
-    expect(small).toEqual(expect.arrayContaining([moto, cyc, car2]));
+    for (const u of [cyc, car2]) expect(small).not.toContain(u); // parcels go by motorbike, van or truck only
+    expect(small).toContain(moto);
     const heavy = await mk(`MP2-${R}`, "100–500 kg");
     for (const u of [moto, car2, cyc]) expect(heavy).not.toContain(u);
     expect(heavy).toEqual(expect.arrayContaining([van, truck]));

@@ -719,9 +719,9 @@ private fun RiderPersonal(s: RegState) {
 internal val OPERATOR_TYPES = listOf("CYCLIST" to "Cyclist", "MOTORCYCLE" to "Motorcycle", "CAR" to "Car", "VAN" to "Van", "TRUCK" to "Truck")
 internal val OPERATOR_VEHICLES = mapOf("CYCLIST" to listOf("Bicycle", "On foot"), "MOTORCYCLE" to listOf("Motorbike"), "CAR" to listOf("Car", "SUV"),
     "VAN" to listOf("Van", "Pickup"), "TRUCK" to listOf("Small truck", "Medium truck", "Heavy truck"))
-internal val OPERATOR_SERVICES = mapOf("CYCLIST" to listOf("parcels"), "MOTORCYCLE" to listOf("parcels", "passenger"), "CAR" to listOf("passenger", "parcels"),
+internal val OPERATOR_SERVICES = mapOf("CYCLIST" to listOf("parcels"), "MOTORCYCLE" to listOf("parcels"), "CAR" to listOf("passenger", "parcels"),
     "VAN" to listOf("parcels", "cargo", "passenger"), "TRUCK" to listOf("cargo", "passenger"))
-private val OPERATOR_HINT = mapOf("CYCLIST" to "Bicycle or on foot · light parcels · no licence needed", "MOTORCYCLE" to "Parcels up to 15 kg",
+private val OPERATOR_HINT = mapOf("CYCLIST" to "Bicycle or on foot · light parcels · no licence needed", "MOTORCYCLE" to "Parcels up to 15 kg · no passengers",
     "CAR" to "Passenger rides and parcels", "VAN" to "Parcels from 5 kg and cargo", "TRUCK" to "Cargo from 100 kg")
 private val OPERATOR_ICON = mapOf("CYCLIST" to Icons.Outlined.PedalBike, "MOTORCYCLE" to Icons.Outlined.TwoWheeler, "CAR" to Icons.Outlined.DirectionsCar,
     "VAN" to Icons.Outlined.AirportShuttle, "TRUCK" to Icons.Outlined.LocalShipping)
@@ -821,7 +821,7 @@ private fun RiderVehicle(s: RegState) {
     NoteBox("Changing your vehicle later sends it back for re-verification.")
 }
 
-private val PASSENGER_VEHICLES = setOf("Motorbike", "Car", "SUV", "Van")
+private val PASSENGER_VEHICLES = setOf("Car", "SUV", "Van") // motorbikes never carry passengers
 private val CARGO_VEHICLES = setOf("Pickup", "Van", "Small truck", "Medium truck", "Heavy truck")
 /** What this vehicle can do: passengers, small parcels, larger cargo (the server applies the same limits). */
 private fun riderCan(v: String) = Triple(v in PASSENGER_VEHICLES, v !in CARGO_VEHICLES || v == "Van" || v == "Pickup", v in CARGO_VEHICLES)

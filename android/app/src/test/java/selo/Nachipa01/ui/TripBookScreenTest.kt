@@ -3,6 +3,7 @@ package selo.Nachipa01.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -36,8 +37,9 @@ class TripBookScreenTest {
         override suspend fun rideNearby(pickup: Place) = RideNearby(pickup, 8.0, 2, 3,
             listOf(NearbyDriver(-15.4140, 28.2850, 0.4, 3, "Car", false), NearbyDriver(-15.4200, 28.2790, 0.6, 5, "Car", false)), bookForOther = other)
         override suspend fun tripQuote(pickup: Place, dropoff: Place, seats: Int, stops: List<Place>) = TripQuote(6.2, 33, false, "ZMW",
-            listOf(TripOption("car.standard", "Selo Car", 4, 6500, pickupEtaMin = 3), TripOption("car.comfort", "Comfort", 4, 8900, pickupEtaMin = 7),
-                TripOption("van", "Van", 7, 12000)),
+            listOf(TripOption("ordinary.Car", "Car · Ordinary", 4, 6500, pickupEtaMin = 3, driversAvailable = 2, vehicleHint = "Saloon or hatchback"),
+                TripOption("ordinary.SUV", "SUV · Ordinary", 4, 8100, pickupEtaMin = 7, vehicleHint = "SUV or crossover, more room"),
+                TripOption("comfort.Van", "Van · Comfort", 6, 12000, vehicleHint = "Minivan, room for luggage")),
             path = listOf(TripPlace("", pickup.lat, pickup.lng), TripPlace("", -15.41, 28.30), TripPlace("", dropoff.lat, dropoff.lng)))
     }
 
@@ -61,8 +63,28 @@ class TripBookScreenTest {
 
     @Test fun carTypesWithPickupTimesAndRequest() {
         render("T2-book-ride-car-types", mall)
-        rule.onNodeWithTag("car-car.standard").assertIsDisplayed()
+        rule.onNodeWithText("Choose your car").assertIsDisplayed()
+        rule.onNodeWithTag("car-ordinary.Car").assertIsDisplayed()
         rule.onNodeWithText("3 min").assertIsDisplayed()
+        // each car type: its picture, name, ride type and its own price
+        rule.onNodeWithContentDescription("Car, Ordinary").assertIsDisplayed()
+        rule.onNodeWithText("ZMW 65.00", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("ZMW 81.00", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("2 nearby").assertIsDisplayed()
         rule.onNodeWithTag("requestRide").assertIsDisplayed()
+    }
+}
+
+/** Rides are cars only; a quote option knows its car type and ride type. */
+class RideCarTypesTest {
+    @Test fun optionCarTypeAndTier() {
+        val o = TripOption("comfort.SUV", "SUV · Comfort", 4, 9000)
+        org.junit.Assert.assertEquals("SUV", o.vehicle)
+        org.junit.Assert.assertEquals("comfort", o.tier)
+        org.junit.Assert.assertEquals("Minivan", selo.Nachipa01.ui.screens.trips.carTypeName("Van"))
+        org.junit.Assert.assertEquals("Luxury", selo.Nachipa01.ui.screens.trips.tierName("luxury"))
+    }
+    @Test fun motorbikesNeverOfferPassengerRides() {
+        org.junit.Assert.assertEquals(listOf("parcels"), selo.Nachipa01.ui.screens.auth.OPERATOR_SERVICES["MOTORCYCLE"])
     }
 }

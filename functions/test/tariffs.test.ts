@@ -3,7 +3,7 @@ import { deliveryFee, quote, split } from "../src/domain";
 import { DEFAULT_CONFIG } from "../src/domain-defaults";
 import { PARCEL_DEFAULTS, quoteParcel, riderSplit, vehicleCanCarry, VEHICLE_MAX_KG } from "../src/parcel-rules";
 import {
-  activeSet, assess, assessmentTable, categoryOfVehicle, compareWithProduction, DEFAULT_FUEL, eligibleCategories, feeConfigFor, fuelPerKm, parcelConfigFor,
+  activeSet, parcelRiderEligible, PARCEL_CATEGORY_IDS, assess, assessmentTable, categoryOfVehicle, compareWithProduction, DEFAULT_FUEL, eligibleCategories, feeConfigFor, fuelPerKm, parcelConfigFor,
   PROPOSED_CATEGORIES, proposedSet, requiredCategory, resolveDelivery, riderEligible, RIDER_VEHICLES, surchargeLines, validateSet, type TariffSet,
 } from "../src/tariffs";
 
@@ -78,7 +78,7 @@ describe("vehicle choice and matching", () => {
   it("buyer may choose the required category or larger, never smaller", () => {
     expect(eligibleCategories(s, 20).map((c) => c.id)).not.toContain("motorbike");
     const r = resolveDelivery(cfgWith(s), "parcels", 5, { vehicleCategory: "motorbike", loadKg: 20, nowMs: NOW })!;
-    expect(r.category.id).toBe("car");
+    expect(r.category.id).toBe("van"); // parcels: motorbike, van or truck only, so a 20 kg parcel goes by van
     expect(r.invalidChoice).toBe(true);
     expect(resolveDelivery(cfgWith(s), "marketplace", 5, { vehicleCategory: "van", nowMs: NOW })!.category.id).toBe("van");
   });
@@ -212,31 +212,47 @@ describe("comparison with production", () => {
 describe("bicycle and cargo (v7.23)", () => {
   const NOW2 = Date.now();
   const pub = (cats = proposedSet().categories) => ({ vehicleTariffs: { ...proposedSet(), categories: cats, version: 1, effectiveFromMs: 0 } });
-  it("bicycle is offered for small parcels, cheaper than a motorbike, but never the default", () => {
+  it("parcels go by motorbike, van or truck only (v7.40): no bicycle, car, SUV or pickup", () => {
     const r = resolveDelivery(pub() as any, "parcels", 5, { loadKg: 2, nowMs: NOW2, size: "small" })!;
     expect(r.category.id).toBe("motorbike");
-    expect(r.eligible.map((c) => c.id)).toEqual(["bicycle", "motorbike", "car", "suv"]);
-    const fee = (id: string) => { const c = r.eligible.find((x) => x.id === id)!; return Math.max(c.minFee, c.baseFee + 5 * c.perKm); };
-    expect(fee("bicycle")).toBeLessThan(fee("motorbike"));
-    expect(resolveDelivery(pub() as any, "parcels", 5, { loadKg: 2, nowMs: NOW2, vehicleCategory: "bicycle" })!.category.id).toBe("bicycle");
-    // Marketplace default is unchanged (motorbike), and a 10 kg parcel can't go by bicycle.
+    expect(r.eligible.map((c) => c.id)).toEqual(["motorbike"]);
+    const any = resolveDelivery(pub() as any, "parcels", 5, { loadKg: 2, nowMs: NOW2 })!;
+    expect(any.eligible.map((c) => c.id)).toEqual(["motorbike", "van", "small_truck", "medium_truck", "heavy_truck"]);
+    for (const id of ["bicycle", "car", "suv", "pickup"]) {
+      const x = resolveDelivery(pub() as any, "parcels", 5, { loadKg: 2, nowMs: NOW2, vehicleCategory: id })!;
+      expect(x.invalidChoice).toBe(true);
+      expect(x.category.id).toBe("motorbike");
+    }
+    // A small parcel too heavy for a motorbike goes by van.
+    expect(resolveDelivery(pub() as any, "parcels", 5, { loadKg: 25, nowMs: NOW2, size: "small" })!.category.id).toBe("van");
+    // Marketplace orders keep their usual vehicles (cars and SUVs too), never the bicycle.
     expect(resolveDelivery(pub() as any, "marketplace", 5, { nowMs: NOW2 })!.category.id).toBe("motorbike");
-    expect(resolveDelivery(pub() as any, "parcels", 5, { loadKg: 10, nowMs: NOW2 })!.eligible.map((c) => c.id)).not.toContain("bicycle");
+    expect(resolveDelivery(pub() as any, "marketplace", 5, { nowMs: NOW2 })!.eligible.map((c) => c.id)).toContain("car");
   });
-  it("cargo offers pickup, light van and trucks only, smallest that fits first", () => {
+  it("parcel jobs go only to motorbike, van and truck riders", () => {
+    const s2 = activeSet(pub() as any, NOW2)!;
+    expect(parcelRiderEligible(s2, "Motorbike", "motorbike")).toBe(true);
+    expect(parcelRiderEligible(s2, "Van", "motorbike")).toBe(true);
+    expect(parcelRiderEligible(s2, "Small truck", "van")).toBe(true);
+    for (const v of ["Bicycle", "On foot", "Car", "SUV", "Pickup"]) expect(parcelRiderEligible(s2, v, "motorbike")).toBe(false);
+    expect(parcelRiderEligible(null, "Car", null)).toBe(false);
+    expect(parcelRiderEligible(null, null, null)).toBe(true); // no vehicle recorded: treated as a motorbike, as before
+    expect(PARCEL_CATEGORY_IDS).toEqual(["motorbike", "van", "small_truck", "medium_truck", "heavy_truck"]);
+  });
+  it("cargo offers light van and trucks only, smallest that fits first", () => {
     const r = resolveDelivery(pub() as any, "parcels", 5, { loadKg: 500, nowMs: NOW2, size: "cargo" })!;
-    expect(r.eligible.map((c) => c.id)).toEqual(["pickup", "van", "small_truck", "medium_truck", "heavy_truck"]);
-    expect(r.category.id).toBe("pickup");
+    expect(r.eligible.map((c) => c.id)).toEqual(["van", "small_truck", "medium_truck", "heavy_truck"]);
+    expect(r.category.id).toBe("van");
     const big = resolveDelivery(pub() as any, "parcels", 5, { loadKg: 3000, nowMs: NOW2, size: "cargo" })!;
     expect(big.eligible[0].id).toBe("small_truck");
     expect(validateSet(proposedSet())).toEqual([]);
   });
-  it("a set published before bicycles gets a derived bicycle price below the motorbike", () => {
+  it("a set published before bicycles gets a derived bicycle price below the motorbike (kept for the tariff table; parcels don't use it)", () => {
     const old = proposedSet().categories.filter((c) => c.id !== "bicycle").map((c) => c.id === "motorbike" ? { ...c, vehicles: ["Motorbike", "Bicycle", "On foot"] } : c);
-    const r = resolveDelivery(pub(old) as any, "parcels", 3, { loadKg: 1, nowMs: NOW2, vehicleCategory: "bicycle" })!;
-    expect(r.category.id).toBe("bicycle");
-    const mb = r.eligible.find((c) => c.id === "motorbike")!;
-    expect(r.category.baseFee).toBeLessThan(mb.baseFee);
+    const set = activeSet(pub(old) as any, NOW2)!;
+    const bike = set.categories.find((c) => c.id === "bicycle")!, mb = set.categories.find((c) => c.id === "motorbike")!;
+    expect(bike.baseFee).toBeLessThan(mb.baseFee);
     expect(mb.vehicles).toEqual(["Motorbike"]);
+    expect(resolveDelivery(pub(old) as any, "parcels", 3, { loadKg: 1, nowMs: NOW2, vehicleCategory: "bicycle" })!.category.id).toBe("motorbike");
   });
 });

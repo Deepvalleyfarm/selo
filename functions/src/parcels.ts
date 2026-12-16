@@ -98,9 +98,9 @@ async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg0: P
   const set = T.activeSet(cfg as any);
   const dropZoneIds = set && (set.surcharges?.difficultAccessZoneIds ?? []).length
     ? (await (await import("./geozones/store")).zonesContaining(dropoff).catch(() => [])).map((z) => z.id) : [];
-  // The sender may choose any category that can carry the weight (motorbike, car, SUV, pickup, van, truck…); default the smallest.
+  // The sender may choose any parcel category that can carry the weight (motorbike, van, trucks); default the smallest.
   const choice = typeof vehicleCategory === "string" && vehicleCategory ? vehicleCategory : null;
-  // Small parcel (bicycle, motorbike, car, SUV) or cargo (pickup, light van, trucks): the weight band decides which.
+  // Small parcel (motorbike) or cargo (van, trucks): the weight band decides which.
   const size = isCargoBand(weightBand) ? "cargo" as const : "small" as const;
   const t = T.resolveDelivery(cfg as any, "parcels", r.distanceKm, { loadKg: weightBand ? bandMaxKg(weightBand) : 0, dropZoneIds, vehicleCategory: choice, size });
   if (size === "cargo" && (!t || T.sizeOf(t.category) !== "cargo"))
@@ -480,7 +480,7 @@ export async function broadcastParcel(id: string) {
   const [areas, zones] = ids.length ? await Promise.all([db.getAll(...ids.map((u) => db.doc(`riderAreas/${u}`))), db.getAll(...ids.map((u) => db.doc(`riderZones/${u}`)))]) : [[], []];
   // Heavier parcels only go to riders whose vehicle can carry them (≤ 5 kg: every rider, exactly as before).
   const heavy = bandMaxKg(p.weightBand ?? "") > 5;
-  const { activeSet, riderEligible } = await import("./tariffs");
+  const { activeSet, parcelRiderEligible } = await import("./tariffs");
   const pcc = String(p.countryCode ?? "ZM");
   const tset = activeSet(pcc === "ZM" ? cfg as any : ((await localContext(pcc))?.tariffs ?? {}));
   const users = ids.length ? await db.getAll(...ids.map((u) => db.doc(`users/${u}`))) : [];
@@ -494,7 +494,7 @@ export async function broadcastParcel(id: string) {
     if (String(users[i]?.get("countryCode") ?? "ZM") !== pcc) return false; // riders work in their own country only
     if (!widen && !a.wholeCity && !(a.neighbourhoods ?? []).includes(p.pickup.neighbourhood)) return false;
     if (heavy && !vehicleCanCarry(users[i]?.get("vehicle"), p.weightBand)) return false;
-    if (!riderEligible(tset, users[i]?.get("vehicle"), p.fees?.tariff?.categoryId)) return false; // vehicle tariff the sender paid for
+    if (!parcelRiderEligible(tset, users[i]?.get("vehicle"), p.fees?.tariff?.categoryId)) return false; // motorbike, van or truck, in the tariff the sender paid for
     // Mobility rules: the vehicle's load range (no 1 kg parcel to a truck), dimensions, the parcels / cargo service approved, no restriction.
     if (Mo.parcelJobProblem(users[i]?.data() as any, { weightBand: p.weightBand, dims: p.dims ?? null, cargo: isCargoBand(p.weightBand) }, mob, now)) return false;
     if (!fleetAllows(users[i]?.data(), p)) return false;
@@ -601,6 +601,8 @@ export const rider_acceptParcel = onCall(async (req) => {
       throw new HttpsError("failed-precondition", `This parcel is ${p.weightBand}; your vehicle (${rider.vehicle ?? "not set"}) can't carry it.`);
     const job = Mo.parcelJobProblem(rider as any, { weightBand: p.weightBand, dims: p.dims ?? null, cargo: isCargoBand(p.weightBand) }, mob, Date.now());
     if (job) throw new HttpsError("failed-precondition", job);
+    if (!tariffs.PARCEL_VEHICLES.includes(String(rider.vehicle ?? "") || "Motorbike"))
+      throw new HttpsError("failed-precondition", `Parcels go by motorbike, van or truck; your vehicle (${rider.vehicle ?? "not set"}) carries passengers or marketplace orders only.`);
     if (!tariffs.riderEligible(riderSet, rider.vehicle, p.fees?.tariff?.categoryId))
       throw new HttpsError("failed-precondition", `This delivery was booked for a ${p.fees?.tariff?.label ?? "larger vehicle"}; your vehicle (${rider.vehicle ?? "not set"}) isn't in that category.`);
     if (area?.cityId && area.cityId !== p.cityId) throw new HttpsError("failed-precondition", INTERCITY_MESSAGE);

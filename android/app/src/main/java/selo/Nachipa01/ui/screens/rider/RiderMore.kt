@@ -667,7 +667,7 @@ private fun serviceSummary(p: RiderProfile?): String {
 }
 
 /**
- * Services you offer (v7.23): passenger rides (motorbike or car), small parcels (including bicycle couriers) and cargo
+ * Services you offer: passenger rides (car, SUV or van; never motorbikes), parcels (motorbike, van, truck) and cargo
  * (pickup, van, trucks). Car drivers pick a passenger class; the server keeps choices the vehicle can't do switched off.
  */
 @Composable
@@ -675,7 +675,7 @@ fun RiderServicesScreen(profile: RiderProfile?, back: () -> Unit) {
     val app = LocalAppState.current
     val scope = rememberCoroutineScope()
     val v = profile?.vehicle ?: "Motorbike"
-    val canPassenger = v in listOf("Motorbike", "Car", "SUV", "Van")
+    val canPassenger = v in listOf("Car", "SUV", "Van")
     val canCargo = v in listOf("Pickup", "Van", "Small truck", "Medium truck", "Heavy truck")
     val canParcels = !canCargo || v == "Van" || v == "Pickup"
     var passenger by remember(profile) { mutableStateOf(profile?.offersPassenger == true) }
@@ -695,8 +695,8 @@ fun RiderServicesScreen(profile: RiderProfile?, back: () -> Unit) {
                 .onSuccess { app.ok("Sent for review"); opTick++ }.onFailure { app.fail(it.message) } } } }
             Text("Your vehicle: $v. You're offered only the jobs you switch on here.", color = Selo.Mute, fontSize = 13.sp)
             SwitchRow("Passenger rides", passenger && canPassenger, { passenger = it }, enabled = canPassenger,
-                sub = if (canPassenger) "Carry people. Needs ID verification." else "Needs a motorbike, car, SUV or van.")
-            if (passenger && canPassenger && v != "Motorbike") {
+                sub = if (canPassenger) "Carry people. Needs ID verification." else if (v == "Motorbike") "Motorbikes don't carry passengers. They carry parcels." else "Needs a car, SUV or van.")
+            if (passenger && canPassenger) {
                 Text("Passenger class", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 listOf("ordinary" to "Ordinary · everyday saloon car", "comfort" to "Comfort · newer, roomier car or SUV", "luxury" to "Luxury · premium car (car or SUV only)").forEach { (id, l) ->
                     RadioCard(cls == id, l.substringBefore(" ·"), l.substringAfter("· ")) { cls = id } }
@@ -704,7 +704,8 @@ fun RiderServicesScreen(profile: RiderProfile?, back: () -> Unit) {
                     color = Selo.Mute, fontSize = 12.sp)
             }
             SwitchRow("Parcels", parcels && canParcels, { parcels = it }, enabled = canParcels,
-                sub = if (v == "Bicycle" || v == "On foot") "Small parcels up to 5 kg. Bicycle deliveries are priced below motorbike." else "Small parcels up to your vehicle's limit.")
+                sub = if (v in listOf("Motorbike", "Van", "Small truck", "Medium truck", "Heavy truck")) "Parcels up to your vehicle's limit."
+                    else "Marketplace order deliveries. Parcels go by motorbike, van or truck only.")
             SwitchRow("Cargo", cargo && canCargo, { cargo = it }, enabled = canCargo,
                 sub = if (canCargo) "Larger loads booked as cargo (light van, truck, larger truck)." else "Needs a pickup, van or truck.")
             ErrorText(err)
@@ -713,7 +714,7 @@ fun RiderServicesScreen(profile: RiderProfile?, back: () -> Unit) {
                 scope.launch {
                     runCatching { app.backend.updateRiderProfile(buildMap {
                         put("services", mapOf("passenger" to (passenger && canPassenger), "parcels" to (parcels && canParcels), "cargo" to (cargo && canCargo)))
-                        if (passenger && canPassenger && v != "Motorbike" && cls != profile?.passengerClass) put("passengerClass", cls) }, null) }
+                        if (passenger && canPassenger && cls != profile?.passengerClass) put("passengerClass", cls) }, null) }
                         .onSuccess { app.ok("Services saved"); back() }.onFailure { err = it.message }
                     busy = false
                 }

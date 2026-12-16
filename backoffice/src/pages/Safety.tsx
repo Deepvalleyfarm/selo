@@ -216,22 +216,28 @@ function Settings() {
 }
 
 const RIDE_TIERS = [
-  { id: "bike", label: "Bike", seats: 1, vehicle: "Motorbike" },
   { id: "ordinary", label: "Ordinary", seats: 4, vehicle: "Car, SUV or van · Ordinary class or above" },
   { id: "comfort", label: "Comfort", seats: 6, vehicle: "Car, SUV or van · Comfort class or above" },
   { id: "luxury", label: "Luxury", seats: 4, vehicle: "Car or SUV · Luxury class" },
 ];
-/** Example Zambia starting prices (kwacha) to edit before switching on: Bike < Ordinary < Comfort < Luxury. */
+/** Example Zambia starting prices (kwacha) to edit before switching on: Ordinary < Comfort < Luxury. */
 const SUGGESTED_ZM = [
-  { id: "bike", label: "Bike", seats: 1, baseFee: 10, perKm: 4, minFee: 15, platformPct: 8, active: true },
   { id: "ordinary", label: "Ordinary", seats: 4, baseFee: 20, perKm: 7, minFee: 30, platformPct: 8, active: true },
   { id: "comfort", label: "Comfort", seats: 6, baseFee: 30, perKm: 10, minFee: 45, platformPct: 8, active: true },
   { id: "luxury", label: "Luxury", seats: 4, baseFee: 50, perKm: 14, minFee: 80, platformPct: 10, active: true },
 ];
 const LEGACY: Record<string, string> = { saloon: "ordinary", suv: "comfort" };
+/** Car types the passenger chooses on the booking screen (motorbikes never carry passengers), and which ride types each can serve. */
+const CAR_TYPES = [
+  { id: "Car", label: "Car", hint: "Saloon or hatchback", tiers: ["ordinary", "comfort", "luxury"] },
+  { id: "SUV", label: "SUV", hint: "SUV or crossover, more room", tiers: ["ordinary", "comfort", "luxury"] },
+  { id: "Van", label: "Minivan", hint: "Room for luggage", tiers: ["ordinary", "comfort"] },
+];
+/** Example car type prices (% of the ride type's price) to review before saving: not live until saved. */
+const EXAMPLE_PCT = { Car: 100, SUV: 120, Van: 135 };
 
 function TripSettings({ cfg: initial, sa, onSaved }: { cfg: any; sa: boolean; onSaved: () => void }) {
-  const [cfg, setCfg] = useState<any>({ ...initial, rides: initial.rides ?? {}, areas: initial.areas ?? {} });
+  const [cfg, setCfg] = useState<any>({ ...initial, rides: initial.rides ?? {}, areas: initial.areas ?? {}, vehiclePricePct: initial.vehiclePricePct ?? {} });
   const [cc, setCc] = useState("ZM");
   const [confirm, setConfirm] = useState("");
   const { busy, run, Msg } = useAction();
@@ -239,7 +245,10 @@ function TripSettings({ cfg: initial, sa, onSaved }: { cfg: any; sa: boolean; on
   // Countries set up on the platform, plus any already switched on in this config.
   const COUNTRIES = [...new Set([...(geo.countries.length ? geo.countries.map((c) => c.code) : ["ZM"]), ...Object.keys(cfg.countries ?? {}).filter((k) => cfg.countries[k])])];
   const cname = (c: string) => geo.country(c)?.name ?? c;
-  const list: any[] = cfg.rides?.[cc] ?? [];
+  const list: any[] = (cfg.rides?.[cc] ?? []).filter((r: any) => r.id !== "bike"); // motorbike rides were removed (v7.40)
+  const pct = (v: string): number => cfg.vehiclePricePct?.[cc]?.[v] ?? 100;
+  const setPct = (v: string, n: number) => setCfg({ ...cfg, vehiclePricePct: { ...cfg.vehiclePricePct, [cc]: { ...(cfg.vehiclePricePct?.[cc] ?? {}), [v]: n } } });
+  const pctBad = CAR_TYPES.some((t) => !(pct(t.id) >= 50 && pct(t.id) <= 300));
   const setList = (l: any[]) => setCfg({ ...cfg, rides: { ...cfg.rides, [cc]: l } });
   const row = (id: string) => list.find((r) => (LEGACY[r.id] ?? r.id) === id);
   const upd = (id: string, patch: any) => {
@@ -253,7 +262,7 @@ function TripSettings({ cfg: initial, sa, onSaved }: { cfg: any; sa: boolean; on
   return <Panel title="Rides (people only)" right={<Pill tone={cfg.enabled ? "ok" : "grey"}>{cfg.enabled ? "On" : "Off"}</Pill>}>
     <Msg />
     <p><small>Rides carry people, never goods (goods go by Parcels, priced from the vehicle tariff). Each ride type has its own price,
-      paid by the passenger for the transport they choose. Bike &lt; Ordinary &lt; Comfort &lt; Luxury at every distance;
+      paid by the passenger for the transport they choose. Motorbikes never carry passengers. Ordinary &lt; Comfort &lt; Luxury at every distance;
       the server refuses prices that break this. Drivers serve their approved class and the classes below it. Turning rides on is a production change and a financial feature: type TURN ON.</small></p>
     <label><input type="checkbox" checked={cfg.enabled} disabled={!sa} onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })} /> Rides on (master switch)</label>
     <p><small>Countries below are the default for the whole country. Switch individual provinces, cities and zones (territories) on or off under <b>Ride locations</b>; the most specific switch wins.</small></p>
@@ -275,6 +284,19 @@ function TripSettings({ cfg: initial, sa, onSaved }: { cfg: any; sa: boolean; on
         </tr>; })}</tbody></table></div>
     {active.slice(1).some((r, i) => fare(r, 3) <= fare(active[i], 3) || fare(r, 10) <= fare(active[i], 10)) &&
       <p style={{ color: "#b91c1c" }}><small>Each type must cost more than the one above it. Raise the dearer type's prices.</small></p>}
+    <h4 style={{ marginTop: 16 }}>Car types and their prices in {cname(cc)}</h4>
+    <p><small>The passenger chooses the car type on the booking screen (only when booking a ride), with its picture, pickup time and its own fare.
+      A car type's price is a % of the ride type's price: Car 100% = the prices above; SUV 120% = a fifth dearer. Base fee, per-km rate and minimum all scale.
+      Only car types switched on for passengers under Mobility → Rules are offered. 50–300%. Changing these changes live fares: check the preview before saving.</small></p>
+    {sa && !Object.keys(cfg.vehiclePricePct?.[cc] ?? {}).length && <button className="btn out" onClick={() => setCfg({ ...cfg, vehiclePricePct: { ...cfg.vehiclePricePct, [cc]: { ...EXAMPLE_PCT } } })}>Fill example car type prices</button>}
+    <div className="tablewrap"><table className="tbl"><thead><tr><th>Car type</th><th>Description</th><th>% of ride price</th>{RIDE_TIERS.map((t) => <th key={t.id}>{t.label} · 10 km</th>)}</tr></thead>
+      <tbody>{CAR_TYPES.map((v) => <tr key={v.id}>
+        <td><b>{v.label}</b></td><td><small>{v.hint}</small></td>
+        <td><input type="number" step="5" min={50} max={300} style={{ width: 70 }} disabled={!sa} value={pct(v.id)} onChange={(e) => setPct(v.id, Number(e.target.value))} aria-label={`${v.label} price %`} /></td>
+        {RIDE_TIERS.map((t) => { const r = row(t.id); const on = !!r && r.active !== false && v.tiers.includes(t.id);
+          return <td key={t.id}>{on ? (fare(r, 10) * pct(v.id) / 100).toFixed(2) : "—"}</td>; })}
+      </tr>)}</tbody></table></div>
+    {pctBad && <p style={{ color: "#b91c1c" }}><small>Each car type must be 50–300% of the ride type's price.</small></p>}
     {sa && <><div className="grid4">
         <label>Driver search (min)<input type="number" value={cfg.maxSearchMin} onChange={(e) => setCfg({ ...cfg, maxSearchMin: Number(e.target.value) })} /></label>
         <label>Pickup radius (m)<input type="number" value={cfg.arriveRadiusM} onChange={(e) => setCfg({ ...cfg, arriveRadiusM: Number(e.target.value) })} /></label>

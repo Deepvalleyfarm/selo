@@ -19,7 +19,7 @@ let R: typeof import("../src/parcel-rules");
 const run = Date.now().toString(36);
 const call = <T = any>(fn: any, uid: string, role: string, data: unknown): Promise<T> => fn.run({ data, auth: { uid, token: { role } }, rawRequest: { ip: "1.1.1.1" } });
 const PICKUP = { lat: -15.4167, lng: 28.2833, label: "Cairo Road" }, DROP = { lat: -15.43, lng: 28.328, label: "Woodlands" };
-const u = { rider: `p2Rider_${run}`, bike: `p2Bike_${run}`, car: `p2Car_${run}`, moto: `p2Moto_${run}`, receiver: `p2Recv_${run}` };
+const u = { rider: `p2Rider_${run}`, bike: `p2Bike_${run}`, car: `p2Car_${run}`, moto: `p2Moto_${run}`, van: `p2Van_${run}`, receiver: `p2Recv_${run}` };
 const book = (weightBand = "1–2 kg", wallet = "0971400001") => ({ pickup: PICKUP, dropoff: DROP, weightBand, description: "Office printer", receiver: { name: "Bupe", msisdn: "0955400002" }, walletMsisdn: wallet });
 
 beforeAll(async () => {
@@ -27,7 +27,7 @@ beforeAll(async () => {
   const L = await import("../src/lipila");
   L._setLipilaTransport((async () => new Response(JSON.stringify({ status: "Pending", identifier: "LIP-1" }), { status: 200 })) as typeof fetch, async () => undefined);
   await db.doc(`users/${u.receiver}`).set({ role: "BUYER", fullName: "Bupe Receiver", msisdn: "+260955400002", accountStatus: "ACTIVE" });
-  for (const [id, vehicle] of [[u.rider, "Motorbike"], [u.bike, "Bicycle"], [u.car, "Car"], [u.moto, "Motorbike"]] as const) {
+  for (const [id, vehicle] of [[u.rider, "Motorbike"], [u.bike, "Bicycle"], [u.car, "Car"], [u.moto, "Motorbike"], [u.van, "Van"]] as const) {
     await db.doc(`users/${id}`).set({ role: "RIDER", fullName: id, msisdn: "+260971400009", accountStatus: "ACTIVE", vehicle, vehicleDetails: { plate: "X" } });
     await db.doc(`riderPresence/${id}`).set({ isOnline: true, activeCount: 0 });
     await db.doc(`riderAreas/${id}`).set({ cityId: "lusaka", wholeCity: true, neighbourhoods: [] });
@@ -57,14 +57,22 @@ describe("every registered user can send; vehicles decide who carries heavy parc
     expect(heavy.deliveryFeeNgwee - light.deliveryFeeNgwee).toBe(10 * 300);
     expect(R.quoteParcel(5, 10, 0, R.PARCEL_DEFAULTS, "Under 1 kg").totalNgwee).toBe(R.quoteParcel(5, 10, 0, R.PARCEL_DEFAULTS).totalNgwee);
   });
-  it("a 20–30 kg parcel is offered only to cars; a bicycle can't accept it", async () => {
+  it("a 20–30 kg parcel is offered only to vans; bicycles, cars and motorbikes can't accept it (parcels: motorbike, van or truck)", async () => {
     const { id } = await paid(u.receiver, "BUYER", "20–30 kg");
     const p = (await db.doc(`parcels/${id}`).get()).data()!;
-    expect(p.notifiedRiders).toContain(u.car);
-    expect(p.notifiedRiders).not.toContain(u.bike); expect(p.notifiedRiders).not.toContain(u.moto);
-    await expect(call(P.rider_acceptParcel, u.bike, "RIDER", { parcelId: id })).rejects.toThrow(/can't carry/);
-    await call(P.rider_acceptParcel, u.car, "RIDER", { parcelId: id });
-    expect((await db.doc(`parcels/${id}`).get()).get("riderUid")).toBe(u.car);
+    expect(p.notifiedRiders).toContain(u.van);
+    for (const r of [u.bike, u.moto, u.car]) expect(p.notifiedRiders).not.toContain(r);
+    await expect(call(P.rider_acceptParcel, u.bike, "RIDER", { parcelId: id })).rejects.toThrow(/can't carry|motorbike, van or truck/);
+    await expect(call(P.rider_acceptParcel, u.car, "RIDER", { parcelId: id })).rejects.toThrow(/motorbike, van or truck/);
+    await call(P.rider_acceptParcel, u.van, "RIDER", { parcelId: id });
+    expect((await db.doc(`parcels/${id}`).get()).get("riderUid")).toBe(u.van);
+  });
+  it("a light parcel is never offered to a bicycle or a car", async () => {
+    const { id } = await paid(u.receiver, "BUYER", "1–2 kg");
+    const p = (await db.doc(`parcels/${id}`).get()).data()!;
+    expect(p.notifiedRiders).toContain(u.moto);
+    for (const r of [u.bike, u.car]) expect(p.notifiedRiders).not.toContain(r);
+    await expect(call(P.rider_acceptParcel, u.bike, "RIDER", { parcelId: id })).rejects.toThrow(/motorbike, van or truck/);
   });
   it("a motorbike may take 10–15 kg; a weight that is not a listed band is refused", async () => {
     const { id } = await paid(u.receiver, "BUYER", "10–15 kg");

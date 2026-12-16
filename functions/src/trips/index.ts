@@ -26,7 +26,7 @@ import { formatMoney } from "../country/commerce";
 import { audit, notify, requireAdmin, requireUser, str } from "../util";
 import {
   ACTIVE_TRIP, BOARDING_PIN_ATTEMPTS, CANCELLABLE, PAID_STATES, WITHDRAWABLE, authorisedRides, canMoveTrip, countriesWithRidesOn, driverProblem, endOutcome, mergeTrips, metres,
-  moneyHeld, overdueAfterMin, passengerOptions, payAtOf, payProblem, tripsProblems, RIDE_TIER_VEHICLES, type RideTier,
+  moneyHeld, overdueAfterMin, passengerOptions, payAtOf, payProblem, tripsProblems, tripFare, vehiclePct, vehicleRide, RIDE_TIERS, RIDE_TIER_VEHICLES, RIDE_VEHICLE_HINT, type RideTier,
   type RideType, type TripState, type TripsConfig,
 } from "./model";
 import { loadMobility, recordReliability } from "../mobility";
@@ -113,13 +113,18 @@ async function quoteFor(cc: string, c: TripsConfig, pickup: Place, dropoff: Plac
     const leg = await routeDistance(pts[i - 1], pts[i]);
     r.distanceKm += leg.distanceKm; r.durationMin += leg.durationMin + (i < pts.length - 1 ? 3 : 0); r.approximate = r.approximate || leg.approximate;
   }
-  // The passenger chooses the vehicle too: one option per vehicle switched on for passengers in the country (back office,
-  // Mobility Control Centre), e.g. "Car · Ordinary", "SUV · Ordinary", "Motorbike · Bike". The id is "<tier>.<vehicle>";
-  // the price is the ride type's price, and only drivers with that vehicle are offered the trip.
-  const options = passengerOptions(t.cats, r.distanceKm, t.socialFundPct, seats).flatMap((o) =>
-    RIDE_TIER_VEHICLES[o.categoryId as RideTier].filter((v) => vehicles.includes(v))
+  // The passenger chooses the car type too: one option per car type switched on for passengers in the country (back office,
+  // Mobility Control Centre), e.g. "Car · Ordinary", "SUV · Ordinary", "Van · Comfort". The id is "<tier>.<vehicle>";
+  // the price is the ride type's price × the car type's % (Rides settings), and only drivers with that vehicle are offered the trip.
+  // Motorbikes never carry passengers.
+  const options = passengerOptions(t.cats, r.distanceKm, t.socialFundPct, seats).flatMap((o) => {
+    const cat = t.cats.find((x) => x.id === o.categoryId)!;
+    return RIDE_TIER_VEHICLES[o.categoryId as RideTier].filter((v) => vehicles.includes(v))
       .sort((a, b) => vehicles.indexOf(a) - vehicles.indexOf(b))
-      .map((v) => ({ ...o, categoryId: `${o.categoryId}.${v}`, tier: o.categoryId, vehicle: v, label: `${v} · ${o.label}` })));
+      .map((v) => { const pct = vehiclePct(c, cc, v);
+        return { ...o, ...tripFare(vehicleRide(cat, pct), r.distanceKm, t.socialFundPct), categoryId: `${o.categoryId}.${v}`, tier: o.categoryId, vehicle: v,
+          vehicleHint: RIDE_VEHICLE_HINT[v] ?? "", pricePct: pct, label: `${v} · ${o.label}` }; });
+  }).sort((a, b) => RIDE_TIERS.indexOf(a.tier as RideTier) - RIDE_TIERS.indexOf(b.tier as RideTier) || a.fareNgwee - b.fareNgwee);
   if (!options.length) throw new HttpsError("failed-precondition", `No vehicle offers ${seats} seat${seats === 1 ? "" : "s"} yet.`);
   return { distanceKm: Math.round(r.distanceKm * 10) / 10, etaMin: Math.ceil(r.durationMin) + 3, approximate: r.approximate, options, currency: t.currency, cats: t.cats, socialFundPct: t.socialFundPct };
 }
@@ -190,7 +195,7 @@ export const trip_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, as
     driversAvailable: free === null ? null : Object.values(free).reduce((a, b) => Math.max(a, b), 0),
     noDriversNote: none ? NO_DRIVERS_NOW : null,
     path: path.map((p) => ({ lat: Math.round(p.lat * 1e5) / 1e5, lng: Math.round(p.lng * 1e5) / 1e5 })), nearbyDrivers: near?.drivers.map(({ options: _o, ...d }) => d) ?? [],
-    options: q.options.map((o) => ({ categoryId: o.categoryId, tier: o.tier, vehicle: o.vehicle, label: o.label, seats: o.seats, fareNgwee: o.fareNgwee,
+    options: q.options.map((o) => ({ categoryId: o.categoryId, tier: o.tier, vehicle: o.vehicle, label: o.label, seats: o.seats, fareNgwee: o.fareNgwee, vehicleHint: o.vehicleHint, pricePct: o.pricePct,
       // The current app shows the hint under each option: say when nobody with that vehicle is free nearby.
       hint: free !== null && !free[o.categoryId] ? [o.hint, "No drivers free nearby right now"].filter(Boolean).join(" · ") : o.hint,
       driversAvailable: free === null ? null : free[o.categoryId] ?? 0,
@@ -250,7 +255,8 @@ export const trip_request = onCall(PAY, async (req) => {
   // The passenger's price must be the one they saw (prices may have been republished since the quote).
   if (Number.isFinite(Number(d.expectedFareNgwee)) && Number(d.expectedFareNgwee) !== opt.fareNgwee)
     throw new HttpsError("aborted", `The fare is now ${formatMoney(opt.fareNgwee, q.currency)}. Check it and confirm again.`);
-  const cat = q.cats.find((x) => x.id === opt.tier)!;
+  // The car type's rates (ride type × its %): the platform share and the fare split follow the price the passenger saw.
+  const cat = vehicleRide(q.cats.find((x) => x.id === opt.tier)!, exact ? vehiclePct(c, cc, opt.vehicle) : 100);
   // Negotiation (offers mode only): the passenger may propose a fare within the limits; drivers offer theirs.
   let proposedFareNgwee: number | null = null;
   if (mode === "OFFERS" && d.proposedFareNgwee != null) {
@@ -273,7 +279,8 @@ export const trip_request = onCall(PAY, async (req) => {
       bookedFor, bookerName: u.fullName ?? "", bookerMsisdn: u.msisdn ?? null, payer, countryCode: cc, currency: q.currency,
       cityId: pickup.cityId, cityName: pickup.cityName, pickup, dropoff, stops, seats, distanceKm: q.distanceKm, etaMin: q.etaMin, distanceApproximate: q.approximate,
       categoryId: cat.id, vehicleLabel: exact ? opt.label : cat.label, categoryVehicles: exact ? [opt.vehicle] : tierVehicles, vehicleType: exact ? opt.vehicle : null, preferences: pr.prefs,
-      fees: { ...fees, tariff: { categoryId: cat.id, label: cat.label, baseFee: cat.baseFee, perKm: cat.perKm, minFee: cat.minFee, platformPct: cat.platformPct } },
+      fees: { ...fees, tariff: { categoryId: cat.id, label: cat.label, baseFee: cat.baseFee, perKm: cat.perKm, minFee: cat.minFee, platformPct: cat.platformPct,
+        vehicle: exact ? opt.vehicle : null, vehiclePricePct: exact ? opt.pricePct : 100 } },
       platformFareNgwee: opt.fareNgwee, socialFundPct: q.socialFundPct, mode, proposedFareNgwee,
       orgId: org?.orgId ?? null, orgName: org?.orgName ?? null, businessRef: org ? businessRef : null,
       scheduledForMs: scheduledForMs ?? null, dispatchAtMs: win?.dispatchAtMs ?? null, preAlertAtMs: win?.preAlertAtMs ?? null,

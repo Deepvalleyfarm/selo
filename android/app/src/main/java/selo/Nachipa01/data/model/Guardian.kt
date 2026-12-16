@@ -22,7 +22,9 @@ val GUARDIAN_RELATIONS = listOf("parent", "partner", "sibling", "child", "relati
 /** Passenger trips (built on the vehicle tariff, dispatch and escrow engine). */
 data class TripOption(val categoryId: String, val label: String, val seats: Int, val fareNgwee: Long, val hint: String = "", val platformFeeNgwee: Long = 0,
                       /** Minutes for the nearest free driver with this vehicle to reach the pickup (null = none placed nearby). */
-                      val pickupEtaMin: Int? = null, val driversAvailable: Int? = null)
+                      val pickupEtaMin: Int? = null, val driversAvailable: Int? = null,
+                      /** Car type (Car, SUV, Van), ride type (ordinary, comfort, luxury) and a short description of the car type. */
+                      val vehicle: String = categoryId.substringAfter('.', ""), val tier: String = categoryId.substringBefore('.'), val vehicleHint: String = "")
 /** Book a Ride where you are: visible = on where you registered; hereOn = on at this point. asked = you already told us you want it here. */
 data class RideAvailability(val visible: Boolean, val hereOn: Boolean, val areaLabel: String, val asked: Boolean, val message: String?, val carpool: Boolean = false)
 data class TripQuote(val distanceKm: Double, val etaMin: Int, val approximate: Boolean, val currency: String, val options: List<TripOption>, val booking: BookingOptions = BookingOptions(),

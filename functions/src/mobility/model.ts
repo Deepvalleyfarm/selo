@@ -61,7 +61,7 @@ function legacyServices(r: RiderLike): Record<Service, boolean> {
   const v = String(r.vehicle ?? "");
   const cargoV = ["Pickup", "Van", "Small truck", "Medium truck", "Heavy truck"].includes(v);
   const s = r.services ?? null;
-  const can = { passenger: ["Motorbike", "Car", "SUV", "Van"].includes(v), parcels: !cargoV || v === "Van" || v === "Pickup", cargo: cargoV };
+  const can = { passenger: ["Car", "SUV", "Van"].includes(v), parcels: !cargoV || v === "Van" || v === "Pickup", cargo: cargoV };
   // No services saved (riders from before onboarding asked): they kept every delivery job their vehicle could do.
   if (!s) return { passenger: false, parcels: can.parcels, cargo: can.cargo, carpool: false };
   return { passenger: s.passenger === true && can.passenger, parcels: s.parcels !== false && can.parcels, cargo: s.cargo === true && can.cargo, carpool: false };
@@ -254,7 +254,8 @@ export interface MobilityConfig {
 }
 export const DEFAULT_PASSENGER_VEHICLES = ["Car", "SUV"];
 /** Vehicles that can ever be authorised to carry passengers (bicycles and on-foot couriers never). */
-export const AUTHORISABLE_PASSENGER_VEHICLES = ["Car", "SUV", "Motorbike", "Van", "Pickup", "Small truck", "Medium truck", "Heavy truck"];
+/** Motorbikes and bicycles never carry passengers (parcels only). */
+export const AUTHORISABLE_PASSENGER_VEHICLES = ["Car", "SUV", "Van", "Pickup", "Small truck", "Medium truck", "Heavy truck"];
 export const DEFAULT_MOBILITY: MobilityConfig = {
   passengerVehicles: {}, carParcels: {}, carpool: {}, vehicleLimits: DEFAULT_VEHICLE_LIMITS, requirements: {}, licenceClasses: {},
   reliability: DEFAULT_RELIABILITY, paymentTimeoutMin: 10, booking: DEFAULT_BOOKING, carpoolRules: DEFAULT_CARPOOL,
@@ -301,7 +302,8 @@ export function mergeMobility(raw: any): MobilityConfig {
     booking: mergeBooking(r.booking), carpoolRules: mergeCarpool(r.carpoolRules),
   };
 }
-export const passengerVehiclesFor = (c: MobilityConfig, cc: string) => c.passengerVehicles[cc] ?? DEFAULT_PASSENGER_VEHICLES;
+export const passengerVehiclesFor = (c: MobilityConfig, cc: string) =>
+  (c.passengerVehicles[cc] ?? DEFAULT_PASSENGER_VEHICLES).filter((v) => AUTHORISABLE_PASSENGER_VEHICLES.includes(v));
 export const licenceClassesFor = (c: MobilityConfig, cc: string, vehicle: string) => c.licenceClasses[cc]?.[vehicle] ?? DEFAULT_LICENCE_CLASSES[vehicle] ?? [];
 
 /* ------------------------------------------------------------------ eligibility */

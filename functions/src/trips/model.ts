@@ -3,7 +3,7 @@ import { serviceProblem, type MobilityConfig } from "../mobility/model";
  * Passenger trips: pure rules (unit-tested in test/trips.test.ts).
  *
  * A passenger trip (rides are for people, never goods: parcels have their own flow) is priced from the ride price list
- * for the type the passenger picks (bike, saloon car, SUV, minivan), Lipila mobile money collects it into escrow, riders
+ * for the ride type and car type the passenger picks (car, SUV, minivan), Lipila mobile money collects it into escrow, riders
  * are offered the trip in smart-dispatch waves (dispatch.ts), and the fare is released to the driver through the escrow
  * ledger when the trip ends at the destination (or the passenger confirms arrival).
  *
@@ -73,18 +73,23 @@ export function payProblem(t: { status?: string; payAt?: string | null; paymentS
 
 /**
  * Rides are for people only, priced from their own list (not the goods / parcel vehicle tariff).
- * Ride types, cheapest to dearest: Bike (motorbike taxi), Ordinary, Comfort, Luxury. A dearer type always costs more
+ * Ride types, cheapest to dearest: Ordinary, Comfort, Luxury. Motorbikes never carry passengers (they carry parcels). A dearer type always costs more
  * than the one below it at every distance. Car types are served by drivers whose approved passenger class is at least
  * that class (a Luxury driver may take Comfort and Ordinary trips; an Ordinary driver only Ordinary).
  */
-export const RIDE_TIERS = ["bike", "ordinary", "comfort", "luxury"] as const;
+export const RIDE_TIERS = ["ordinary", "comfort", "luxury"] as const;
 export type RideTier = (typeof RIDE_TIERS)[number];
-export const RIDE_TIER_LABEL: Record<RideTier, string> = { bike: "Bike", ordinary: "Ordinary", comfort: "Comfort", luxury: "Luxury" };
-export const RIDE_TIER_HINT: Record<RideTier, string> = { bike: "Motorbike taxi · 1 passenger", ordinary: "Everyday saloon car", comfort: "Newer, roomier car or SUV",
+export const RIDE_TIER_LABEL: Record<RideTier, string> = { ordinary: "Ordinary", comfort: "Comfort", luxury: "Luxury" };
+export const RIDE_TIER_HINT: Record<RideTier, string> = { ordinary: "Everyday saloon car", comfort: "Newer, roomier car or SUV",
   luxury: "Premium car, top-rated driver" };
-/** Rider vehicles that may carry each ride type. Goods vehicles (pickups, trucks) and bicycles never carry passengers. */
-export const RIDE_TIER_VEHICLES: Record<RideTier, string[]> = { bike: ["Motorbike"], ordinary: ["Car", "SUV", "Van"], comfort: ["Car", "SUV", "Van"], luxury: ["Car", "SUV"] };
-export const RIDE_TIER_MAX_SEATS: Record<RideTier, number> = { bike: 1, ordinary: 4, comfort: 6, luxury: 4 };
+/** Rider vehicles that may carry each ride type. Motorbikes, bicycles and goods vehicles (pickups, trucks) never carry passengers. */
+export const RIDE_TIER_VEHICLES: Record<RideTier, string[]> = { ordinary: ["Car", "SUV", "Van"], comfort: ["Car", "SUV", "Van"], luxury: ["Car", "SUV"] };
+export const RIDE_TIER_MAX_SEATS: Record<RideTier, number> = { ordinary: 4, comfort: 6, luxury: 4 };
+/** Car types a passenger can choose, and what the app shows for each. */
+export const RIDE_VEHICLES = ["Car", "SUV", "Van"] as const;
+export const RIDE_VEHICLE_HINT: Record<string, string> = { Car: "Saloon or hatchback", SUV: "SUV or crossover, more room", Van: "Minivan, room for luggage" };
+/** Never a passenger vehicle, whatever is saved in settings. */
+export const NEVER_PASSENGER = ["Motorbike", "Bicycle", "On foot"];
 /** Passenger classes a car driver can be approved for. */
 export const PASSENGER_CLASSES = ["ordinary", "comfort", "luxury"] as const;
 export type PassengerClass = (typeof PASSENGER_CLASSES)[number];
@@ -101,7 +106,6 @@ export function driverServesTier(r: { vehicle?: string | null; passengerClass?: 
   const t = (LEGACY_TIER[tier] ?? tier) as RideTier;
   if (!(RIDE_TIERS as readonly string[]).includes(t)) return false;
   if (!RIDE_TIER_VEHICLES[t].includes(String(r.vehicle ?? ""))) return false;
-  if (t === "bike") return true;
   const c = driverClass(r);
   return !!c && PASSENGER_CLASSES.indexOf(c) >= PASSENGER_CLASSES.indexOf(t as PassengerClass);
 }
@@ -144,6 +148,11 @@ export interface TripsConfig {
   areas: Record<string, boolean>;
   /** Ride prices per country (ISO code → ride types). A country can't be switched on without them. */
   rides: Record<string, RideType[]>;
+  /**
+   * Price per car type, per country (ISO → vehicle → % of the ride type's price). Car 100 = the ride type's price;
+   * SUV 125 = a quarter dearer. Missing = 100. Applies to base fee, per-km rate and minimum alike.
+   */
+  vehiclePricePct: Record<string, Record<string, number>>;
   /** Minutes to find a driver before the trip is refunded in full. */
   maxSearchMin: number;
   /** Driver must be this close (m) to mark arrival at the pickup, and to end the trip without the passenger confirming. */
@@ -154,7 +163,7 @@ export interface TripsConfig {
   overdueFactor: number; overdueExtraMin: number;
 }
 export const DEFAULT_TRIPS: TripsConfig = {
-  enabled: false, countries: {}, areas: {}, rides: {},
+  enabled: false, countries: {}, areas: {}, rides: {}, vehiclePricePct: {},
   maxSearchMin: 10, arriveRadiusM: 300, endRadiusM: 400, confirmHours: 2, overdueFactor: 2, overdueExtraMin: 20,
 };
 
@@ -179,7 +188,14 @@ export function mergeTrips(raw: Partial<TripsConfig> | null | undefined): TripsC
   }
   const areas: Record<string, boolean> = {};
   for (const [k, v] of Object.entries((r as any).areas ?? {})) if (AREA_KEY.test(k) && typeof v === "boolean") areas[k] = v;
-  return { enabled: r.enabled === true, countries: { ...(r.countries ?? {}) }, areas, rides,
+  const vehiclePricePct: Record<string, Record<string, number>> = {};
+  for (const [cc, m] of Object.entries((r as any).vehiclePricePct ?? {})) {
+    if (!/^[A-Z]{2}$/.test(cc) || !m || typeof m !== "object") continue;
+    const out: Record<string, number> = {};
+    for (const v of RIDE_VEHICLES) if (Number.isFinite(Number((m as any)[v]))) out[v] = Math.round(Number((m as any)[v]));
+    vehiclePricePct[cc] = out;
+  }
+  return { enabled: r.enabled === true, countries: { ...(r.countries ?? {}) }, areas, rides, vehiclePricePct,
     maxSearchMin: num("maxSearchMin"), arriveRadiusM: num("arriveRadiusM"), endRadiusM: num("endRadiusM"), confirmHours: num("confirmHours"),
     overdueFactor: num("overdueFactor"), overdueExtraMin: num("overdueExtraMin") };
 }
@@ -209,6 +225,8 @@ export function ridePriceProblems(list: RideType[]): string[] {
 export function tripsProblems(c: TripsConfig, cc?: string): string[] {
   const p: string[] = [];
   if (cc) p.push(...ridePriceProblems(c.rides[cc] ?? []).map((x) => `${cc}: ${x}`));
+  for (const [k, m] of Object.entries(c.vehiclePricePct ?? {})) for (const [v, pct] of Object.entries(m))
+    if (!(pct >= 50 && pct <= 300)) p.push(`${k}: ${v} price must be 50–300% of the ride type's price.`);
   if (!(c.maxSearchMin >= 2 && c.maxSearchMin <= 60)) p.push("Driver search time must be 2–60 minutes.");
   if (!(c.arriveRadiusM >= 50 && c.arriveRadiusM <= 2000) || !(c.endRadiusM >= 50 && c.endRadiusM <= 3000)) p.push("Arrival and drop-off radius must be 50–3,000 m.");
   if (!(c.confirmHours >= 0.5 && c.confirmHours <= 72)) p.push("Confirmation window must be 0.5–72 hours.");
@@ -224,14 +242,21 @@ export function tripFare(c: FareCategory, km: number, socialFundPct: number) {
   return { fareNgwee: fare, platformFeeNgwee: platform, socialFundNgwee: fund, driverEarningsNgwee: fare - platform - fund };
 }
 
-/** Ride types the passenger can choose for this many seats, bike first (each priced by its own rates). */
+/** % of the ride type's price for this car type in this country (100 when not set). */
+export const vehiclePct = (c: Pick<TripsConfig, "vehiclePricePct">, cc: string, vehicle: string) => c.vehiclePricePct?.[cc]?.[vehicle] ?? 100;
+/** The ride type's rates for one car type (base, per-km and minimum scaled by its %). */
+export const vehicleRide = <T extends FareCategory>(r: T, pct: number): T =>
+  pct === 100 ? r : { ...r, baseFee: Math.round(r.baseFee * pct) / 100, perKm: Math.round(r.perKm * pct) / 100, minFee: Math.round(r.minFee * pct) / 100 };
+
+/** Ride types the passenger can choose for this many seats, cheapest first (each priced by its own rates). */
 export function passengerOptions(rides: RideType[], km: number, socialFundPct: number, seats = 1) {
   return rides.filter((r) => r.active && r.seats >= seats)
     .map((r) => ({ categoryId: r.id, label: r.label, hint: RIDE_TIER_HINT[r.id], seats: r.seats, ...tripFare(r, km, socialFundPct) }));
 }
 
-/** Ride types whose vehicles are authorised to carry passengers in the country (a Bike ride needs Motorbike authorised). */
-export const authorisedRides = (rides: RideType[], vehicles: string[]) => rides.filter((r) => RIDE_TIER_VEHICLES[r.id].some((v) => vehicles.includes(v)));
+/** Ride types whose vehicles are authorised to carry passengers in the country (motorbikes never are). */
+export const authorisedRides = (rides: RideType[], vehicles: string[]) =>
+  rides.filter((r) => RIDE_TIER_VEHICLES[r.id].some((v) => vehicles.includes(v) && !NEVER_PASSENGER.includes(v)));
 
 /** A driver can take a passenger trip: verified account and ID, a vehicle in the category, nothing else on board. */
 export function driverProblem(r: { accountStatus?: string; kycStatus?: string; vehicle?: string | null; countryCode?: string | null; passengerClass?: string | null;
@@ -246,7 +271,8 @@ export function driverProblem(r: { accountStatus?: string; kycStatus?: string; v
   if (trip.categoryId && (RIDE_TIERS as readonly string[]).concat(Object.keys(LEGACY_TIER)).includes(trip.categoryId)) {
     if (!driverServesTier(r, trip.categoryId)) {
       const t = (LEGACY_TIER[trip.categoryId] ?? trip.categoryId) as RideTier;
-      return t === "bike" ? `This is a bike ride; your vehicle is ${r.vehicle ?? "not set"}.` : `This trip is ${RIDE_TIER_LABEL[t]}; your approved class is ${driverClass(r) ?? "not set"}.`;
+      if (!RIDE_TIER_VEHICLES[t].includes(String(r.vehicle ?? ""))) return `This trip needs a ${RIDE_TIER_VEHICLES[t].join(" / ")}; your vehicle is ${r.vehicle ?? "not set"}.`;
+      return `This trip is ${RIDE_TIER_LABEL[t]}; your approved class is ${driverClass(r) ?? "not set"}.`;
     }
     // The passenger chose a vehicle (e.g. SUV): only drivers with that vehicle.
     if (trip.categoryVehicles.length && !trip.categoryVehicles.includes(String(r.vehicle ?? ""))) return `The passenger asked for a ${trip.categoryVehicles.join(" / ")}; your vehicle is ${r.vehicle ?? "not set"}.`;
@@ -279,7 +305,7 @@ export const endOutcome = (c: TripsConfig, driverAt: { lat: number; lng: number 
 
 /** What a rider offers: passenger rides, small parcels (incl. bicycle couriers) and/or cargo (vans and trucks). */
 export interface RiderServices { passenger: boolean; parcels: boolean; cargo: boolean }
-const PASSENGER_VEHICLES = ["Motorbike", "Car", "SUV", "Van"];
+const PASSENGER_VEHICLES = ["Car", "SUV", "Van"];
 const CARGO_VEHICLES = ["Pickup", "Van", "Small truck", "Medium truck", "Heavy truck"];
 /** Services this vehicle can offer at all. */
 export const servicesFor = (vehicle: string | null | undefined): RiderServices => {

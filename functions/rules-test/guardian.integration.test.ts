@@ -39,7 +39,6 @@ const phone = (k: number) => `+26097${n7(k)}`;
 const buyer = `gBuy_${R}`, rider = `gRid_${R}`, driver = `gDrv_${R}`, other = `gOth_${R}`;
 const BUYER_MSISDN = phone(1), C1 = phone(2), C2 = phone(3), C3 = phone(4);
 const RIDES = [
-  { id: "bike", baseFee: 10, perKm: 4, minFee: 15, seats: 1, platformPct: 8 },
   { id: "ordinary", baseFee: 20, perKm: 7, minFee: 30, seats: 4, platformPct: 8 },
   { id: "comfort", baseFee: 30, perKm: 10, minFee: 45, seats: 6, platformPct: 8 },
 ];
@@ -292,10 +291,13 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
     expect((await errOf(call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }))))?.message).toMatch(/isn't available/);
     expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true } } }))))?.message).toMatch(/TURN ON/);
     expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true } }, confirm: "TURN ON" }))))?.message).toMatch(/at least one ride type/);
-    // an Ordinary car priced like a bike is refused: bikes must be the cheapest
-    const flat = RIDES.map((r) => r.id === "ordinary" ? { ...r, baseFee: 10, perKm: 4, minFee: 15 } : r);
+    // Comfort priced like Ordinary is refused: each dearer ride type must cost more
+    const flat = RIDES.map((r) => r.id === "comfort" ? { ...r, baseFee: 20, perKm: 7, minFee: 30 } : r);
     expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, rides: { ZM: flat } }, confirm: "TURN ON" }))))?.message)
-      .toMatch(/Ordinary must cost more than Bike/);
+      .toMatch(/Comfort must cost more than Ordinary/);
+    // a car type's price must be 50–300% of the ride type's
+    expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, rides: { ZM: RIDES }, vehiclePricePct: { ZM: { SUV: 20 } } }, confirm: "TURN ON" }))))?.message)
+      .toMatch(/SUV price must be 50–300%/);
     await call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, rides: { ZM: RIDES } }, confirm: "TURN ON" }));
   });
   it("quote lists the published passenger categories; request holds the price the passenger saw", async () => {

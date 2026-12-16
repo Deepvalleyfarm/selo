@@ -109,6 +109,34 @@ describe("choose the car type", () => {
   });
 });
 
+describe("each car type has its own price (v7.40)", () => {
+  it("SUV at 125% costs a quarter more than a Car for the same ride type; the booking keeps that fare and its split", async () => {
+    await call(T.admin_trip_config, admin("super_admin", { set: { vehiclePricePct: { ZM: { Car: 100, SUV: 125 } } } }));
+    const q = await call(T.trip_quote, as(pax, { pickup: PICK, dropoff: DROP }));
+    const o = (id: string) => q.options.find((x: any) => x.categoryId === id);
+    expect(o("ordinary.Car").pricePct).toBe(100);
+    expect(o("ordinary.SUV").pricePct).toBe(125);
+    expect(o("ordinary.SUV").fareNgwee).toBeGreaterThan(o("ordinary.Car").fareNgwee);
+    expect(Math.abs(o("ordinary.SUV").fareNgwee - o("ordinary.Car").fareNgwee * 1.25)).toBeLessThanOrEqual(100); // rates rounded to the ngwee
+    expect(o("ordinary.Car").vehicleHint).toMatch(/Saloon/);
+    // cheapest first within each ride type
+    const ord = q.options.filter((x: any) => x.tier === "ordinary").map((x: any) => x.fareNgwee);
+    expect(ord).toEqual([...ord].sort((a: number, b: number) => a - b));
+    // the price must be the one shown
+    expect((await errOf(call(T.trip_request, as(pax, { pickup: PICK, dropoff: DROP, categoryId: "ordinary.SUV", expectedFareNgwee: o("ordinary.Car").fareNgwee }))))?.message).toMatch(/fare is now/);
+    const r = await call(T.trip_request, as(pax, { pickup: PICK, dropoff: DROP, categoryId: "ordinary.SUV", expectedFareNgwee: o("ordinary.SUV").fareNgwee }));
+    const t = await trip(r.tripId);
+    expect(t.fees.fareNgwee).toBe(o("ordinary.SUV").fareNgwee);
+    expect(t.fees.platformFeeNgwee + t.fees.socialFundNgwee + t.fees.driverEarningsNgwee).toBe(t.fees.fareNgwee);
+    expect(t.fees.tariff).toMatchObject({ categoryId: "ordinary", vehicle: "SUV", vehiclePricePct: 125, baseFee: 25 });
+    expect(t.notifiedRiders).toContain(suv);
+    expect(t.notifiedRiders).not.toContain(car);
+    await call(T.trip_cancel, as(pax, { tripId: r.tripId }));
+    expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { vehiclePricePct: { ZM: { SUV: 500 } } } }))))?.message).toMatch(/50–300%/);
+    await call(T.admin_trip_config, admin("super_admin", { set: { vehiclePricePct: {} } }));
+  });
+});
+
 describe("no drivers in the area", () => {
   it("the quote says so with options, and the passenger is told once when the request finds nobody", async () => {
     await offline(car, suv);

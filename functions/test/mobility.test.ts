@@ -51,14 +51,17 @@ describe("operator types and the vehicle permission matrix", () => {
     expect(serviceProblem(ok("Van"), "passenger", C, NOW)).toMatch(/can't carry passengers/);
     expect(serviceProblem(ok("Small truck"), "passenger", C, NOW)).toMatch(/can't carry passengers/);
     expect(serviceProblem(ok("Bicycle"), "passenger", C, NOW)).toMatch(/don't offer passenger/);
-    const zm = mergeMobility({ passengerVehicles: { ZM: ["Car", "SUV", "Motorbike", "Bicycle"] } });
-    expect(zm.passengerVehicles.ZM).toEqual(["Car", "SUV", "Motorbike"]); // never bicycles
-    expect(serviceProblem(ok("Motorbike"), "passenger", zm, NOW)).toBeNull();
+    const zm = mergeMobility({ passengerVehicles: { ZM: ["Car", "SUV", "Motorbike", "Bicycle", "Van"] } });
+    expect(zm.passengerVehicles.ZM).toEqual(["Car", "SUV", "Van"]); // never motorbikes or bicycles
+    expect(serviceProblem(ok("Motorbike"), "passenger", zm, NOW)).toMatch(/carry passengers/);
+    expect(serviceProblem(ok("Van"), "passenger", zm, NOW)).toBeNull();
+    // a saved list from before motorbikes were removed still never lets one carry passengers
+    expect(serviceProblem(ok("Motorbike"), "passenger", { ...zm, passengerVehicles: { ZM: ["Car", "Motorbike"] } }, NOW)).toMatch(/carry passengers/);
   });
   it("ride types are offered only where one of their vehicles is authorised", () => {
-    const rides = [{ id: "bike" }, { id: "ordinary" }, { id: "luxury" }] as RideType[];
+    const rides = [{ id: "ordinary" }, { id: "luxury" }] as RideType[];
     expect(authorisedRides(rides, ["Car", "SUV"]).map((r) => r.id)).toEqual(["ordinary", "luxury"]);
-    expect(authorisedRides(rides, ["Car", "SUV", "Motorbike"]).map((r) => r.id)).toEqual(["bike", "ordinary", "luxury"]);
+    expect(authorisedRides([{ id: "ordinary" }] as RideType[], ["Motorbike"])).toEqual([]);
   });
   it("car parcels and carpooling follow the country switches", () => {
     expect(serviceProblem(ok("Car"), "parcels", mergeMobility({ carParcels: { ZM: false } }), NOW)).toMatch(/Cars don't take parcels/);

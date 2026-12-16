@@ -97,7 +97,7 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
     var pickup by remember { mutableStateOf<Place?>(null) }
     var dropoff by remember { mutableStateOf<Place?>(null) }
     var weight by rememberSaveable { mutableStateOf("") }
-    // Small parcel (bicycle, motorbike, car, SUV) or larger cargo (pickup, light van, truck, larger truck).
+    // Small parcel (motorbike) or larger cargo (light van, truck, larger truck). Parcels never go by bicycle, car, SUV or pickup.
     var cargo by rememberSaveable { mutableStateOf(false) }
     var desc by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("") }
@@ -179,7 +179,7 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                     if (route != null) IntertownChoice(route, hubCollect) { hubCollect = it }
                     Text("What are you sending?", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SizeTile("Small parcel", "Up to 30 kg · bicycle, motorbike or car", Icons.Outlined.Inventory2, !cargo, Modifier.weight(1f)) { if (cargo) { cargo = false; weight = "" } }
+                        SizeTile("Small parcel", "Up to 30 kg · motorbike (heavier by van)", Icons.Outlined.Inventory2, !cargo, Modifier.weight(1f)) { if (cargo) { cargo = false; weight = "" } }
                         SizeTile("Larger cargo", "30 kg to 8 t · light van or truck", Icons.Outlined.LocalShipping, cargo, Modifier.weight(1f)) { if (!cargo) { cargo = true; weight = "" } }
                     }
                     Text("Weight", fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -187,9 +187,8 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                         (if (cargo) CARGO_BANDS else WEIGHT_BANDS).forEach { w -> SeloChip(w, weight == w) { weight = w } }
                     }
                     Text(when {
-                        cargo -> "You'll choose the vehicle (pickup, light van, truck or larger truck) on the price screen. Bigger vehicles cost more."
-                        weight in WEIGHT_BANDS.drop(5) -> "Over 5 kg goes by motorbike, car or SUV (not bicycle); it may take a little longer to find a rider."
-                        else -> "Up to 5 kg can go by bicycle, the cheapest option. You'll choose on the price screen."
+                        cargo -> "You'll choose the vehicle (light van, truck or larger truck) on the price screen. Bigger vehicles cost more."
+                        else -> "Small parcels go by motorbike; one too heavy for a motorbike goes by van. Parcels go by motorbike, van or truck only."
                     }, color = Selo.Mute, fontSize = 12.sp)
                     SeloField("What's inside? (max 200)", desc, { desc = it.take(200) }, singleLine = false, placeholder = "e.g. Signed contract in an envelope")
                     Text("Category", fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -250,12 +249,12 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                             if (route == null && q.vehicleOptions.size > 1) {
                                 Text("Mode of transport", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 Text(if (q.size == "cargo") "Pick the vehicle for your cargo. The price updates as you choose."
-                                    else "Bicycle is cheapest; bigger vehicles cost more. The price updates as you choose.", color = Selo.Mute, fontSize = 12.sp)
+                                    else "Motorbike is cheapest; vans and trucks cost more. The price updates as you choose.", color = Selo.Mute, fontSize = 12.sp)
                                 val cheapest = q.vehicleOptions.minOf { it.deliveryNgwee }
                                 q.vehicleOptions.forEach { o ->
                                     val diff = o.deliveryNgwee - cheapest
                                     RadioCard(sel == o.id, o.label, listOf(transportHint(o.id), "Delivery ${k(o.deliveryNgwee)}" + if (diff > 0) " (+${k(diff)})" else " · lowest").filter { it.isNotBlank() }.joinToString(" · "),
-                                        badge = if (o.id == "bicycle") "Cheapest" else null, icon = vehicleIcon(o.id)) { if (o.id != sel) vehicle = o.id }
+                                        badge = if (o.deliveryNgwee == cheapest) "Cheapest" else null, icon = vehicleIcon(o.id)) { if (o.id != sel) vehicle = o.id }
                                 }
                             } else if (route == null && q.vehicleLabel != null) KvRow("Mode of transport", q.vehicleLabel)
                             val opt = q.vehicleOptions.firstOrNull { it.id == sel }

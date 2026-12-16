@@ -67,6 +67,11 @@ const mobilityDemoCfg: any = { passengerVehicles: {}, carParcels: {}, carpool: {
     Van: { minKg: 5, maxKg: 1000, maxLengthCm: 300, maxWidthCm: 170, maxHeightCm: 170 }, "Small truck": { minKg: 100, maxKg: 3000, maxLengthCm: 420, maxWidthCm: 200, maxHeightCm: 200 },
     "Medium truck": { minKg: 500, maxKg: 8000, maxLengthCm: 650, maxWidthCm: 240, maxHeightCm: 250 }, "Heavy truck": { minKg: 1000, maxKg: 8000, maxLengthCm: 1200, maxWidthCm: 250, maxHeightCm: 270 } } };
 const demoDay = 86_400_000;
+const tripDemoCfg: any = { enabled: false, countries: {}, areas: {}, maxSearchMin: 10, arriveRadiusM: 300, endRadiusM: 400, confirmHours: 2, overdueFactor: 2, overdueExtraMin: 20,
+  rides: { ZM: [{ id: "ordinary", label: "Ordinary", seats: 4, baseFee: 20, perKm: 7, minFee: 30, platformPct: 8, active: true },
+    { id: "comfort", label: "Comfort", seats: 6, baseFee: 30, perKm: 10, minFee: 45, platformPct: 8, active: true },
+    { id: "luxury", label: "Luxury", seats: 4, baseFee: 50, perKm: 14, minFee: 80, platformPct: 10, active: false }] },
+  vehiclePricePct: { ZM: { Car: 100, SUV: 120, Van: 135 } } };
 const mobilityDemoDrivers: any[] = [
   { uid: "rid-demo-1", name: "Mwila Banda", msisdn: "+260971000101", countryCode: "ZM", vehicle: "Car", plate: "ABC 1234", operatorType: "CAR", accountStatus: "ACTIVE", kycStatus: "VERIFIED",
     services: { parcels: { status: "APPROVED", problem: null }, food: { status: "APPROVED", problem: null }, passenger: { status: "PENDING", problem: "Waiting for staff to check your documents." } },
@@ -81,7 +86,9 @@ const mobilityDemoDrivers: any[] = [
 ];
 const mobilityDemoFns: Record<string, (d: any) => unknown> = {
   admin_mobility_config: (d) => { if (d?.set) { Object.assign(mobilityDemoCfg, d.set); return { config: mobilityDemoCfg }; }
-    return { config: mobilityDemoCfg, defaults: { passengerVehicles: ["Car", "SUV"], authorisable: ["Car", "SUV", "Motorbike", "Van", "Pickup", "Small truck", "Medium truck", "Heavy truck"] } }; },
+    return { config: mobilityDemoCfg, defaults: { passengerVehicles: ["Car", "SUV"], authorisable: ["Car", "SUV", "Van", "Pickup", "Small truck", "Medium truck", "Heavy truck"] } }; },
+  // Demo ride settings (example prices to show the page; production comes from config/trips).
+  admin_trip_config: (d) => { if (d?.set) Object.assign(tripDemoCfg, d.set); return { config: tripDemoCfg }; },
   admin_mobilityDrivers: (d) => { const now = Date.now(); const f = d?.filter ?? "all";
     return { drivers: mobilityDemoDrivers.filter((x) => f === "pending" ? Object.values(x.services).some((s: any) => s.status === "PENDING") : f === "restricted" ? (x.restrictedUntilMs ?? 0) > now
       : f === "expiring" ? x.nextExpiry && x.nextExpiry.days <= 30 : true) }; },

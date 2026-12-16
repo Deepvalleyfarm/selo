@@ -7,6 +7,8 @@ import { CountrySelect, useGeo, ZoneMultiPick } from "../lib/geo";
  * Delivery tariffs (Configuration). Super Admin publishes vehicle tariffs that feed the EXISTING delivery fee calculation;
  * finance/operations prepare drafts. Nothing reaches checkout until published. Server: functions/src/tariffs-admin.ts.
  */
+/** Categories that carry parcels (functions/src/tariffs.ts PARCEL_CATEGORY_IDS). Others carry marketplace orders only. */
+const PARCEL_CATEGORY_IDS = ["motorbike", "van", "small_truck", "medium_truck", "heavy_truck"];
 type Cat = { id: string; label: string; vehicles: string[]; maxKg: number; baseFee: number; perKm: number; minFee: number; platformPct: number; fuelType: "petrol" | "diesel";
   litresPer100Km: number; maintenancePerKm: number; tyresPerKm: number; depreciationPerKm: number; otherPerKm: number; labourPerHour: number; avgSpeedKmh: number; active: boolean };
 type Surcharges = { extendedFromKm: number; extendedPerKm: number; difficultAccessFee: number; difficultAccessZoneIds: string[]; heavyFromKg: number; heavyPerKg: number;
@@ -80,12 +82,13 @@ export default function Tariffs() {
         right={<span style={{ fontSize: 12, fontWeight: 400, opacity: .75 }}>{s.draftMeta.updatedBy ? `Last saved by ${s.draftMeta.updatedBy} · ${when(s.draftMeta.updatedAt)}` : "Not saved yet"}{dirty ? " · unsaved changes" : ""}</span>}>
         {s.draftIsProposal && <p style={{ fontSize: 13, marginTop: 0 }}>These are the proposed values for approval. Edit them, save the draft, check the preview and operating costs, then publish.</p>}
         <div className="tablewrap"><table>
-          <thead><tr><th>Active</th><th>Category</th><th>Rider vehicles</th>{PRICE.map(([, h]) => <th key={h}>{h}</th>)}<th>At 10 km</th></tr></thead>
+          <thead><tr><th>Active</th><th>Category</th><th>Rider vehicles</th><th>Parcels</th>{PRICE.map(([, h]) => <th key={h}>{h}</th>)}<th>At 10 km</th></tr></thead>
           <tbody>{draft.categories.map((c, i) => <tr key={i}>
             <td><input type="checkbox" checked={c.active} onChange={(e) => edit(i, "active", e.target.checked)} aria-label={`${c.label} active`} /></td>
             <td><input value={c.label} onChange={(e) => edit(i, "label", e.target.value)} aria-label="Category name" style={{ width: 130 }} />
               <div style={{ fontSize: 11, opacity: .6 }}>{s.draft.categories.some((x) => x.id === c.id) ? c.id : <input value={c.id} onChange={(e) => edit(i, "id", e.target.value)} aria-label="Category id" style={{ width: 120 }} />}</div></td>
             <td><input value={c.vehicles.join(", ")} onChange={(e) => edit(i, "vehicles", e.target.value.split(",").map((v) => v.trim()).filter(Boolean))} aria-label="Rider vehicles" style={{ width: 150 }} /></td>
+            <td title="Parcels go by motorbike, van or truck only">{PARCEL_CATEGORY_IDS.includes(c.id) ? "Yes" : "No"}</td>
             {PRICE.map(([k, h, step]) => <td key={k}><input type="number" min={0} step={step} value={Number.isFinite(c[k] as number) ? String(c[k]) : ""} onChange={(e) => edit(i, k, num(e.target.value))} aria-label={`${c.label} ${h}`} style={{ width: 80 }} /></td>)}
             <td>{K(Math.max(c.minFee * 100, Math.round((c.baseFee + 10 * c.perKm) * 100)))}</td>
           </tr>)}</tbody>
@@ -93,6 +96,7 @@ export default function Tariffs() {
         <div className="toolbar" style={{ marginTop: 10 }}><button className="btn ghost" onClick={addCategory}>Add category</button>
           <label className="check" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><input type="checkbox" checked={draft.scope.marketplace} onChange={(e) => { setDraft({ ...draft, scope: { ...draft.scope, marketplace: e.target.checked } }); setDirty(true); }} /> Apply to marketplace orders</label>
           <label className="check" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><input type="checkbox" checked={draft.scope.parcels} onChange={(e) => { setDraft({ ...draft, scope: { ...draft.scope, parcels: e.target.checked } }); setDirty(true); }} /> Apply to parcels</label></div>
+        <p style={{ fontSize: 12, opacity: .75 }}>Parcels go by motorbike, van or truck only (the Parcels column). Bicycle, car, SUV and pickup prices apply to marketplace orders. Passenger rides have their own prices per car type (Safety → Rides).</p>
         <p style={{ fontSize: 12, opacity: .75 }}>Fee = the higher of the minimum and base + km × rate, rounded to the ngwee (the existing formula). Platform % is the platform's share of the delivery fee; the rider gets the rest less the Social Fund. Orders already placed keep the fee and split they were sold with.</p>
       </Panel>
       <Panel title="Operating cost assumptions (estimates for the cost check; never charged)">

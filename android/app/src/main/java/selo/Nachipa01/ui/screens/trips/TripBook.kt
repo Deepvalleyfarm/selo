@@ -1,6 +1,13 @@
 package selo.Nachipa01.ui.screens.trips
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -124,7 +131,7 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit, startAt: Plac
         quote = null; err = null
         if (pickup != null && dropoff != null && !unavailable) { busy = true
             runCatching { app.backend.tripQuote(pickup, dropoff!!, seats, setStops) }.onSuccess { q -> quote = q; opts = q.booking
-                choice = q.options.firstOrNull { it.categoryId == choice?.categoryId } ?: q.options.firstOrNull { it.categoryId.substringBefore('.') != "bike" } ?: q.options.firstOrNull() }
+                choice = q.options.firstOrNull { it.categoryId == choice?.categoryId } ?: q.options.firstOrNull() }
                 .onFailure { err = it.message }
             busy = false }
     }
@@ -169,7 +176,8 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit, startAt: Plac
             }
             q.noDriversNote?.let { NoteBox(it, Tone.WARN, Icons.Outlined.SearchOff) }
             if (q.options.isEmpty()) NoteBox("No car type takes $seats passengers here. Try fewer passengers.", Tone.WARN)
-            // Car types side by side: pickup time, name and fare.
+            // Car types side by side (rides are cars only, never motorbikes): picture, pickup time, car type, ride type and its own fare.
+            Text("Choose your car", fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 q.options.forEach { o -> CarTypeCard(o, q.currency, choice?.categoryId == o.categoryId, offersMode) { choice = o } }
             }
@@ -294,15 +302,76 @@ private fun LockedPickupRow(here: Place?, locating: Boolean, noFix: Boolean, onR
 /** One car type: pickup time chip, name and fare. */
 @Composable
 private fun CarTypeCard(o: TripOption, currency: String, selected: Boolean, offers: Boolean, onClick: () -> Unit) {
-    Column(Modifier.width(150.dp).clip(RoundedCornerShape(16.dp)).background(if (selected) Selo.Surface else Color.White)
-        .border(1.dp, if (selected) Selo.Ink.copy(alpha = .25f) else Selo.Line, RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(12.dp).testTag("car-${o.categoryId}")) {
-        Icon(rideIcon(o.categoryId), null, tint = Selo.Ink, modifier = Modifier.size(30.dp))
-        Text(o.pickupEtaMin?.let { "$it min" } ?: "no driver near", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-            color = if (o.pickupEtaMin != null) Selo.Ink else Selo.Mute, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color.White).padding(horizontal = 6.dp, vertical = 1.dp))
+    Column(Modifier.width(156.dp).clip(RoundedCornerShape(16.dp)).background(if (selected) Selo.Surface else Color.White)
+        .border(if (selected) 2.dp else 1.dp, if (selected) Selo.Red else Selo.Line, RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(12.dp)
+        .testTag("car-${o.categoryId}").semantics(mergeDescendants = true) {}) {
+        Box(Modifier.fillMaxWidth()) {
+            CarArt(o.vehicle, o.tier, Modifier.align(Alignment.CenterStart).size(104.dp, 46.dp))
+            Text(o.pickupEtaMin?.let { "$it min" } ?: "no driver near", fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                color = if (o.pickupEtaMin != null) Selo.Ink else Selo.Mute,
+                modifier = Modifier.align(Alignment.TopEnd).clip(RoundedCornerShape(6.dp)).background(Color.White).border(1.dp, Selo.Line, RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+        }
         Spacer(Modifier.height(4.dp))
-        Text(o.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(carTypeName(o.vehicle), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1)
+            Text("  ${tierName(o.tier)}", color = Selo.Mute, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         Text(if (offers) "from ${Fees.withCode(o.fareNgwee, currency)}" else Fees.withCode(o.fareNgwee, currency), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-        Text("up to ${o.seats} passenger${if (o.seats == 1) "" else "s"}", color = Selo.Mute, fontSize = 11.sp)
+        Text("${o.seats} seat${if (o.seats == 1) "" else "s"}" + (o.vehicleHint.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+            color = Selo.Mute, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        o.driversAvailable?.takeIf { it > 0 }?.let { Text("$it nearby", color = Selo.GreenDark, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+internal fun carTypeName(v: String) = when (v) { "Car" -> "Car"; "SUV" -> "SUV"; "Van" -> "Minivan"; "" -> "Any car"; else -> v }
+internal fun tierName(t: String) = when (t) { "ordinary" -> "Ordinary"; "comfort" -> "Comfort"; "luxury" -> "Luxury"; else -> t.replaceFirstChar { it.uppercase() } }
+
+/** Side view of the car type (saloon, SUV or minivan), painted by ride type: silver Ordinary, grey Comfort, black Luxury. */
+@Composable
+internal fun CarArt(vehicle: String, tier: String, modifier: Modifier = Modifier) {
+    val body = when (tier) { "luxury" -> Color(0xFF1F2328); "comfort" -> Color(0xFF59606B); else -> Color(0xFFD5DADF) }
+    val glass = Color(0xFF9FC3DC)
+    Canvas(modifier.semantics { contentDescription = "${carTypeName(vehicle)}, ${tierName(tier)}" }) {
+        val w = size.width; val h = size.height
+        val wheelR = h * 0.16f; val ground = h - wheelR * 0.2f
+        // Shadow on the road.
+        drawOval(Color(0x22000000), topLeft = Offset(w * 0.06f, ground - h * 0.06f), size = Size(w * 0.88f, h * 0.12f))
+        val (roofTop, cabinFront, cabinBack, bodyTop) = when (vehicle) {
+            "Van" -> listOf(h * 0.08f, w * 0.78f, w * 0.06f, h * 0.42f)
+            "SUV" -> listOf(h * 0.12f, w * 0.68f, w * 0.10f, h * 0.44f)
+            else -> listOf(h * 0.22f, w * 0.60f, w * 0.34f, h * 0.48f)
+        }
+        val bottom = ground - wheelR * 0.9f
+        // Lower body.
+        drawRoundRect(body, topLeft = Offset(w * 0.04f, bodyTop), size = Size(w * 0.92f, bottom - bodyTop), cornerRadius = CornerRadius(h * 0.12f))
+        // Cabin: sloped windscreen at the front (right), roof, rear.
+        val cabin = Path().apply {
+            moveTo(cabinBack - w * (when (vehicle) { "Van" -> 0f; "SUV" -> 0.06f; else -> 0.14f }), bodyTop + 1f)
+            lineTo(cabinBack, roofTop)
+            lineTo(cabinFront, roofTop)
+            lineTo(cabinFront + w * (if (vehicle == "Van") 0.12f else 0.14f), bodyTop + 1f)
+            close()
+        }
+        drawPath(cabin, body)
+        // Windows.
+        val inset = h * 0.07f
+        val win = Path().apply {
+            moveTo(cabinBack + inset * 0.4f, bodyTop - inset * 0.2f)
+            lineTo(cabinBack + inset * 0.6f, roofTop + inset)
+            lineTo(cabinFront - inset * 0.2f, roofTop + inset)
+            lineTo(cabinFront + w * 0.10f, bodyTop - inset * 0.2f)
+            close()
+        }
+        drawPath(win, glass)
+        val pillar = (cabinBack + cabinFront) / 2f + w * 0.03f
+        drawLine(body, Offset(pillar, roofTop + inset), Offset(pillar, bodyTop), strokeWidth = w * 0.025f)
+        // Lights and wheels.
+        drawRoundRect(Color(0xFFFFD166), topLeft = Offset(w * 0.90f, bodyTop + h * 0.06f), size = Size(w * 0.05f, h * 0.07f), cornerRadius = CornerRadius(3f))
+        drawRoundRect(Color(0xFFE04F4F), topLeft = Offset(w * 0.05f, bodyTop + h * 0.06f), size = Size(w * 0.035f, h * 0.08f), cornerRadius = CornerRadius(3f))
+        listOf(w * 0.24f, w * 0.76f).forEach { x ->
+            drawCircle(Color(0xFF1B1B1B), wheelR, Offset(x, ground - wheelR))
+            drawCircle(Color(0xFFB9BEC4), wheelR * 0.45f, Offset(x, ground - wheelR))
+        }
     }
 }
 

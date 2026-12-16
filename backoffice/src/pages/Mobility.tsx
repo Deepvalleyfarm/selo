@@ -137,10 +137,11 @@ function Rules() {
     <Msg />
     {!sa && <div className="banner">Only a Super Admin can change these rules.</div>}
     <Panel title="Country" right={<CountrySelect value={cc} onChange={setCc} />}>
-      <p><b>Vehicles allowed to carry passengers in {cc}</b> <small>(default Car and SUV; bicycles and on-foot couriers never)</small></p>
+      <p><b>Vehicles allowed to carry passengers in {cc}</b> <small>(default Car and SUV; motorbikes, bicycles and on-foot couriers never)</small></p>
       <div>{defs.authorisable.map((v: string) => <label key={v} style={IL}><input type="checkbox" checked={pv.includes(v)} disabled={!sa} onChange={() => togglePv(v)} /> {v}</label>)}</div>
       <p style={{ marginTop: 10 }}>
-        <label style={IL}><input type="checkbox" checked={cfg.carParcels?.[cc] !== false} disabled={!sa} onChange={(e) => set({ carParcels: { ...cfg.carParcels, [cc]: e.target.checked } })} /> Cars and SUVs may take parcels</label>
+        <small><b>Parcels</b> go by motorbike, van or truck only. Bicycles, cars, SUVs and pickups never take parcels (they still deliver marketplace orders).
+          Passenger car types and their prices are under Safety → Rides.</small>
         </p>
     </Panel>
     <Panel title={`Booking options in ${cc}`}>

@@ -1372,7 +1372,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             (b["accounts"] as? List<Map<*, *>>).orEmpty().map { RideAccount(it["orgId"] as String, it["name"] as? String ?: "", it["requireReference"] == true) })
         return TripQuote(r.num("distanceKm")?.toDouble() ?: 0.0, r.num("etaMin")?.toInt() ?: 0, r["approximate"] == true, r["currency"] as? String ?: "ZMW",
             (r["options"] as? List<Map<*, *>>).orEmpty().map { TripOption(it["categoryId"] as String, it["label"] as? String ?: "", it.num("seats")?.toInt() ?: 1, it.num("fareNgwee")?.toLong() ?: 0,
-                it["hint"] as? String ?: "", it.num("platformFeeNgwee")?.toLong() ?: 0, it.num("pickupEtaMin")?.toInt(), it.num("driversAvailable")?.toInt()) }, booking, r["noDriversNote"] as? String,
+                it["hint"] as? String ?: "", it.num("platformFeeNgwee")?.toLong() ?: 0, it.num("pickupEtaMin")?.toInt(), it.num("driversAvailable")?.toInt(),
+                it["vehicle"] as? String ?: (it["categoryId"] as String).substringAfter('.', ""), it["tier"] as? String ?: (it["categoryId"] as String).substringBefore('.'),
+                it["vehicleHint"] as? String ?: "") }, booking, r["noDriversNote"] as? String,
             (r["path"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.map { TripPlace("", it.num("lat")?.toDouble() ?: 0.0, it.num("lng")?.toDouble() ?: 0.0) },
             nearbyOf(r["nearbyDrivers"]))
     }

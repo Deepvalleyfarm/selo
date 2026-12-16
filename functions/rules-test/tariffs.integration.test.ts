@@ -164,29 +164,32 @@ describe("checkout with published tariffs", () => {
     const heavy = await call(P.parcel_quote, as(buyer, { pickup: stop(PICK, "Cairo Road"), dropoff: stop(DROP, "Woodlands"), weightBand: bands.at(-1) }));
     expect(heavy.deliveryFeeNgwee).toBeGreaterThan(light.deliveryFeeNgwee);
   });
-  it("parcels: small parcel by bicycle (cheapest), motorbike, car or SUV; cargo by pickup, light van or trucks", async () => {
+  it("parcels go by motorbike, van or truck only: small parcel by motorbike; cargo by light van or trucks", async () => {
     const stop = (g: { lat: number; lng: number }, a: string) => ({ ...g, address: a, neighbourhood: a });
     const base = { pickup: stop(PICK, "Cairo Road"), dropoff: stop(DROP, "Woodlands") };
     const q = await call(P.parcel_quote, as(buyer, { ...base, weightBand: "Under 1 kg" }));
     expect(q.size).toBe("small");
     expect(q.vehicleCategory).toBe("motorbike");
-    expect(q.vehicleOptions.map((o: any) => o.categoryId)).toEqual(["bicycle", "motorbike", "car", "suv"]);
-    const fee = (id: string) => q.vehicleOptions.find((o: any) => o.categoryId === id).deliveryNgwee;
-    expect(fee("bicycle")).toBeLessThan(fee("motorbike"));
-    expect(fee("motorbike")).toBeLessThan(fee("car"));
+    expect(q.vehicleOptions.map((o: any) => o.categoryId)).toEqual(["motorbike"]);
+    // bicycles, cars, SUVs and pickups don't carry parcels
+    for (const v of ["bicycle", "car", "suv"]) expect((await call(P.parcel_quote, as(buyer, { ...base, weightBand: "Under 1 kg", vehicleCategory: v }))).vehicleChoiceInvalid).toBe(true);
     // a van for a small parcel isn't offered; cargo lists the cargo vehicles
     expect((await errOf(call(P.parcel_create, as(buyer, { ...base, weightBand: "Under 1 kg", description: "Box", category: "Other",
       receiver: { name: "Mwila", msisdn: "0977000111" }, walletMsisdn: "0977000222", vehicleCategory: "van" }))))?.code).toBe("invalid-argument");
     const cargo = await call(P.parcel_quote, as(buyer, { ...base, weightBand: "30–100 kg" }));
     expect(cargo.size).toBe("cargo");
-    // Mobility load ranges: trucks start at 100 kg (small), 500 kg (medium) and 1 t (heavy), so a 30–100 kg load goes by pickup or van.
-    expect(cargo.vehicleOptions.map((o: any) => o.categoryId)).toEqual(["pickup", "van"]);
+    // Mobility load ranges: trucks start at 100 kg (small), 500 kg (medium) and 1 t (heavy), so a 30–100 kg load goes by van (never a pickup).
+    expect(cargo.vehicleOptions.map((o: any) => o.categoryId)).toEqual(["van"]);
+    expect((await call(P.parcel_quote, as(buyer, { ...base, weightBand: "100–500 kg" }))).vehicleOptions.map((o: any) => o.categoryId)).toEqual(["van", "small_truck"]);
     expect((await call(P.parcel_quote, as(buyer, { ...base, weightBand: "1–3 t" }))).vehicleOptions.map((o: any) => o.categoryId)).toEqual(["small_truck", "medium_truck", "heavy_truck"]);
     expect((await errOf(call(P.parcel_quote, as(buyer, { ...base, weightBand: "3–8 t" }))))).toBeNull();
     const van = await call(P.parcel_quote, as(buyer, { ...base, weightBand: "30–100 kg", vehicleCategory: "van" }));
     expect(van.vehicleCategory).toBe("van");
     expect(van.deliveryFeeNgwee).toBe(cargo.vehicleOptions.find((o: any) => o.categoryId === "van").deliveryNgwee);
-    expect(van.deliveryFeeNgwee).toBeGreaterThan(cargo.deliveryFeeNgwee);
+    expect(cargo.vehicleCategory).toBe("van");
+    const truck = await call(P.parcel_quote, as(buyer, { ...base, weightBand: "100–500 kg", vehicleCategory: "small_truck" }));
+    expect(truck.vehicleCategory).toBe("small_truck");
+    expect(truck.deliveryFeeNgwee).toBeGreaterThan((await call(P.parcel_quote, as(buyer, { ...base, weightBand: "100–500 kg" }))).deliveryFeeNgwee);
     const create = (extra: Record<string, unknown>) => call(P.parcel_create, as(buyer, { ...base, weightBand: "30–100 kg", description: "Box of shoes", category: "Other",
       receiver: { name: "Mwila", msisdn: "0977000111" }, walletMsisdn: "0977000222", ...extra }));
     expect((await errOf(create({ vehicleCategory: "spaceship" })))?.code).toBe("invalid-argument");
