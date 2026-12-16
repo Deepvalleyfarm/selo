@@ -18,8 +18,8 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { db } from "../config";
 import { formatMoney } from "../country/commerce";
 import {
-  CATEGORY_LABEL, INTEREST_LABEL, RE_DEFAULTS, SELLER_KIND_LABEL, SERVICE_LABEL, countryCfg, entityOf, reWithDefaults, servicePriceText, specSummary, verifiedTick,
-  type Category, type ReConfig, type Service,
+  CATEGORY_LABEL, INTEREST_LABEL, RE_DEFAULTS, SELLER_KIND_LABEL, SERVICE_LABEL, countryCfg, entityOf, reWithDefaults, servicePriceText, specSummary, verifiedTick, distanceText, isLatLng, km, roundToArea,
+  type Category, type LatLng, type ReConfig, type Service,
 } from "./core";
 
 export const R = {
@@ -140,12 +140,26 @@ export function docStatus(l: any) {
 
 export function cover(l: any): string | null { const p = (l.media?.photos ?? [])[0]; return p ? publicUrl(p.path) : null; }
 
-/** Card for feeds, lists, the map and comparisons (approximate location only). */
-export function card(id: string, l: any) {
+/**
+ * Public map position. The exact pin only for a verified seller who chose to show it; anything else (including older
+ * listings saved before the pin rule) is rounded to the ~1 km area.
+ */
+export function publicPin(l: any): { pinned: boolean; gps: LatLng | null } {
+  const g = l.gpsPublic;
+  if (!isLatLng(g)) return { pinned: false, gps: null };
+  const pinned = l.pinned === true && l.sellerVerified === true;
+  return { pinned, gps: pinned ? { lat: Number(g.lat), lng: Number(g.lng) } : roundToArea(g) };
+}
+
+/** Card for feeds, lists, the map and comparisons. Distance (from the buyer's location) only for an exact pin. */
+export function card(id: string, l: any, from?: LatLng | null) {
   const cat = l.category as Category;
+  const pin = publicPin(l);
+  const away = pin.pinned && from && pin.gps ? Math.round(km(from, pin.gps) * 10) / 10 : null;
   return { id, title: l.title, purpose: l.purpose, category: cat, categoryLabel: CATEGORY_LABEL[cat] ?? cat, priceMinor: l.priceMinor, currency: l.currency,
     priceText: money(l.priceMinor, l.currency), pricePeriod: l.purpose === "RENT" ? (l.rent?.period ?? "MONTH") : null, summary: specSummary(cat, l.specs ?? {}),
-    town: l.town ?? null, suburb: l.suburb ?? null, province: l.province ?? null, countryCode: l.countryCode, gps: l.gpsPublic ?? null,
+    town: l.town ?? null, suburb: l.suburb ?? null, province: l.province ?? null, countryCode: l.countryCode, gps: pin.gps, pinned: pin.pinned,
+    distanceKm: away, distanceText: away != null ? distanceText(away) : null,
     coverUrl: cover(l), photos: (l.media?.photos ?? []).map((p: any) => publicUrl(p.path)), photoCount: (l.media?.photos ?? []).length,
     videoUrl: l.media?.videoPath ? publicUrl(l.media.videoPath) : null, status: l.status, featured: (l.featuredUntilMs ?? 0) > now(),
     seller: { uid: l.sellerUid, name: l.sellerName, verified: l.sellerVerified === true }, docsReviewed: l.docReview?.status === "REVIEWED",

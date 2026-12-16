@@ -6,3 +6,4 @@ export {
   re_moveIn, re_tenancyEnd, re_orderServices, re_review, re_offers, re_applications, re_offerGet, re_txn, re_myDeals, re_sellerDashboard, re_growth, scheduled_realestate,
 } from "./deals";
 export * from "./admin";
+export { re_directions } from "./map";

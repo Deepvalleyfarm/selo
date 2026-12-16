@@ -16,15 +16,13 @@ import { notify, requireUser } from "../util";
 import {
   CATEGORIES, CATEGORY_LABEL, FACILITIES, FURNISHING, INTERESTS, LAND_UNITS, MAX_PHOTOS, PLAN_PRESETS, PRICING, PURPOSES, SERVICE_DISCLAIMER, SERVICE_KINDS, SERVICE_LABEL,
   SPEC_FIELDS, TENURES, areaText, affordability, belowAsking, cleanSpecs, countryCfg, fraudSignals, honestyProblems, investment, km, matches, parseQuery, serviceProblems,
-  sizeM2, templateDescription, type Category, type Filters, type Purpose, type SearchDoc, type Service,
+  sizeM2, templateDescription, verifiedTick, isLatLng, pinState, type LatLng, type Category, type Filters, type Purpose, type SearchDoc, type Service,
 } from "./core";
-import { R, card, countryOn, currencyFor, docStatus, idOf, interestLabel, money, now, publicUrl, reConfig, sellerPublic, servicesView, shortName, text, txnSummary } from "./store";
+import { R, card, countryOn, publicPin, currencyFor, docStatus, idOf, interestLabel, money, now, publicUrl, reConfig, sellerPublic, servicesView, shortName, text, txnSummary } from "./store";
 
 const ownsUpload = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`listing-uploads/${uid}/`);
 const ownsKyc = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`kyc/${uid}/`);
 async function userOf(uid: string) { return (await db.doc(`users/${uid}`).get()).data() ?? {}; }
-/** Public map position: exact when the seller allows it, else rounded to about 1 km. */
-const fuzz = (g: { lat: number; lng: number }, approximate: boolean) => approximate ? { lat: Math.round(g.lat * 100) / 100, lng: Math.round(g.lng * 100) / 100 } : g;
 
 /** The price before the latest change, when the history has it and it was higher (for "new price" ads). */
 function prevPrice(l: any): number | null {
@@ -92,12 +90,26 @@ export const re_listingSave = onCall(async (req) => {
   if (d.areaDescription !== undefined) upd.areaDescription = text(d.areaDescription, 160);
   const priv: Record<string, unknown> = {};
   if (d.exactAddress !== undefined) priv.exactAddress = text(d.exactAddress, 240);
+  // Map pin: the seller can drop an exact pin; buyers see it (with distance, directions and the aerial view) only while
+  // the seller has the Verified tick. Otherwise the public position is the ~1 km area.
+  const verified = verifiedTick(String(s.status ?? ""), s.subscription, c.verified.graceDays).tick;
+  upd.sellerVerified = verified;
   if (d.approximate !== undefined) upd.approximate = d.approximate !== false;
-  if (d.gps && Number.isFinite(d.gps.lat) && Number.isFinite(d.gps.lng)) {
+  let gps: LatLng | null = null;
+  if (d.gps !== undefined && d.gps !== null) {
+    if (!isLatLng(d.gps)) throw new HttpsError("invalid-argument", "Drop the pin on the map to set the property's location.");
     const g = { lat: Number(d.gps.lat), lng: Number(d.gps.lng) };
-    priv.gps = g; upd.gpsPublic = fuzz(g, upd.approximate ?? cur?.approximate ?? true);
+    priv.gps = g; gps = g;
     upd.geoKey = `${Math.round(g.lat * 2000)}_${Math.round(g.lng * 2000)}`; // ~50 m cell for duplicate-property checks
   }
+  const wantsExact = (upd.approximate ?? cur?.approximate ?? true) === false;
+  if (gps || d.approximate !== undefined || (cur && (cur.pinned === true) !== (wantsExact && verified))) {
+    gps ??= ((await R.listingPrivate(id).get()).get("gps") as LatLng | undefined) ?? null;
+    const p = pinState(gps, wantsExact, verified);
+    upd.pinned = p.pinned;
+    if (p.gpsPublic) upd.gpsPublic = p.gpsPublic;
+  }
+  const pinNote = wantsExact && !verified ? "Your exact pin is saved. Buyers see it once you have the Verified tick; until then they see the approximate area." : null;
   // Ownership and authority (private): nature of interest, owner, document references.
   if (d.interest !== undefined) { if (!(INTERESTS as readonly string[]).includes(d.interest)) throw new HttpsError("invalid-argument", "Say what your interest in the property is."); upd.interest = d.interest; }
   if (d.ownerName !== undefined) priv.ownerName = text(d.ownerName, 120);
@@ -166,8 +178,7 @@ export const re_listingSave = onCall(async (req) => {
   await batch.commit();
   // A material change while offers are open is announced to those buyers (their offers keep their own terms).
   if (cur && upd.priceMinor && upd.priceMinor !== cur.priceMinor && cur.status !== "DRAFT") await priceChanged(id, cur, upd.priceMinor);
-  void c;
-  return { id, problems };
+  return { id, problems, pinned: upd.pinned ?? cur?.pinned === true, canPin: verified, pinNote };
 });
 
 /**
@@ -342,7 +353,7 @@ export async function alertSavers(id: string, why: "price" | "available", newPri
 export function searchDoc(l: any): SearchDoc {
   return { countryCode: l.countryCode, province: l.province, town: l.town, suburb: l.suburb, purpose: l.purpose, category: l.category, priceMinor: l.priceMinor, specs: l.specs ?? {},
     sellerVerified: l.sellerVerified === true, docsReviewed: l.docReview?.status === "REVIEWED", status: l.status, facilities: l.facilities ?? [], sellerUid: l.sellerUid,
-    title: l.title ?? "", keywords: l.tags ?? [], gps: l.gpsPublic ?? null };
+    title: l.title ?? "", keywords: l.tags ?? [], ...((p) => ({ gps: p.gps, pinned: p.pinned }))(publicPin(l)) };
 }
 const ccOf = (v: unknown) => (/^[A-Z]{2}$/.test(String(v ?? "")) ? String(v) : "ZM");
 async function discoverable(cc: string, limit = 800) {
@@ -356,6 +367,12 @@ function rank(a: FirebaseFirestore.QueryDocumentSnapshot, b: FirebaseFirestore.Q
   if (sort === "newest") return g(b, "publishedAtMs") - g(a, "publishedAtMs");
   // Best: featured first (labelled as featured), then available before reserved, then newest. Paid placement never changes reviews.
   return feat(b) - feat(a) || (a.get("status") === "ACTIVE" ? 0 : 1) - (b.get("status") === "ACTIVE" ? 0 : 1) || g(b, "publishedAtMs") - g(a, "publishedAtMs");
+}
+
+/** Nearest first by the public position (exact pins, else the ~1 km area); properties without a location go last. */
+function nearestFirst(docs: FirebaseFirestore.QueryDocumentSnapshot[], from: LatLng) {
+  const dist = (x: FirebaseFirestore.QueryDocumentSnapshot) => { const g = publicPin(x.data()).gps; return g ? km(from, g) : Infinity; };
+  return docs.map((x) => ({ x, k: dist(x) })).sort((a, b) => a.k - b.k).map((e) => e.x);
 }
 
 /** Towns, regions and popular locations from the country's activated geography (never a hard-coded list). */
@@ -410,11 +427,15 @@ export const re_search = onCall(async (req) => {
   if (typeof d.text === "string" && d.text.trim()) { const { serviceCities } = await import("../country/local"); towns = (await serviceCities(cc)).map((x) => x.name); }
   const parsed: Filters = typeof d.text === "string" && d.text.trim() ? parseQuery(d.text.slice(0, 200), towns, cc === "ZM" ? "K" : "") : {};
   const f: Filters = { ...parsed, ...(d.filters ?? {}), countryCode: cc };
-  const hits = (await discoverable(cc)).filter((x) => matches(searchDoc(x.data()), f)).sort((a, b) => rank(a, b, String(d.sort ?? "best")));
+  const from = isLatLng(d.from) ? { lat: Number(d.from.lat), lng: Number(d.from.lng) } : null;
+  const sort = String(d.sort ?? "best");
+  let hits = (await discoverable(cc)).filter((x) => matches(searchDoc(x.data()), f));
+  if (sort === "nearest" && from) hits = nearestFirst(hits, from);
+  else hits.sort((a, b) => rank(a, b, sort === "nearest" ? "best" : sort));
   const page = Math.max(0, Math.round(Number(d.page ?? 0)));
   const list = d.mode === "map" ? hits.slice(0, 300) : hits.slice(page * 30, page * 30 + 30);
-  return { enabled: true, countryCode: cc, total: hits.length, filters: f, listings: list.map((x) => card(x.id, x.data())),
-    note: d.mode === "map" ? "Pins show the approximate area. The exact address is shared after a viewing is approved." : null };
+  return { enabled: true, countryCode: cc, total: hits.length, filters: f, listings: list.map((x) => card(x.id, x.data(), from)),
+    note: d.mode === "map" ? "Verified sellers' properties show their exact pin. Other pins show the approximate area; the exact address is shared after a viewing is approved." : null };
 });
 
 /** Landing page: featured, newly listed, verified sellers, popular locations. */
@@ -465,8 +486,10 @@ export const re_listing = onCall(async (req) => {
     return { key: f.key, label: f.label, value: f.type === "area" ? areaText(v.value, v.unit) : f.type === "bool" ? (v ? "Yes" : "No") : String(v) };
   });
   const o = offer?.docs[0];
+  const from = isLatLng(req.data?.from) ? { lat: Number(req.data.from.lat), lng: Number(req.data.from.lng) } : null;
+  const sd = seller.data();
   return {
-    ...card(id, l), description: l.description ?? "", descriptionAiWritten: l.ai?.source === "AI", specs, areaDescription: l.areaDescription ?? null,
+    ...card(id, l, from), description: l.description ?? "", descriptionAiWritten: l.ai?.source === "AI", specs, areaDescription: l.areaDescription ?? null,
     approximate: l.approximate !== false, exactAddress: entitled ? priv.get("exactAddress") ?? null : null, exactGps: entitled ? priv.get("gps") ?? null : null,
     rent: l.rent ?? null, availableFromMs: l.availableFromMs ?? null, interest: interestLabel(l.interest), tenure: l.tenure ?? l.specs?.tenure ?? null,
     media: { photos: (l.media?.photos ?? []).map((p: any, i: number) => ({ url: publicUrl(p.path), label: p.visualisation ? "Visualisation (AI staging)" : `${i + 1} / ${(l.media?.photos ?? []).length}`, visualisation: p.visualisation === true })),
@@ -474,7 +497,7 @@ export const re_listing = onCall(async (req) => {
       promo: l.media?.promo?.videoPath ? { url: publicUrl(l.media.promo.videoPath), poster: l.media.promo.posterPath ? publicUrl(l.media.promo.posterPath) : null,
         label: "Seller's video ad (made with Selo AI Studio from the listing photos)" } : null },
     previousPriceMinor: prevPrice(l), rawSpecs: owner ? l.specs ?? {} : undefined,
-    seller: sellerPublic(l.sellerUid, seller.data(), cfg), documents: docStatus(l), services: servicesView(l), servicesNote: SERVICE_DISCLAIMER,
+    seller: sellerPublic(l.sellerUid, sd, cfg), documents: docStatus(l), services: servicesView(l), servicesNote: SERVICE_DISCLAIMER,
     publishedAtMs: l.publishedAtMs ?? null, lastVerifiedAtMs: l.lastVerifiedAtMs ?? null, priceHistory: (l.priceHistory ?? []).slice(-6), saved: saved?.exists === true,
     myOffer: o ? { id: o.id, status: o.get("status"), amountMinor: o.get("amountMinor"), by: o.get("by"), expiresAtMs: o.get("expiresAtMs") } : null,
     myTxn: myTxn ? txnSummary(myTxn.id, myTxn.data()) : null, myViewing: myViewing ? { id: viewing!.docs[0].id, status: myViewing.status, atMs: myViewing.confirmedAtMs ?? myViewing.slots?.[0] ?? null } : null,
@@ -483,6 +506,8 @@ export const re_listing = onCall(async (req) => {
     safety: ["Only pay through SeloNaChipa so your money stays protected.", "Never share your PIN or OTP.", "An online listing doesn't prove ownership: check the documents independently.",
       "Don't accept unofficial title-transfer promises; use a qualified conveyancer."],
     owner, flags: owner ? l.flags ?? [] : undefined, status: l.status,
+    canPin: owner ? verifiedTick(String(sd?.status ?? ""), sd?.subscription, c.verified.graceDays).tick : undefined,
+    mapNote: publicPin(l).pinned ? null : "The map shows the approximate area. Exact pins, distance and directions are shown for verified sellers' properties.",
   };
 });
 

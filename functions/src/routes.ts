@@ -163,7 +163,7 @@ async function writeOrderNavigation(stops: { id: string; type: string; at: LL }[
 }
 
 /** Directions from SeloNav's learned graph (no turn instructions — a path and arrival per stop). */
-async function selonavDirections(points: LL[], routeKey: string): Promise<RouteResponse | null> {
+export async function selonavDirections(points: LL[], routeKey: string): Promise<RouteResponse | null> {
   const { learnedRouteBetween } = await import("./nav/selonav");
   const path: LL[] = []; const steps: any[] = []; let distanceM = 0, durationS = 0;
   for (let i = 1; i < points.length; i++) {

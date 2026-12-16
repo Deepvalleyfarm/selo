@@ -105,6 +105,8 @@ export const admin_re_sellerDecide = onCall(async (req) => {
   }
   await R.seller(uid).update({ status: m[1], docStatus: ds, decisionNote: note || null, decidedBy: a.uid, decidedAtMs: now(), ...(m[1] === "APPROVED" && !before.approvedAtMs ? { approvedAtMs: now() } : {}),
     history: FieldValue.arrayUnion({ status: m[1], atMs: now(), by: a.uid, note: note || null }) });
+  // The exact map pin follows the Verified tick, which needs an approved seller.
+  await (await import("./map")).syncPins(uid).catch(() => undefined);
   // Suspension hides the seller's live listings; reinstatement brings back the ones it hid.
   if (["suspend", "restrict"].includes(action) || action === "reinstate") {
     const ls = await R.listings().where("sellerUid", "==", uid).limit(300).get();

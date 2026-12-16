@@ -476,16 +476,39 @@ export const SERVICE_DISCLAIMER = "Priced separately from the property. Done by 
 
 export type Filters = { countryCode?: string; province?: string; town?: string; suburb?: string; purpose?: Purpose; category?: Category; priceMin?: number; priceMax?: number;
   bedroomsMin?: number; bathroomsMin?: number; sizeMinM2?: number; sizeMaxM2?: number; verifiedOnly?: boolean; docsReviewed?: boolean; availableOnly?: boolean;
-  furnishing?: string; facilities?: string[]; sellerUid?: string; q?: string; nearLat?: number; nearLng?: number; radiusKm?: number };
+  furnishing?: string; facilities?: string[]; sellerUid?: string; q?: string; nearLat?: number; nearLng?: number; radiusKm?: number; pinnedOnly?: boolean };
 export type SearchDoc = { countryCode: string; province?: string; town?: string; suburb?: string; purpose: Purpose; category: Category; priceMinor: number;
   specs: Record<string, any>; sellerVerified: boolean; docsReviewed: boolean; status: string; facilities: string[]; sellerUid: string; title: string; keywords?: string[];
-  gps?: { lat: number; lng: number } | null };
+  gps?: { lat: number; lng: number } | null; pinned?: boolean };
 const eqi = (a?: string, b?: string) => !b || (a ?? "").toLowerCase() === b.toLowerCase();
 export function km(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
   const R = 6371, dLat = ((b.lat - a.lat) * Math.PI) / 180, dLng = ((b.lng - a.lng) * Math.PI) / 180;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
+/* ------------------------------------------------------------------ map pin (verified sellers only) */
+
+export type LatLng = { lat: number; lng: number };
+export const isLatLng = (g: any): g is LatLng => !!g && Number.isFinite(Number(g.lat)) && Number.isFinite(Number(g.lng)) &&
+  Math.abs(Number(g.lat)) <= 90 && Math.abs(Number(g.lng)) <= 180 && !(Number(g.lat) === 0 && Number(g.lng) === 0);
+/** About 1 km: what buyers see when the exact pin isn't shown. */
+export const roundToArea = (g: LatLng): LatLng => ({ lat: Math.round(g.lat * 100) / 100, lng: Math.round(g.lng * 100) / 100 });
+/**
+ * Where the property shows on the map. The exact pin (with distance, directions and the aerial view) is shown only when
+ * the seller dropped one, chose to show it, and has the Verified tick; otherwise buyers see the ~1 km area.
+ */
+export function pinState(gps: LatLng | null | undefined, wantsExact: boolean, verified: boolean): { pinned: boolean; gpsPublic: LatLng | null } {
+  if (!isLatLng(gps)) return { pinned: false, gpsPublic: null };
+  const pinned = wantsExact && verified;
+  return { pinned, gpsPublic: pinned ? { lat: Number(gps.lat), lng: Number(gps.lng) } : roundToArea(gps) };
+}
+/** "This property is 34 km from your current location." */
+export function distanceText(kmAway: number): string {
+  if (!Number.isFinite(kmAway)) return "";
+  const v = kmAway < 1 ? `${Math.max(10, Math.round((kmAway * 1000) / 10) * 10)} m` : kmAway < 10 ? `${(Math.round(kmAway * 10) / 10).toString()} km` : `${Math.round(kmAway)} km`;
+  return `This property is ${v} from your current location`;
+}
+
 export function matches(v: SearchDoc, f: Filters): boolean {
   if (f.countryCode && v.countryCode !== f.countryCode) return false;
   if (!eqi(v.province, f.province) || !eqi(v.town, f.town) || !eqi(v.suburb, f.suburb)) return false;
@@ -504,6 +527,7 @@ export function matches(v: SearchDoc, f: Filters): boolean {
   if (f.furnishing && !eqi(v.specs?.furnishing, f.furnishing)) return false;
   if (f.facilities?.length && !f.facilities.every((x) => v.facilities.map((y) => y.toLowerCase()).includes(x.toLowerCase()))) return false;
   if (f.sellerUid && v.sellerUid !== f.sellerUid) return false;
+  if (f.pinnedOnly && !v.pinned) return false;
   if (f.nearLat != null && f.nearLng != null && f.radiusKm) { if (!v.gps || km(v.gps, { lat: f.nearLat, lng: f.nearLng }) > f.radiusKm) return false; }
   if (f.q) {
     const hay = [v.title, v.town, v.suburb, v.province, v.category, v.specs?.propertyUse, v.specs?.landUse, v.specs?.tenure, ...v.facilities, ...(v.keywords ?? [])].join(" ").toLowerCase();

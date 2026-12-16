@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   COUNTRY_DEFAULTS, RE_DEFAULTS, applySchedule, buildPlan, canMove, cancellationSplit, cleanSpecs, configProblems, countryCfg, depositReturn, fraudSignals, honestyProblems,
   listingCharges, matches, moveInCharges, offerProblems, parseQuery, partialOutcome, planProblems, releaseProblems, reWithDefaults, saleCommission, serviceProblems, settleSale,
-  shareExample, toM2, txnLimit, verifiedTick, renewUntil, affordability, investment, type SearchDoc,
+  shareExample, toM2, txnLimit, verifiedTick, pinState, distanceText, isLatLng, renewUntil, affordability, investment, type SearchDoc,
 } from "../src/realestate/core";
 import { commissionLines, revenueStreams, type CommissionSchedule } from "../src/franchise/partnerModel";
 import { distribute, contribution, GROWTH_DEFAULTS, configProblems as growthProblems } from "../src/growth/core";
@@ -74,6 +74,32 @@ describe("verified tick (separate from property documents)", () => {
   it("renewing early never loses days", () => {
     expect(renewUntil(now + 10 * DAY, 365, now)).toBe(now + 375 * DAY);
     expect(renewUntil(now - 10 * DAY, 365, now)).toBe(now + 365 * DAY);
+  });
+});
+
+describe("map pin (verified sellers only)", () => {
+  const g = { lat: -15.41234, lng: 28.34567 };
+  it("the exact pin needs the seller's choice and the Verified tick; otherwise the ~1 km area", () => {
+    expect(pinState(g, true, true)).toEqual({ pinned: true, gpsPublic: g });
+    expect(pinState(g, true, false)).toEqual({ pinned: false, gpsPublic: { lat: -15.41, lng: 28.35 } });
+    expect(pinState(g, false, true)).toEqual({ pinned: false, gpsPublic: { lat: -15.41, lng: 28.35 } });
+    expect(pinState(null, true, true)).toEqual({ pinned: false, gpsPublic: null });
+  });
+  it("rejects impossible coordinates", () => {
+    expect(isLatLng(g)).toBe(true);
+    for (const bad of [null, {}, { lat: 91, lng: 0 }, { lat: 0, lng: 181 }, { lat: 0, lng: 0 }, { lat: "x", lng: 1 }]) expect(isLatLng(bad)).toBe(false);
+  });
+  it("distance reads naturally", () => {
+    expect(distanceText(34.2)).toBe("This property is 34 km from your current location");
+    expect(distanceText(3.46)).toBe("This property is 3.5 km from your current location");
+    expect(distanceText(0.456)).toBe("This property is 460 m from your current location");
+  });
+  it("the pinned-only filter", () => {
+    const v = { countryCode: "ZM", purpose: "SALE", category: "RESIDENTIAL", priceMinor: K(300_000), specs: {}, sellerVerified: true, docsReviewed: false, status: "ACTIVE",
+      facilities: [], sellerUid: "s", title: "House", gps: g } as SearchDoc;
+    expect(matches({ ...v, pinned: true }, { pinnedOnly: true, category: "RESIDENTIAL", priceMax: K(400_000) })).toBe(true);
+    expect(matches({ ...v, pinned: false }, { pinnedOnly: true })).toBe(false);
+    expect(matches({ ...v, pinned: false }, {})).toBe(true);
   });
 });
 

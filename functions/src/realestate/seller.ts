@@ -288,6 +288,7 @@ export async function applyCharge(chargeId: string, reference: string, providerS
     return;
   }
   const ch = out.ch;
+  if (out.kinds!.includes("verified")) await (await import("./map")).syncPins(ch.uid).catch((e) => logger.warn("re syncPins on", String(e))); // exact pins show again
   if (out.wentLive && ch.listingId) await (await import("./listings")).afterPublish(ch.listingId).catch((e) => logger.warn("re afterPublish", String(e)));
   if (ch.totalMinor > 0) await (await import("../payments/receipts")).issueReceipt({ reference, kind: "property_fee", refId: chargeId, payerUid: ch.uid, payerName: "", payerMsisdn: ch.msisdn ?? "",
     onBehalfOf: { type: "selonachipa", name: "SeloNaChipa", uid: null, via: null },

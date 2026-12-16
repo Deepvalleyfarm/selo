@@ -22,6 +22,7 @@ let S: typeof import("../src/realestate/seller");
 let L: typeof import("../src/realestate/listings");
 let D: typeof import("../src/realestate/deals");
 let AD: typeof import("../src/realestate/admin");
+let M: typeof import("../src/realestate/map");
 let E: typeof import("../src/escrow");
 const T = Date.now().toString(36);
 const K = (n: number) => n * 100;
@@ -94,6 +95,7 @@ beforeAll(async () => {
   L = await import("../src/realestate/listings");
   D = await import("../src/realestate/deals");
   AD = await import("../src/realestate/admin");
+  M = await import("../src/realestate/map");
   E = await import("../src/escrow");
   const LP = await import("../src/lipila");
   LP._setLipilaTransport((async () => new Response(JSON.stringify({ status: "Pending", identifier: "LIP-RE" }), { status: 200 })) as unknown as typeof fetch, async () => undefined);
@@ -248,6 +250,72 @@ describe("listing, fee and moderation (Phase 2)", () => {
     const m = await call(L.re_message, user(X.buyer, "BUYER", { listingId: X.listing, text: "Hi, can I pay direct to your bank details?" }));
     const t = await call(L.re_thread, user(X.seller, "SELLER", { threadId: m.threadId }));
     expect(t.messages[0].warning).toMatch(/Never pay outside SeloNaChipa/);
+  });
+});
+
+describe("map pin: exact location, distance and directions for verified sellers only", () => {
+  const exact = { lat: -15.41234, lng: 28.34567 };
+  const here = { lat: -15.3875, lng: 28.3228 };
+  it("an unverified seller's pin is saved privately and shown as the area; the Verified tick shows it exactly and the lapse hides it", async () => {
+    const uid = await seller("Pinner");
+    const id = await publish(uid);
+    const r = await call(L.re_listingSave, user(uid, "SELLER", { id, gps: exact, approximate: false }));
+    expect(r).toMatchObject({ pinned: false, canPin: false });
+    expect(r.pinNote).toMatch(/Verified tick/);
+    expect((await listing(id)).gpsPublic).toEqual({ lat: -15.41, lng: 28.35 });
+    const before = await call(L.re_listing, user(`anon_${T}`, "BUYER", { id, from: here }));
+    expect(before).toMatchObject({ pinned: false, gps: { lat: -15.41, lng: 28.35 }, distanceKm: null, distanceText: null, exactGps: null });
+    expect(before.mapNote).toMatch(/approximate area/);
+    expect((await errOf(call(L.re_listingSave, user(uid, "SELLER", { id, gps: { lat: 200, lng: 0 } }))))?.message).toMatch(/Drop the pin/);
+    expect((await errOf(call(M.re_directions, user(`anon_${T}`, "BUYER", { listingId: id, from: here }))))?.code).toBe("failed-precondition");
+
+    // The Verified tick is paid: the exact pin shows, with the distance from the buyer.
+    const ch = await call(S.re_chargePay, user(uid, "SELLER", { verified: true, msisdn: "0971234567" }));
+    await E.processLipilaEvent(ch.ref, "Successful", "ok", {});
+    const l = await listing(id);
+    expect(l).toMatchObject({ pinned: true, sellerVerified: true, gpsPublic: exact });
+    const det = await call(L.re_listing, user(`anon_${T}`, "BUYER", { id, from: here }));
+    expect(det).toMatchObject({ pinned: true, gps: exact, mapNote: null });
+    expect(det.distanceKm).toBeGreaterThan(3);
+    expect(det.distanceKm).toBeLessThan(4.5);
+    expect(det.distanceText).toMatch(/^This property is \d\.\d km from your current location$/);
+    expect(det.exactAddress).toBeNull(); // the street address still waits for a confirmed viewing
+    const owner = await call(L.re_listing, user(uid, "SELLER", { id }));
+    expect(owner.canPin).toBe(true);
+
+    // Filters: property type, location and price with "pinned only", nearest first.
+    const s = await call(L.re_search, user(`anon_${T}`, "BUYER", { countryCode: "ZM", from: here, sort: "nearest",
+      filters: { pinnedOnly: true, category: "RESIDENTIAL", town: "Lusaka", priceMin: K(100_000), priceMax: K(400_000) } }));
+    expect(s.listings.map((x: any) => x.id)).toContain(id);
+    expect(s.listings.every((x: any) => x.pinned)).toBe(true);
+    const ds = s.listings.map((x: any) => x.distanceKm);
+    expect(ds).toEqual([...ds].sort((a, b) => a - b));
+    for (const f of [{ category: "LAND" }, { priceMax: K(100_000) }, { town: "Ndola" }]) {
+      const miss = await call(L.re_search, user(`anon_${T}`, "BUYER", { countryCode: "ZM", filters: { pinnedOnly: true, ...f } }));
+      expect(miss.listings.map((x: any) => x.id)).not.toContain(id);
+    }
+    const other = await publish(await seller("Unpinned"));
+    const all = await call(L.re_search, user(`anon_${T}`, "BUYER", { countryCode: "ZM", from: here, filters: { pinnedOnly: true } }));
+    expect(all.listings.map((x: any) => x.id)).not.toContain(other);
+
+    // Directions: signed-in buyers only; with no maps key and no learned streets here it says so plainly.
+    expect((await errOf(call(M.re_directions, { data: { listingId: id, from: here }, rawRequest: { ip: "10.0.0.3", headers: {} } })))?.code).toBe("unauthenticated");
+    expect((await errOf(call(M.re_directions, user(`anon_${T}`, "BUYER", { listingId: id }))))?.message).toMatch(/Turn on location/);
+    const dir = await call(M.re_directions, user(`anon_${T}`, "BUYER", { listingId: id, from: here })).catch((e: any) => ({ err: e.code }));
+    if ("err" in dir) expect(dir.err).toBe("unavailable"); else expect(dir).toMatchObject({ destination: exact, routeKey: `property:${id}` });
+
+    // Suspension removes the pin; reinstatement brings it back.
+    await call(AD.admin_re_sellerDecide, admin("compliance", "compliance", { uid, action: "suspend", note: "check" }));
+    expect((await listing(id)).pinned).toBe(false);
+    await call(AD.admin_re_sellerDecide, admin("compliance", "compliance", { uid, action: "reinstate" }));
+    expect((await listing(id)).pinned).toBe(true);
+
+    // The tick lapses after its grace period: back to the area, no distance.
+    await db.doc(`propertySellers/${uid}`).update({ "subscription.paidUntilMs": Date.now() - 400 * DAY });
+    await D.reTick();
+    expect(await listing(id)).toMatchObject({ pinned: false, sellerVerified: false, gpsPublic: { lat: -15.41, lng: 28.35 } });
+    const after = await call(L.re_listing, user(`anon_${T}`, "BUYER", { id, from: here }));
+    expect(after).toMatchObject({ pinned: false, distanceKm: null });
   });
 });
 

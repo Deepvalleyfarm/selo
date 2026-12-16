@@ -1162,6 +1162,7 @@ export async function reTick(t = now()) {
       await d.ref.update({ "subscription.status": "EXPIRED", history: FieldValue.arrayUnion({ status: "VERIFIED_EXPIRED", atMs: t, by: "system" }) });
       const ls = await R.listings().where("sellerUid", "==", d.id).limit(300).get();
       const b = db.batch(); ls.docs.forEach((x) => b.update(x.ref, { sellerVerified: false })); await b.commit();
+      await (await import("./map")).syncPins(d.id, false).catch((e) => logger.warn("re syncPins off", String(e))); // exact pins go back to the area
       await notify(d.id, "Verified tick removed", "Your verification subscription has ended, so the tick was removed from your listings. Renew any time.", "RE_SUBSCRIPTION", "selo://property/seller").catch(() => undefined);
       out.subscriptionsExpired++;
     }
