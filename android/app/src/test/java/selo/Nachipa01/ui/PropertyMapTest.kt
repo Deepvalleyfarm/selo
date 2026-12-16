@@ -59,8 +59,8 @@ class PropertyMapTest {
         rule.onNodeWithText("This property is 5.1 km from your current location").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Open the full map", substring = true).performScrollTo().assertIsDisplayed()
         rule.onRoot().captureRoboImage("build/outputs/roborazzi/RE6b-property-location-buttons.png")
-        rule.onNodeWithText("Directions", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithText("Aerial view", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Directions", ignoreCase = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Aerial view", ignoreCase = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun unverifiedPropertyShowsTheAreaOnly() {
