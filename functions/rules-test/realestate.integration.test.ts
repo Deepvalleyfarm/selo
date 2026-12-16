@@ -64,13 +64,13 @@ async function buyer(name: string) {
   return uid;
 }
 /** Creates a listing, pays its fee through the callback and has a moderator approve it. */
-async function publish(sellerUid: string, o: { purpose?: "SALE" | "RENT"; priceMinor?: number; rent?: Record<string, unknown>; category?: string; specs?: Record<string, unknown> } = {}) {
+async function publish(sellerUid: string, o: { acceptOffers?: boolean; purpose?: "SALE" | "RENT"; priceMinor?: number; rent?: Record<string, unknown>; category?: string; specs?: Record<string, unknown> } = {}) {
   const photos = (await upload(sellerUid, 3)).map((path) => ({ path }));
   const purpose = o.purpose ?? "SALE";
   const r = await call(L.re_listingSave, user(sellerUid, "SELLER", { purpose, category: o.category ?? "RESIDENTIAL", title: `Family home ${n++} in Kabulonga`,
     description: "A bright three bedroom family home with a garden, borehole and solar backup, close to schools and shops.",
     specs: o.specs ?? { bedrooms: 3, bathrooms: 2, floorArea: { value: 240, unit: "m2" } }, facilities: ["Borehole", "Garden"], priceMinor: o.priceMinor ?? K(300_000),
-    town: "Lusaka", suburb: "Kabulonga", province: "Lusaka", exactAddress: "Plot 99, Kabulonga Rd", gps: { lat: -15.41, lng: 28.33 }, approximate: true, interest: "OWNER", photos,
+    town: "Lusaka", suburb: "Kabulonga", province: "Lusaka", exactAddress: "Plot 99, Kabulonga Rd", gps: { lat: -15.41, lng: 28.33 }, approximate: true, interest: "OWNER", photos, ...("acceptOffers" in o ? {} : { acceptOffers: true }),
     rent: o.rent ?? (purpose === "RENT" ? { period: "MONTH", depositMinor: K(16_000), advanceMonths: 0, minMonths: 6 } : undefined) }));
   await call(L.re_listingSubmit, user(sellerUid, "SELLER", { id: r.id }));
   const ch = await call(S.re_chargePay, user(sellerUid, "SELLER", { listingId: r.id, msisdn: "0971234567" }));
@@ -201,7 +201,7 @@ describe("listing, fee and moderation (Phase 2)", () => {
     const photos = (await upload(X.seller, 3)).map((path) => ({ path }));
     const r = await call(L.re_listingSave, user(X.seller, "SELLER", { purpose: "SALE", category: "RESIDENTIAL", title: "Three bedroom house in Kabulonga",
       description: "A bright three bedroom family home with a garden, borehole and solar backup, close to schools and shops.",
-      specs: { bedrooms: 3, bathrooms: 2 }, priceMinor: K(300_000), town: "Lusaka", suburb: "Kabulonga", exactAddress: "Plot 99, Kabulonga Rd", gps: { lat: -15.41, lng: 28.33 }, interest: "OWNER", photos }));
+      specs: { bedrooms: 3, bathrooms: 2 }, priceMinor: K(300_000), town: "Lusaka", suburb: "Kabulonga", exactAddress: "Plot 99, Kabulonga Rd", gps: { lat: -15.41, lng: 28.33 }, interest: "OWNER", photos, acceptOffers: true }));
     await call(L.re_listingSubmit, user(X.seller, "SELLER", { id: r.id }));
     expect((await listing(r.id)).status).toBe("PENDING_PAYMENT");
     const ch = await call(S.re_chargePay, user(X.seller, "SELLER", { listingId: r.id, msisdn: "0971234567" }));
@@ -283,6 +283,11 @@ describe("Selo AI Studio video ad on a property", () => {
 });
 
 describe("offers, transaction, instalments and escrow (Phases 3–4)", () => {
+  it("offers are off unless the seller switches them on when posting", async () => {
+    const fixed = await publish(X.seller, { acceptOffers: undefined, priceMinor: K(310_000) });
+    expect((await listing(fixed)).acceptOffers).toBe(false);
+    expect((await errOf(call(D.re_offer, user(X.buyer, "BUYER", { listingId: fixed, amountMinor: K(290_000) }))))?.message).toMatch(/isn't open to offers/);
+  });
   it("offers: too low is refused; counter; accepting creates one transaction and closes other offers", async () => {
     expect((await errOf(call(D.re_offer, user(X.buyer, "BUYER", { listingId: X.listing, amountMinor: K(100_000) }))))?.message).toMatch(/40%/);
     const other = await buyer("Other");

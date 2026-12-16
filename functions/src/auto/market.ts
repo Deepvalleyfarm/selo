@@ -155,7 +155,8 @@ export const auto_vehicleSave = onCall(async (req) => {
   if (d.priceMinor !== undefined || d.originalMinor !== undefined || d.negotiable !== undefined || d.minPriceMinor !== undefined) {
     const price = Math.round(Number(d.priceMinor ?? cur?.priceMinor));
     const original = d.originalMinor === null ? null : d.originalMinor !== undefined ? Math.round(Number(d.originalMinor)) : cur?.originalMinor ?? null;
-    const negotiable = d.negotiable !== undefined ? d.negotiable === true : cur?.negotiable ?? true;
+    // Offers only when the seller switches negotiation on (new cars start at a fixed price).
+    const negotiable = d.negotiable !== undefined ? d.negotiable === true : cur?.negotiable === true;
     const min = d.minPriceMinor === null ? null : d.minPriceMinor !== undefined ? Math.round(Number(d.minPriceMinor)) : undefined;
     problems.push(...pricingProblems({ priceMinor: price, originalMinor: original, minPriceMinor: min ?? null, negotiable }, country.maxDiscountPct));
     // The highest price this car was ever listed at backs a "was" price; a fresh "was" price is shown but flagged.

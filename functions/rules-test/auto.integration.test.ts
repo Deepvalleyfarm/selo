@@ -229,6 +229,15 @@ describe("negotiation", () => {
   });
 });
 
+describe("negotiation is the seller's choice", () => {
+  it("a car posted without switching negotiation on is fixed price: buyers can't make offers", async () => {
+    const d = await dealer("Fixed"), b = await buyer("Fixed");
+    const id = await listCar(d, 50_000, { negotiable: undefined });
+    expect((await vehicle(id)).negotiable).toBe(false);
+    await expect(call(M.auto_offer, user(b, "BUYER", { vehicleId: id, action: "offer", amountMinor: K(45_000) }))).rejects.toThrow(/fixed price/);
+  });
+});
+
 describe("Phase 2–3: K24,000 purchase end to end", () => {
   const S: Record<string, any> = {};
   it("9–10. purchase creates the order; K24,000 splits into K10,000 + K10,000 + K4,000", async () => {

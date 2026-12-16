@@ -101,7 +101,10 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
 
     // product buttons and notifications ask for navigation through AppState
     val req = app.navRequest.value
-    LaunchedEffect(req) { if (req != null) { app.navRequest.value = null; runCatching { nav.navigate(req) } } }
+    LaunchedEffect(req) { if (req != null) { app.navRequest.value = null
+        // Switching back to the shop profile: return to the seller dashboard instead of stacking another copy.
+        if (req == "sellerHome") { if (!nav.popBackStack(R.SELLER, false)) runCatching { nav.navigate(R.SELLER) { popUpTo(0) } } }
+        else runCatching { nav.navigate(req) } } }
     val ext = app.openExternal.value
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     LaunchedEffect(ext) { if (ext != null) { app.openExternal.value = null; runCatching { uri.openUri(ext) }.onFailure { app.toast.value = "Couldn't open the link." } } }
@@ -157,6 +160,7 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("adstudio/{id}") { e -> selo.Nachipa01.ui.screens.seller.AdStudioScreen(e.arguments?.getString("id") ?: "") { nav.popBackStack() } }
         composable("agency") { selo.Nachipa01.ui.screens.agent.AgencyScreen(false) { nav.popBackStack() } }
         composable("agencySales") { selo.Nachipa01.ui.screens.agent.AgencyScreen(true) { nav.popBackStack() } }
+        composable("sellerProfiles") { selo.Nachipa01.ui.screens.seller.SellerProfilesScreen { nav.popBackStack() } }
         composable("bluetick") { selo.Nachipa01.ui.screens.seller.BlueTickScreen { nav.popBackStack() } }
         composable("growth") { selo.Nachipa01.ui.screens.account.GrowthScreen { nav.popBackStack() } }
         composable("statement") { selo.Nachipa01.ui.payments.StatementScreen { nav.popBackStack() } }

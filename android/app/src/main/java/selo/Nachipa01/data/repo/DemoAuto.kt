@@ -18,7 +18,16 @@ object DemoAuto {
         "totalMinor" to 27_970_000, "receivedMinor" to 18_000_000, "currency" to "ZMW", "totalText" to "K279,700.00", "receivedText" to "K180,000.00", "dealerName" to "Kabwe Motors",
         "buyerName" to "Mwila T.", "paymentsConfirmed" to 18, "plannedPayments" to 28, "reservationUntilMs" to now + 30 * H, "disputeOpen" to false)
 
-    fun answer(name: String, data: Map<String, Any?>): Map<String, Any?> = when (name) {
+    private var activeProfile = "GENERAL"
+    private fun demoProfiles() = listOf(
+        mapOf("id" to "GENERAL", "label" to "Shop", "name" to "Mama Bupe's Veg", "entityLabel" to "General products and services", "status" to "ACTIVE", "listings" to 6, "route" to "sellerHome", "postRoute" to "addListing"),
+        mapOf("id" to "CAR", "label" to "Car sales", "name" to "Bupe Motors", "entityLabel" to "Car dealer · company", "status" to "VERIFIED", "listings" to 3, "route" to "dealerHome", "postRoute" to "dealerVehicle/new"))
+        fun answer(name: String, data: Map<String, Any?>): Map<String, Any?> = when (name) {
+        "seller_profiles" -> mapOf("profiles" to demoProfiles(), "active" to activeProfile, "note" to "One login, PIN and Selo Ledger. Each profile has its own details, verification, listings and offers.",
+            "canAdd" to listOf(mapOf("id" to "PROPERTY", "label" to "Real estate", "options" to listOf(
+                mapOf("entity" to "INDIVIDUAL", "label" to "Individual", "note" to "Owner, landlord or agent", "route" to "propertySetup"),
+                mapOf("entity" to "CORPORATE", "label" to "Company", "note" to "Agency, developer or property company", "route" to "propertySetup")))))
+        "seller_profileSwitch" -> { activeProfile = data["profile"] as? String ?: "GENERAL"; mapOf("ok" to true, "active" to activeProfile) }
         "auto_locations" -> mapOf("countryCode" to "ZM", "provinces" to listOf(mapOf("id" to "lusaka", "name" to "Lusaka", "towns" to listOf("Lusaka", "Chongwe")),
             mapOf("id" to "copperbelt", "name" to "Copperbelt", "towns" to listOf("Ndola", "Kitwe"))),
             "vocab" to mapOf("makes" to listOf("Toyota", "Nissan", "Honda", "Mazda", "Mitsubishi", "Other"), "bodies" to listOf("SUV", "Sedan", "Hatchback", "Pickup", "Van"),

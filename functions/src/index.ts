@@ -20,7 +20,8 @@ export * from "./payments/tx-monitor";
 export * from "./studio/studio";
 export * from "./payments/receipts";
 export * from "./shops";
-export { badge_get, badge_save, badge_submit, admin_badge_queue, admin_badge_get, admin_badge_decide, admin_badge_revoke, admin_badge_config, scheduled_sellerBadges } from "./sellerBadge";
+export { badge_get, badge_save, badge_submit, admin_badge_queue, admin_badge_get, admin_badge_decide, admin_badge_revoke, admin_badge_config, admin_badge_conversion, admin_badge_stamp_agents, scheduled_sellerBadges } from "./sellerBadge";
+export { seller_profiles, seller_profileSwitch } from "./sellerProfiles";
 
 export * from "./marketing";
 export * from "./reports";

@@ -134,6 +134,7 @@ fun PropertySellerScreen(startTab: String, onBack: () -> Unit, open: (String) ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (dash == null) { ReLoading(err, retry); return@Column }
             if (dash["setUp"] != true) { NoteBox("Set up your real estate seller profile first.", Tone.INFO); PrimaryButton("Set up") { open("propertySetup") }; return@Column }
+            if (tab == 0) selo.Nachipa01.ui.screens.seller.ProfileSwitcher("PROPERTY")
             if (dash["status"] != "APPROVED") { NoteBox("Your seller profile is ${dash["status"].str().lowercase().replace('_', ' ')}. You can list once it's approved.", Tone.INFO); OutlineButton("View my profile") { open("propertySetup") } }
             when (tabs[tab].first) {
                 "home" -> SellerHome(dash, open)
@@ -294,7 +295,7 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
     val photoUrls = remember { mutableStateMapOf<String, String>() }
     var videoPath by remember { mutableStateOf<String?>(null) }
     val docs = remember { mutableStateMapOf<String, String>() }
-    var acceptOffers by remember { mutableStateOf(true) }; var buyNow by remember { mutableStateOf(true) }; var approximate by remember { mutableStateOf(true) }
+    var acceptOffers by remember { mutableStateOf(false) }; var buyNow by remember { mutableStateOf(true) }; var approximate by remember { mutableStateOf(true) }
     var uploading by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(idArg == "new") }
     LaunchedEffect(mine) { if (loaded) return@LaunchedEffect; val row = mine?.get("listings").lm()?.firstOrNull { it["id"] == idArg } ?: return@LaunchedEffect
@@ -410,7 +411,8 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
                 vocab["documents"].lm().forEach { d -> val k = d["key"].str()
                     DocTile("${d["name"]}${if (d["mandatory"] == true) " · required" else ""}", docs[k] != null, Modifier.fillMaxWidth()) { docKey = k; pickDoc() } }
                 Sub("Buyers see “Documents reviewed” only after SeloNaChipa reviews them. That review isn't a lands-registry search or a legal opinion.")
-                if (purpose == "SALE") { CheckRow(acceptOffers, { acceptOffers = it }, "Accept offers"); CheckRow(buyNow, { buyNow = it }, "Allow Buy now at the asking price") }
+                if (purpose == "SALE") { CheckRow(acceptOffers, { acceptOffers = it }, "Open to offers (negotiable)")
+                    Sub(if (acceptOffers) "Buyers can send an offer for a limited time. You accept, decline or counter, and so can the buyer." else "Fixed price: buyers can't send offers."); CheckRow(buyNow, { buyNow = it }, "Allow Buy now at the asking price") }
                 BackNextRow(onBack = { step = 2 }, nextLabel = "Review and publish", loading = act.busy || uploading, nextEnabled = !f["interest"].isNullOrBlank(), whyDisabled = "Choose your interest in the property.",
                     onNext = { save { r -> if (r["problems"].ls().isEmpty()) step = 4 } })
             }

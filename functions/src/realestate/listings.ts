@@ -157,7 +157,7 @@ export const re_listingSave = onCall(async (req) => {
     upd.services = out;
   }
   if (!cur) Object.assign(upd, { status: "DRAFT", createdAtMs: now(), views: 0, saves: 0, enquiries: 0, offersCount: 0, feeCycle: 0, approximate: upd.approximate ?? true,
-    media: { photos: upd["media.photos"] ?? [], videoPath: upd["media.videoPath"] ?? null }, docReview: upd.docReview ?? { status: "NONE" }, acceptOffers: upd.acceptOffers ?? true });
+    media: { photos: upd["media.photos"] ?? [], videoPath: upd["media.videoPath"] ?? null }, docReview: upd.docReview ?? { status: "NONE" }, acceptOffers: upd.acceptOffers ?? false }); // offers only when the seller switches them on
   if (!cur) { delete upd["media.photos"]; delete upd["media.videoPath"]; }
   upd.searchText = [upd.title ?? cur?.title, upd.town ?? cur?.town, upd.suburb ?? cur?.suburb].filter(Boolean).join(" ").toLowerCase();
   const batch = db.batch();

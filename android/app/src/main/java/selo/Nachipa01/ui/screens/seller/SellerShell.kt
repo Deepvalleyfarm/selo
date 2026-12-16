@@ -78,6 +78,7 @@ fun SellerShell(nav: NavHostController, initialTab: String = "home", onLogout: (
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (tab) {
                     "home" -> {
+                        ProfileSwitcher("GENERAL", landOnActive = true)
                         selo.Nachipa01.ui.components.HomeServiceTiles()
                         WalletCard("Selo Ledger", "Your earnings balance", stats.earningsNgwee, listOf(
                             QuickAction(Icons.AutoMirrored.Outlined.Logout, if (wallet?.active != null) "In progress" else "Withdraw") {
@@ -428,7 +429,7 @@ private fun SellerSettings(onLogout: () -> Unit, onRestaurant: () -> Unit = {}) 
             .onSuccess { saved = "Settings saved." }.onFailure { saved = it.message } } }
     H("Account & support", 16)
     selo.Nachipa01.ui.screens.account.AccountSettingsCard(open = { app.navRequest.value = "account?r=$it" })
-    OutlineButton("Log out") { scope.launch { app.backend.logout(); onLogout() } }
+    OutlineButton("Log out") { scope.launch { app.backend.logout(); ProfileLanding.done = false; onLogout() } }
     Spacer(Modifier.height(32.dp))
     if (payout) selo.Nachipa01.ui.screens.account.PayoutWalletDialog { payout = false }
 }

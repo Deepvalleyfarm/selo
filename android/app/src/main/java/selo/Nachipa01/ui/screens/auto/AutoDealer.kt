@@ -139,6 +139,7 @@ fun DealerHomeScreen(onBack: () -> Unit, open: (String) -> Unit) {
     AutoPage("My car sales", dash?.get("dealer").m()["name"]?.s(), onBack, trailing = { IconButton({ tick++ }) { Icon(Icons.Outlined.Refresh, "Refresh", tint = Color.White) } }) {
         if (dash == null) { Loading(err, retry); return@AutoPage }
         if (dash["dealer"] == null) { NoteBox("Set up your car seller profile first.", Tone.INFO); PrimaryButton("Set up profile") { open("dealerOnboard/DEALERSHIP") }; return@AutoPage }
+        selo.Nachipa01.ui.screens.seller.ProfileSwitcher("CAR")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("Home", "Cars", "Orders", "Enquiries", "Buyer requests").forEachIndexed { i, l -> SeloChip(l, tab == i) { tab = i } } }
         when (tab) {
@@ -244,7 +245,7 @@ fun AddVehicleScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit) 
     val sp = remember { mutableStateMapOf<String, String>() }
     val src = remember { mutableStateMapOf<String, String>() }
     var price by remember { mutableStateOf("") }; var was by remember { mutableStateOf("") }; var min by remember { mutableStateOf("") }
-    var negotiable by remember { mutableStateOf(true) }; var vin by remember { mutableStateOf("") }; var plate by remember { mutableStateOf("") }
+    var negotiable by remember { mutableStateOf(false) }; var vin by remember { mutableStateOf("") }; var plate by remember { mutableStateOf("") }
     val services = remember { mutableStateListOf<MutableMap<String, Any?>>() }
     var province by remember { mutableStateOf("") }; var town by remember { mutableStateOf("") }
     var ad by remember { mutableStateOf<Map<String, Any?>?>(null) }
@@ -348,7 +349,9 @@ fun AddVehicleScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit) 
                     SeloField("Selling price (K)", price, { price = it.filter(Char::isDigit) }, keyboard = KeyboardType.Number)
                     SeloField("Previous price, if discounted (K, optional)", was, { was = it.filter(Char::isDigit) }, keyboard = KeyboardType.Number)
                     Sub("A discount is shown only if it's real: up to the country's maximum, and a “was” price you never listed at is marked as seller-stated.")
-                    SwitchRow("Negotiable", negotiable, { negotiable = it })
+                    SwitchRow("Open to offers (negotiable)", negotiable, { negotiable = it })
+                    Sub(if (negotiable) "Buyers can send you an offer. Each offer expires if you don't answer in time; you accept, decline or counter, and so can the buyer."
+                        else "Fixed price: buyers can buy or message you, but can't send offers.")
                     if (negotiable) { SeloField("Lowest price you'd accept (K, private)", min, { min = it.filter(Char::isDigit) }, keyboard = KeyboardType.Number)
                         Sub("Never shown to buyers. Used only to suggest counter-offers to you.") }
                 }
