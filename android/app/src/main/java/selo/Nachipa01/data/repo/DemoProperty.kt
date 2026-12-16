@@ -10,7 +10,7 @@ object DemoProperty {
                      verified: Boolean = true, docs: Boolean = false, featured: Boolean = false, beds: Int? = null) = mapOf(
         "id" to id, "title" to title, "purpose" to purpose, "category" to cat, "categoryLabel" to catLabel, "priceMinor" to price, "currency" to "ZMW", "priceText" to k(price),
         "pricePeriod" to (if (purpose == "RENT") "MONTH" else null), "summary" to summary, "town" to town, "suburb" to suburb, "province" to "Lusaka", "countryCode" to "ZM",
-        "gps" to mapOf("lat" to lat, "lng" to lng), "coverUrl" to null, "photos" to emptyList<String>(), "photoCount" to 5, "videoUrl" to null, "status" to "ACTIVE", "featured" to featured,
+        "gps" to mapOf("lat" to lat, "lng" to lng), "pinned" to verified, "coverUrl" to null, "photos" to emptyList<String>(), "photoCount" to 5, "videoUrl" to null, "status" to "ACTIVE", "featured" to featured,
         "seller" to mapOf("uid" to "demoSeller", "name" to "Chanda Properties", "verified" to verified), "docsReviewed" to docs, "acceptOffers" to true, "buyNow" to (purpose == "SALE"),
         "bedrooms" to beds, "facilities" to listOf("Borehole", "Wall & gate"), "servicesCount" to 2, "views" to 312, "saves" to 18,
         "description" to "Quiet, well-kept property close to schools and shops. Viewing by appointment through SeloNaChipa.",
@@ -29,6 +29,45 @@ object DemoProperty {
         "myTurn" to true, "msLeft" to 40 * H, "expiresAtMs" to now + 40 * H, "buyerName" to "Mwila T.", "conditions" to "Subject to title search",
         "history" to listOf(mapOf("by" to "BUYER", "action" to "OFFER", "amountText" to k(270_000_000), "atMs" to now - 8 * H)))
 
+    private fun km(a: Map<*, *>, lat: Double, lng: Double): Double {
+        val la = (a["lat"] as Number).toDouble(); val ln = (a["lng"] as Number).toDouble()
+        val dLat = Math.toRadians(lat - la); val dLng = Math.toRadians(lng - ln)
+        val h = Math.sin(dLat / 2).let { it * it } + Math.cos(Math.toRadians(la)) * Math.cos(Math.toRadians(lat)) * Math.sin(dLng / 2).let { it * it }
+        return 2 * 6371 * Math.asin(Math.sqrt(h))
+    }
+    /** Filters, sort and distance as re_search does them (exact pins only get a distance). */
+    private fun search(data: Map<String, Any?>): Map<String, Any?> {
+        val f = (data["filters"] as? Map<*, *>).orEmpty()
+        val from = data["from"] as? Map<*, *>
+        var list = cards.filter { c ->
+            (f["purpose"] == null || c["purpose"] == f["purpose"]) && (f["category"] == null || c["category"] == f["category"]) && (f["town"] == null || c["town"] == f["town"]) &&
+                ((f["priceMin"] as? Number)?.let { (c["priceMinor"] as Number).toLong() >= it.toLong() } ?: true) && ((f["priceMax"] as? Number)?.let { (c["priceMinor"] as Number).toLong() <= it.toLong() } ?: true) &&
+                (f["verifiedOnly"] != true || (c["seller"] as Map<*, *>)["verified"] == true) && (f["pinnedOnly"] != true || c["pinned"] == true)
+        }.map { c -> if (from != null && c["pinned"] == true) c + ("distanceKm" to Math.round(km(from, ((c["gps"] as Map<*, *>)["lat"] as Number).toDouble(), ((c["gps"] as Map<*, *>)["lng"] as Number).toDouble()) * 10) / 10.0) else c }
+        list = when (data["sort"]) {
+            "price_asc" -> list.sortedBy { (it["priceMinor"] as Number).toLong() }; "price_desc" -> list.sortedByDescending { (it["priceMinor"] as Number).toLong() }
+            "nearest" -> if (from == null) list else list.sortedBy { c -> (c["gps"] as Map<*, *>).let { km(from, (it["lat"] as Number).toDouble(), (it["lng"] as Number).toDouble()) } }
+            else -> list
+        }
+        return mapOf("enabled" to true, "countryCode" to "ZM", "total" to list.size, "filters" to f, "listings" to list, "note" to null)
+    }
+    /** Demo directions: an L-shaped drive (north/south, then east/west) to the pin. */
+    private fun directions(data: Map<String, Any?>): Map<String, Any?> {
+        val c = cards.first { it["id"] == data["listingId"] }
+        val to = c["gps"] as Map<*, *>; val from = data["from"] as Map<*, *>
+        val tLat = (to["lat"] as Number).toDouble(); val tLng = (to["lng"] as Number).toDouble()
+        val fLat = (from["lat"] as Number).toDouble(); val fLng = (from["lng"] as Number).toDouble()
+        val corner = mapOf("lat" to tLat, "lng" to fLng)
+        fun pts(a: Pair<Double, Double>, b: Pair<Double, Double>) = (0..8).map { i -> mapOf("lat" to a.first + (b.first - a.first) * i / 8, "lng" to a.second + (b.second - a.second) * i / 8) }
+        val leg1 = km(from, tLat, fLng); val leg2 = km(corner, tLat, tLng)
+        val turn = if (tLng > fLng) "Turn right" else "Turn left"
+        return mapOf("distanceM" to ((leg1 + leg2) * 1000).toInt(), "durationS" to ((leg1 + leg2) / 35 * 3600).toInt(), "source" to "demo", "routeKey" to "property:${c["id"]}",
+            "destination" to to, "title" to c["title"], "steps" to listOf(
+                mapOf("instruction" to (if (tLat > fLat) "Head north" else "Head south") + " on Independence Avenue", "maneuver" to "straight", "distanceM" to (leg1 * 1000).toInt(), "durationS" to (leg1 / 35 * 3600).toInt(), "points" to pts(fLat to fLng, tLat to fLng), "legIndex" to 0),
+                mapOf("instruction" to "$turn onto Kabulonga Road", "maneuver" to (if (tLng > fLng) "turn-right" else "turn-left"), "distanceM" to (leg2 * 1000).toInt(), "durationS" to (leg2 / 35 * 3600).toInt(), "points" to pts(tLat to fLng, tLat to tLng), "legIndex" to 0),
+                mapOf("instruction" to "Arrive at the property", "maneuver" to "arrive", "distanceM" to 0, "durationS" to 0, "points" to emptyList<Any>(), "legIndex" to 0)))
+    }
+
     fun answer(name: String, data: Map<String, Any?>): Map<String, Any?> = when (name) {
         "re_locations" -> mapOf("countryCode" to "ZM", "enabled" to true, "currency" to "ZMW",
             "provinces" to listOf(mapOf("id" to "lusaka", "name" to "Lusaka", "towns" to listOf("Lusaka", "Chongwe", "Kafue")), mapOf("id" to "cb", "name" to "Copperbelt", "towns" to listOf("Ndola", "Kitwe"))),
@@ -43,7 +82,8 @@ object DemoProperty {
                         mapOf("key" to "tenure", "label" to "Title or tenure", "type" to "choice", "options" to listOf("Title deed (freehold)", "Leasehold"), "required" to true))),
                 "documents" to listOf(mapOf("key" to "title_deed", "name" to "Certificate of title", "mandatory" to false))))
         "re_feed" -> mapOf("enabled" to true, "countryCode" to "ZM", "total" to cards.size, "next" to null, "items" to cards.filter { data["purpose"] == null || it["purpose"] == data["purpose"] })
-        "re_search" -> mapOf("enabled" to true, "countryCode" to "ZM", "total" to cards.size, "filters" to emptyMap<String, Any?>(), "listings" to cards, "note" to null)
+        "re_search" -> search(data)
+        "re_directions" -> directions(data)
         "re_home" -> mapOf("enabled" to true, "countryCode" to "ZM", "currency" to "ZMW", "featured" to cards.take(2), "newest" to cards, "verifiedSellers" to emptyList<Any>(),
             "popular" to listOf(mapOf("town" to "Lusaka", "count" to 42)), "safety" to "Only pay through SeloNaChipa so your money stays protected. Never share your PIN or OTP.")
         "re_listing" -> cards.first { it["id"] == (data["id"] ?: "p1") || data["id"] == null }.let { c -> c + mapOf(
@@ -92,7 +132,7 @@ object DemoProperty {
             "attention" to listOf(mapOf("kind" to "OFFER", "text" to "Offer ${k(270_000_000)} on 3 bedroom house in Kabulonga — expires in 40 h", "link" to "selo://property/offer/OFDEMO1"),
                 mapOf("kind" to "VIEWING", "text" to "Mwila T. wants to view 2 bedroom flat in Rhodes Park", "link" to "selo://property/seller/viewings")),
             "txns" to listOf(txn), "subscription" to mapOf("status" to "ACTIVE", "paidUntilMs" to now + 200 * D))
-        "re_myListings" -> mapOf("listings" to cards.map { it + mapOf("expiresAtMs" to now + 60 * D, "offersCount" to 1, "enquiries" to 4, "flags" to 0, "docReview" to mapOf("label" to "Not reviewed")) })
+        "re_myListings" -> mapOf("canPin" to true, "listings" to cards.map { it + mapOf("expiresAtMs" to now + 60 * D, "offersCount" to 1, "enquiries" to 4, "flags" to 0, "docReview" to mapOf("label" to "Not reviewed")) })
         "re_viewings" -> mapOf("viewings" to listOf(mapOf("id" to "v1", "listingTitle" to "2 bedroom flat in Rhodes Park", "buyerName" to "Mwila T.", "status" to "REQUESTED", "slots" to listOf(now + 2 * D, now + 3 * D))))
         "re_threads" -> mapOf("threads" to listOf(mapOf("id" to "t1", "listingTitle" to "3 bedroom house in Kabulonga", "buyerName" to "Mwila T.", "sellerName" to "Chanda Properties", "last" to "Is the price negotiable?", "updatedAtMs" to now - H)))
         "re_thread" -> mapOf("thread" to mapOf("id" to "t1", "listingTitle" to "3 bedroom house in Kabulonga"), "as" to "BUYER",

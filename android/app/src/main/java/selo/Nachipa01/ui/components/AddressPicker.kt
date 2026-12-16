@@ -240,8 +240,8 @@ private fun PlaceList(title: String, places: List<Place>, icon: androidx.compose
  * the city centre. Tap to place the pin or drag it; the address under the pin resolves live and "Confirm" saves it.
  */
 @Composable
-fun MapPicker(initial: Place?, cityId: String?, onDismiss: () -> Unit, onConfirm: (Place) -> Unit, note: String? = null) {
-    if (selo.Nachipa01.ui.maps.Maps.enabled) GoogleMapPicker(initial, cityId, onDismiss, onConfirm, note) else OsmMapPicker(initial, cityId, onDismiss, onConfirm, note)
+fun MapPicker(initial: Place?, cityId: String?, onDismiss: () -> Unit, onConfirm: (Place) -> Unit, note: String? = null, anywhere: Boolean = false) {
+    if (selo.Nachipa01.ui.maps.Maps.enabled) GoogleMapPicker(initial, cityId, onDismiss, onConfirm, note, anywhere) else OsmMapPicker(initial, cityId, onDismiss, onConfirm, note, anywhere)
 }
 
 /**
@@ -250,7 +250,7 @@ fun MapPicker(initial: Place?, cityId: String?, onDismiss: () -> Unit, onConfirm
  * and capped per session (then the neighbourhood name is shown), so dragging around costs almost nothing.
  */
 @Composable
-private fun GoogleMapPicker(initial: Place?, cityId: String?, onDismiss: () -> Unit, onConfirm: (Place) -> Unit, note: String? = null) {
+private fun GoogleMapPicker(initial: Place?, cityId: String?, onDismiss: () -> Unit, onConfirm: (Place) -> Unit, note: String? = null, anywhere: Boolean = false) {
     val app = LocalAppState.current
     val ctx = LocalContext.current
     val cfg by app.config.collectAsState()
@@ -262,6 +262,7 @@ private fun GoogleMapPicker(initial: Place?, cityId: String?, onDismiss: () -> U
     var resolved by remember { mutableStateOf(initial) }
     var resolving by remember { mutableStateOf(false) }
     var lookups by remember { mutableIntStateOf(0) }
+    var aerial by remember { mutableStateOf(false) }
     var permission by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) }
     var denied by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -290,7 +291,7 @@ private fun GoogleMapPicker(initial: Place?, cityId: String?, onDismiss: () -> U
                 onCameraMoveStarted = { moving = true },
                 onCameraIdle = { t -> moving = false; pin = t.latitude to t.longitude }) }
             selo.Nachipa01.ui.maps.SeloMap(selo.Nachipa01.ui.maps.MapScene(camera = selo.Nachipa01.ui.maps.MapCamera.Center(
-                com.google.android.gms.maps.model.LatLng(cameraTarget.first, cameraTarget.second), 18f, cameraKey)), Modifier.fillMaxSize(), callbacks) { StaticPinMap(Modifier.fillMaxSize()) }
+                com.google.android.gms.maps.model.LatLng(cameraTarget.first, cameraTarget.second), 18f, cameraKey), aerial = aerial), Modifier.fillMaxSize(), callbacks) { StaticPinMap(Modifier.fillMaxSize()) }
             // fixed centre pin
             Box(Modifier.align(Alignment.Center).offset(y = (-22).dp - lift), contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.LocationOn, null, tint = Selo.Red, modifier = Modifier.size(48.dp))
@@ -302,6 +303,8 @@ private fun GoogleMapPicker(initial: Place?, cityId: String?, onDismiss: () -> U
                 Text("Move the map to place the pin", fontWeight = FontWeight.Bold, modifier = Modifier.background(Color.White, RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 8.dp))
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                if (anywhere) IconButton({ aerial = !aerial }, Modifier.align(Alignment.End).padding(horizontal = 12.dp).size(48.dp).background(Color.White, CircleShape)) {
+                    Icon(if (aerial) Icons.Outlined.Map else Icons.Outlined.Satellite, if (aerial) "Map view" else "Aerial view", tint = Selo.Red) }
                 IconButton({ if (permission) scope.launch { currentLocation(ctx)?.let(::goTo) } else runCatching { ask.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) } },
                     Modifier.align(Alignment.End).padding(12.dp).size(48.dp).background(Color.White, CircleShape)) { Icon(Icons.Outlined.MyLocation, "My location", tint = Selo.Red) }
                 Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).navigationBarsPadding().padding(16.dp),
@@ -315,9 +318,9 @@ private fun GoogleMapPicker(initial: Place?, cityId: String?, onDismiss: () -> U
                             if (!moving) Text(resolved?.let { listOfNotNull(it.address.takeIf { a -> a != it.label }, it.cityName).joinToString(" · ") } ?: "", color = Selo.Mute, fontSize = 12.sp)
                         }
                     }
-                    val outside = !moving && resolved?.inServiceArea == false
+                    val outside = !anywhere && !moving && resolved?.inServiceArea == false
                     if (outside) Text("That point is outside the cities we serve.", color = Selo.Red, fontSize = 12.sp)
-                    PrimaryButton("Confirm location", whyDisabled = if (moving) "Let go of the map first." else if (resolving) "Still finding the address…" else if (resolved?.inServiceArea == false) "That point is outside the cities we serve. Move the pin." else "Move the map to place the pin.", enabled = !moving && !resolving && resolved != null && !outside) {
+                    PrimaryButton("Confirm location", whyDisabled = if (moving) "Let go of the map first." else if (resolving) "Still finding the address…" else if (outside) "That point is outside the cities we serve. Move the pin." else "Move the map to place the pin.", enabled = !moving && !resolving && resolved != null && !outside) {
                         resolved?.let { onConfirm(it.copy(lat = pin.first, lng = pin.second)) } }
                 }
             }
@@ -327,7 +330,7 @@ private fun GoogleMapPicker(initial: Place?, cityId: String?, onDismiss: () -> U
 
 /** Fallback picker for builds without a Maps SDK key (OpenStreetMap tiles). */
 @Composable
-private fun OsmMapPicker(initial: Place?, cityId: String?, onDismiss: () -> Unit, onConfirm: (Place) -> Unit, note: String? = null) {
+private fun OsmMapPicker(initial: Place?, cityId: String?, onDismiss: () -> Unit, onConfirm: (Place) -> Unit, note: String? = null, anywhere: Boolean = false) {
     val app = LocalAppState.current
     val ctx = LocalContext.current
     val city = Cities.byId(cityId ?: initial?.cityId) ?: Cities.byId("lusaka")!!
@@ -397,9 +400,9 @@ private fun OsmMapPicker(initial: Place?, cityId: String?, onDismiss: () -> Unit
                         Text(resolved?.let { listOfNotNull(it.address.takeIf { a -> a != it.label }, it.cityName).joinToString(" · ") } ?: "", color = Selo.Mute, fontSize = 12.sp)
                     }
                 }
-                val outside = resolved?.inServiceArea == false
+                val outside = !anywhere && resolved?.inServiceArea == false
                 if (outside) Text("That point is outside the cities we serve.", color = Selo.Red, fontSize = 12.sp)
-                PrimaryButton("Confirm location", whyDisabled = if (resolving) "Still finding the address…" else if (resolved?.inServiceArea == false) "That point is outside the cities we serve." else "Tap the map to place the pin.", enabled = !resolving && resolved != null && !outside) { resolved?.let(onConfirm) }
+                PrimaryButton("Confirm location", whyDisabled = if (resolving) "Still finding the address…" else if (outside) "That point is outside the cities we serve." else "Tap the map to place the pin.", enabled = !resolving && resolved != null && !outside) { resolved?.let(onConfirm) }
             }
         }
     }

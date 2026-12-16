@@ -223,6 +223,9 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("propertyDeal/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertyDealScreen(e.arguments?.getString("id") ?: "", back, go) }
         composable("propertyApply/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertyApplyScreen(e.arguments?.getString("id") ?: "", back) { r -> nav.navigate(r) { popUpTo("propertyApply/{id}") { inclusive = true } } } }
         composable("propertyCompare/{ids}") { e -> selo.Nachipa01.ui.screens.property.PropertyCompareScreen(e.arguments?.getString("ids") ?: "", back, go) }
+        composable("propertyMap/{id}?aerial={aerial}", arguments = listOf(androidx.navigation.navArgument("aerial") { defaultValue = "0" })) { e ->
+            selo.Nachipa01.ui.screens.property.PropertyMapScreen(e.arguments?.getString("id") ?: "", e.arguments?.getString("aerial") == "1", back, go) }
+        composable("propertyDirections/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertyDirectionsScreen(e.arguments?.getString("id") ?: "", back) }
         composable("propertyMine") { selo.Nachipa01.ui.screens.property.PropertyMineScreen(back, go) }
         composable("propertyThread/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertyThreadScreen(e.arguments?.getString("id"), null, back, go) }
         composable("propertyThreadNew/{listingId}") { e -> selo.Nachipa01.ui.screens.property.PropertyThreadScreen(null, e.arguments?.getString("listingId"), back, go) }

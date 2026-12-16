@@ -226,32 +226,65 @@ fun PropertySearchScreen(onBack: () -> Unit, open: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     var purpose by remember { mutableStateOf<String?>(null) }
     var category by remember { mutableStateOf<String?>(null) }
+    var town by remember { mutableStateOf<String?>(null) }
+    var minPrice by remember { mutableStateOf("") }
     var maxPrice by remember { mutableStateOf("") }
     var verifiedOnly by remember { mutableStateOf(false) }
+    var pinnedOnly by remember { mutableStateOf(false) }
+    var sort by remember { mutableStateOf("best") }
     var mapMode by remember { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(false) }
     var query by remember { mutableIntStateOf(0) }
     val picked = remember { mutableStateListOf<String>() }
+    // The buyer's position is only asked for when it's used: nearest first, or exact pins with their distance.
+    val needPos = sort == "nearest" || pinnedOnly
+    val here = if (needPos) rememberBuyerPosition().value.first else null
+    val hereKey = here?.let { "%.3f,%.3f".format(it.lat, it.lng) }
     val filters = buildMap<String, Any?> {
-        purpose?.let { put("purpose", it) }; category?.let { put("categories", listOf(it)) }
-        maxPrice.filter(Char::isDigit).toLongOrNull()?.let { put("maxPriceMinor", it * 100) }; if (verifiedOnly) put("verifiedOnly", true)
+        purpose?.let { put("purpose", it) }; category?.let { put("category", it) }; town?.let { put("town", it) }
+        minPrice.filter(Char::isDigit).toLongOrNull()?.let { put("priceMin", it * 100) }
+        maxPrice.filter(Char::isDigit).toLongOrNull()?.let { put("priceMax", it * 100) }
+        if (verifiedOnly) put("verifiedOnly", true); if (pinnedOnly) put("pinnedOnly", true)
     }
-    val (r, err, retry) = rememberRe("re_search", mapOf("text" to text, "filters" to filters, "mode" to if (mapMode) "map" else "list", "countryCode" to app.session.value?.countryCode), key = query to mapMode)
+    val (r, err, retry) = rememberRe("re_search", mapOf("text" to text, "filters" to filters, "mode" to if (mapMode) "map" else "list", "sort" to sort,
+        "from" to here?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "countryCode" to app.session.value?.countryCode), key = listOf(query, mapMode, sort, pinnedOnly, hereKey))
     val (loc, _, _) = rememberRe("re_locations", mapOf("countryCode" to app.session.value?.countryCode))
+    val active = listOfNotNull(purpose, category, town, minPrice.ifBlank { null }, maxPrice.ifBlank { null }, if (verifiedOnly) "v" else null, if (pinnedOnly) "p" else null).size
     Column(Modifier.fillMaxSize().background(Selo.Surface)) {
         SeloHeader("Find property", r?.let { "${it["total"].num()} found" }, onBack = onBack, trailing = {
             IconButton({ mapMode = !mapMode }) { Icon(if (mapMode) Icons.Outlined.ViewList else Icons.Outlined.Map, if (mapMode) "List" else "Map", tint = Color.White) } })
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SeloField("Try “3 bed house in Kabulonga under K2m”", text, { text = it }, trailing = Icons.Outlined.Search)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SeloChip("For sale", purpose == "SALE") { purpose = if (purpose == "SALE") null else "SALE" }
-                SeloChip("To rent", purpose == "RENT") { purpose = if (purpose == "RENT") null else "RENT" }
-                SeloChip("Verified sellers", verifiedOnly) { verifiedOnly = !verifiedOnly }
-                loc?.get("vocab").mp()["categories"].lm().forEach { k -> SeloChip(k["label"].str(), category == k["id"]) { category = if (category == k["id"]) null else k["id"].str() } }
+                SeloChip(if (active > 0) "Filters ($active)" else "Filters", showFilters || active > 0) { showFilters = !showFilters }
+                SeloChip("Exact pin · near me", pinnedOnly) { pinnedOnly = !pinnedOnly; if (pinnedOnly && sort == "best") sort = "nearest" }
+                listOf("best" to "Best match", "nearest" to "Nearest", "price_asc" to "Price ↑", "price_desc" to "Price ↓", "newest" to "Newest").forEach { (k, l) -> SeloChip(l, sort == k) { sort = k } }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SeloField("Max price", maxPrice, { maxPrice = it.filter(Char::isDigit) }, Modifier.weight(1f), keyboard = KeyboardType.Number)
-                Button({ query++ }, shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = Selo.Red)) { Text("Search", fontWeight = FontWeight.Bold) }
-            }
+            if (showFilters) SeloCard(padding = 10.dp) {
+                Sub("Sale or rent")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SeloChip("For sale", purpose == "SALE") { purpose = if (purpose == "SALE") null else "SALE" }
+                    SeloChip("To rent", purpose == "RENT") { purpose = if (purpose == "RENT") null else "RENT" }
+                }
+                Sub("Property type")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    loc?.get("vocab").mp()["categories"].lm().forEach { k -> SeloChip(k["label"].str(), category == k["id"]) { category = if (category == k["id"]) null else k["id"].str() } } }
+                Sub("Location")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    loc?.get("provinces").lm()?.flatMap { it["towns"].ls() }?.distinct()?.forEach { t -> SeloChip(t, town == t) { town = if (town == t) null else t } } }
+                Sub("Price")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SeloField("Min price", minPrice, { minPrice = it.filter(Char::isDigit) }, Modifier.weight(1f), keyboard = KeyboardType.Number)
+                    SeloField("Max price", maxPrice, { maxPrice = it.filter(Char::isDigit) }, Modifier.weight(1f), keyboard = KeyboardType.Number)
+                }
+                CheckRow(verifiedOnly, { verifiedOnly = it }, "Verified sellers only")
+                CheckRow(pinnedOnly, { pinnedOnly = it }, "Exact map pin only (distance and directions)")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlineButton("Clear", Modifier.weight(1f)) { purpose = null; category = null; town = null; minPrice = ""; maxPrice = ""; verifiedOnly = false; pinnedOnly = false; query++ }
+                    PrimaryButton("Show results", Modifier.weight(1f)) { showFilters = false; query++ }
+                }
+            } else Button({ query++ }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = Selo.Red)) { Text("Search", fontWeight = FontWeight.Bold) }
+            if (needPos && here == null) Sub("Turn on location to sort by distance from you.")
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
             val list = r?.get("listings").lm().orEmpty()
@@ -259,7 +292,8 @@ fun PropertySearchScreen(onBack: () -> Unit, open: (String) -> Unit) {
             else if (r["enabled"] == false) Box(Modifier.padding(14.dp)) { NoteBox("Property isn't open in your country yet.", Tone.INFO) }
             else if (mapMode) {
                 val pins = list.mapNotNull { c -> val g = c["gps"].mp(); val la = (g["lat"] as? Number)?.toDouble(); val ln = (g["lng"] as? Number)?.toDouble()
-                    if (la == null || ln == null) null else selo.Nachipa01.ui.maps.MapPin(c["id"].str(), com.google.android.gms.maps.model.LatLng(la, ln), selo.Nachipa01.ui.maps.PinKind.STORE, title = priceLine(c)) }
+                    if (la == null || ln == null) null else selo.Nachipa01.ui.maps.MapPin(c["id"].str(), com.google.android.gms.maps.model.LatLng(la, ln),
+                        if (c["pinned"] == true) selo.Nachipa01.ui.maps.PinKind.STORE else selo.Nachipa01.ui.maps.PinKind.DONE, if (c["pinned"] == true) "⌂" else "~", priceLine(c)) }
                 var sel by remember { mutableStateOf<Map<String, Any?>?>(null) }
                 val scene = selo.Nachipa01.ui.maps.MapScene(pins = pins, clusterStores = true, camera = if (pins.isNotEmpty()) selo.Nachipa01.ui.maps.MapCamera.Fit(pins.map { it.at }, "re${query}${pins.size}") else null)
                 selo.Nachipa01.ui.maps.SeloMap(scene, Modifier.fillMaxSize(), remember(list) { selo.Nachipa01.ui.maps.MapCallbacks(onPinClick = { p -> sel = list.firstOrNull { it["id"] == p.id } }) }) {
@@ -308,8 +342,9 @@ fun PropertyDetailScreen(id: String, onBack: () -> Unit, open: (String) -> Unit)
             Sub(listOf(r["categoryLabel"].str(), r["summary"].str()).filter { it.isNotBlank() }.joinToString(" · "))
             Spacer(Modifier.height(6.dp)); TrustChips(r)
             if (r["exactAddress"] != null) { Spacer(Modifier.height(6.dp)); Text("📍 ${r["exactAddress"].str()}", fontWeight = FontWeight.Bold) }
-            else if (r["approximate"] == true) Sub("Approximate location shown. The exact address is shared after a viewing is confirmed.")
+            else if (r["pinned"] != true) Sub("Approximate location shown. The exact address is shared after a viewing is confirmed.")
         }
+        PropertyLocationCard(r, open)
         if (r["owner"] == true) { NoteBox("This is your listing.", Tone.INFO); PrimaryButton("Manage this listing") { open("propertySellerListing/$id") }; return@RePage }
         // what this buyer has in progress
         r["myTxn"].mp().takeIf { it.isNotEmpty() }?.let { t -> SeloCard(Modifier.clickable { open("propertyDeal/${t["id"]}") }) {

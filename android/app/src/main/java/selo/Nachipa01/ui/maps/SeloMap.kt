@@ -64,6 +64,8 @@ object Maps {
     @Volatile var useGoogle: Boolean = false
     val testing: Boolean get() = Build.FINGERPRINT == "robolectric"
     val enabled: Boolean get() = useGoogle && BuildConfig.MAPS_ENABLED && !testing
+    /** Whether the in-app map can show the aerial (satellite) view; otherwise the phone's maps app shows it. */
+    val aerialInApp: Boolean get() = enabled
     private var initialized = false
     fun ensureInitialized(ctx: Context) {
         if (initialized) return
@@ -85,11 +87,13 @@ sealed interface MapCamera {
     data class Fit(val points: List<GLatLng>, val key: String, val paddingDp: Int = 56) : MapCamera
     /** Navigation camera: follows the rider, rotated to the heading, tilted like an in-car view. */
     data class Follow(val target: GLatLng, val bearing: Float, val zoom: Float = 17.2f, val tilt: Float = 50f) : MapCamera
-    /** Starts at a point; afterwards the user moves the map. */
-    data class Center(val target: GLatLng, val zoom: Float = 16.5f, val key: String = "") : MapCamera
+    /** Starts at a point; afterwards the user moves the map. [tilt] > 0 gives a 3D angle (aerial view). */
+    data class Center(val target: GLatLng, val zoom: Float = 16.5f, val key: String = "", val tilt: Float = 0f) : MapCamera
 }
 data class MapScene(val pins: List<MapPin> = emptyList(), val lines: List<MapLine> = emptyList(), val camera: MapCamera? = null,
-                    val clusterStores: Boolean = false, val myLocation: Boolean = false, val circles: List<MapCircle> = emptyList())
+                    val clusterStores: Boolean = false, val myLocation: Boolean = false, val circles: List<MapCircle> = emptyList(),
+                    /** Satellite imagery with labels and 3D buildings (Google display only; OpenStreetMap has no imagery). */
+                    val aerial: Boolean = false)
 
 class MapCallbacks(
     val onCameraIdle: ((GLatLng) -> Unit)? = null,
@@ -203,6 +207,9 @@ private class SceneRenderer(private val ctx: Context) {
             gm.setOnMarkerClickListener { m -> if (cluster?.onMarkerClick(m) == true) true else { pins[m.tag as? String]?.let { p -> callbacks.onPinClick?.invoke(p) }; callbacks.onPinClick != null } }
         }
         callbacks = cb
+        // The pooled map is shared between screens, so the map type is set from every scene.
+        val type = if (scene.aerial) GoogleMap.MAP_TYPE_HYBRID else GoogleMap.MAP_TYPE_NORMAL
+        if (gm.mapType != type) { gm.mapType = type; gm.isBuildingsEnabled = scene.aerial }
         renderPins(gm, scene)
         renderLines(gm, scene.lines)
         renderCircles(gm, scene.circles)
@@ -290,7 +297,9 @@ private class SceneRenderer(private val ctx: Context) {
             }
             is MapCamera.Follow -> if (!userMoving) gm.animateCamera(CameraUpdateFactory.newCameraPosition(
                 CameraPosition.Builder().target(cam.target).zoom(cam.zoom).bearing(cam.bearing).tilt(cam.tilt).build()), 900, null)
-            is MapCamera.Center -> if (cam.key != lastCameraKey) { lastCameraKey = cam.key; gm.moveCamera(CameraUpdateFactory.newLatLngZoom(cam.target, cam.zoom)) }
+            is MapCamera.Center -> if (cam.key != lastCameraKey) { lastCameraKey = cam.key
+                if (cam.tilt > 0f) gm.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(cam.target).zoom(cam.zoom).tilt(cam.tilt).build()), 700, null)
+                else gm.moveCamera(CameraUpdateFactory.newLatLngZoom(cam.target, cam.zoom)) }
         }
     }
 }

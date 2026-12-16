@@ -101,6 +101,7 @@ internal fun PropertyImage(url: String?, modifier: Modifier, label: String? = nu
 internal fun TrustChips(c: Map<String, Any?>) = FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
     if (c["seller"].mp().let { it["verified"] == true || it["badges"].mp()["verified"] == true }) StatusChip("Verified seller", Tone.INFO)
     if (c["docsReviewed"] == true) StatusChip("Documents reviewed", Tone.OK)
+    if (c["pinned"] == true) StatusChip("Exact location", Tone.INFO)
     if (c["featured"] == true) StatusChip("Featured", Tone.BRAND)
     val st = c["status"].str(); if (st.isNotBlank() && st != "ACTIVE") StatusChip(LISTING_LABEL[st] ?: st, listingTone(st))
 }
@@ -116,6 +117,8 @@ internal fun PropertyCard(c: Map<String, Any?>, onClick: () -> Unit, trailing: (
             Text(priceLine(c), color = Selo.Red, fontWeight = FontWeight.ExtraBold)
             Text(listOf(c["summary"].str(), listOf(c["suburb"].str(), c["town"].str()).filter { it.isNotBlank() }.joinToString(", ")).filter { it.isNotBlank() }.joinToString(" · "),
                 color = Selo.Mute, fontSize = 12.sp, maxLines = 2)
+            (c["distanceKm"] as? Number)?.toDouble()?.let { km -> Text("📍 " + propertyDistanceText(km).removePrefix("This property is ").replace("from your current location", "from you"),
+                fontWeight = FontWeight.Bold, fontSize = 12.sp) }
             Spacer(Modifier.height(4.dp)); TrustChips(c)
         }
         trailing?.invoke()

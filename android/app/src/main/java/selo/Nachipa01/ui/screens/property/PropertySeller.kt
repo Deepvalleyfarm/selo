@@ -298,6 +298,9 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
     var acceptOffers by remember { mutableStateOf(false) }; var buyNow by remember { mutableStateOf(true) }; var approximate by remember { mutableStateOf(true) }
     var uploading by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(idArg == "new") }
+    var gps by remember { mutableStateOf<Pair<Double, Double>?>(null) }      // the seller's exact pin (verified sellers)
+    var pinPicker by remember { mutableStateOf(false) }
+    val canPin = mine?.get("canPin") == true
     LaunchedEffect(mine) { if (loaded) return@LaunchedEffect; val row = mine?.get("listings").lm()?.firstOrNull { it["id"] == idArg } ?: return@LaunchedEffect
         val raw = row["raw"].mp(); val priv = row["private"].mp()
         purpose = raw["purpose"].str().ifBlank { "SALE" }; category = raw["category"].str().ifBlank { "RESIDENTIAL" }
@@ -310,6 +313,7 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
         videoPath = raw["media"].mp()["videoPath"]?.str()
         priv["docs"].mp().forEach { (k, v) -> docs[k] = v.str() }
         acceptOffers = raw["acceptOffers"] != false; buyNow = raw["buyNow"] != false; approximate = raw["approximate"] != false
+        priv["gps"].mp().let { g -> val la = (g["lat"] as? Number)?.toDouble(); val ln = (g["lng"] as? Number)?.toDouble(); if (la != null && ln != null) gps = la to ln }
         raw["rent"].mp().let { rt -> rt["depositMinor"]?.let { f["deposit"] = (it.num() / 100).toString() }; rt["minMonths"]?.let { f["minMonths"] = it.str() }; rt["advanceMonths"]?.let { f["advanceMonths"] = it.str() }; rt["furnishing"]?.str()?.let { f["furnishing"] = it } }
         loaded = true }
     val vocab = loc?.get("vocab").mp()
@@ -338,9 +342,13 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
         f["price"]?.toLongOrNull()?.let { put("priceMinor", it * 100) }
         if (purpose == "RENT") put("rent", mapOf("period" to "MONTH", "depositMinor" to (f["deposit"]?.toLongOrNull() ?: 0) * 100, "minMonths" to (f["minMonths"]?.toIntOrNull() ?: 0), "advanceMonths" to (f["advanceMonths"]?.toIntOrNull() ?: 0), "furnishing" to f["furnishing"]))
         put("photos", photos.map { mapOf("path" to it) }); if (videoPath != null) put("videoPath", videoPath)
-        put("docs", docs.toMap()); put("acceptOffers", acceptOffers); put("buyNow", buyNow && purpose == "SALE"); put("approximate", approximate)
+        put("docs", docs.toMap()); put("acceptOffers", acceptOffers); put("buyNow", buyNow && purpose == "SALE")
+        // Only a verified seller's pin can be shown exactly; everyone else's listing shows the approximate area.
+        put("approximate", if (canPin && gps != null) approximate else true)
+        if (canPin) gps?.let { put("gps", mapOf("lat" to it.first, "lng" to it.second)) }
     }
-    fun save(then: (Map<String, Any?>) -> Unit) = act.run("re_listingSave", payload()) { r -> id = r["id"]?.str() ?: id; r["problems"].ls().takeIf { it.isNotEmpty() }?.let { app.info(it.first()) }; then(r) }
+    fun save(then: (Map<String, Any?>) -> Unit) = act.run("re_listingSave", payload()) { r -> id = r["id"]?.str() ?: id
+        (r["problems"].ls().firstOrNull() ?: r["pinNote"]?.str()?.takeIf { it.isNotBlank() })?.let { app.info(it) }; then(r) }
 
     RePage(if (idArg == "new") "Add property" else "Edit property", "Step $step of 4", { if (step > 1) step-- else onBack() }, steps = step to 4) {
         if (loc == null) { ReLoading(locErr, locRetry); return@RePage }
@@ -381,7 +389,8 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
                     (provs.firstOrNull { it["name"] == f["province"] } ?: provs.firstOrNull())?.get("towns").ls().forEach { t -> SeloChip(t, f["town"] == t) { f["town"] = t } } }
                 SeloField("Area / neighbourhood (shown to buyers)", f["suburb"] ?: "", { f["suburb"] = it })
                 SeloField("Exact address or plot number (private)", f["exactAddress"] ?: "", { f["exactAddress"] = it }, singleLine = false)
-                CheckRow(approximate, { approximate = it }, "Show only the approximate area on the map until I confirm a viewing")
+                PinSection(canPin, gps, approximate, onApproximate = { approximate = it }, onPick = { pinPicker = true }, onClear = { gps = null; approximate = true },
+                    onGetTick = { open("propertySeller/home") })
                 SeloField("Short description of the area (optional)", f["areaDescription"] ?: "", { f["areaDescription"] = it })
                 H("Photos and video")
                 Sub("Up to 5 genuine photos; the first is the cover. Don't edit out defects. One optional walk-around video.")
@@ -419,6 +428,36 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
             else -> PublishStep(id, purpose, category, open)
         }
     }
+    if (pinPicker) selo.Nachipa01.ui.components.MapPicker(gps?.let { selo.Nachipa01.data.model.Place("pin", "Property pin", "", it.first, it.second, null, null, null, true) }, null,
+        onDismiss = { pinPicker = false }, onConfirm = { p -> gps = p.lat to p.lng; approximate = false; pinPicker = false },
+        note = "Place the pin on the property itself (zoom in; the aerial view helps). Buyers get the distance, directions and aerial view.", anywhere = true)
+}
+
+/**
+ * The exact map pin. Verified sellers drop a pin on the property; buyers then see it exactly with their distance from
+ * it, turn-by-turn directions and the aerial view. Other sellers' properties show the approximate area only.
+ */
+@Composable
+internal fun PinSection(canPin: Boolean, gps: Pair<Double, Double>?, approximate: Boolean, onApproximate: (Boolean) -> Unit, onPick: () -> Unit, onClear: () -> Unit, onGetTick: () -> Unit) {
+    SectionLabel("Map location")
+    if (!canPin) {
+        NoteBox("Buyers see the approximate area of your property. With the SeloNaChipa Verified tick you can pin the exact location, and buyers get the distance from them, turn-by-turn directions and an aerial view.", Tone.INFO, Icons.Outlined.Verified)
+        OutlineButton("Get the Verified tick") { onGetTick() }
+        return
+    }
+    if (gps == null) {
+        Sub("Open the map and drop a pin on the property so buyers can find it.")
+        OutlineButton("Drop a pin on the map") { onPick() }
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Place, null, tint = Selo.Red)
+        Column(Modifier.weight(1f).padding(start = 8.dp)) { Text("Pinned", fontWeight = FontWeight.Bold); Sub("%.5f, %.5f".format(gps.first, gps.second)) }
+        TextButton(onPick) { Text("Move pin", color = Selo.Red) }
+        TextButton(onClear) { Text("Remove", color = Selo.Mute) }
+    }
+    CheckRow(!approximate, { onApproximate(!it) }, "Show the exact pin to buyers (distance, directions and aerial view)")
+    if (approximate) Sub("Buyers see the approximate area until you switch this on. The pin stays private.")
 }
 
 @Composable

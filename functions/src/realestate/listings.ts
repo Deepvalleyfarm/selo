@@ -260,8 +260,11 @@ export const re_listingStatus = onCall(async (req) => {
 export const re_myListings = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER");
   const ls = await R.listings().where("sellerUid", "==", uid).orderBy("updatedAtMs", "desc").limit(300).get();
-  const privs = await Promise.all(ls.docs.map((d) => R.listingPrivate(d.id).get()));
-  return { listings: ls.docs.map((d, i) => ({ ...card(d.id, d.data()), raw: { ...d.data(), id: d.id }, private: privs[i].data() ?? {}, flags: (d.get("flags") ?? []).length,
+  const [privs, sd, cfg] = await Promise.all([Promise.all(ls.docs.map((d) => R.listingPrivate(d.id).get())), R.seller(uid).get(), reConfig()]);
+  const s = sd.data();
+  // The exact map pin (distance, directions, aerial view for buyers) is for verified sellers.
+  const canPin = !!s && verifiedTick(String(s.status ?? ""), s.subscription, countryCfg(cfg, String(s.countryCode ?? "ZM")).verified.graceDays).tick;
+  return { canPin, listings: ls.docs.map((d, i) => ({ ...card(d.id, d.data()), raw: { ...d.data(), id: d.id }, private: privs[i].data() ?? {}, flags: (d.get("flags") ?? []).length,
     expiresAtMs: d.get("expiresAtMs") ?? null, docReview: docStatus(d.data()), offersCount: d.get("offersCount") ?? 0, enquiries: d.get("enquiries") ?? 0 })) };
 });
 
