@@ -133,15 +133,23 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     override fun adverts(): Flow<List<Advert>> =
         db.collection("contentBlocks").whereEqualTo("type", "advert").whereEqualTo("active", true)
-            .orderBy("slot").limit(5).live()
+            .orderBy("slot").limit(10).live()
             .map { qs ->
                 qs.documents.map { d ->
+                    val link = d.get("link") as? Map<*, *>
                     Advert(
                         id = d.id, title = d.getString("title") ?: "", seller = d.getString("seller") ?: "",
                         priceNgwee = d.getLong("priceNgwee") ?: 0, cta = d.getString("cta") ?: "Shop now",
                         category = d.getString("category") ?: "produce",
                         colorA = (d.getLong("colorA") ?: 0xFF7A0016), colorB = (d.getLong("colorB") ?: 0xFFE2334D),
                         listingId = d.getString("listingId"),
+                        layout = d.getString("layout") ?: "split", ink = d.getLong("ink") ?: 0xFFFFFFFF,
+                        accent = d.getLong("accent") ?: 0xFFFFFFFF, accentInk = d.getLong("accentInk") ?: 0xFF1A1A2E,
+                        imageUrl = d.getString("imageUrl"), badge = d.getString("badge") ?: "", priceText = d.getString("priceText"),
+                        businessType = d.getString("businessType"),
+                        linkKind = link?.get("kind") as? String, linkId = link?.get("id") as? String, linkUrl = link?.get("url") as? String,
+                        placements = (d.get("placements") as? List<*>)?.filterIsInstance<String>() ?: listOf("welcome", "home"),
+                        endsAtMs = d.getLong("endsAtMs"),
                     )
                 }
             }.catch { emit(emptyList()) }

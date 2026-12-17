@@ -32,12 +32,19 @@ import selo.Nachipa01.domain.Validation
 object DemoData {
     val questions = selo.Nachipa01.domain.SecurityQuestions.BANK
 
+    // Banner studio templates (functions/src/banners/templates.json), with links like the real ones.
     val adverts = listOf(
-        Advert("ad1", "Fresh tomatoes, 20 kg crate", "Mama Bupe's Veg · Soweto Market", 18_000, "Shop now", "produce", 0xFF7A0016, 0xFFE2334D),
-        Advert("ad2", "Smartphone 128 GB, 1-yr warranty", "Bashi Tembo Electronics · Lusaka CBD", 245_000, "Shop now", "electronics", 0xFF1A1A2E, 0xFF4B3B8F),
-        Advert("ad3", "Nshima & chicken combo", "Kwacha Grill · delivered in 30 min", 7_500, "Order now", "food", 0xFF9A3412, 0xFFF59E0B),
-        Advert("ad4", "Solar lantern + phone charger kit", "SunPower Zambia · Kitwe & Ndola", 65_000, "Shop now", "solar", 0xFF065F46, 0xFF0D9488),
-        Advert("ad5", "Chitenge fabric, 6 yards", "Comesa Fashions · 3 colours", 12_000, "Shop now", "fashion", 0xFF86198F, 0xFFDB2777),
+        Advert("advert-1", "Smartphone 128 GB, 1-yr warranty", "Bashi Tembo Electronics · Lusaka CBD", 245_000, "Buy now", "electronics", 0xFF1A1A2E, 0xFF4B3B8F,
+            layout = "split", accent = 0xFFFFFFFF, accentInk = 0xFF1A1A2E, badge = "-10%", priceText = "K2,450", businessType = "electronics", linkKind = "listing", linkId = "l3"),
+        Advert("advert-2", "Nshima & chicken combo", "Kwacha Grill · delivered in 30 min", 7_500, "Order now", "food", 0xFFFACC15, 0xFFF97316,
+            layout = "deal", ink = 0xFF1C1917, accent = 0xFFB91C1C, accentInk = 0xFFFFFFFF, badge = "HOT", priceText = "K75", businessType = "food", linkKind = "listing", linkId = "l1"),
+        Advert("advert-3", "2017 Toyota Fortuner 2.8 GD-6", "Verified dealer · Lusaka", 0, "View car", "cars", 0xFF0F172A, 0xFF475569,
+            layout = "split", accent = 0xFFF97316, accentInk = 0xFFFFFFFF, badge = "LOW KM", priceText = "K275,000", businessType = "cars", linkKind = "car", linkId = "demo1"),
+        Advert("advert-4", "3 bedroom house in Kabulonga", "Verified seller · Lusaka", 0, "View property", "realestate", 0xFFF8FAFC, 0xFFE2E8F0,
+            layout = "card", ink = 0xFF0F172A, accent = 0xFF0F766E, accentInk = 0xFFFFFFFF, badge = "NEW LISTING", priceText = "K2,850,000", businessType = "realestate",
+            linkKind = "property", linkId = "p1"),
+        Advert("advert-5", "Chitenge fabric, 6 yards", "Comesa Fashions · 3 colours", 12_000, "Shop now", "fashion", 0xFF86198F, 0xFFDB2777,
+            layout = "split", accent = 0xFFFFFFFF, accentInk = 0xFF86198F, badge = "NEW IN", priceText = "K120", businessType = "clothing", linkKind = "url", linkUrl = "https://example.com/chitenge"),
     )
 
     private fun l(id: String, seller: String, sellerName: String, title: String, desc: String, price: Long, cat: String, district: String,

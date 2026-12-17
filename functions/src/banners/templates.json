@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "layouts": {
+    "split": "Colour background, words on the left, round photo on the right",
+    "photo": "Full photo with a dark fade and white words (needs a photo)",
+    "card": "Light card, words on the left, photo panel on the right",
+    "deal": "Bold colour with a big badge for offers and discounts"
+  },
+  "ctas": ["Shop now", "Buy now", "Order now", "Book now", "View car", "Test drive", "View property", "Book a viewing", "See menu", "Learn more", "Get offer", "Call now"],
+  "types": [
+    { "id": "food", "label": "Food & restaurants", "legacyCategory": "food", "cta": "Order now", "link": "listing",
+      "sample": { "title": "Nshima & chicken combo", "seller": "Kwacha Grill · delivered in 30 min", "priceText": "K75", "badge": "HOT" } },
+    { "id": "groceries", "label": "Groceries & fresh produce", "legacyCategory": "produce", "cta": "Shop now", "link": "listing",
+      "sample": { "title": "Fresh tomatoes, 20 kg crate", "seller": "Mama Bupe's Veg · Soweto Market", "priceText": "K180", "badge": "FRESH" } },
+    { "id": "clothing", "label": "Clothing & fashion", "legacyCategory": "fashion", "cta": "Shop now", "link": "listing",
+      "sample": { "title": "Chitenge fabric, 6 yards", "seller": "Comesa Fashions · 3 colours", "priceText": "K120", "badge": "NEW IN" } },
+    { "id": "cars", "label": "Cars & vehicles", "legacyCategory": "cars", "cta": "View car", "link": "car",
+      "sample": { "title": "2018 Toyota Hilux 2.4 GD-6", "seller": "Verified dealer · Lusaka", "priceText": "K385,000", "badge": "LOW KM" } },
+    { "id": "realestate", "label": "Real estate", "legacyCategory": "realestate", "cta": "View property", "link": "property",
+      "sample": { "title": "3-bedroom house in Ibex Hill", "seller": "Verified seller · Lusaka", "priceText": "K1,450,000", "badge": "NEW LISTING" } },
+    { "id": "electronics", "label": "Electronics & phones", "legacyCategory": "electronics", "cta": "Buy now", "link": "listing",
+      "sample": { "title": "Smartphone 128 GB, 1-yr warranty", "seller": "Bashi Tembo Electronics · Lusaka CBD", "priceText": "K2,450", "badge": "-10%" } },
+    { "id": "beauty", "label": "Beauty & health", "legacyCategory": "fashion", "cta": "Shop now", "link": "listing",
+      "sample": { "title": "Shea butter body care set", "seller": "Glow Naturals · Kitwe", "priceText": "K95", "badge": "BESTSELLER" } },
+    { "id": "home", "label": "Home & furniture", "legacyCategory": "produce", "cta": "Shop now", "link": "listing",
+      "sample": { "title": "3-seater fabric sofa", "seller": "Kabwe Furniture · free delivery in Lusaka", "priceText": "K6,800", "badge": "SALE" } },
+    { "id": "solar", "label": "Solar & energy", "legacyCategory": "solar", "cta": "Shop now", "link": "listing",
+      "sample": { "title": "Solar lantern + phone charger kit", "seller": "SunPower Zambia · Kitwe & Ndola", "priceText": "K650", "badge": "NO POWER CUTS" } },
+    { "id": "hardware", "label": "Hardware & building", "legacyCategory": "produce", "cta": "Shop now", "link": "listing",
+      "sample": { "title": "Cement 50 kg, bulk prices", "seller": "Copperbelt Hardware · Ndola", "priceText": "K155", "badge": "BULK DEAL" } },
+    { "id": "services", "label": "Services & events", "legacyCategory": "produce", "cta": "Book now", "link": "url",
+      "sample": { "title": "Weekend braai & live music", "seller": "Showgrounds · Saturday 2 pm", "priceText": "K150", "badge": "TICKETS" } }
+  ],
+  "templates": [
+    { "id": "food-sizzle", "type": "food", "name": "Sizzle", "layout": "split", "colorA": "#9A3412", "colorB": "#F59E0B", "ink": "#FFFFFF", "accent": "#FFFFFF", "accentInk": "#9A3412" },
+    { "id": "food-chefs-table", "type": "food", "name": "Chef's table", "layout": "photo", "colorA": "#1C1917", "colorB": "#7C2D12", "ink": "#FFFFFF", "accent": "#F59E0B", "accentInk": "#1C1917" },
+    { "id": "food-lunch-deal", "type": "food", "name": "Lunch deal", "layout": "deal", "colorA": "#FACC15", "colorB": "#F97316", "ink": "#1C1917", "accent": "#B91C1C", "accentInk": "#FFFFFF" },
+
+    { "id": "groceries-market", "type": "groceries", "name": "Market fresh", "layout": "split", "colorA": "#14532D", "colorB": "#65A30D", "ink": "#FFFFFF", "accent": "#FFFFFF", "accentInk": "#14532D" },
+    { "id": "groceries-basket", "type": "groceries", "name": "Basket", "layout": "card", "colorA": "#F0FDF4", "colorB": "#DCFCE7", "ink": "#14532D", "accent": "#16A34A", "accentInk": "#FFFFFF" },
+    { "id": "groceries-harvest", "type": "groceries", "name": "Harvest", "layout": "photo", "colorA": "#052E16", "colorB": "#166534", "ink": "#FFFFFF", "accent": "#FACC15", "accentInk": "#052E16" },
+
+    { "id": "clothing-runway", "type": "clothing", "name": "Runway", "layout": "photo", "colorA": "#111111", "colorB": "#3F3F46", "ink": "#FFFFFF", "accent": "#FFFFFF", "accentInk": "#111111" },
+    { "id": "clothing-chitenge", "type": "clothing", "name": "Chitenge pop", "layout": "split", "colorA": "#86198F", "colorB": "#DB2777", "ink": "#FFFFFF", "accent": "#FFFFFF", "accentInk": "#86198F" },
+    { "id": "clothing-boutique", "type": "clothing", "name": "Boutique", "layout": "card", "colorA": "#FDF2F8", "colorB": "#FCE7F3", "ink": "#831843", "accent": "#831843", "accentInk": "#FFFFFF" },
+
+    { "id": "cars-showroom", "type": "cars", "name": "Showroom", "layout": "photo", "colorA": "#0B1120", "colorB": "#1E3A8A", "ink": "#FFFFFF", "accent": "#FFFFFF", "accentInk": "#0B1120" },
+    { "id": "cars-road", "type": "cars", "name": "Open road", "layout": "split", "colorA": "#0F172A", "colorB": "#475569", "ink": "#FFFFFF", "accent": "#F97316", "accentInk": "#FFFFFF" },
+    { "id": "cars-price-drop", "type": "cars", "name": "Price drop", "layout": "deal", "colorA": "#DC2626", "colorB": "#7F1D1D", "ink": "#FFFFFF", "accent": "#FFFFFF", "accentInk": "#7F1D1D" },
+
+    { "id": "realestate-keys", "type": "realestate", "name": "Keys", "layout": "photo", "colorA": "#0C2A1F", "colorB": "#115E59", "ink": "#FFFFFF", "accent": "#FFFFFF", "accentInk": "#0C2A1F" },
+    { "id": "realestate-estate", "type": "realestate", "name": "Estate", "layout": "card", "colorA": "#F8FAFC", "colorB": "#E2E8F0", "ink": "#0F172A", "accent": "#0F766E", "accentInk": "#FFFFFF" },
+    { "id": "realestate-golden-hour", "type": "realestate", "name": "Golden hour", "layout": "split", "colorA": "#78350F", "colorB": "#D97706", "ink": "#FFFFFF", "accent": "#FFFFFF", "accentInk": "#78350F" },
+
+    { "id": "electronics-neon", "type": "electronics", "name": "Neon", "layout": "split", "colorA": "#1A1A2E", "colorB": "#4B3B8F", "ink": "#FFFFFF", "accent": "#FFFFFF", "accentInk": "#1A1A2E" },
+    { "id": "electronics-flash-sale", "type": "electronics", "name": "Flash sale", "layout": "deal", "colorA": "#2563EB", "colorB": "#7C3AED", "ink": "#FFFFFF", "accent": "#FACC15", "accentInk": "#1E1B4B" },
+    { "id": "electronics-clean", "type": "electronics", "name": "Clean tech", "layout": "card", "colorA": "#F1F5F9", "colorB": "#E2E8F0", "ink": "#0F172A", "accent": "#0F172A", "accentInk": "#FFFFFF" },
+
+    { "id": "beauty-glow", "type": "beauty", "name": "Glow", "layout": "split", "colorA": "#BE185D", "colorB": "#F9A8D4", "ink": "#FFFFFF", "accent": "#FFFFFF", "accentInk": "#BE185D" },
+    { "id": "beauty-spa", "type": "beauty", "name": "Spa", "layout": "card", "colorA": "#FFF7ED", "colorB": "#FFEDD5", "ink": "#7C2D12", "accent": "#C2410C", "accentInk": "#FFFFFF" },
+    { "id": "beauty-studio", "type": "beauty", "name": "Studio", "layout": "photo", "colorA": "#2E1065", "colorB": "#831843", "ink": "#FFFFFF", "accent": "#F9A8D4", "accentInk": "#2E1065" },
+
+    { "id": "home-living", "type": "home", "name": "Living room", "layout": "card", "colorA": "#FAF5EF", "colorB": "#EADBC8", "ink": "#422006", "accent": "#422006", "accentInk": "#FFFFFF" },
+    { "id": "home-cosy", "type": "home", "name": "Cosy", "layout": "split", "colorA": "#57534E", "colorB": "#A8A29E", "ink": "#FFFFFF", "accent": "#FFFFFF", "accentInk": "#44403C" },
+    { "id": "home-sale", "type": "home", "name": "Big sale", "layout": "deal", "colorA": "#0D9488", "colorB": "#115E59", "ink": "#FFFFFF", "accent": "#FDE047", "accentInk": "#134E4A" },
+
+    { "id": "solar-sunrise", "type": "solar", "name": "Sunrise", "layout": "split", "colorA": "#065F46", "colorB": "#0D9488", "ink": "#FFFFFF", "accent": "#FDE047", "accentInk": "#064E3B" },
+    { "id": "solar-bright", "type": "solar", "name": "Bright", "layout": "deal", "colorA": "#F59E0B", "colorB": "#EAB308", "ink": "#1C1917", "accent": "#065F46", "accentInk": "#FFFFFF" },
+    { "id": "solar-rooftop", "type": "solar", "name": "Rooftop", "layout": "photo", "colorA": "#082F49", "colorB": "#0369A1", "ink": "#FFFFFF", "accent": "#FDE047", "accentInk": "#082F49" },
+
+    { "id": "hardware-steel", "type": "hardware", "name": "Steel", "layout": "split", "colorA": "#1F2937", "colorB": "#4B5563", "ink": "#FFFFFF", "accent": "#F59E0B", "accentInk": "#1F2937" },
+    { "id": "hardware-site", "type": "hardware", "name": "Site ready", "layout": "deal", "colorA": "#FACC15", "colorB": "#F59E0B", "ink": "#111827", "accent": "#111827", "accentInk": "#FACC15" },
+    { "id": "hardware-workshop", "type": "hardware", "name": "Workshop", "layout": "card", "colorA": "#F5F5F4", "colorB": "#E7E5E4", "ink": "#1C1917", "accent": "#EA580C", "accentInk": "#FFFFFF" },
+
+    { "id": "services-night", "type": "services", "name": "Night out", "layout": "photo", "colorA": "#1E1B4B", "colorB": "#6D28D9", "ink": "#FFFFFF", "accent": "#F472B6", "accentInk": "#1E1B4B" },
+    { "id": "services-pro", "type": "services", "name": "Pro service", "layout": "card", "colorA": "#EFF6FF", "colorB": "#DBEAFE", "ink": "#1E3A8A", "accent": "#1D4ED8", "accentInk": "#FFFFFF" },
+    { "id": "services-festival", "type": "services", "name": "Festival", "layout": "split", "colorA": "#7A0016", "colorB": "#E2334D", "ink": "#FFFFFF", "accent": "#FFFFFF", "accentInk": "#7A0016" }
+  ]
+}

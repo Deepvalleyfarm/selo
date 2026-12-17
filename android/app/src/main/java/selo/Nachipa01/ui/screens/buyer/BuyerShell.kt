@@ -92,6 +92,12 @@ private fun BuyerHome(onParcel: () -> Unit, onCategory: (String) -> Unit, onOrde
         }
         WalletCard("Quick actions", "Pay with Airtel Money, MTN MoMo or Zamtel Kwacha at checkout", null,
             listOf(QuickAction(Icons.Outlined.ShoppingCart, "Cart") { onCategory("cart") }, QuickAction(Icons.Outlined.Map, "Shops map", onShops), QuickAction(Icons.Outlined.Inventory2, "Orders", onOrders)), Modifier.padding(horizontal = 14.dp).offset(y = (-10).dp))
+        // Sponsored banners from the back office Banner studio (those set to show on the home screen).
+        val ads by app.adverts.collectAsState()
+        val homeAds = ads.filter { it.showsOn("home") }
+        if (homeAds.isNotEmpty()) selo.Nachipa01.ui.components.AdvertCarousel(homeAds, onDark = false, modifier = Modifier.padding(bottom = 10.dp)) {
+            selo.Nachipa01.ui.components.openAdvert(app, it, signedIn = true)
+        }
         // Send Parcel (and Book a Ride where it's on) one tap from Home.
         selo.Nachipa01.ui.components.HomeServiceTiles(Modifier.padding(horizontal = 14.dp).padding(bottom = 6.dp))
         selo.Nachipa01.ui.screens.discover.StoriesRow(onOpen)

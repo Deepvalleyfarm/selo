@@ -154,61 +154,6 @@ fun SeloBottomBar(items: List<NavItem>, center: NavItem, current: String, center
     }
 }
 
-private fun advertIcon(cat: String): ImageVector = when (cat) {
-    "electronics" -> Icons.Outlined.PhoneAndroid
-    "food" -> Icons.Outlined.LunchDining
-    "solar" -> Icons.Outlined.WbSunny
-    "fashion" -> Icons.Outlined.Checkroom
-    else -> Icons.Outlined.Eco
-}
-
-const val BANNER_INTERVAL_MS = 6_000L
-
-/** Paid adverts on the welcome screen, sliding at a moderate pace (6 s per banner, gentle 900 ms glide). Pauses while the user swipes. */
-@Composable
-fun AdvertCarousel(ads: List<Advert>, onOpen: (Advert) -> Unit) {
-    if (ads.isEmpty()) return
-    val pager = rememberPagerState { ads.size }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(ads.size) {
-        while (true) {
-            delay(BANNER_INTERVAL_MS)
-            if (!pager.isScrollInProgress) pager.animateScrollToPage((pager.currentPage + 1) % ads.size,
-                animationSpec = androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-        }
-    }
-    Column(Modifier.padding(horizontal = 16.dp)) {
-        HorizontalPager(pager, pageSpacing = 12.dp, modifier = Modifier.clip(RoundedCornerShape(18.dp))) { page ->
-            val ad = ads[page]
-            Box(Modifier.fillMaxWidth().height(196.dp).background(Brush.linearGradient(listOf(Color(ad.colorA), Color(ad.colorB))))
-                .clickable { onOpen(ad) }.padding(16.dp)) {
-                Text("SPONSORED · ${page + 1}/${ads.size}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.background(Color.Black.copy(alpha = .28f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
-                Box(Modifier.align(Alignment.TopEnd).padding(top = 22.dp).size(82.dp).background(Color.White.copy(alpha = .18f), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(advertIcon(ad.category), null, tint = Color.White, modifier = Modifier.size(42.dp))
-                }
-                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
-                    Text(ad.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 21.sp, modifier = Modifier.fillMaxWidth(.7f))
-                    Text(ad.seller, color = Color.White.copy(alpha = .9f), fontSize = 11.5.sp)
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(Fees.formatK(ad.priceNgwee).removeSuffix(".00"), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, modifier = Modifier.weight(1f))
-                        Text(ad.cta, color = Selo.Ink, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp,
-                            modifier = Modifier.background(Color.White, RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 7.dp))
-                    }
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center) {
-            ads.indices.forEach { i ->
-                val w by animateDpAsState(if (i == pager.currentPage) 20.dp else 7.dp, label = "dot")
-                Box(Modifier.padding(horizontal = 3.dp).size(w, 7.dp).clip(RoundedCornerShape(9.dp))
-                    .background(if (i == pager.currentPage) Color.White else Color.White.copy(alpha = .45f))
-                    .clickable { scope.launch { pager.animateScrollToPage(i) } })
-            }
-        }
-    }
-}
-
 @Composable
 fun MapPlaceholder(height: Int = 150, accent: Color = Selo.Red) {
     // Lightweight route sketch; the full Maps SDK view is wired in RouteMap when a Maps key is configured.

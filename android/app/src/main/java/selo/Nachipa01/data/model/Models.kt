@@ -101,12 +101,32 @@ data class PlatformConfig(
     }
 }
 
-/** Sponsored advert on the welcome screen, managed in back office Content > Adverts. */
+/**
+ * Sponsored banner on the welcome and home screens, built in the back office Banner studio from a design template
+ * (layout split | photo | card | deal) and published to contentBlocks/advert-{slot}. Banners saved before the studio
+ * have no layout, link or placements: they show as "split" on both screens, as before.
+ */
 data class Advert(
     val id: String, val title: String, val seller: String, val priceNgwee: Long,
     val cta: String = "Shop now", val category: String = "produce", val colorA: Long = 0xFF7A0016, val colorB: Long = 0xFFE2334D,
     val listingId: String? = null,
-)
+    val layout: String = "split", val ink: Long = 0xFFFFFFFF, val accent: Long = 0xFFFFFFFF, val accentInk: Long = 0xFF1A1A2E,
+    val imageUrl: String? = null, val badge: String = "", val priceText: String? = null, val businessType: String? = null,
+    /** listing | car | property | shop | url | none; null on banners saved before the studio (their listingId, if any, is the link). */
+    val linkKind: String? = null, val linkId: String? = null, val linkUrl: String? = null,
+    val placements: List<String> = listOf("welcome", "home"), val endsAtMs: Long? = null,
+) {
+    val kind: String get() = linkKind ?: if (listingId != null) "listing" else "none"
+    private val targetId: String? get() = linkId ?: listingId
+    /** The in-app screen the button opens, or null (external web page or nothing). */
+    val route: String? get() = targetId?.let { id ->
+        when (kind) { "listing" -> "listing/$id"; "car" -> "car/$id"; "property" -> "property/$id"; "shop" -> "shop/$id"; else -> null }
+    }
+    /** Only secure https pages open outside the app. */
+    val externalUrl: String? get() = linkUrl?.takeIf { kind == "url" && it.startsWith("https://") }
+    val showsButton: Boolean get() = cta.isNotBlank() && kind != "none" || cta.isNotBlank() && linkKind == null
+    fun showsOn(placement: String, nowMs: Long = System.currentTimeMillis()) = placement in placements && (endsAtMs == null || endsAtMs > nowMs)
+}
 
 data class Listing(
     val id: String, val sellerUid: String, val sellerName: String, val title: String,

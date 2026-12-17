@@ -100,7 +100,8 @@ fun WelcomeScreen(onLoggedIn: (SessionUser) -> Unit, onCreateProfile: () -> Unit
         )
         if (app.backend.isDemo) Text("DEMO MODE · add google-services.json to connect to Firebase", color = Color.White,
             fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
-        AdvertCarousel(ads) { /* opens the advertised listing after login */ }
+        // A tapped banner opens its product, car or property once logged in; web pages open straight away.
+        AdvertCarousel(ads.filter { it.showsOn("welcome") }) { selo.Nachipa01.ui.components.openAdvert(app, it, signedIn = false) }
         Spacer(Modifier.height(18.dp))
         // No weight here: inside a scrolling column a weight squeezes the sheet to the space left on screen and crushed the
         // last button (Sign up) to a thin bar. The sheet takes its natural height and the page scrolls on short screens.

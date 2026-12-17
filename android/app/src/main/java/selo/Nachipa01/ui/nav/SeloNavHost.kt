@@ -84,6 +84,10 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
     LaunchedEffect(pending, app.session.value) {
         if (pending != null && app.session.value != null) { app.pendingListingId.value = null; nav.navigate("listing/$pending") }
     }
+    val pendingRoute = app.pendingRoute.value
+    LaunchedEffect(pendingRoute, app.session.value) {
+        if (pendingRoute != null && app.session.value != null) { app.pendingRoute.value = null; runCatching { nav.navigate(pendingRoute) } }
+    }
     // WhatsApp "Buy now": once logged in or signed up, go straight to checkout for that listing (buyers), else open it.
     val link = app.pendingLink.value
     LaunchedEffect(link, app.session.value) {

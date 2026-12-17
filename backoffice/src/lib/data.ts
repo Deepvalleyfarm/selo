@@ -10,6 +10,7 @@ import { dashboardDemoFns } from "../pages/dashboardDemo";
 import { partnerDemoFns } from "../pages/franchise/partnerDemo";
 import { successionDemoFns } from "../pages/franchise/successionDemo";
 import { countryDemoFns } from "../pages/franchise/countryDemo";
+import { bannerDemoFns } from "../pages/bannerDemo";
 
 export type Row = Record<string, any> & { id: string };
 
@@ -104,6 +105,7 @@ const mobilityDemoFns: Record<string, (d: any) => unknown> = {
 };
 const demoFns: Record<string, (d: any) => unknown> = {
   ...liveMapDemoFns,
+  ...bannerDemoFns,
   // Demo only: illustrative counts so the panel renders. Production numbers come from live listing counters.
   admin_badge_conversion: () => {
     const g = (listings: number, views: number, taps: number, carts: number, enquiries: number, orders: number) =>

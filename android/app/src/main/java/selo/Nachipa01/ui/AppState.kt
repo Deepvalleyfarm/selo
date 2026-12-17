@@ -88,6 +88,8 @@ class AppState(val backend: Backend) : ViewModel() {
     val recentSearches = mutableStateListOf<String>()
     /** Listing opened from a selonachipa:// or /l/ link; shown once the user is signed in. */
     val pendingListingId = mutableStateOf<String?>(null)
+    /** A screen tapped before log in (e.g. a banner for a car or property), opened once a session exists. */
+    val pendingRoute = mutableStateOf<String?>(null)
     /** WhatsApp "Buy now" / shared listing link waiting for a session (saved on the phone by MainActivity). */
     val pendingLink = mutableStateOf<selo.Nachipa01.domain.PendingLink?>(null)
     var persistPendingLink: (selo.Nachipa01.domain.PendingLink?) -> Unit = {}
