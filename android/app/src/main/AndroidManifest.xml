@@ -67,6 +67,8 @@
                 <data android:scheme="https" android:host="mabala-f2d65.web.app" android:pathPrefix="/l/" />
                 <!-- Growth Network invitation links: https://mabala-f2d65.web.app/g/{code} -->
                 <data android:scheme="https" android:host="mabala-f2d65.web.app" android:pathPrefix="/g/" />
+                <!-- Partner referral links: https://mabala-f2d65.web.app/p/{code} -->
+                <data android:scheme="https" android:host="mabala-f2d65.web.app" android:pathPrefix="/p/" />
             </intent-filter>
             <!-- Seller shares media from WhatsApp into a new listing -->
             <intent-filter>

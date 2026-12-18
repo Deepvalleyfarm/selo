@@ -893,6 +893,19 @@ private fun RiderTerms(s: RegState) {
 /** Growth Network: invitation code (filled in from an invitation link when there is one). Optional; never blocks sign-up. */
 @Composable private fun ReferralField(s: RegState) {
     LaunchedEffect(Unit) { if (s["referral"].isBlank()) selo.Nachipa01.domain.GrowthAttribution.code?.let { s.set("referral", it) } }
-    F(s, "referral", "Invitation / referral code (optional)", ph = "e.g. SNAB2C3D")
+    F(s, "referral", "Invitation, referral or partner code (optional)", ph = "e.g. SNAB2C3D or PZM-7KQ3XD")
     Text("If someone invited you, enter their code. It links you to them once and can't be changed later. Joining is always free.", color = Selo.Mute, fontSize = 12.sp)
+    // A SeloNaChipa partner's code: show who the customer will be connected to (the partner who supports them).
+    val app = LocalAppState.current
+    val code = s["referral"]
+    var partner by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(code) {
+        partner = null
+        if (selo.Nachipa01.domain.PartnerCode.isPartnerCode(code)) {
+            val r = runCatching { app.backend.growth("auth_partnerPreview", mapOf("code" to selo.Nachipa01.domain.PartnerCode.normalise(code))) }.getOrNull()
+            partner = if (r?.get("valid") == true) r["name"]?.toString() else ""
+        }
+    }
+    partner?.let { Text(if (it.isNotBlank()) "You'll be connected to $it, your local SeloNaChipa partner for help and support." else "This partner code isn't active. You can still sign up without it.",
+        color = if (it.isNotBlank()) Selo.Green else Selo.Mute, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
 }

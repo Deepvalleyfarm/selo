@@ -5,6 +5,10 @@ object DemoGrowth {
     private val day = 86_400_000L
     private val now get() = System.currentTimeMillis()
     fun answer(name: String): Map<String, Any?> = when (name) {
+        "auth_partnerPreview" -> mapOf("valid" to true, "name" to "Copperbelt Partners", "countryCode" to "ZM", "code" to "PZM-7KQ3XD")
+        "me_partner" -> mapOf("linked" to true, "partner" to mapOf("name" to "Copperbelt Partners", "support" to mapOf("phone" to "+260977000111", "whatsapp" to "+260977000111",
+            "email" to "help@cbtp.zm", "hours" to "Mon–Sat 08:00–17:00", "officeAddress" to "Plot 12, Independence Ave, Ndola")), "sinceMs" to now - 20 * day, "code" to "PZM-7KQ3XD")
+        "me_partnerClaim" -> mapOf("ok" to true, "partner" to "Copperbelt Partners")
         "growth_overview" -> mapOf(
             "programme" to mapOf("enabled" to true, "accrualEnabled" to true, "level2Enabled" to false, "roleEnabled" to true, "termsVersion" to "2026-12-v1",
                 "settlementDelayHours" to 72, "rewardExpiryDays" to 180, "maxRedeemPct" to 50),

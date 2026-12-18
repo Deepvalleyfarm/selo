@@ -26,11 +26,11 @@ object GrowthAttribution {
     }
     fun clear() { code = null; token = null; persist(null, null) }
 
-    /** https://mabala-f2d65.web.app/g/SNABC234 → SNABC234 */
+    /** https://mabala-f2d65.web.app/g/SNABC234 → SNABC234; a partner link /p/PZM7KQ3XD → PZM7KQ3XD (the server tells them apart). */
     fun codeFromUrl(url: String?): String? {
         val u = runCatching { URI(url ?: return null) }.getOrNull() ?: return null
         val segs = (u.rawPath ?: "").split("/").filter { it.isNotEmpty() }
-        return if (u.scheme == "https" && segs.firstOrNull() == "g") segs.getOrNull(1)?.uppercase()?.takeIf { CODE.matches(it) } else null
+        return if (u.scheme == "https" && (segs.firstOrNull() == "g" || segs.firstOrNull() == "p")) segs.getOrNull(1)?.uppercase()?.takeIf { CODE.matches(it) } else null
     }
 
     /** Play install referrer "gref=…&gcode=…" → (code, token) */
