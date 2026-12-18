@@ -22,12 +22,12 @@ object AdCatalogue {
         Opt("petals", "Petals"), Opt("leaves", "Leaves"), Opt("sparkle", "Sparkle"), Opt("rain", "Rain"), Opt("snow", "Snow"), Opt("bubbles", "Bubbles"))
     val SCENES = listOf(Opt("original", "My photo"), Opt("blur", "Soft blur of my photo"), Opt("studio", "White studio"), Opt("colour", "Studio colour"), Opt("gradient", "Gradient"),
         Opt("poster", "Bold brand poster"), Opt("spotlight", "Spotlight stage"), Opt("marble", "Luxury marble"), Opt("wood", "Rustic wood"), Opt("golden", "Golden hour"),
-        Opt("fresh", "Fresh & cool"), Opt("nature", "Nature"), Opt("neon_night", "Neon night"), Opt("party", "Party"), Opt("sunburst", "Sunburst"), Opt("kitchen", "Warm kitchen"))
+        Opt("fresh", "Fresh & cool"), Opt("nature", "Nature"), Opt("neon_night", "Neon night"), Opt("party", "Party"), Opt("sunburst", "Sunburst"), Opt("kitchen", "Warm kitchen"), Opt("shelf", "Supermarket shelf"))
     val TRANSITIONS = listOf(Opt("flash", "Flash"), Opt("fade", "Cross-fade"), Opt("dip", "Dip to black"), Opt("whip", "Whip pan"), Opt("slide_left", "Slide left"),
         Opt("slide_up", "Slide up"), Opt("wipe", "Wipe"), Opt("zoom", "Zoom through"), Opt("circle", "Circle reveal"), Opt("glitch", "Glitch"), Opt("cut", "Hard cut"))
     val LOOKS = listOf(Opt("vivid", "Vivid"), Opt("natural", "Natural"), Opt("warm", "Warm"), Opt("cool", "Cool"), Opt("cinematic", "Cinematic"), Opt("moody", "Moody"),
         Opt("bright", "Bright & airy"), Opt("vintage", "Vintage"), Opt("bw", "Black & white"))
-    val LAYOUTS = listOf(Opt("poster", "Poster"), Opt("lower_third", "Lower third"), Opt("promo", "Promo burst"), Opt("minimal", "Minimal luxe"), Opt("split", "Split card"))
+    val LAYOUTS = listOf(Opt("poster", "Poster"), Opt("lower_third", "Lower third"), Opt("promo", "Promo burst"), Opt("minimal", "Minimal luxe"), Opt("split", "Split card"), Opt("shelf_price", "Supermarket price card"))
     /** Car-dealer layouts: specification strip, price panel, feature checklist, dealer badge. */
     val CAR_LAYOUTS = listOf(Opt("showroom", "Showroom hero"), Opt("spec_bar", "Spec bar"), Opt("dealer_sheet", "Dealer sheet"), Opt("launch", "Launch board"), Opt("price_tag", "Price tag"))
     /** Car scenes, drawn on the phone (no stock photos). */
@@ -187,6 +187,12 @@ object SeloAiDirector {
         Style("harvest", "Fresh harvest", "nature", "#15803D", "#052E16", listOf("leaves", "droplets"), listOf("crane_down", "dolly_in"), "fade", "warm", "lower_third", "condensed", "#FACC15"),
         Style("golden", "Golden hour", "golden", "#F59E0B", "#7C2D12", listOf("god_rays", "bokeh"), listOf("dolly_out", "pan_right"), "fade", "warm", "poster", "bold", "#FFFFFF"),
         Style("market", "Market day", "wood", "#92400E", "#451A03", listOf("ingredients"), listOf("handheld", "push_in"), "whip", "vivid", "promo", "rounded", "#FACC15"))
+    /** Supermarket price cards: the product on a clean shelf card, a big price card with raised currency and cents, the name below. */
+    private val SHELF = listOf(
+        Style("shelf_price", "Supermarket price card", "shelf", "#FFFFFF", "#FDE2E2", listOf("sparkle"), listOf("dolly_in", "float", "push_in"), "flash", "bright", "shelf_price", "bold", "#D7192A",
+            textColour = "#111827", cta = "Buy now", anim = "pop"),
+        Style("shelf_price_gold", "Price card · Gold", "shelf", "#FFFFFF", "#FEF3C7", listOf("sparkle"), listOf("float", "dolly_in"), "flash", "bright", "shelf_price", "bold", "#FACC15",
+            textColour = "#111827", cta = "Buy now", anim = "pop"))
     private val GENERAL = listOf(
         Style("hero", "Hero product", "spotlight", "#111827", "#000000", listOf("god_rays", "sparkle"), listOf("dolly_in", "orbit"), "flash", "cinematic", "poster", "bold", "#F59E0B"),
         Style("deal", "Hot deal", "poster", "#B3121F", "#2A0606", listOf("confetti", "embers"), listOf("push_in", "float"), "flash", "vivid", "promo", "bold", "#FACC15"),
@@ -231,7 +237,7 @@ object SeloAiDirector {
             (first + GENERAL_ALL).distinctBy { it.id }
         }
     }
-    private val GENERAL_ALL get() = GENERAL + TECH + FASHION + BEAUTY + FARM + HARDWARE
+    private val GENERAL_ALL get() = GENERAL + SHELF + TECH + FASHION + BEAUTY + FARM + HARDWARE
 
     fun styles(category: String, title: String): List<Style> {
         val c = "$category $title".lowercase()
@@ -240,6 +246,7 @@ object SeloAiDirector {
                 CarAdDirector.ALL.filter { it.fits(CarAdDirector.Car(model = title)) }.map { CarAdDirector.resolved(it, CarAdDirector.Car(model = title)) }
             Regex("real estate|property|propert|house for|apartment|\\bflat\\b|townhouse|bedroom|\\bplot\\b|\\bland\\b|\\bfarm for|office space|warehouse to|to let|for rent").containsMatchIn(c) ->
                 PropertyAdDirector.ALL.filter { it.fits(PropertyAdDirector.Property(title = title)) }.map { PropertyAdDirector.resolved(it, PropertyAdDirector.Property(title = title)) }
+            Regex("grocer|supermarket|cooking oil|\\boil\\b|cereal|corn ?flakes|sugar|\\brice\\b|mealie|flour|pasta|spaghetti|soap|detergent|washing powder|toiletr|household|tissue|nappies|diapers|margarine|peanut butter|jam|tea bags|coffee").containsMatchIn(c) -> SHELF + GENERAL
             Regex("ice cream|ice-cream|frozen|juice|drink|soda|water|smoothie|yogh?urt|milkshake|chill|beer").containsMatchIn(c) -> COLD + PROMO
             Regex("fast food|food|chicken|burger|pizza|chips|grill|braai|meat|sausage|nshima|salad|bread|cake|snack|restaurant").containsMatchIn(c) -> FOOD + PROMO
             Regex("hardware|building|construction|nail|cement|roof|pipe|liner|tank|plumb|tool|paint|timber|steel|iron sheet|brick|tile|fenc").containsMatchIn(c) -> HARDWARE + GENERAL.first()

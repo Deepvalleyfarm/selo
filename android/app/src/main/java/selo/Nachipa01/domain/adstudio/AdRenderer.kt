@@ -203,6 +203,8 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
             "split" -> if (wide) RectF(w * 0.06f, h * 0.14f, w * 0.48f, h * 0.86f) else RectF(w * 0.18f, h * 0.1f, w * 0.82f, h * 0.5f)
             "minimal" -> RectF(w * 0.14f, h * 0.3f, w * 0.86f, h * 0.76f)
             "promo" -> RectF(w * 0.1f, h * 0.27f, w * 0.9f, h * 0.7f)
+            "shelf_price" -> if (wide) RectF(w * 0.42f, h * 0.1f, w * 0.96f, h * 0.9f) else if (w > h * 0.8f) RectF(w * 0.2f, h * 0.17f, w * 0.8f, h * 0.62f)
+                else RectF(w * 0.1f, h * 0.12f, w * 0.9f, h * 0.64f)
             "showroom" -> if (wide) RectF(w * 0.2f, h * 0.3f, w * 0.8f, h * 0.8f) else RectF(w * 0.03f, h * 0.33f, w * 0.97f, h * 0.72f)
             "spec_bar" -> if (wide) RectF(w * 0.03f, h * 0.1f, w * 0.6f, h * 0.74f) else RectF(w * 0.03f, h * 0.3f, w * 0.97f, h * 0.64f)
             "dealer_sheet" -> if (wide) RectF(w * 0.03f, h * 0.2f, w * 0.55f, h * 0.7f) else RectF(w * 0.09f, h * 0.185f, w * 0.91f, h * 0.465f)
@@ -297,6 +299,18 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
             "party" -> {
                 fill.shader = LinearGradient(0f, 0f, W, H, c1, c2, Shader.TileMode.CLAMP); c.drawRect(0f, 0f, W, H, fill); fill.shader = null
                 bokeh(c, w, h, t, u, 22, warm = false, alphaK = 0.8f)
+            }
+            // Supermarket shelf card: clean white card, faint diagonal stripes, a red frame with a corner flash and soft red dots.
+            "shelf" -> {
+                fill.shader = RadialGradient(W / 2, H * 0.4f, hypot(W, H) * 0.7f, intArrayOf(0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), lighten(c2, 0.2f)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+                c.drawRect(0f, 0f, W, H, fill); fill.shader = null
+                stroke.reset(); stroke.isAntiAlias = true; stroke.style = Paint.Style.STROKE; stroke.color = brand; stroke.alpha = 14; stroke.strokeWidth = 10 * u
+                var x0 = -H; while (x0 < W) { c.drawLine(x0, H, x0 + H, 0f, stroke); x0 += 70 * u }
+                for (i in 0 until 9) { val px = W * ((i * 0.37f + 0.11f) % 1f); val py = H * ((i * 0.53f + 0.07f + 0.02f * sin(t + i)) % 1f); drawSprite(c, px, py, (26 + 14 * (i % 3)) * u, brand, 0.16f) }
+                fill.color = brand; fill.alpha = 255
+                val bw = 14 * u; c.drawRect(0f, 0f, W, bw, fill); c.drawRect(0f, H - bw, W, H, fill); c.drawRect(0f, 0f, bw, H, fill); c.drawRect(W - bw, 0f, W, H, fill)
+                path.reset(); path.moveTo(W, 0f); path.lineTo(W - W * 0.28f, 0f); path.lineTo(W, W * 0.28f); path.close(); c.drawPath(path, fill)
+                fill.color = 0xFFFACC15.toInt(); path.reset(); path.moveTo(W, W * 0.2f); path.lineTo(W - W * 0.2f, 0f); path.lineTo(W - W * 0.17f, 0f); path.lineTo(W, W * 0.17f); path.close(); c.drawPath(path, fill)
             }
             "sunburst" -> {
                 c.drawColor(c1); c.save(); c.rotate(t * 8f, W / 2, H * 0.5f)
@@ -535,6 +549,20 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
                 if (x.showButton) button(c, W * 0.46f, H * 0.82f - 52 * u, W * 0.48f, 104 * u, u, t, 4)
                 details(c, x.details, W / 2, H - 34 * u, u, t)
             }
+            "shelf_price" -> {
+                // A light accent (gold card) would vanish on the white shelf: the shop name and product name use deep red then.
+                val accentInk = if (isLight(brand)) 0xFFB3121F.toInt() else brand
+                chip(c, x.brand, W / 2, 54 * u, u, t, 0, centred = true, outline = true, colour = accentInk)
+                val square = !wide && W > H * 0.8f
+                val cardW = if (wide) W * 0.34f else if (square) W * 0.5f else W * 0.6f; val cardH = if (wide) H * 0.26f else if (square) H * 0.15f else H * 0.13f
+                val cl = if (wide) W * 0.05f else W * 0.07f; val ct = if (wide) H * 0.34f else H * 0.665f
+                if (x.showPrice) priceCard(c, cl, ct, cardW, cardH, u, t)
+                var y = ct + cardH + 18 * u
+                y = block(c, x.headline, cl, y, if (wide) W * 0.36f else W * 0.6f, 40 * u, typeface(), darken(accentInk, 0.2f), 2, Layout.Alignment.ALIGN_NORMAL, t, 1)
+                block(c, x.description, cl, y + 2 * u, if (wide) W * 0.36f else W * 0.6f, 28 * u, typeface(false), 0xFF374151.toInt(), 2, Layout.Alignment.ALIGN_NORMAL, t, 2, upper = false)
+                if (x.showButton) button(c, if (wide) cl else W * 0.7f, if (wide) H * 0.78f else ct + cardH * 0.2f, if (wide) cardW else W * 0.24f, 84 * u, u, t, 4)
+                details(c, x.details, W / 2, H - 34 * u, u, t, colour = 0xFF374151.toInt())
+            }
             "minimal" -> {
                 val dark = isLight(c1) || d.scene in listOf("studio", "marble")
                 val txt = if (dark) 0xFF111827.toInt() else Color.WHITE
@@ -666,6 +694,38 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
     }
 
     private fun burst(c: Canvas, cx: Float, cy: Float, rad: Float, u: Float, t: Float) = badge(c, cx, cy, rad, u, t)
+
+    /**
+     * Supermarket price card: a tilted rounded card in the accent colour with a yellow rim; the currency and cents are
+     * small and raised, the whole number large ("K 224 .99"). The old price, when set, sits above it struck through.
+     */
+    private fun priceCard(c: Canvas, left: Float, top: Float, width: Float, height: Float, u: Float, t: Float) {
+        val p = d.text.price; if (p.isBlank()) return
+        val e = intro(t, 3); if (e <= 0f) return
+        val m = Regex("^\\s*([^\\d]*?)\\s*([\\d,]+)(?:\\.(\\d{1,2}))?\\s*$").find(p)
+        val cur = m?.groupValues?.get(1)?.trim().orEmpty(); val whole = m?.groupValues?.get(2) ?: p; val cents = m?.groupValues?.get(3).orEmpty()
+        val rim = if (isLight(brand)) 0xFFB3121F.toInt() else 0xFFFACC15.toInt()
+        val inkP = if (isLight(brand)) 0xFF111827.toInt() else Color.WHITE
+        c.save(); c.translate(left + width / 2, top + height / 2); val sc = 0.5f + 0.5f * e + 0.06f * sin(e * PI.toFloat()); c.scale(sc, sc); c.rotate(-4f + sin(t * 1.6f))
+        drawSprite(c, 0f, height * 0.12f, width * 0.6f, Color.BLACK, 0.25f)
+        val rad = height * 0.34f
+        fill.reset(); fill.isAntiAlias = true; fill.color = rim; r.set(-width / 2, -height / 2, width / 2, height / 2); c.drawRoundRect(r, rad, rad, fill)
+        fill.color = brand; val inset = height * 0.08f; r.set(-width / 2 + inset, -height / 2 + inset, width / 2 - inset, height / 2 - inset); c.drawRoundRect(r, rad * 0.8f, rad * 0.8f, fill)
+        tp.reset(); tp.isAntiAlias = true; tp.color = inkP; tp.typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
+        val inner = width - 2 * inset - height * 0.3f
+        var big = height * 0.66f
+        fun widths(): Triple<Float, Float, Float> { tp.textSize = big * 0.42f; val a = if (cur.isBlank()) 0f else tp.measureText(cur) + big * 0.05f; val cc = if (cents.isBlank()) 0f else tp.measureText(".$cents") + big * 0.04f; tp.textSize = big; return Triple(a, tp.measureText(whole), cc) }
+        var (wc, ww, wd) = widths(); while (wc + ww + wd > inner && big > height * 0.25f) { big *= 0.92f; val n = widths(); wc = n.first; ww = n.second; wd = n.third }
+        var x = -(wc + ww + wd) / 2; val base = big * 0.36f
+        if (cur.isNotBlank()) { tp.textSize = big * 0.42f; c.drawText(cur, x, base - big * 0.32f, tp); x += wc }
+        tp.textSize = big; c.drawText(whole, x, base, tp); x += ww + big * 0.04f
+        if (cents.isNotBlank()) { tp.textSize = big * 0.42f; c.drawText(".$cents", x, base - big * 0.32f, tp) }
+        if (d.text.oldPrice.isNotBlank()) {
+            tp.textSize = height * 0.2f; tp.typeface = Typeface.create("sans-serif", Typeface.BOLD); tp.color = 0xFF374151.toInt(); tp.isStrikeThruText = true
+            c.drawText(d.text.oldPrice, -width / 2 + inset, -height / 2 - height * 0.1f, tp); tp.isStrikeThruText = false
+        }
+        c.restore()
+    }
 
     private fun ribbon(c: Canvas, text: String, W: Float, u: Float, t: Float) {
         val e = intro(t, 0)
