@@ -179,6 +179,10 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
   try { const { attachSponsor } = await import("./growth/attribution"); await attachSponsor(uid, { code: p.growth?.code ?? null, token: p.growth?.token ?? null,
     deviceId: p.growth?.deviceId ?? null, ip: p.growth?.ip ?? null, campaignId: p.growth?.campaignId ?? null }); }
   catch (e) { (await import("firebase-functions/v2")).logger.warn("growth attach failed", uid, String(e)); }
+  // Partner onboarding: a partner code typed or scanned at sign-up, or a partner link opened before it, links the customer
+  // to that partner for good (first touch). Never blocks sign-up.
+  try { const { attachPartner } = await import("./franchise/partnerOnboarding"); await attachPartner(uid, { code: p.growth?.code ?? null, token: p.growth?.token ?? null }); }
+  catch (e) { (await import("firebase-functions/v2")).logger.warn("partner attach failed", uid, String(e)); }
   await sendTemplate("ACCOUNT_CREATED", p.msisdn, [p.corporate ? p.fullName : String(profile.firstName ?? p.fullName.split(" ")[0] ?? "there")], uid).catch(() => undefined);
   if (p.role === "SELLER" && profile.lat) {
     const at = { lat: Number(profile.lat), lng: Number(profile.lng) };

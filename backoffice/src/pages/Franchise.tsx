@@ -311,7 +311,11 @@ function Quote({ q }: { q: any }) {
 /* ------------------------------------------------------------------ fee rules */
 
 /** Revenue streams a business component can cover (operating access and commission follow them). */
-const STREAM_LABEL: Record<string, string> = { marketplace: "Marketplace", restaurant: "Restaurants", delivery: "Delivery / rides", parcel: "Parcels", courier: "Courier (line-haul)", advertising: "Advertising", property: "Property sales" };
+const STREAM_LABEL: Record<string, string> = { marketplace: "Marketplace", restaurant: "Restaurant orders (buyer fees)", restaurant_ops: "Restaurant fees (restaurant pays)", delivery: "Delivery", parcel: "Parcels",
+  courier: "Courier (line-haul)", mobility: "Rides and carpool", automotive: "Vehicle sales", advertising: "Advertising", property: "Property" };
+/** The five partner business modules: fixed component ids and streams (server: functions/src/franchise/modules.ts). Prices are set here per country. */
+const MODULE_PRESET = [["restaurants", "Restaurants", ["restaurant"]], ["restaurant_ops", "Restaurant Operations", ["restaurant_ops"]], ["logistics", "Logistics", ["delivery", "parcel", "courier", "mobility"]],
+  ["automotive", "Automotive", ["automotive"]], ["real_estate", "Real Estate", ["property"]]] as const;
 const fromK = (n: unknown) => (n == null || n === "" ? "" : String(Number(n) / 100));
 function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
   const [rules, setRules] = useState<any[] | null>(null);
@@ -400,6 +404,9 @@ function Fees({ territories, sa }: { territories: any[]; sa: boolean }) {
         <div className="field"><label htmlFor="rd">Renewal discount %</label><input id="rd" type="number" min={0} max={50} size={4} value={form.renewalDiscountPct} onChange={(e) => setForm({ ...form, renewalDiscountPct: e.target.value })} /></div>
       </div>
       <h4>Business components (priced per territory, annual)</h4>
+      <p style={{ color: "var(--mute)" }}>Partner business modules are components with fixed ids and streams. Set each module's annual fee per territory; Restaurant Operations is sold with Restaurants.{" "}
+        <button className="link" type="button" onClick={() => setForm({ ...form, components: [...form.components.filter((c: any) => !MODULE_PRESET.some(([id]) => id === c.id) && !c.streams.some((st: string) => MODULE_PRESET.some(([, , ss]) => (ss as readonly string[]).includes(st)))),
+          ...MODULE_PRESET.map(([id, label, streams]) => form.components.find((c: any) => c.id === id) ?? { id, label, active: true, streams: [...streams], mode: "fixed", amount: "", pct: "", byType: Object.fromEntries(TYPES.map((t) => [t, ""])) })] })}>Use the five business modules</button></p>
       {form.components.map((c: any, i: number) => <div key={i} className="toolbar">
         <div className="field"><label>Id</label><input size={10} value={c.id} onChange={(e) => edit("components", i, { id: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") })} /></div>
         <div className="field"><label>Name</label><input size={16} value={c.label} onChange={(e) => edit("components", i, { label: e.target.value })} /></div>

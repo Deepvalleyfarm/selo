@@ -70,6 +70,7 @@ export * from "./franchise/partners";
 export * from "./franchise/quotes";
 export * from "./franchise/commissions";
 export * from "./franchise/succession";
+export * from "./franchise/partnerOnboarding";
 export * from "./country/admin";
 export * from "./country/signup";
 export * from "./country/commerce";

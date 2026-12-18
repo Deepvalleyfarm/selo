@@ -17,6 +17,7 @@
  * Operating access (admin.ts partnerOperatingAccess) also needs an accepted agreement covering the territory.
  */
 import { visibleTo } from "./successionModel";
+import { isModuleId, moduleById, moduleProblems, modulesFromLineIds } from "./modules";
 import { createHash } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
 import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
@@ -47,6 +48,16 @@ const AGR = () => db.collection("franchiseAgreements");
 const TPL = () => db.collection("franchiseAgreementTemplates");
 const superOnly = (req: CallableRequest) => requireScopedAdmin(req, "super_admin" as any);
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+/** Approval in principle: a Super Admin, or a Country Director whose countries include the application's country. */
+async function approver(req: CallableRequest, countryCode: unknown) {
+  const a = await requireScopedAdmin(req, "country_director");
+  if (a.role === "country_director" && !(a.scope ?? []).includes(`country:${String(countryCode ?? "")}`)) throw new HttpsError("permission-denied", "This application is outside your countries.");
+  return a;
+}
+/** Maker-checker: whoever registered a partner in the GFCC can't approve or activate it. */
+function makerChecker(uid: string, app: Record<string, any>) {
+  if (app.registeredBy?.uid && app.registeredBy.uid === uid) throw new HttpsError("permission-denied", "You registered this partner, so another person must approve and activate it.");
+}
 const OPEN = ["SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED", "APPROVED_IN_PRINCIPLE", "AGREEMENT_ACCEPTED"];
 
 export const DEFAULT_REFUND_PROMISE = "This pilot agreement has not yet been approved by SeloNaChipa's legal counsel. If the approved agreement changes your rights or obligations and you choose not to accept it, SeloNaChipa will refund the unused part of your subscription fee.";
@@ -111,6 +122,8 @@ async function reserve(appId: string, uid: string, territoryIds: string[], days:
   });
   return until;
 }
+/** The same reservation a self-service application makes (used by GFCC registration). */
+export const reserveForApplication = (appId: string, uid: string, territoryIds: string[], days: number) => reserve(appId, uid, territoryIds, days);
 async function release(appId: string, territoryIds: string[]) {
   for (const t of territoryIds) {
     const r = db.doc(`territoryReservations/${t}`);
@@ -145,6 +158,8 @@ export const partner_applicationSubmit = onCall(async (req) => {
   // The fees are quoted by the Global Franchise Control Centre rule in force, never typed in: reuse the applicant's live quote
   // for exactly this selection, or price one now. Amounts sent by the browser are ignored.
   const sel = readInput({ ...d, territoryIds });
+  const chosenModules = sel.componentIds.filter(isModuleId);
+  if (chosenModules.length && moduleProblems(chosenModules).length) throw new HttpsError("invalid-argument", moduleProblems(chosenModules).join(" "));
   const given = str(d.quoteRef, 40);
   let quote: Record<string, any> | null = given ? (await db.doc(`franchiseQuotes/${given}`).get()).data() ?? null : null;
   const same = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
@@ -185,7 +200,8 @@ export const partner_applicationMine = onCall(async (req) => {
       subscriptionId: x.subscriptionId, checks: Object.fromEntries(Object.entries(x.checks ?? {}).map(([k, v]: [string, any]) => [k, v.result])),
       infoRequests: (x.infoRequests ?? []).map((r: any) => ({ id: r.id, message: r.message, askedAtMs: r.askedAtMs, response: r.response ?? null })),
       history: (x.history ?? []).map((h: any) => ({ status: h.status, atMs: h.atMs, note: h.public === false ? "" : h.note })), decisionReason: x.decisionReason ?? null,
-      quoteRef: x.quoteRef ?? null, fees: publicFees(x), decisions: x.decisions ?? null, refunds: x.refunds ?? [] }; })
+      quoteRef: x.quoteRef ?? null, fees: publicFees(x), decisions: x.decisions ?? null, refunds: x.refunds ?? [], channel: x.channel ?? "self_service", documents: Object.keys(x.kyc ?? {}),
+      modules: x.modules ?? null }; })
     .sort((a, b) => b.createdAtMs - a.createdAtMs) };
 });
 
@@ -227,17 +243,19 @@ export const partner_applicationWithdraw = onCall(async (req) => {
 const appVisible = async (scope: any, a: any) => scope === null || (await Promise.all((await territoriesById(a.territoryIds)).map((t) => territoryVisible(scope, t)))).some(Boolean);
 
 export const admin_partnerApplications = onCall(async (req) => {
-  const { scope } = await requireScopedAdmin(req, "compliance", "operations", "finance", "analyst");
+  const { scope } = await requireScopedAdmin(req, "compliance", "operations", "finance", "analyst", "country_director");
   const s = await APPS().orderBy("createdAtMs", "desc").limit(300).get();
   const out = [];
   for (const d of s.docs) { const x = d.data(); if (!(await appVisible(scope, x))) continue;
     out.push({ id: d.id, status: x.status, applicant: x.personal?.fullName, business: x.business?.legalName, territoryNames: x.territoryNames, createdAtMs: x.createdAtMs,
-      checks: Object.fromEntries(Object.entries(x.checks ?? {}).map(([k, v]: [string, any]) => [k, v.result])), reservation: x.reservation }); }
+      checks: Object.fromEntries(Object.entries(x.checks ?? {}).map(([k, v]: [string, any]) => [k, v.result])), reservation: x.reservation,
+      channel: x.channel ?? "self_service", registeredBy: x.registeredBy?.email ?? null, modules: x.modules ?? x.selection?.componentIds?.filter(isModuleId) ?? [], flags: x.flags ?? [],
+      countryCode: x.countryCode ?? null, documents: Object.keys(x.kyc ?? {}) }); }
   return { applications: out };
 });
 
 export const admin_partnerApplication = onCall(async (req) => {
-  const { scope } = await requireScopedAdmin(req, "compliance", "operations", "finance", "analyst");
+  const { scope } = await requireScopedAdmin(req, "compliance", "operations", "finance", "analyst", "country_director");
   const a = (await APPS().doc(str(req.data?.applicationId, 60)).get()).data();
   if (!a || !(await appVisible(scope, a))) throw new HttpsError("not-found", "Application not found.");
   const agreement = a.agreementId ? (await AGR().doc(a.agreementId).get()).data() : null;
@@ -260,6 +278,9 @@ export const admin_partnerApplication_check = onCall(async (req) => {
   const app = (await ref.get()).data();
   if (!app || !["SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(app.status)) throw new HttpsError("failed-precondition", "This application isn't under review.");
   await (await import("../growth/tpReferral")).assertNotReferrer(a.uid, app.applicantUid);
+  if (result === "verified" && check === "identity" && !app.kyc?.idDocument) throw new HttpsError("failed-precondition", "The owner hasn't uploaded an ID document yet.");
+  if (result === "verified" && check === "business" && app.business?.entityType !== "individual" && !app.kyc?.businessCertificate)
+    throw new HttpsError("failed-precondition", "The owner hasn't uploaded the business certificate yet.");
   const reference = `chk_${check}_${Date.now().toString(36)}`;
   await ref.update({ [`checks.${check}`]: { result, note, by: a.email, atMs: Date.now(), reference }, status: app.status === "SUBMITTED" ? "UNDER_REVIEW" : app.status, updatedAtMs: Date.now(),
     history: FieldValue.arrayUnion({ status: app.status === "SUBMITTED" ? "UNDER_REVIEW" : app.status, atMs: Date.now(), by: a.email, note: `${check} check ${result}`, public: false }) });
@@ -311,10 +332,11 @@ export const admin_partnerApplication_reject = onCall(async (req) => {
  * Territories are assigned only at activation.
  */
 export const admin_partnerApplication_approve = onCall(async (req) => {
-  const a = await superOnly(req);
   const ref = APPS().doc(str(req.data?.applicationId, 60));
   const app = (await ref.get()).data();
+  const a = await approver(req, app?.countryCode);
   if (!app || !["SUBMITTED", "UNDER_REVIEW"].includes(app.status)) throw new HttpsError("failed-precondition", "Only an application under review can be approved.");
+  makerChecker(a.uid, app);
   const unverified = ["identity", "business", "suitability"].filter((c) => app.checks?.[c]?.result !== "verified");
   if (unverified.length) throw new HttpsError("failed-precondition", `Verify ${unverified.join(", ")} first.`);
   await (await import("../growth/tpReferral")).assertNotReferrer(a.uid, app.applicantUid);
@@ -330,8 +352,10 @@ export const admin_partnerApplication_approve = onCall(async (req) => {
   const negotiated = req.data?.negotiatedNgwee != null;
   if (plan && negotiated && (plan.rejected.length || plan.pending.length)) throw new HttpsError("invalid-argument", "A negotiated fee can't be combined with a partial approval.");
   const orgRef = db.collection("orgs").doc();
-  await orgRef.set({ kind: PARTNER_KIND, name: app.business.legalName, legalName: app.business.legalName, registrationNumber: app.business.registrationNumber, tpin: app.business.tpin,
-    countryCode: app.countryCode, ownerUid: app.applicantUid, payoutMsisdn: app.personal?.msisdn ?? null, status: "onboarding", applicationId: ref.id, support: null, createdBy: a.email, createdAt: FieldValue.serverTimestamp() });
+  await orgRef.set({ kind: PARTNER_KIND, name: app.business.tradingName || app.business.legalName, legalName: app.business.legalName, tradingName: app.business.tradingName || null,
+    entityType: app.business.entityType ?? null, registrationNumber: app.business.registrationNumber, tpin: app.business.tpin, countryCode: app.countryCode, ownerUid: app.applicantUid,
+    payoutMsisdn: app.payoutWallet ?? app.personal?.msisdn ?? null, parentOrgId: app.parentOrgId ?? null, primaryTerritoryId: app.primaryTerritoryId ?? null, billingStartMs: app.billingStartMs ?? null,
+    status: "onboarding", applicationId: ref.id, support: null, createdBy: a.email, createdAt: FieldValue.serverTimestamp() });
   await db.doc(`orgMembers/${orgRef.id}_${app.applicantUid}`).set({ orgId: orgRef.id, uid: app.applicantUid, kind: PARTNER_KIND, role: "owner", territoryIds: approvedTerritories, status: "active",
     addedBy: a.email, createdAt: FieldValue.serverTimestamp() });
   let sub;
@@ -557,16 +581,22 @@ async function schedulesText(subscriptionId: string | null, countryCode: string,
   const inv = sub ? (await db.doc(`franchiseSubscriptions/${subscriptionId}/invoices/${sub.currentInvoiceId}`).get()).data() : null;
   const { currentSchedule } = await import("./commissions");
   const cs = await currentSchedule(countryCode);
-  const subscription = inv ? [...inv.lines.map((l: any) => `${l.name}: ${K(l.amount)} (${l.note})`), ...inv.discounts.map((x: any) => `${x.label}: ${x.amount >= 0 ? "−" : "+"}${K(Math.abs(x.amount))}`),
+  const modules = modulesFromLineIds((sub?.grantedLineIds ?? []) as string[]);
+  const subscription = inv ? [...(modules.length ? [`Business module licences: ${modules.map((m) => moduleById(m)!.label).join(", ")}.`] : []), ...inv.lines.map((l: any) => `${l.name}: ${K(l.amount)} (${l.note})`), ...inv.discounts.map((x: any) => `${x.label}: ${x.amount >= 0 ? "−" : "+"}${K(Math.abs(x.amount))}`),
     inv.negotiated ? `Negotiated annual fee: ${K(inv.negotiated.amount)}` : "", inv.taxNgwee ? `${inv.taxLabel || "Tax"}: ${K(inv.taxNgwee)}` : "", `${inv.termMonths && inv.termMonths !== 12 ? `Total for ${inv.termMonths} months` : "Annual total"}: ${K(inv.totalNgwee)}${inv.quoteRef ? ` (quote ${inv.quoteRef})` : ""}, due by ${new Date(inv.dueMs).toISOString().slice(0, 10)}.`,
     "Renewal, grace and reminders follow the country policy in force."].filter(Boolean).join("\n") : `Territories: ${territoryIds.join(", ")}. Annual fee per the invoice issued with this agreement.`;
   const commission = cs ? [`Schedule ${cs.id}, effective ${new Date(cs.effectiveFromMs).toISOString().slice(0, 10)}.`,
     ...Object.entries(cs.ratesPct).map(([k, v]) => `${k}: ${v}% of qualifying platform revenue`), `Qualifying revenue = platform revenue earned and collected, less ${cs.deductibleCostPct}% deductible costs.`,
     cs.parentOverrideEnabled ? `Parent territory override: ${cs.parentOverridePct}% of a subordinate territory's qualifying revenue when another partner runs it, paid by SeloNaChipa.` : "No parent override.",
-    `Earnings are held ${cs.holdDays} days before approval; refunds and reversals are deducted proportionately. Minimum payout ${K(cs.minPayoutNgwee)}.`].join("\n")
+    `Earnings are held ${cs.holdDays} days before approval; refunds and reversals are deducted proportionately. Minimum payout ${K(cs.minPayoutNgwee)}.`,
+    // Partner onboarding: referral commission on customers linked to the partner, and how it ranks against territory commission.
+    "Referral commission: on transactions of customers who joined with the partner's code, link or QR code, the partner earns, for streams in the business modules it holds, " +
+      Object.entries({ ...cs.ratesPct, ...(cs.referralRatesPct ?? {}) }).map(([k, v]) => `${k} ${Number(v)}%`).join(", ") + " of qualifying platform revenue, for as long as this agreement is in force.",
+    `Each fee is credited to the partner of the customer who pays it. One partner share per revenue line: a referral share takes precedence over a territory share; the territory partner then keeps ${Number(cs.territoryShareWhenReferredPct ?? 0)}% of its territory share.`,
+    `Referral commission follows the same hold, reversal, withholding tax (${cs.withholdingTaxPct}%) and payout rules as territory commission.`].join("\n")
     : "No commission schedule is in force yet.";
   return { subscription, commission, commissionScheduleId: cs?.id ?? null, subscriptionSnapshot: inv ? { invoiceNumber: inv.number, totalNgwee: inv.totalNgwee, currency: inv.currency } : null,
-    commissionSnapshot: cs ? { id: cs.id, ratesPct: cs.ratesPct, parentOverridePct: cs.parentOverrideEnabled ? cs.parentOverridePct : 0, holdDays: cs.holdDays } : null };
+    commissionSnapshot: cs ? { id: cs.id, ratesPct: cs.ratesPct, parentOverridePct: cs.parentOverrideEnabled ? cs.parentOverridePct : 0, holdDays: cs.holdDays, referralRatesPct: cs.referralRatesPct ?? {}, territoryShareWhenReferredPct: cs.territoryShareWhenReferredPct ?? 0 } : null };
 }
 
 /** Write a new agreement for acceptance. Never edits an existing one: a variation is a new record that supersedes it once accepted. */
@@ -733,6 +763,7 @@ export const admin_partner_activate = onCall(async (req) => {
   const ref = APPS().doc(str(req.data?.applicationId, 60));
   const app = (await ref.get()).data();
   if (!app || !["APPROVED_IN_PRINCIPLE", "AGREEMENT_ACCEPTED"].includes(app.status)) throw new HttpsError("failed-precondition", "This application isn't ready for activation.");
+  makerChecker(a.uid, app);
   const agr = (await AGR().doc(app.agreementId).get()).data();
   if (!agr || agr.status !== "ACCEPTED") throw new HttpsError("failed-precondition", "The partner must accept the agreement before activation.");
   const unverified = ["identity", "business", "suitability"].filter((c) => app.checks?.[c]?.result !== "verified");
@@ -759,10 +790,12 @@ export const admin_partner_activate = onCall(async (req) => {
   await AGR().doc(app.agreementId).update({ status: "ACTIVE", approvedBy: a.email, startMs: sub.startMs ?? Date.now(), expiryMs: sub.expiresMs ?? null });
   await ref.update({ status: "ACTIVATED", updatedAtMs: Date.now(), history: FieldValue.arrayUnion({ status: "ACTIVATED", atMs: Date.now(), by: a.email, note: "Partner activated" }) });
   await release(ref.id, app.territoryIds);
+  // Modules and streams locked from the granted subscription lines, the referral code, and adopted customers (orphan policy).
+  const extras = await (await import("./partnerOnboarding")).onPartnerActivated(app.orgId, a.email);
   await notify(app.applicantUid, "Welcome, Territory Partner", "Your partner account is active. Sign in to the partner portal.", "FRANCHISE").catch(() => undefined);
   await (await import("../growth/tpReferral")).tpStageChanged(app.applicantUid, "ACTIVATED", { orgId: app.orgId }).catch(() => undefined);
   await audit(a, "franchise.partner_activate", `orgs/${app.orgId}`, { status: "onboarding" }, { status: "active", paid, arrangement: paid ? null : arrangement }, ip(req));
-  return { ok: true, operatingAccessStartsOnPayment: !paid, handedOverBySuccession: viaSuccession };
+  return { ok: true, operatingAccessStartsOnPayment: !paid, handedOverBySuccession: viaSuccession, referralCode: extras?.code ?? null, modules: extras?.modules ?? null };
 });
 
 /** Interim (recommendation 8): a Super Admin creates a partner organisation directly. It still needs an accepted agreement and a paid subscription to operate. */

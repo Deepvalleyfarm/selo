@@ -4,12 +4,13 @@ import { useSession } from "../lib/session";
 import { Page, Panel, Table, useAction } from "../lib/ui";
 import { AreaPicker, areaLabel, useHierarchy } from "./franchise/AreaPicker";
 
-const ROLES = ["super_admin", "operations", "finance", "compliance", "support", "moderator", "analyst", "dispatcher"];
+const ROLES = ["super_admin", "operations", "finance", "compliance", "support", "moderator", "analyst", "dispatcher", "country_director"];
 const WHAT: Record<string, string> = {
   super_admin: "Everything, including admin users and IP allow-list", operations: "Zones, riders, dispatch, incidents, notifications",
   finance: "Escrow, payout retries, refunds, Social Fund claims, config", compliance: "KYC approvals, suspensions, documents",
   support: "User lookup, manual PIN recovery, disputes", moderator: "Listings, adverts, categories, SeloWizard prompts", analyst: "Read-only dashboards and exports",
   dispatcher: "Riders & live map only: rider positions, trails and (audited) phone numbers",
+  country_director: "Partner onboarding for their countries: register partners and approve them in principle (always limited to whole countries)",
 };
 
 export default function Admins() {
@@ -20,7 +21,7 @@ export default function Admins() {
   const [scope, setScope] = useState<string[]>([]);
   const h = useHierarchy();
   // Roles whose area-limited pages exist (live map, demand, franchise). Other roles stay global.
-  const scopable = ["operations", "finance", "analyst", "compliance", "dispatcher"].includes(f.role);
+  const scopable = ["operations", "finance", "analyst", "compliance", "dispatcher", "country_director"].includes(f.role);
   const { busy, run, Msg } = useAction();
   const sa = admin?.role === "super_admin";
   return <Page title="Admin users" sub="Roles are Firebase custom claims · enforce MFA and the IP allow-list in Firebase Authentication settings">

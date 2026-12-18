@@ -31,6 +31,7 @@ import { geoData, resolveZoneAt } from "../geozones/store";
 import { areaChain, requireScopedAdmin } from "./scope";
 import { assignmentInForce, partnerOperatingAccess, PARTNER_KIND } from "./admin";
 import { can } from "./partnerModel";
+import { applyPrecedence, referralLines, type PayerRole, type ReferralLine } from "./modules";
 import {
   commissionLines, coversStream, DEFAULT_SCHEDULE, reversalAmount, revenueStreams, scheduleAt, scheduleProblems, STREAMS, territoryFor,
   type CommissionSchedule, type Stream,
@@ -73,7 +74,10 @@ function readSchedule(d: any, countryCode: string, fromMs: number): CommissionSc
     deductibleCostPct: n(d?.deductibleCostPct, DEFAULT_SCHEDULE.deductibleCostPct), parentOverridePct: n(d?.parentOverridePct, DEFAULT_SCHEDULE.parentOverridePct),
     parentOverrideEnabled: d?.parentOverrideEnabled === undefined ? DEFAULT_SCHEDULE.parentOverrideEnabled : !!d.parentOverrideEnabled,
     holdDays: n(d?.holdDays, DEFAULT_SCHEDULE.holdDays), minPayoutNgwee: n(d?.minPayoutNgwee, DEFAULT_SCHEDULE.minPayoutNgwee),
-    withholdingTaxPct: n(d?.withholdingTaxPct, DEFAULT_SCHEDULE.withholdingTaxPct) };
+    withholdingTaxPct: n(d?.withholdingTaxPct, DEFAULT_SCHEDULE.withholdingTaxPct),
+    // Referral basis: blank = the territory rate for that stream; the territory partner's share on referred lines (default 0).
+    referralRatesPct: Object.fromEntries(Object.entries((d?.referralRatesPct ?? {}) as Record<string, unknown>).filter(([, v]) => v !== "" && v != null).map(([k, v]) => [k, Number(v)])),
+    territoryShareWhenReferredPct: n(d?.territoryShareWhenReferredPct, 0) };
 }
 
 export const admin_commissionSchedules = onCall(async (req) => {
@@ -142,6 +146,8 @@ async function locate(r: Record<string, any>): Promise<{ sourceKind: string; sou
   }
   if (!r.orderId) return null;
   const id = String(r.orderId);
+  // Rides, carpools and vehicle sales carry no territory stamp (yet): they earn on the referral basis only.
+  if (r.kind === "trip" || r.kind === "carpool" || r.kind === "vehicle") return { sourceKind: String(r.kind), sourceId: id, point: null, isRestaurant: false };
   if (r.kind === "parcel" || r.source === "parcel_fees" || r.source === "linehaul_margin") {
     const p = (await db.doc(`parcels/${id}`).get()).data();
     if (p) return { sourceKind: "parcel", sourceId: id, point: isPt(p.pickup) ? { lat: Number(p.pickup.lat), lng: Number(p.pickup.lng) } : null, isRestaurant: false };
@@ -176,8 +182,9 @@ export async function processRevenue(revenueId: string, r: Record<string, any>, 
   const chain = res ? areaChain(h as any, { zoneId: res.zoneId, cityId: res.cityId }) : [];
   const ts = chain.length ? (await db.collection("territories").where("status", "==", "active").get()).docs.map((d) => ({ id: d.id, ...d.data() }) as any) : [];
   const t = territoryFor(chain, ts);
-  const countryCode = t?.countryCode ?? chain.find((k) => k.startsWith("country:"))?.slice(8) ?? "ZM";
-  const sched0 = t ? await currentSchedule(countryCode, nowMs) : null;
+  const countryCode = t?.countryCode ?? (typeof r.countryCode === "string" && /^[A-Z]{2}$/.test(r.countryCode) ? r.countryCode : null) ?? chain.find((k) => k.startsWith("country:"))?.slice(8) ?? "ZM";
+  const schedAny = await currentSchedule(countryCode, nowMs);
+  const sched0 = t ? schedAny : null;
   // Real Estate: the partner's share of the sale commission was locked on the transaction (no cost deduction: it is net commission).
   const sched = sched0 && r.source === "property_sales"
     ? { ...sched0, ratesPct: { ...sched0.ratesPct, property: Math.max(0, Math.min(100, Number(r.partnerSharePct ?? 0))) }, deductibleCostPct: 0 } : sched0;
@@ -185,7 +192,18 @@ export async function processRevenue(revenueId: string, r: Record<string, any>, 
   const total = Object.values(streams).reduce((a, v) => a + Math.max(0, v ?? 0), 0);
   const op = t ? await operatorOf(t.id, nowMs) : null;
   const parent = t?.parentTerritoryId ? await operatorOf(t.parentTerritoryId, nowMs) : null;
-  const lines = t && sched && op ? commissionLines(streams, sched, op, parent) : [];
+  const territoryLines = t && sched && op ? commissionLines(streams, sched, op, parent) : [];
+  // Referral basis (partner onboarding): the partner each paying customer is linked to; one partner share per line.
+  const parties = await partiesOf(r, where);
+  const customerUids = [...new Set(Object.values(parties).filter((u): u is string => !!u))];
+  const { programme, referralContext } = await import("./partnerOnboarding");
+  const prog = await programme(countryCode);
+  let referral: ReferralLine[] = [];
+  if (prog.commissionEnabled && schedAny && customerUids.length) {
+    const ctx = await referralContext(customerUids, nowMs);
+    referral = referralLines({ source: r.source, streams, parties, countryCode, schedule: schedAny, links: ctx.links, partners: ctx.partners, atMs: nowMs, propertySharePct: r.partnerSharePct ?? null });
+  }
+  const lines = applyPrecedence(territoryLines, referral, schedAny?.territoryShareWhenReferredPct ?? 0);
   const qualifying = sched ? Math.floor(total * (100 - sched.deductibleCostPct) / 100) : total;
   const holdUntil = nowMs + (sched?.holdDays ?? 14) * DAY;
   const disputed = where ? await sourceState(where.sourceKind, where.sourceId) === "disputed" : false;
@@ -194,7 +212,8 @@ export async function processRevenue(revenueId: string, r: Record<string, any>, 
     if (ev.exists) return "duplicate";
     tx.create(EVENTS().doc(revenueId), { revenueId, source: r.source ?? null, sourceKind: where?.sourceKind ?? null, sourceId: where?.sourceId ?? null, amountNgwee: amount,
       streams, qualifyingNgwee: qualifying, territoryId: t?.id ?? null, countryCode, chain, operatorOrgId: op?.orgId ?? null, operatorHasAccess: !!op?.hasAccess,
-      parentTerritoryId: t?.parentTerritoryId ?? null, scheduleId: sched?.id ?? null, lines: lines.length, operatorStreams: op?.streams ?? null,
+      parentTerritoryId: t?.parentTerritoryId ?? null, scheduleId: sched?.id ?? null, lines: lines.length + referral.length, operatorStreams: op?.streams ?? null,
+      customerUids, referralOrgIds: [...new Set(referral.map((l) => l.orgId))],
       notSubscribedStreams: op?.orgId && op.hasAccess ? (Object.keys(streams) as Stream[]).filter((k) => Number(streams[k]) > 0 && !coversStream(op, k)) : [],
       reason: !where?.point ? "no_location" : !t ? "no_territory" : !sched ? "no_schedule" : !op?.orgId ? "platform_managed" : !op.hasAccess ? `no_access`
         : (Object.keys(streams) as Stream[]).some((k) => Number(streams[k]) > 0 && coversStream(op, k)) ? "ok" : "component_not_subscribed", atMs: nowMs });
@@ -204,13 +223,40 @@ export async function processRevenue(revenueId: string, r: Record<string, any>, 
         scheduleId: sched!.id, countryCode, status, reversedNgwee: 0, availableAtMs: holdUntil, createdAtMs: nowMs, history: [{ status, atMs: nowMs, by: "system" }] });
       earn(tx, l.orgId, { accrued: l.amountNgwee, [status]: l.amountNgwee }, { countryCode });
     }
-    return lines.length ? "earned" : "stamped";
+    for (const l of referral) {
+      const status = disputed ? "held" : "pending";
+      tx.create(COMM().doc(`${revenueId}_r_${l.stream}`), { ...l, revenueId, sourceKind: where!.sourceKind, sourceId: where!.sourceId, scheduleId: schedAny!.id, countryCode, status,
+        reversedNgwee: 0, availableAtMs: nowMs + (schedAny?.holdDays ?? 14) * DAY, createdAtMs: nowMs, history: [{ status, atMs: nowMs, by: "system" }] });
+      earn(tx, l.orgId, { accrued: l.amountNgwee, [status]: l.amountNgwee }, { countryCode });
+    }
+    return lines.length + referral.length ? "earned" : "stamped";
   });
 }
 
 /* ------------------------------------------------------------------ reversals, holds, approvals */
 
+const SOURCE_COLL: Record<string, string> = { trip: "trips", carpool: "carpoolSeats", vehicle: "vehicleOrders" };
+/** The customers on a revenue record, by the role that pays each stream (modules.payerOf). */
+export async function partiesOf(r: Record<string, any>, where: { sourceKind: string; sourceId: string } | null): Promise<Partial<Record<PayerRole, string | null>>> {
+  if (!where) return {};
+  const get = async (path: string) => (await db.doc(path).get()).data() ?? {};
+  switch (where.sourceKind) {
+    case "order": { const o = await get(`orders/${where.sourceId}`); return { buyer: o.buyerUid ?? null, seller: o.sellerUid ?? null, rider: o.riderUid ?? null }; }
+    case "parcel": { const p = await get(`parcels/${where.sourceId}`); return { sender: p.senderUid ?? null, rider: p.riderUid ?? null }; }
+    case "trip": { const t = await get(`trips/${where.sourceId}`); return { passenger: t.passengerUid ?? null, driver: t.riderUid ?? null }; }
+    case "carpool": { const c = await get(`carpoolSeats/${where.sourceId}`); return { passenger: c.passengerUid ?? null, driver: c.driverUid ?? null }; }
+    case "vehicle": { const v = await get(`vehicleOrders/${where.sourceId}`); return { buyer: v.buyerUid ?? null, seller: v.dealerUid ?? null }; }
+    case "property": { const t = await get(`propertyTxns/${where.sourceId}`); return { buyer: t.buyerUid ?? null, seller: t.sellerUid ?? null }; }
+    case "promotion": { const p = await get(`promotions/${where.sourceId}`); return { seller: r.sellerUid ?? p.sellerUid ?? null }; }
+    default: return {};
+  }
+}
+
 async function sourceState(kind: string, id: string): Promise<"settled" | "disputed" | "reversed" | "open"> {
+  if (SOURCE_COLL[kind]) {
+    const st = String((await db.doc(`${SOURCE_COLL[kind]}/${id}`).get()).get("status") ?? "");
+    return st === "DISPUTED" ? "disputed" : ["REFUNDED", "CANCELLED"].includes(st) ? "reversed" : "settled";
+  }
   if (kind === "property") {
     const s = String((await db.doc(`propertyTxns/${id}`).get()).get("status") ?? "");
     return s === "DISPUTED" ? "disputed" : ["REFUNDED", "CANCELLED"].includes(s) ? "reversed" : ["SETTLED", "PARTLY_REFUNDED"].includes(s) ? "settled" : "open";
@@ -245,6 +291,23 @@ export async function reverseSource(sourceId: string, fraction: number, reason: 
     });
   }
   return reversed;
+}
+
+/** Reverse one commission line in full (an attribution corrected for fraud). Never touches a line already paid. */
+export async function reverseLine(lineId: string, reason: string, nowMs = Date.now()) {
+  const ref = COMM().doc(lineId), revRef = COMM().doc(`corr_rev_${lineId}`);
+  return db.runTransaction(async (tx) => {
+    const [cur, done] = await Promise.all([tx.get(ref), tx.get(revRef)]);
+    const c = cur.data();
+    if (!c || done.exists || !["pending", "held"].includes(c.status)) return 0;
+    const amt = c.amountNgwee - (c.reversedNgwee ?? 0);
+    if (amt <= 0) return 0;
+    tx.create(revRef, { kind: "reversal", reverses: lineId, orgId: c.orgId, territoryId: c.territoryId ?? null, stream: c.stream, sourceKind: c.sourceKind, sourceId: c.sourceId, revenueId: c.revenueId,
+      amountNgwee: -amt, fraction: 1, reason, countryCode: c.countryCode ?? null, status: "applied", createdAtMs: nowMs });
+    tx.update(ref, { reversedNgwee: c.amountNgwee, status: "reversed", history: FieldValue.arrayUnion({ status: "reversed", atMs: nowMs, by: "system", reason }) });
+    earn(tx, c.orgId, { [bucketOf(c.status)!]: -amt, reversed: amt });
+    return amt;
+  });
 }
 
 /** A negative platformRevenue record (promotion refund): reverse the refunded share of what that source earned. */

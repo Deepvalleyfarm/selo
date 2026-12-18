@@ -4,6 +4,7 @@ import { auth, storage } from "../../lib/firebase";
 import { call, download, K, signOutNow, when } from "../api";
 import { Msg, Pill, useMsg } from "../components";
 import { QuoteTable } from "../../lib/QuoteTable";
+import QRCode from "qrcode";
 
 /**
  * Territory Partner portal (franchise Phases 5–6) inside the Business portal: same SeloNaChipa number and PIN.
@@ -13,7 +14,9 @@ const day = (ms?: number | null) => (ms ? new Date(ms).toLocaleDateString("en-GB
 const APP_STATUS: Record<string, string> = { SUBMITTED: "Submitted", UNDER_REVIEW: "Under review", INFO_REQUESTED: "We need more information", APPROVED_IN_PRINCIPLE: "Approved in principle — accept the agreement",
   AGREEMENT_ACCEPTED: "Agreement accepted — pay the first invoice", ACTIVATED: "Active", REJECTED: "Not approved", WITHDRAWN: "Withdrawn", DECLINED: "Declined by you" };
 const CLOSED = ["ACTIVATED", "REJECTED", "WITHDRAWN", "DECLINED"];
-const STREAM_LABEL: Record<string, string> = { marketplace: "Marketplace", restaurant: "Restaurants", delivery: "Delivery / rides", parcel: "Parcels", courier: "Courier", advertising: "Advertising", property: "Property sales" };
+const STREAM_LABEL: Record<string, string> = { marketplace: "Marketplace", restaurant: "Restaurant orders", restaurant_ops: "Restaurant fees", delivery: "Delivery", parcel: "Parcels", courier: "Courier",
+  mobility: "Rides", automotive: "Vehicle sales", advertising: "Advertising", property: "Property" };
+const MODULE_LABEL: Record<string, string> = { restaurants: "Restaurants", restaurant_ops: "Restaurant Operations", logistics: "Logistics", automotive: "Automotive", real_estate: "Real Estate" };
 const streamList = (xs: string[]) => xs.map((x) => STREAM_LABEL[x] ?? x).join(", ");
 
 /** Home-screen block: partner organisations, applications in progress, and the way to apply. */
@@ -42,6 +45,7 @@ function Application({ a, reload }: { a: any; reload: () => void }) {
     <div className="small mute">Submitted {day(a.createdAtMs)}{a.reservation?.expiresMs && !["ACTIVATED", "REJECTED", "WITHDRAWN"].includes(a.status) ? ` · territory held until ${day(a.reservation.expiresMs)}` : ""}</div>
     <div className="small">Checks: identity {a.checks.identity}, business {a.checks.business}, suitability {a.checks.suitability}</div>
     {a.decisionReason && <div className="banner err">{a.decisionReason}</div>}
+    {a.channel === "gfcc" && ["SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(a.status) && <RegisteredDocuments a={a} reload={reload} />}
     {pendingInfo && <div className="stack"><div className="banner">{pendingInfo.message}</div>
       <textarea rows={3} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Your answer" />
       <button className="btn sm" onClick={() => run(async () => { await call("partner_applicationRespond", { applicationId: a.id, infoRequestId: pendingInfo.id, response: answer }); reload(); }, "Sent.")}>Send answer</button></div>}
@@ -50,6 +54,16 @@ function Application({ a, reload }: { a: any; reload: () => void }) {
     {a.status === "APPROVED_IN_PRINCIPLE" && <button className="link" onClick={() => confirm("Decline the appointment? The subscription fee you paid with the application is refunded; the processing fee is not.") && run(async () => { await call("partner_applicationDecline", { applicationId: a.id }); reload(); }, "Declined. Any subscription fee paid is being refunded.")}>Decline the appointment</button>}
     {["SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(a.status) && <button className="link" onClick={() => confirm("Withdraw this application? The territory hold is released and any subscription fee paid is refunded (the processing fee is not).") && run(async () => { await call("partner_applicationWithdraw", { applicationId: a.id }); reload(); }, "Withdrawn.")}>Withdraw</button>}
     <details><summary className="small">History</summary>{a.history.map((h: any, i: number) => <div key={i} className="small">{when(h.atMs)} · {APP_STATUS[h.status] ?? h.status}{h.note ? ` — ${h.note}` : ""}</div>)}</details>
+    <Msg m={m} /></div>;
+}
+
+/** A partner registered by SeloNaChipa (GFCC) uploads its own ID and business documents here, from its own account. */
+function RegisteredDocuments({ a, reload }: { a: any; reload: () => void }) {
+  const { m, run } = useMsg();
+  const docs: [string, string][] = [["idDocument", "Your ID (NRC or passport)"], ["businessCertificate", "Business registration certificate"], ["selfie", "A photo of you"]];
+  return <div className="stack"><div className="small">SeloNaChipa registered you as a partner{a.modules?.length ? ` for ${a.modules.map((x: string) => MODULE_LABEL[x] ?? x).join(", ")}` : ""}. Upload your documents so compliance can verify you.</div>
+    {docs.map(([k, label]) => <label key={k} className="row between small"><span>{label} {a.documents?.includes(k) ? "✓ uploaded" : ""}</span>
+      <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) run(async () => { const path = await upload(k, f); await call("partner_applicationDocuments", { applicationId: a.id, kyc: { [k]: path } }); reload(); }, "Uploaded."); }} /></label>)}
     <Msg m={m} /></div>;
 }
 
@@ -167,6 +181,7 @@ function Apply({ onDone }: { onDone: () => void }) {
 /* ------------------------------------------------------------------ workspace */
 
 const NAV: [string, string, string][] = [["overview", "Overview", "view_territories"], ["agreements", "Agreement", "view_territories"], ["subscription", "Subscription", "view_subscription"],
+  ["customers", "My customers", "view_territories"], ["referral", "Referral code & QR", "view_territories"],
   ["earnings", "Earnings & payouts", "view_earnings"], ["team", "Team", "manage_team"], ["profile", "Support contacts", "edit_profile"]];
 
 export function PartnerWorkspace({ orgId, onBack }: { orgId: string; onBack: () => void }) {
@@ -185,6 +200,7 @@ export function PartnerWorkspace({ orgId, onBack }: { orgId: string; onBack: () 
     <section className="main">
       {o.org.status === "onboarding" && <div className="banner">Onboarding: accept your agreement and pay the first invoice. SeloNaChipa then activates your territory.</div>}
       {page === "overview" && <Overview {...ws} />}{page === "agreements" && <Agreements {...ws} />}{page === "subscription" && <Subscription {...ws} />}
+      {page === "customers" && <Customers {...ws} />}{page === "referral" && <Referral {...ws} />}
       {page === "earnings" && <Earnings {...ws} />}{page === "team" && <TeamPage {...ws} />}{page === "profile" && <Profile {...ws} />}
     </section></div>;
 }
@@ -200,6 +216,55 @@ function Overview({ o }: Ws) {
       <div className="small mute">{Object.entries(o.performance.byStream).map(([k, v]) => `${k} ${K(v as number)}`).join(" · ") || "No revenue yet."}</div></div>}
     {o.earnings && <div className="card"><b>Earnings</b><div className="grid3"><div><div className="small mute">Pending (hold period)</div><b>{K(o.earnings.pendingNgwee)}</b></div>
       <div><div className="small mute">Withdrawable</div><b>{K(o.earnings.withdrawableNgwee)}</b></div><div><div className="small mute">Paid to you</div><b>{K(o.earnings.paidNgwee)}</b></div></div></div>}
+  </div>;
+}
+
+/**
+ * My customers: people who joined with your code, link or QR. Names and masked numbers only; nothing here can be exported.
+ * A field agent sees the customers they signed up; support searches one at a time; finance sees totals.
+ */
+function Customers({ orgId }: Ws) {
+  const [d, setD] = useState<any>(null), [q, setQ] = useState(""), [open, setOpen] = useState<any>(null);
+  const { m, run } = useMsg();
+  const load = (search = "") => call("partner_customers", { orgId, search }).then(setD).catch((e) => setD({ error: e.message }));
+  useEffect(() => { load(); }, [orgId]);
+  if (!d) return <p>Loading…</p>;
+  if (d.error) return <p className="banner err">{d.error}</p>;
+  return <div className="stack"><h2>My customers</h2>
+    <div className="grid3"><div className="card"><div className="small mute">Customers linked to you</div><b>{d.total}</b></div>
+      <div className="card"><div className="small mute">Active</div><b>{d.byStatus.active}</b></div><div className="card"><div className="small mute">Being reviewed</div><b>{d.byStatus.review}</b></div></div>
+    <p className="small mute">Customers who signed up with your partner code, link or QR code. You see their name and the last digits of their number so you can support them. Customer data can't be downloaded or exported.</p>
+    {d.role !== "finance" && <div className="row"><input placeholder={d.role === "support" ? "Name or last 3 digits" : "Search by name or last digits"} value={q} onChange={(e) => setQ(e.target.value)} />
+      <button className="btn sm" onClick={() => load(q)}>Search</button></div>}
+    {d.note && <div className="banner">{d.note}</div>}
+    {d.customers.length > 0 && <table className="table"><thead><tr><th>Name</th><th>Number</th><th>Joined as</th><th>Since</th><th>How</th><th>Signed up by</th><th>Status</th></tr></thead>
+      <tbody>{d.customers.map((c: any) => <tr key={c.uid} onClick={() => run(async () => setOpen(await call("partner_customerActivity", { orgId, uid: c.uid })), "")} style={{ cursor: "pointer" }}>
+        <td>{c.name}</td><td>{c.phone}</td><td>{String(c.role).toLowerCase()}</td><td>{day(c.sinceMs)}</td><td>{String(c.method).replace("_", " ")}</td><td>{c.staffName ?? ""}</td><td>{c.status}</td></tr>)}</tbody></table>}
+    {open && <div className="card stack"><div className="row between"><b>{open.customer.name} · {open.customer.phone}</b><button className="link" onClick={() => setOpen(null)}>Close</button></div>
+      {open.activity.length ? open.activity.map((x: any, i: number) => <div key={i} className="row between small"><span>{day(x.createdAtMs)} · {STREAM_LABEL[x.stream] ?? x.stream}</span>
+        <span>{x.amountNgwee != null ? K(x.amountNgwee) : ""} · {x.status}</span></div>) : <p className="small mute">No commission from this customer yet.</p>}</div>}
+    <Msg m={m} /></div>;
+}
+
+/** Referral code, link and QR code. Field agents get their own code so the customers they sign up are shown as theirs. */
+function Referral({ orgId }: Ws) {
+  const [d, setD] = useState<any>(null), [qr, setQr] = useState<string | null>(null);
+  useEffect(() => { call("partner_referralKit", { orgId }).then(async (r: any) => { setD(r); const link = (r.mine ?? r)?.link; if (link) setQr(await QRCode.toDataURL(link, { width: 480, margin: 2 })); }).catch((e) => setD({ error: e.message })); }, [orgId]);
+  if (!d) return <p>Loading…</p>;
+  if (d.error) return <p className="banner err">{d.error}</p>;
+  if (!d.code) return <div className="stack"><h2>Referral code & QR</h2><p className="banner">{d.note}</p></div>;
+  const k = d.mine ?? d;
+  return <div className="stack"><h2>Referral code & QR</h2>
+    <p className="small mute">Anyone who signs up with this code, link or QR code — buyers, sellers, riders, drivers and agents — is linked to you for good, and you earn on their transactions in your business modules{d.modules ? ` (${d.modules.map((x: string) => MODULE_LABEL[x] ?? x).join(", ")})` : ""}. The first code a person uses counts; later codes are ignored.</p>
+    <div className="card stack" style={{ alignItems: "center" }}>
+      <div style={{ font: "600 28px ui-monospace, monospace", letterSpacing: 2 }}>{k.display}</div>
+      {qr && <img src={qr} alt={`QR code for ${k.link}`} width={240} height={240} />}
+      <div className="small"><a href={k.link} target="_blank" rel="noreferrer">{k.link}</a></div>
+      <div className="row">{qr && <a className="btn sm" href={qr} download={`SeloNaChipa-partner-${k.code}.png`}>Download QR (PNG)</a>}
+        <button className="btn sm out" onClick={() => navigator.clipboard?.writeText(k.link)}>Copy link</button></div>
+      {d.mine && <div className="small mute">This is your own field-agent code. The organisation code is {d.display}.</div>}
+    </div>
+    <div className="card"><b>Last 30 days</b><div className="grid3"><div><div className="small mute">Link opened</div><b>{d.funnel30d.clicks}</b></div><div><div className="small mute">New customers</div><b>{d.funnel30d.signups}</b></div></div></div>
   </div>;
 }
 

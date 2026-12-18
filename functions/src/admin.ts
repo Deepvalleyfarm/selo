@@ -241,6 +241,9 @@ export const admin_setRole = onCall(async (req) => {
     if (v.problems.length) throw new HttpsError("invalid-argument", v.problems.join(" "));
     scope = v.scope;
   }
+  // A Country Director approves partners in principle for whole countries, so the role is always limited to countries.
+  if (role === "country_director" && !(scope?.length && scope.every((k) => k.startsWith("country:"))))
+    throw new HttpsError("invalid-argument", "Limit a Country Director to one or more countries (country areas only).");
   const user = await getAuth().getUserByEmail(email).catch(() => getAuth().createUser({ email }));
   const before = (await db.doc(`admins/${user.uid}`).get()).data() ?? null;
   // Firebase Auth is shared with Mabala: keep its claims (e.g. Mabala's own role) and change only `admin` (+ adminScoped).

@@ -97,17 +97,36 @@ export function renderAgreement(a: { title: string; version: string; legalEntity
 
 /* ------------------------------------------------------------------ commissions (spec §5, tests 59–60, 63) */
 
-export type CoreStream = "marketplace" | "restaurant" | "delivery" | "parcel" | "courier" | "advertising";
+/**
+ * restaurant = buyer-side fees on restaurant orders; restaurant_ops = the restaurant's own platform fees (it is the payer);
+ * automotive = vehicle sale commission and fees; mobility = passenger trip and carpool platform fees.
+ */
+export type CoreStream = "marketplace" | "restaurant" | "restaurant_ops" | "delivery" | "parcel" | "courier" | "mobility" | "automotive" | "advertising";
 /**
  * "property" (Real Estate sale commission) is not a schedule stream: its partner share is set per country in the Real Estate
  * fees (re.share.growth_partner_pct), locked on the sale when the offer was accepted, and passed on the revenue record.
  */
 export type Stream = CoreStream | "property";
-export const STREAMS: CoreStream[] = ["marketplace", "restaurant", "delivery", "parcel", "courier", "advertising"];
+export const STREAMS: CoreStream[] = ["marketplace", "restaurant", "restaurant_ops", "delivery", "parcel", "courier", "mobility", "automotive", "advertising"];
+/**
+ * restaurant_ops was split out of restaurant (seller-side restaurant fees). A schedule saved before the split has no
+ * restaurant_ops rate and keeps paying it at its restaurant rate, so no partner's earnings change.
+ */
+const RATE_FALLBACK: Partial<Record<Stream, Stream>> = { restaurant_ops: "restaurant" };
+export const rateFor = (rates: Partial<Record<Stream, number>> | undefined, stream: Stream) => {
+  const r = rates?.[stream];
+  if (r != null && Number.isFinite(Number(r))) return Number(r);
+  const f = RATE_FALLBACK[stream];
+  return f != null && rates?.[f] != null ? Number(rates[f]) : 0;
+};
 
 export interface CommissionSchedule {
   id: string; countryCode: string; effectiveFromMs: number; effectiveToMs: number | null; status: "active" | "retired";
   ratesPct: Record<CoreStream, number> & { property?: number }; // partner share of qualifying revenue, per stream
+  /** Referral basis: the share paid to the partner a customer is linked to, per stream. Missing = the territory rate. */
+  referralRatesPct?: Partial<Record<Stream, number>>;
+  /** When a referral partner wins a line, the territory partner keeps this % of its own territory line (0 = nothing). */
+  territoryShareWhenReferredPct?: number;
   deductibleCostPct: number;                  // payment processing and similar, taken off platform revenue first
   parentOverridePct: number;                  // paid to a parent territory's partner from the platform's share, never from the subordinate partner's
   parentOverrideEnabled: boolean;
@@ -116,7 +135,8 @@ export interface CommissionSchedule {
 }
 export const DEFAULT_SCHEDULE: Omit<CommissionSchedule, "id" | "effectiveFromMs"> = {
   countryCode: "ZM", effectiveToMs: null, status: "active",
-  ratesPct: { marketplace: 20, restaurant: 20, delivery: 20, parcel: 20, courier: 20, advertising: 20 },
+  ratesPct: { marketplace: 20, restaurant: 20, restaurant_ops: 20, delivery: 20, parcel: 20, courier: 20, mobility: 20, automotive: 20, advertising: 20 },
+  referralRatesPct: {}, territoryShareWhenReferredPct: 0,
   deductibleCostPct: 0, parentOverridePct: 10, parentOverrideEnabled: true, holdDays: 14, minPayoutNgwee: 10_000, withholdingTaxPct: 0,
 };
 
@@ -127,6 +147,13 @@ export function scheduleProblems(s: CommissionSchedule): string[] {
   if (!(s.deductibleCostPct >= 0 && s.deductibleCostPct <= 30)) out.push("Deductible costs must be 0–30%.");
   if (!(s.parentOverridePct >= 0 && s.parentOverridePct <= 20)) out.push("Parent override must be 0–20%.");
   for (const k of STREAMS) if (s.ratesPct[k] + (s.parentOverrideEnabled ? s.parentOverridePct : 0) > 60) out.push(`${k}: partner share plus override can't exceed 60% of qualifying revenue.`);
+  for (const [k, r] of Object.entries(s.referralRatesPct ?? {})) {
+    if (![...STREAMS, "property"].includes(k)) out.push(`Unknown referral stream ${k}.`);
+    else if (!(Number(r) >= 0 && Number(r) <= 50)) out.push(`${k} referral rate must be 0–50%.`);
+    else if (Number(r) + (s.parentOverrideEnabled ? s.parentOverridePct : 0) > 60) out.push(`${k}: referral share plus override can't exceed 60% of qualifying revenue.`);
+  }
+  const keep = Number(s.territoryShareWhenReferredPct ?? 0);
+  if (!(keep >= 0 && keep <= 100)) out.push("The territory partner's share on referred lines must be 0–100% of its territory line.");
   if (!(s.holdDays >= 0 && s.holdDays <= 90)) out.push("Hold period must be 0–90 days.");
   if (!(s.withholdingTaxPct >= 0 && s.withholdingTaxPct <= 40)) out.push("Withholding tax must be 0–40%.");
   if (!(s.minPayoutNgwee >= 0)) out.push("Minimum payout can't be negative.");
@@ -145,11 +172,14 @@ export function revenueStreams(r: { source?: string; amountNgwee?: number; break
   const b = r.breakdown ?? {};
   switch (r.source) {
     case "order_fees": return { [isRestaurant ? "restaurant" : "marketplace"]: amt };
-    case "order_collection_fees": return { restaurant: amt };
+    case "order_collection_fees": return { restaurant_ops: amt };
     case "order_rider_fees": {
       const seller = Math.round(Number(b.seller_platform_fee ?? 0));
-      return { [isRestaurant ? "restaurant" : "marketplace"]: seller, delivery: amt - seller };
+      return { [isRestaurant ? "restaurant_ops" : "marketplace"]: seller, delivery: amt - seller };
     }
+    case "trip_fees": case "carpool_fees": return { mobility: amt };
+    case "vehicle_sales": return { automotive: amt };
+    case "property_rental_commission": case "property_service_commission": return { property: amt };
     case "parcel_fees": return { parcel: amt - Math.round(Number(b.insurance ?? 0)) };
     case "linehaul_margin": return { courier: amt };
     case "boost": case "feed_story": return { advertising: amt };
@@ -168,14 +198,25 @@ export type CommissionLine = { kind: "territory" | "parent_override"; stream: St
 /** Operator of a territory for commissions. `streams` = the revenue streams its subscription covers there (null = all, e.g. no components). */
 export type Operator = { orgId: string | null; territoryId: string; hasAccess: boolean; streams?: Stream[] | null };
 /** Does this operator's subscription cover this stream in the territory? */
-export const coversStream = (op: Operator | null | undefined, stream: Stream) => !!op && (op.streams == null || op.streams.includes(stream));
+export const coversStream = (op: Operator | null | undefined, stream: Stream) => !!op && (op.streams == null || legacyStreams(op.streams).includes(stream));
+/**
+ * Granted-stream lists saved before restaurant_ops, mobility and automotive existed: restaurant rights then included the
+ * restaurant's own fees, and the two new streams were not sold separately, so they came with territory rights.
+ */
+export function legacyStreams(list: Stream[]): Stream[] {
+  if (list.includes("restaurant_ops") || list.includes("mobility") || list.includes("automotive")) return list;
+  const out = [...list];
+  if (list.includes("restaurant")) out.push("restaurant_ops");
+  if (list.includes("marketplace")) out.push("mobility", "automotive");
+  return out;
+}
 
 export function commissionLines(streams: Partial<Record<Stream, number>>, s: CommissionSchedule, op: Operator, parent: Operator | null): CommissionLine[] {
   const out: CommissionLine[] = [];
   for (const [stream, rev] of Object.entries(streams) as [Stream, number][]) {
     if (!(rev > 0)) continue;
     const q = Math.max(0, Math.floor(rev * (100 - s.deductibleCostPct) / 100));
-    const rate = Number(s.ratesPct[stream] ?? 0);
+    const rate = rateFor(s.ratesPct, stream);
     // Per business component: a partner earns only on streams its subscription covers in that territory.
     if (op.orgId && op.hasAccess && coversStream(op, stream) && rate > 0)
       out.push({ kind: "territory", stream, orgId: op.orgId, territoryId: op.territoryId, qualifyingNgwee: q, ratePct: rate, amountNgwee: Math.floor(q * rate / 100) });

@@ -465,7 +465,9 @@ export const admin_partnerOrg_setStatus = onCall(async (req) => {
   const asg = await db.collection("territoryAssignments").where("orgId", "==", ref.id).get();
   const inForce = asg.docs.filter((d) => d.get("status") !== "cancelled" && d.get("fromMs") <= now && (d.get("toMs") == null || d.get("toMs") > now)).map((d) => d.get("territoryId"));
   const former = [...new Set(asg.docs.map((d) => d.get("territoryId")))].filter((t) => !inForce.includes(t));
-  await audit(a, "franchise.partner_status", ref.path, { status: o.status }, { status, reason }, ip(req));
+  // Customers of a partner that leaves: its successor, or the country's orphan policy (partner onboarding).
+  const customers = status === "exited" ? await (await import("./partnerOnboarding")).partnerExited(ref.id, a.email) : null;
+  await audit(a, "franchise.partner_status", ref.path, { status: o.status }, { status, reason, customers }, ip(req));
   await notifyOrg(ref.id, "Partner account " + (status === "active" ? "reactivated" : status), status === "active"
     ? "Your partner account is active again. Your own history and statements are available. Territories now run by another operator are not restored."
     : status === "exited" ? "Your partner account has been closed. You can still sign in to see your statements and request payment of commission you earned."

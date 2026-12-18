@@ -27,7 +27,37 @@ const st = {
 const RECOMMENDED = { countryCode: "ZM", effectiveToMs: null, status: "active", ratesPct: { marketplace: 20, restaurant: 20, delivery: 20, parcel: 20, courier: 20, advertising: 20 },
   deductibleCostPct: 0, parentOverridePct: 10, parentOverrideEnabled: true, holdDays: 14, minPayoutNgwee: 10_000, withholdingTaxPct: 0 };
 
+const MODULES = [["restaurants", "Restaurants"], ["restaurant_ops", "Restaurant Operations"], ["logistics", "Logistics"], ["automotive", "Automotive"], ["real_estate", "Real Estate"]];
+const prog: Record<string, any> = { ZM: { attributionEnabled: true, commissionEnabled: false, orphanPolicy: "platform", lateClaimHours: 72, linkWindowDays: 7, rotationGraceDays: 30 } };
+const onb = { modules: ["logistics", "restaurants"], suspendedModules: [] as string[], code: "PZM7KQ3XD" };
 export const partnerDemoFns: Record<string, (d: any) => unknown> = {
+  admin_partnerProgramme: (d) => ({ countryCode: d.countryCode ?? "ZM", settings: prog[d.countryCode ?? "ZM"] ?? { attributionEnabled: false, commissionEnabled: false, orphanPolicy: "platform", lateClaimHours: 72, linkWindowDays: 7, rotationGraceDays: 30 },
+    modules: MODULES.map(([id, label]) => ({ id, label })) }),
+  admin_partnerProgramme_save: (d) => { if (d.settings.commissionEnabled && !d.settings.attributionEnabled) err("Switch on attribution before referral commission."); prog[d.countryCode] = d.settings; return { ok: true }; },
+  admin_partnerRegister: (d) => {
+    if (d.submit) {
+      const miss = [!d.personal?.fullName && "the owner's full name", !d.business?.legalName && "the legal name", !d.business?.tpin && "the tax ID (TPIN)", !d.payoutWallet && "a mobile money payout number",
+        (d.operatingPlan ?? "").length < 50 && "an operating plan (at least 50 characters)", !d.territoryIds?.length && "the territories"].filter(Boolean);
+      if (miss.length) err(`Please add ${miss.join(", ")}.`);
+      if (!d.modules?.length) err("Choose at least one business module.");
+      if (d.modules.includes("restaurant_ops") && !d.modules.includes("restaurants")) err("Restaurant Operations needs the Restaurants module too.");
+    }
+    const id = d.applicationId ?? `app_${st.apps.length + 1}`;
+    const row = { id, status: d.submit ? "SUBMITTED" : "DRAFT", applicant: d.personal?.fullName || "(owner)", business: d.business?.legalName || "(draft)", territoryNames: (d.territoryIds ?? []).map(() => "Kafue"),
+      createdAtMs: Date.now(), checks: { identity: "pending", business: "pending", suitability: "pending" }, channel: "gfcc", registeredBy: "you@selonachipa.zm", modules: d.modules ?? [], flags: [] };
+    const i = st.apps.findIndex((x) => x.id === id); if (i >= 0) st.apps[i] = row; else st.apps.unshift(row);
+    return { ok: true, applicationId: id, status: row.status, flags: [] };
+  },
+  admin_partnerOnboarding: (d) => ({ org: { id: d.orgId, name: "Copperbelt Territory Partners Ltd", tradingName: "Copperbelt Partners", status: "active", countryCode: "ZM", modules: onb.modules, suspendedModules: onb.suspendedModules,
+      referral: { code: onb.code, display: `${onb.code.slice(0, 3)}-${onb.code.slice(3)}`, link: `https://mabala-f2d65.web.app/p/${onb.code}` } },
+    moduleHistory: [{ fromMs: now - 8 * DAY, modules: ["restaurants", "logistics"], reason: "Activation", by: "superadmin@selonachipa.zm" }],
+    codes: [{ code: onb.code, display: `${onb.code.slice(0, 3)}-${onb.code.slice(3)}`, staffUid: null, status: "active" }, { code: `${onb.code}A4`, display: `${onb.code.slice(0, 3)}-${onb.code.slice(3)}-A4`, staffUid: "agent1", status: "active" }],
+    customers: 148, review: [{ uid: "u_rev1", name: "Joseph Tembo", phone: "•••••••••512", role: "RIDER", reason: "shared_device_with_partner_team", createdAtMs: now - DAY }] }),
+  admin_partnerModule_change: (d) => { if ((d.reason ?? "").length < 10) err("Give a reason (at least 10 characters)."); if (d.action === "reinstate") { onb.suspendedModules = onb.suspendedModules.filter((m) => m !== d.moduleId); onb.modules.push(d.moduleId); }
+    else { onb.modules = onb.modules.filter((m) => m !== d.moduleId); if (d.action === "suspend") onb.suspendedModules.push(d.moduleId); } return { ok: true }; },
+  admin_partnerCode_rotate: () => { onb.code = "PZM4HW9MC"; return { ok: true }; },
+  admin_partnerAttribution_review: () => ({ ok: true }),
+  admin_partnerCustomers_transfer: (d) => { if ((d.reason ?? "").length < 10) err("Give a reason (at least 10 characters)."); return { ok: true, moved: d.uids?.length || 148 }; },
   admin_partnerApplications: () => ({ applications: st.apps }),
   admin_partnerApplication: (d) => {
     const a = st.apps.find((x) => x.id === d.applicationId) ?? err("Application not found.");

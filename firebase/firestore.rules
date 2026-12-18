@@ -201,6 +201,15 @@ service cloud.firestore {
     match /partnerEarnings/{id} { allow read, write: if false; }
     match /partnerPayouts/{id} { allow read, write: if false; }
     match /successionCases/{id} { allow read, write: if false; }
+    // Partner onboarding: codes, link clicks, customer attribution (original and current), changes, signals, module history.
+    // Server functions only: partners see their own customers through callables that scope by membership and mask phones.
+    match /partnerCodes/{id} { allow read, write: if false; }
+    match /partnerClicks/{id} { allow read, write: if false; }
+    match /partnerAttributions/{id} { allow read, write: if false; }
+    match /partnerCustomers/{id} { allow read, write: if false; }
+    match /partnerAttributionChanges/{id} { allow read, write: if false; }
+    match /partnerSignals/{id} { allow read, write: if false; }
+    match /partnerModuleHistory/{id} { allow read, write: if false; }
     match /countrySms/{id} { allow read, write: if false; }
     match /countryPayments/{id} { allow read, write: if false; }
     match /smsUsage/{id} { allow read, write: if false; }

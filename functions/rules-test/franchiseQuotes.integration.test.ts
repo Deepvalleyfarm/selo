@@ -204,7 +204,7 @@ describe("partial approval, pending territories, refunds and proceeding", () => 
   });
   it("business components control operating access per stream in each territory", async () => {
     const acc = await F.partnerOperatingAccess(S.org, tid("a"));
-    expect(acc.streams).toEqual(["marketplace", "restaurant", "parcel", "courier", "advertising", "property"]);
+    expect(acc.streams).toEqual(["marketplace", "restaurant", "restaurant_ops", "parcel", "courier", "mobility", "automotive", "advertising", "property"]);
     expect((await F.partnerOperatingAccess(S.org, tid("a"), Date.now(), "parcel")).allowed).toBe(true);
     expect((await F.partnerOperatingAccess(S.org, tid("a"), Date.now(), "marketplace")).allowed).toBe(true);
     const rides = await F.partnerOperatingAccess(S.org, tid("a"), Date.now(), "delivery");

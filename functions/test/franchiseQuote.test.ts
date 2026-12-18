@@ -123,15 +123,16 @@ describe("partial approval decisions", () => {
 describe("business components control operating access and commissions per stream", () => {
   const SCHED: CommissionSchedule = { ...DEFAULT_SCHEDULE, id: "s1", effectiveFromMs: 0, countryCode: "ZM" };
   it("territory rights carry only the streams no component sells; components add theirs; retired components never fall back to base", () => {
-    expect(baseStreams(COMPONENTS)).toEqual(["marketplace", "property"]);
-    expect(baseStreams([])).toEqual(["marketplace", "restaurant", "delivery", "parcel", "courier", "advertising", "property"]);
+    expect(baseStreams(COMPONENTS)).toEqual(["marketplace", "restaurant_ops", "mobility", "automotive", "property"]);
+    expect(baseStreams([])).toEqual(["marketplace", "restaurant", "restaurant_ops", "delivery", "parcel", "courier", "mobility", "automotive", "advertising", "property"]);
     const q = priceSubscription([terr("a"), terr("b")], rule({ components: COMPONENTS }), { atMs: NOW, componentIds: ["parcels", "rides"], tax: VAT });
-    expect(q.grantedStreams).toEqual({ a: ["marketplace", "delivery", "parcel", "courier", "property"], b: ["marketplace", "delivery", "parcel", "courier", "property"] });
+    const g = ["marketplace", "restaurant_ops", "delivery", "parcel", "courier", "mobility", "automotive", "property"];
+    expect(q.grantedStreams).toEqual({ a: g, b: g });
     const d = decideLines(q.lines, { "a~rides": "rejected", b: "rejected" });
-    expect(grantsFor(d.approvedLines, q.baseStreams, q.streamsByComponent)).toEqual({ a: ["marketplace", "parcel", "courier", "property"] });
+    expect(grantsFor(d.approvedLines, q.baseStreams, q.streamsByComponent)).toEqual({ a: ["marketplace", "restaurant_ops", "parcel", "courier", "mobility", "automotive", "property"] });
   });
   it("without components every stream is granted (existing partners unchanged)", () => {
-    expect(priceSubscription([terr("a")], rule(), { atMs: NOW, tax: VAT }).grantedStreams.a).toHaveLength(7);
+    expect(priceSubscription([terr("a")], rule(), { atMs: NOW, tax: VAT }).grantedStreams.a).toHaveLength(10);
   });
   it("the partner earns only on covered streams; the parent's override also needs the stream", () => {
     const revenue = { marketplace: 10_000, delivery: 10_000, parcel: 10_000 };

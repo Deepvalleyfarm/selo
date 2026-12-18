@@ -136,7 +136,15 @@ Recitals
 
 6.8 Statements and records. SeloNaChipa provides monthly commission statements in the Partner Workspace. SeloNaChipa's commission and payout records are the record of account unless they contain a manifest error. The Partner may query a statement in writing within 60 days of its issue.
 
-6.9 Changes to the Commission Schedule. SeloNaChipa may publish a new Commission Schedule with at least 30 days' notice. It applies only to revenue from its effective date. Commission already earned is calculated under the schedule in force when the revenue arose.` },
+6.9 Changes to the Commission Schedule. SeloNaChipa may publish a new Commission Schedule with at least 30 days' notice. It applies only to revenue from its effective date. Commission already earned is calculated under the schedule in force when the revenue arose.
+
+6.10 Business modules. The Partner operates, and earns on, only the business modules listed in Schedule A (Restaurants, Restaurant Operations, Logistics, Automotive, Real Estate). Each module covers the Revenue Streams stated in Schedule A. SeloNaChipa may suspend or remove a module for breach, with notice; commission already earned on it stays payable.
+
+6.11 Referral commission. A user who joins the Platform with the Partner's referral code, link or QR code is linked to the Partner when their account is created ("Referred Customer"). The first valid code counts and the link is permanent, except where SeloNaChipa corrects or transfers it with recorded reasons. For as long as this Agreement is in force, the Partner earns referral commission at the rates in Schedule B on Qualifying Revenue from fees its Referred Customers pay, for Revenue Streams in the modules it holds, wherever in the country the transaction happens.
+
+6.12 One share per revenue line. Where a referral share and a territory share arise from the same Qualifying Revenue, the referral share takes precedence and the territory partner keeps only the share stated in Schedule B. Clauses 6.4 to 6.8 and withholding tax apply to referral commission in the same way as to territory commission.
+
+6.13 Referred Customers' data. The Partner may see the names of its Referred Customers and a masked phone number to support them. It may not export, copy or use their data for any other purpose. [Counsel to confirm for each country.]` },
 
   { heading: "Operating obligations", provisions: ["policy_compliance", "no_diversion"], body: `7.1 Operating plan. The Partner will carry out the operating plan it submitted, updated each year with SeloNaChipa's agreement, and meet the standards in Schedule C.
 

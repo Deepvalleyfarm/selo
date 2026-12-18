@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { onIdTokenChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { auth, isDemo } from "./firebase";
 
-export type AdminRole = "super_admin" | "operations" | "finance" | "compliance" | "support" | "moderator" | "analyst" | "dispatcher";
+export type AdminRole = "super_admin" | "operations" | "finance" | "compliance" | "support" | "moderator" | "analyst" | "dispatcher" | "country_director";
 /** scoped: an area-limited admin (claim adminScoped). The area itself lives server-side in admins/{uid}.scope. */
 export interface Admin { uid: string; email: string; role: AdminRole; ceo?: boolean; scoped?: boolean }
 

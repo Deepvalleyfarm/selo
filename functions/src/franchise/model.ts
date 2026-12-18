@@ -9,6 +9,7 @@
  * must share one currency.
  */
 
+import { MODULES } from "./modules";
 import type { Stream } from "./partnerModel";
 
 export type TerritoryType = "country" | "province" | "city" | "zone" | "custom";
@@ -92,7 +93,7 @@ export type ComponentPrice = { mode: "fixed"; amount: number } | { mode: "pct_of
  */
 export interface BusinessComponent { id: string; label: string; price: ComponentPrice; active: boolean; streams: Stream[] }
 /** Every revenue stream a partner can operate and earn on (the commission schedule's streams, plus Real Estate property sales). */
-export const ALL_STREAMS: Stream[] = ["marketplace", "restaurant", "delivery", "parcel", "courier", "advertising", "property"];
+export const ALL_STREAMS: Stream[] = ["marketplace", "restaurant", "restaurant_ops", "delivery", "parcel", "courier", "mobility", "automotive", "advertising", "property"];
 /** Streams that come with territory rights alone: those no component on the rule covers (retired components keep theirs). */
 export const baseStreams = (components: Pick<BusinessComponent, "streams">[] | undefined) => {
   const sold = new Set((components ?? []).flatMap((c) => c.streams ?? []));
@@ -154,6 +155,13 @@ export function ruleProblems(r: Partial<FeeRule>): string[] {
       else owner.set(st, c.id);
     }
   }
+  // The five business modules are components with fixed ids: each must carry exactly its module's streams.
+  for (const c of r.components ?? []) {
+    const m = MODULES.find((x) => x.id === c.id);
+    if (m && ([...(c.streams ?? [])].sort().join() !== [...m.streams].sort().join())) out.push(`The ${m.label} module must cover exactly: ${m.streams.join(", ")}.`);
+  }
+  if ((r.components ?? []).some((c) => c.id === "restaurant_ops") && !(r.components ?? []).some((c) => c.id === "restaurants"))
+    out.push("Restaurant Operations is sold with the Restaurants module: add Restaurants too.");
   for (const b of r.componentBundles ?? []) if (!(Number.isInteger(b.minComponents) && b.minComponents >= 2 && b.discountPct >= 0 && b.discountPct <= 90)) out.push("Component bundle: at least 2 components and 0–90% discount.");
   const months = new Set<number>();
   for (const d of r.durations ?? []) {

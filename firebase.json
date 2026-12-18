@@ -63,6 +63,13 @@
         }
       },
       {
+        "source": "/p/**",
+        "function": {
+          "functionId": "partner_link",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/g-claim",
         "function": {
           "functionId": "growth_claim",
