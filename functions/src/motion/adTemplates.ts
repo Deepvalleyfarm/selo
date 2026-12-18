@@ -79,7 +79,13 @@ export function shortTitle(title: string, category = ""): string {
 function hash(s: string): number { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); }
 
 /** Which template (if any) a listing gets as its server starting design. */
-export function pickTemplate(l: TemplateListing): AdTemplate | null {
+/** Cars and property have their own template families in the app: never start them from a food, promo or hardware template. */
+const CAR = /vehicle|\bcars?\b|motor ?vehicle|bakkie|\bsuv\b|pick-?up|hatchback|sedan|toyota|nissan|honda|mazda|bmw|mercedes|isuzu|ford ranger|hilux|land cruiser|prado|fortuner|bumper|tyres?|car parts?|spare parts?/i;
+const PROPERTY = /real estate|property|house for|apartment|\bflat\b|townhouse|bedroom|\bplot\b|\bland\b|office space|to let|for rent/i;
+export const isCarOrProperty = (l: { category?: string; title?: string }) => CAR.test(`${l.category ?? ""} ${l.title ?? ""}`) || PROPERTY.test(`${l.category ?? ""} ${l.title ?? ""}`);
+
+export function pickTemplate(l: TemplateListing, sellerProfile?: string | null): AdTemplate | null {
+  if (sellerProfile === "CAR" || sellerProfile === "PROPERTY" || isCarOrProperty(l)) return null;
   const text = `${l.category ?? ""} ${l.title ?? ""}`;
   const promo = `${l.promoLabel ?? ""} ${l.title ?? ""} ${l.description ?? ""}`;
   if (BOGO.test(promo)) return AD_TEMPLATES[/black friday/i.test(promo) ? 0 : 1];
@@ -114,7 +120,7 @@ export function buildTemplateDesign(t: AdTemplate, l: TemplateListing) {
 }
 
 /** Server starting design for a listing, or null when no template applies. */
-export function templateDesignFor(l: TemplateListing): { templateId: string; design: string } | null {
-  const t = pickTemplate(l);
+export function templateDesignFor(l: TemplateListing, sellerProfile?: string | null): { templateId: string; design: string } | null {
+  const t = pickTemplate(l, sellerProfile);
   return t ? { templateId: t.id, design: JSON.stringify(buildTemplateDesign(t, l)) } : null;
 }

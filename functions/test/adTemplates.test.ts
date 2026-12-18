@@ -59,3 +59,15 @@ describe("ad studio promo templates", () => {
     expect(JSON.parse(templateDesignFor(pizza)!.design).text.brand).toBe("Mama's Kitchen");
   });
 });
+
+describe("car and real estate sellers never start from food, promo or hardware templates", () => {
+  it("cars and property get no server template; neither do sellers working in their car or real estate profile", async () => {
+    const { pickTemplate } = await import("../src/motion/adTemplates");
+    expect(pickTemplate({ id: "a", title: "Toyota Corolla 2015", category: "Vehicles" } as any)).toBeNull();
+    expect(pickTemplate({ id: "b", title: "Begin your next journey", category: "Vehicle & Bumper", description: "Buy 1 get 1 free" } as any)).toBeNull();
+    expect(pickTemplate({ id: "c", title: "3 bedroom house for rent", category: "Property" } as any)).toBeNull();
+    expect(pickTemplate({ id: "d", title: "Chicken wings combo", category: "Fast food" } as any, "CAR")).toBeNull();
+    expect(pickTemplate({ id: "e", title: "Chicken wings combo", category: "Fast food" } as any, "PROPERTY")).toBeNull();
+    expect(pickTemplate({ id: "f", title: "Chicken wings combo", category: "Fast food" } as any, "GENERAL")?.group).toBe("food");
+  });
+});

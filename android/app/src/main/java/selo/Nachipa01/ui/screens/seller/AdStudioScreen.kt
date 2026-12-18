@@ -96,6 +96,8 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
     // Real estate: "property:<id>" opens the studio on one of the seller's properties, with the real estate templates.
     val propertyId = listingId.removePrefix("property:").takeIf { listingId.startsWith("property:") }
     var property by remember { mutableStateOf<PropertyAdDirector.Property?>(null) }
+    // Template family for ordinary listings: from the item, then the seller profile it's posted from; the seller can switch.
+    var family by rememberSaveable { mutableStateOf<String?>(null) }
 
     suspend fun rebuildAssets(bitmaps: List<Bitmap>) {
         status = if (propertyId != null) "Selo AI is preparing your photos…" else "Selo AI is cutting out your product…"
@@ -136,6 +138,9 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
         }
         val l = runCatching { app.backend.listing(listingId) }.getOrNull()
         listing = l
+        val sellerProfile = runCatching { app.backend.auto("seller_profiles")["active"] as? String }.getOrNull()
+        val fam = SeloAiDirector.familyOf(l?.category ?: "", l?.title ?: "", sellerProfile)
+        if (family == null) family = fam.name
         val saved = AdDraftStore.load(ctx, listingId)
         extraUris = saved?.second.orEmpty()
         val urls = (l?.photoUrls.orEmpty().ifEmpty { listOfNotNull(l?.thumbUrl) })
@@ -144,7 +149,7 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
         if (bitmaps.isEmpty()) { status = "Add a photo of your product to start."; return@LaunchedEffect }
         val serverDesign = if (saved == null) runCatching { app.backend.motion("motion_localDesign", mapOf("listingId" to listingId))["design"] as? String }.getOrNull() else null
         design = (saved?.first ?: serverDesign?.let { runCatching { AdDesign.fromJson(JSONObject(it)) }.getOrNull() })?.also { restored = true }
-            ?: l.directed(bitmaps.size, app.session.value?.storeName ?: l?.sellerName ?: "")
+            ?: l.directed(bitmaps.size, app.session.value?.storeName ?: l?.sellerName ?: "", fam)
         rebuildAssets(bitmaps)
     }
     // Auto-save every change (debounced): designs can be reopened and edited later.
@@ -206,7 +211,7 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
             when (tab) {
                 0 -> if (property != null) PropertyStylesTab(d, a, property!!) { ps -> update(0.2f) { PropertyAdDirector.restyle(this, ps, property!!) }; restored = false }
                     else if (car != null) CarStylesTab(d, a, car!!) { cs -> update(0.2f) { CarAdDirector.restyle(this, cs, car!!) }; restored = false }
-                    else StylesTab(d, a, listing) { s -> update(0.2f) { SeloAiDirector.restyle(this, s) }; restored = false }
+                    else StylesTab(d, a, listing, SeloAiDirector.Family.valueOf(family ?: "GENERAL"), { family = it.name }) { s -> update(0.2f) { SeloAiDirector.restyle(this, s) }; restored = false }
                 1 -> if (property != null || d.text.isProperty) {
                     Text("Property photos are shown whole and full-frame, exactly as you took them — never cut out or placed on a drawn scene. Each photo is one shot; the ad pans gently across it.",
                         color = Selo.Mute, fontSize = 12.sp)
@@ -274,10 +279,10 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
 }
 
 /** Selo AI's first design for this listing. */
-private fun selo.Nachipa01.data.model.Listing?.directed(sources: Int, brand: String): AdDesign {
+private fun selo.Nachipa01.data.model.Listing?.directed(sources: Int, brand: String, family: SeloAiDirector.Family): AdDesign {
     val l = this
     val priceK = l?.let { Fees.formatK(it.offerPriceNgwee).replace(" ", "") } ?: ""
-    return SeloAiDirector.design(l?.category ?: "", l?.title ?: "", l?.description ?: "", priceK, l?.discountPct ?: 0.0, brand, sources, l?.locationLabel ?: "")
+    return SeloAiDirector.design(l?.category ?: "", l?.title ?: "", l?.description ?: "", priceK, l?.discountPct ?: 0.0, brand, sources, l?.locationLabel ?: "", family = family)
 }
 
 /* ---------------------------------------------------------------- preview */
@@ -292,17 +297,16 @@ fun AdPreview(design: AdDesign, assets: AdAssets, time: Float, modifier: Modifie
 }
 
 @Composable
-private fun StylesTab(d: AdDesign, a: AdAssets, l: selo.Nachipa01.data.model.Listing?, onPick: (SeloAiDirector.Style) -> Unit) {
-    val recommended = remember(l) { SeloAiDirector.styles(l?.category ?: "", l?.title ?: "") }
-    val more = remember(l) { listOf("Fast food", "Ice cream", "Beauty", "Electronics", "Fashion", "Fresh produce", "Hardware", "Other").flatMap { SeloAiDirector.styles(it, "") }.distinctBy { it.id }.filter { s -> recommended.none { it.id == s.id } } }
-    Text("Selo AI styles for your product — tap one to try it. Your text and photos stay.", color = Selo.Mute, fontSize = 12.sp)
-    Group("Recommended") { StyleRow(recommended, d, a, onPick) }
-    Group("More styles") { StyleRow(more, d, a, onPick) }
-    // Car dealer and real estate templates are always on offer, not only when the listing looks like a car or a property.
-    val cars = remember(l) { SeloAiDirector.styles("Vehicles", l?.title ?: "").filter { s -> recommended.none { it.id == s.id } } }
-    val homes = remember(l) { SeloAiDirector.styles("Real estate", l?.title ?: "").filter { s -> recommended.none { it.id == s.id } } }
-    if (cars.isNotEmpty()) Group("Car dealer templates") { StyleRow(cars, d, a, onPick) }
-    if (homes.isNotEmpty()) Group("Real estate templates") { StyleRow(homes, d, a, onPick) }
+internal fun StylesTab(d: AdDesign, a: AdAssets, l: selo.Nachipa01.data.model.Listing?, family: SeloAiDirector.Family, onFamily: (SeloAiDirector.Family) -> Unit,
+                      onPick: (SeloAiDirector.Style) -> Unit) {
+    val all = remember(l, family) { SeloAiDirector.familyStyles(family, l?.category ?: "", l?.title ?: "") }
+    Text("Template type", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SeloAiDirector.Family.entries.forEach { f -> SeloChip(f.label, f == family) { onFamily(f) } }
+    }
+    Text("Selo AI picked ${family.noun} templates for this item. Tap a template to try it — your text and photos stay.", color = Selo.Mute, fontSize = 12.sp)
+    Group("Recommended") { StyleRow(all.take(3), d, a, onPick) }
+    if (all.size > 3) Group("More ${family.noun} templates") { StyleRow(all.drop(3), d, a, onPick) }
 }
 
 /** Car prices on adverts are whole amounts: "K185,000", "KES 1,250,000". */

@@ -365,6 +365,8 @@ export const motion_localDesign = onCall(async (req) => {
   const applied = l.studio?.localAd === true && l.studio?.applied === true;
   if (typeof l.adDesign === "string") return { design: l.adDesign, applied };
   // No saved design yet: start food & drink listings from a promo template (delivered here, so no app update is needed).
-  const t = templateDesignFor({ ...l, id: listingId });
+  // Car dealers and real estate sellers (working in that profile) get their own templates in the app, never food or hardware.
+  const sellerProfile = String((await db.doc(`users/${uid}`).get()).get("activeSellerProfile") ?? "GENERAL");
+  const t = templateDesignFor({ ...l, id: listingId }, sellerProfile);
   return { design: t?.design ?? null, applied, templateId: t?.templateId ?? null };
 });

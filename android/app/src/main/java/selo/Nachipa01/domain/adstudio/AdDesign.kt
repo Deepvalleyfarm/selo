@@ -192,6 +192,47 @@ object SeloAiDirector {
         Style("deal", "Hot deal", "poster", "#B3121F", "#2A0606", listOf("confetti", "embers"), listOf("push_in", "float"), "flash", "vivid", "promo", "bold", "#FACC15"),
         Style("clean", "Clean studio", "studio", "#FFFFFF", "#E5E7EB", listOf("light_leaks"), listOf("orbit", "dolly_in"), "fade", "natural", "lower_third", "bold", "#B3121F"))
 
+    /**
+     * Template families: every advert is built from the family that fits the seller and the item, and the seller can switch
+     * family in the editor. Car dealers and real estate never see restaurant or promo templates unless they choose them.
+     */
+    enum class Family(val label: String, val noun: String) { GENERAL("General products", "general product"), FOOD("Restaurants & food", "restaurant & food"),
+        CAR("Car dealers", "car dealer"), PROPERTY("Real estate", "real estate") }
+    private val CAR_RX = Regex("vehicle|\\bcars?\\b|motor ?vehicle|bakkie|\\bsuv\\b|pick-?up|hatchback|sedan|toyota|nissan|honda|mazda|bmw|mercedes|isuzu|ford ranger|hilux|land cruiser|prado|fortuner|bumper|tyres?|car parts?|spare parts?")
+    private val PROPERTY_RX = Regex("real estate|property|propert|house for|apartment|\\bflat\\b|townhouse|bedroom|\\bplot\\b|\\bland\\b|\\bfarm for|office space|warehouse to|to let|for rent")
+    private val FOOD_RX = Regex("fast food|food|chicken|burger|pizza|chips|grill|braai|meat|sausage|nshima|salad|bread|cake|snack|restaurant|ice cream|ice-cream|frozen|juice|drink|soda|smoothie|yogh?urt|milkshake|beer|meal|takeaway|bakery")
+
+    /**
+     * Which family an item starts in. The item itself decides first (a car is a car); otherwise the seller profile it is
+     * posted from (CAR, PROPERTY), a restaurant seller, then food words; everything else is a general product.
+     */
+    fun familyOf(category: String, title: String, sellerProfile: String? = null, restaurant: Boolean = false): Family {
+        val c = "$category $title".lowercase()
+        return when {
+            CAR_RX.containsMatchIn(c) -> Family.CAR
+            PROPERTY_RX.containsMatchIn(c) -> Family.PROPERTY
+            sellerProfile == "CAR" -> Family.CAR
+            sellerProfile == "PROPERTY" -> Family.PROPERTY
+            restaurant || FOOD_RX.containsMatchIn(c) -> Family.FOOD
+            else -> Family.GENERAL
+        }
+    }
+
+    /** The family's templates, the best fit for this item first. Never mixes families. */
+    fun familyStyles(f: Family, category: String, title: String): List<Style> = when (f) {
+        Family.CAR -> CarAdDirector.ALL.filter { it.fits(CarAdDirector.Car(model = title)) }.map { CarAdDirector.resolved(it, CarAdDirector.Car(model = title)) }
+        Family.PROPERTY -> PropertyAdDirector.ALL.filter { it.fits(PropertyAdDirector.Property(title = title)) }.map { PropertyAdDirector.resolved(it, PropertyAdDirector.Property(title = title)) }
+        Family.FOOD -> {
+            val cold = Regex("ice cream|ice-cream|frozen|juice|drink|soda|water|smoothie|yogh?urt|milkshake|chill|beer").containsMatchIn("$category $title".lowercase())
+            (if (cold) COLD + FOOD + PROMO else FOOD + PROMO + COLD).distinctBy { it.id }
+        }
+        Family.GENERAL -> {
+            val first = styles(category, title).filter { s -> GENERAL_ALL.any { it.id == s.id } }
+            (first + GENERAL_ALL).distinctBy { it.id }
+        }
+    }
+    private val GENERAL_ALL get() = GENERAL + TECH + FASHION + BEAUTY + FARM + HARDWARE
+
     fun styles(category: String, title: String): List<Style> {
         val c = "$category $title".lowercase()
         return when {
@@ -211,8 +252,9 @@ object SeloAiDirector {
     }
 
     /** A complete design for the product, in the given style (first style by default). */
-    fun design(category: String, title: String, description: String, priceK: String, offerPct: Double, brand: String, sources: Int, location: String, style: Style? = null): AdDesign {
-        val s = style ?: styles(category, title).first()
+    fun design(category: String, title: String, description: String, priceK: String, offerPct: Double, brand: String, sources: Int, location: String, style: Style? = null,
+               family: Family? = null): AdDesign {
+        val s = style ?: (family?.let { familyStyles(it, category, title).firstOrNull() } ?: styles(category, title).first())
         val n = sources.coerceIn(1, 4)
         val secs = if (n == 1) 6f else (9f / n).coerceIn(2.8f, 4.5f)
         return AdDesign(scene = s.scene, sceneColour = s.c1, sceneColour2 = s.c2, effects = s.effects, transition = s.transition, look = s.look,
