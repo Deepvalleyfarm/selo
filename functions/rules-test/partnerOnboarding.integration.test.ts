@@ -91,6 +91,24 @@ describe("1–5. GFCC registration, approval and activation", () => {
     expect((await errOf(call(PO.admin_partnerProgramme_save, SA({ countryCode: CC, settings: { commissionEnabled: true } }))))?.message).toMatch(/attribution before/);
     await call(PO.admin_partnerProgramme_save, SA({ countryCode: CC, settings: { attributionEnabled: true, commissionEnabled: true } }));
   });
+  it("the owner is picked from active accounts by number or name; their details fill the form (lookup audited)", async () => {
+    await db.doc(`users/${U.owner}`).set({ email: "chanda@example.test", location: { address: "Plot 9, Kansenshi" } }, { merge: true });
+    await db.doc(`users/${U.owner}/private/kyc`).set({ idType: "NRC", idNumber: "222222/10/1", tpin: null });
+    await db.doc(`users/${U.sneaky}`).set({ accountStatus: "SUSPENDED" }, { merge: true });
+    const local = `0${MS.owner.slice(4)}`;
+    const byNum = await call(PO.admin_partnerOwnerSearch, as("country_director", { q: local.slice(0, 8), countryCode: CC }, "cd1"));
+    expect(byNum.users.map((u: any) => u.uid)).toContain(U.owner);
+    expect(byNum.users.map((u: any) => u.uid)).not.toContain(U.sneaky);
+    expect(JSON.stringify(byNum)).not.toContain("222222");
+    expect((await call(PO.admin_partnerOwnerSearch, as("operations", { q: "Chanda Mul", countryCode: CC }))).users[0]).toMatchObject({ uid: U.owner, msisdn: MS.owner });
+    expect((await call(PO.admin_partnerOwnerSearch, as("country_director", { q: "Chanda", countryCode: CC }, "cdq"))).users).toEqual([]);
+    const o = (await call(PO.admin_partnerOwner, as("country_director", { uid: U.owner }, "cd1"))).owner;
+    expect(o).toMatchObject({ msisdn: MS.owner, fullName: "Chanda Mulenga", email: "chanda@example.test", idType: "NRC", idNumber: "222222/10/1", address: "Plot 9, Kansenshi" });
+    expect((await errOf(call(PO.admin_partnerOwner, as("country_director", { uid: U.owner }, "cdq"))))?.code).toBe("permission-denied");
+    expect((await errOf(call(PO.admin_partnerOwner, as("operations", { uid: U.sneaky }))))?.code).toBe("not-found");
+    expect((await errOf(call(PO.admin_partnerOwnerSearch, as("support", { q: "Chanda" }))))?.code).toBe("permission-denied");
+    await db.doc(`users/${U.sneaky}`).set({ accountStatus: "ACTIVE" }, { merge: true });
+  });
   it("a Country Director registers a draft, then submits; missing fields, bad modules and foreign countries are refused", async () => {
     expect((await errOf(call(PO.admin_partnerRegister, as("country_director", regData(), "cdq"))))?.code).toBe("permission-denied");
     const draft = await call(PO.admin_partnerRegister, as("country_director", regData({ personal: { fullName: "" } }), "cd1"));

@@ -23,6 +23,9 @@ Server: `functions/src/franchise/modules.ts` (pure rules) and `functions/src/fra
 1. **Register** (GFCC → Partner applications → Register partner): operations, compliance or a Country Director saves a draft and submits it.
    Submit runs the same checks as a self-service application (territories open, quote from the fee rule in force, 14-day hold) plus:
    modules (1–5, Restaurant Operations needs Restaurants), unique tax ID and registration number, soft-match flags for compliance.
+   The owner is chosen from a drop-down of **active SeloNaChipa accounts** (search by number in any format, or by name; scoped admins see
+   their countries only). Choosing one fills the owner's full name, email, NRC or passport number, number, address, and — when empty —
+   the business address, TPIN and payout number. The details lookup (`admin_partnerOwner`) is audited; the search returns names and numbers only.
 2. **Documents**: the owner uploads ID and business certificate in the Business portal; identity/business can't be verified before.
 3. **Approve in principle**: Super Admin or the Country Director of that country — never the person who registered it.
 4. **Accept agreement** (owner) and **pay** the first invoice.

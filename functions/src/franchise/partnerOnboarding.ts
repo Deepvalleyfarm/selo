@@ -526,7 +526,8 @@ export const admin_partnerRegister = onCall(async (req) => {
   const primary = str(d.primaryTerritoryId, 60) || territoryIds[0] || "";
   const modules = [...new Set(((d.modules ?? []) as unknown[]).map(String))];
   const wallet = normaliseMsisdn(d.payoutWallet);
-  const personal = { fullName: str(d.personal?.fullName, 100), nationalId: str(d.personal?.nationalId, 40), email: str(d.personal?.email, 120), msisdn };
+  const personal = { fullName: str(d.personal?.fullName, 100), nationalId: str(d.personal?.nationalId, 40), idType: str(d.personal?.idType, 20) || null, email: str(d.personal?.email, 120),
+    address: str(d.personal?.address, 200), msisdn };
   const business = { legalName: str(d.business?.legalName, 120), tradingName: str(d.business?.tradingName, 80), entityType: str(d.business?.entityType, 20),
     registrationNumber: str(d.business?.registrationNumber, 40), tpin: str(d.business?.tpin, 20), address: str(d.business?.address, 200) };
   const fields = { countryCode: cc, territoryIds, primaryTerritoryId: primary, modules, payoutWallet: wallet, personal, business,
@@ -595,6 +596,59 @@ export const admin_partnerRegister = onCall(async (req) => {
   await notify(ownerUid, "SeloNaChipa partner registration", "SeloNaChipa registered you as a partner. Open the partner portal to upload your ID and business documents.", "FRANCHISE").catch(() => undefined);
   await audit(a, "franchise.partner_register_submit", ref.path, null, { ownerUid, countryCode: cc, territoryIds, modules, flags, quoteRef: quote.ref }, ip(req));
   return { ok: true, applicationId: ref.id, status: "SUBMITTED", flags, reservedUntilMs: until, quoteTotal: quote.total, currency: quote.currency };
+});
+
+/* ------------------------------------------------------------------ GFCC: pick the owner from registered users */
+
+const OWNER_ROLES = ["operations", "compliance", "country_director"] as const;
+const ACTIVE_ACCOUNT = (u: Record<string, any>) => !["SUSPENDED", "BLOCKED", "CLOSED", "DELETED"].includes(String(u.accountStatus ?? "ACTIVE").toUpperCase());
+const addressOf = (u: Record<string, any>) => String(u.location?.address || u.registeredAddress || [u.landmark, u.area, u.district, u.province].filter(Boolean).join(", ") || "");
+
+/**
+ * Registration form: find the owner among active SeloNaChipa accounts by number (digits, any format) or by name.
+ * Returns the number, name and role only — identity details are fetched for one chosen account (admin_partnerOwner).
+ */
+export const admin_partnerOwnerSearch = onCall(async (req) => {
+  const a = await requireScopedAdmin(req, ...OWNER_ROLES);
+  const q = str(req.data?.q, 60);
+  const cc = str(req.data?.countryCode, 2).toUpperCase();
+  if (q.length < 3) return { users: [] };
+  const digits = q.replace(/\D/g, "");
+  const found = new Map<string, FirebaseFirestore.DocumentSnapshot>();
+  const range = async (field: string, from: string) => {
+    const s = await db.collection("users").orderBy(field).startAt(from).endAt(`${from}\uf8ff`).limit(20).get();
+    s.docs.forEach((d) => found.set(d.id, d));
+  };
+  if (digits.length >= 3) {
+    // Typed as 097…, 97…, 260 97… or +260 97…: try the full international prefix and the local one.
+    const local = digits.replace(/^0+/, "");
+    for (const pre of new Set([`+${digits}`, `+260${local}`])) await range("msisdn", pre);
+  } else {
+    const name = q.replace(/\s+/g, " ");
+    for (const v of new Set([name, name.replace(/\b\w/g, (c) => c.toUpperCase()), name.toUpperCase()])) await range("fullName", v);
+  }
+  const users = [...found.values()].map((d) => ({ uid: d.id, ...(d.data() as Record<string, any>) }) as Record<string, any>)
+    .filter((u) => ACTIVE_ACCOUNT(u) && u.msisdn && (!cc || String(u.countryCode ?? "ZM") === cc))
+    .filter((u) => a.scope === null || a.scope.includes(`country:${String(u.countryCode ?? "ZM")}`))
+    .slice(0, 20).map((u) => ({ uid: u.uid, msisdn: u.msisdn, fullName: String(u.fullName ?? u.storeName ?? ""), role: String(u.role ?? ""), countryCode: String(u.countryCode ?? "ZM") }));
+  return { users };
+});
+
+/** The chosen owner's details to pre-fill the registration (name, email, NRC or passport, number, address). Audited. */
+export const admin_partnerOwner = onCall(async (req) => {
+  const a = await requireScopedAdmin(req, ...OWNER_ROLES);
+  const uid = str(req.data?.uid, 128);
+  const [u, k] = await Promise.all([db.doc(`users/${uid}`).get(), db.doc(`users/${uid}/private/kyc`).get()]);
+  const x = u.data();
+  if (!x || !ACTIVE_ACCOUNT(x)) throw new HttpsError("not-found", "No active SeloNaChipa account with that number.");
+  const cc = String(x.countryCode ?? "ZM");
+  if (a.scope !== null && !a.scope.includes(`country:${cc}`)) throw new HttpsError("permission-denied", "That account is outside your countries.");
+  const kyc = k.data() ?? {};
+  const corporate = !!kyc.corporate;
+  await audit(a, "franchise.partner_owner_lookup", `users/${uid}`, null, { purpose: "partner registration" }, ip(req));
+  return { owner: { uid, msisdn: x.msisdn ?? "", fullName: String(x.fullName ?? ""), email: String(x.email ?? ""), countryCode: cc,
+    idType: corporate ? "" : String(kyc.idType ?? ""), idNumber: corporate ? "" : String(kyc.idNumber ?? ""), address: addressOf(x), role: String(x.role ?? ""),
+    payoutWallet: x.payoutWallet ?? x.msisdn ?? "", tpin: kyc.tpin ?? null } };
 });
 
 /** The owner of a GFCC-registered application uploads their identity and business documents. */

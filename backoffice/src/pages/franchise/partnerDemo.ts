@@ -34,6 +34,11 @@ export const partnerDemoFns: Record<string, (d: any) => unknown> = {
   admin_partnerProgramme: (d) => ({ countryCode: d.countryCode ?? "ZM", settings: prog[d.countryCode ?? "ZM"] ?? { attributionEnabled: false, commissionEnabled: false, orphanPolicy: "platform", lateClaimHours: 72, linkWindowDays: 7, rotationGraceDays: 30 },
     modules: MODULES.map(([id, label]) => ({ id, label })) }),
   admin_partnerProgramme_save: (d) => { if (d.settings.commissionEnabled && !d.settings.attributionEnabled) err("Switch on attribution before referral commission."); prog[d.countryCode] = d.settings; return { ok: true }; },
+  admin_partnerOwnerSearch: (d) => ({ users: [{ uid: "u_owner1", msisdn: "+260977000111", fullName: "Chanda Mulenga", role: "SELLER", countryCode: "ZM" },
+    { uid: "u_owner2", msisdn: "+260977000122", fullName: "Chanda Phiri", role: "BUYER", countryCode: "ZM" }].filter((u) => u.msisdn.includes(String(d.q).replace(/\D/g, "").replace(/^0/, "")) || u.fullName.toLowerCase().includes(String(d.q).toLowerCase())) }),
+  admin_partnerOwner: (d) => ({ owner: d.uid === "u_owner1"
+    ? { uid: d.uid, msisdn: "+260977000111", fullName: "Chanda Mulenga", email: "chanda@example.zm", idType: "NRC", idNumber: "222222/10/1", address: "Plot 12, Independence Ave, Ndola", payoutWallet: "+260977000111", tpin: "1001234567" }
+    : { uid: d.uid, msisdn: "+260977000122", fullName: "Chanda Phiri", email: "", idType: "PASSPORT", idNumber: "ZN123456", address: "Kansenshi, Ndola", payoutWallet: "+260977000122", tpin: null } }),
   admin_partnerRegister: (d) => {
     if (d.submit) {
       const miss = [!d.personal?.fullName && "the owner's full name", !d.business?.legalName && "the legal name", !d.business?.tpin && "the tax ID (TPIN)", !d.payoutWallet && "a mobile money payout number",

@@ -41,6 +41,35 @@ export function Applications({ sa, role }: { sa: boolean; role: string }) {
   </>;
 }
 
+/**
+ * The owner is picked from active SeloNaChipa accounts: search by number or name, then the account's name, email,
+ * NRC or passport, number and address are filled in (the lookup is audited).
+ */
+function OwnerPicker({ countryCode, value, onPick }: { countryCode: string; value: string; onPick: (o: any) => void }) {
+  const [q, setQ] = useState(value), [rows, setRows] = useState<any[]>([]), [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null);
+  const [chosen, setChosen] = useState(value);
+  useEffect(() => {
+    if (q.trim().length < 3 || q === chosen) { setRows([]); setOpen(false); return; }
+    const t = setTimeout(() => { setBusy(true); callAdmin("admin_partnerOwnerSearch", { q, countryCode }).then((r: any) => { setRows(r.users); setOpen(true); setErr(null); })
+      .catch((e) => setErr(String(e?.message ?? e))).finally(() => setBusy(false)); }, 300);
+    return () => clearTimeout(t);
+  }, [q, countryCode]);
+  const pick = (u: any) => { setOpen(false); setChosen(u.msisdn); setQ(u.msisdn); callAdmin("admin_partnerOwner", { uid: u.uid }).then((r: any) => onPick(r.owner)).catch((e) => setErr(String(e?.message ?? e))); };
+  return <div className="field" style={{ position: "relative", minWidth: 280 }}>
+    <label htmlFor="rg-owner">Owner's SeloNaChipa account</label>
+    <input id="rg-owner" role="combobox" aria-expanded={open} aria-controls="rg-owner-list" autoComplete="off" value={q} placeholder="Type a number or name (at least 3 characters)"
+      onChange={(e) => setQ(e.target.value)} onFocus={() => rows.length && setOpen(true)} />
+    {busy && <small style={mute}>Searching…</small>}
+    {err && <small style={{ color: "var(--err, #b00020)" }}>{err}</small>}
+    {open && <ul id="rg-owner-list" role="listbox" style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 20, background: "var(--card, #fff)", border: "1px solid var(--line, #ddd)",
+      borderRadius: 8, margin: 0, padding: 4, listStyle: "none", maxHeight: 260, overflowY: "auto", boxShadow: "0 6px 18px #0002" }}>
+      {rows.length ? rows.map((u) => <li key={u.uid} role="option" aria-selected={false} tabIndex={0} onClick={() => pick(u)} onKeyDown={(e) => e.key === "Enter" && pick(u)}
+        style={{ padding: "8px 10px", cursor: "pointer", borderRadius: 6 }}><b>{u.msisdn}</b> · {u.fullName || "—"} <span style={mute}>({String(u.role).toLowerCase()})</span></li>)
+        : <li style={{ padding: 8, ...mute }}>No active account matches. The owner must register in the SeloNaChipa app first.</li>}
+    </ul>}
+  </div>;
+}
+
 const MODULE_LABEL: Record<string, string> = { restaurants: "Restaurants", restaurant_ops: "Restaurant Operations", logistics: "Logistics", automotive: "Automotive", real_estate: "Real Estate" };
 const MODULE_HELP: Record<string, string> = { restaurants: "restaurant orders (buyer fees)", restaurant_ops: "restaurants' own fees; needs Restaurants", logistics: "delivery, parcels, courier, rides",
   automotive: "vehicle sales", real_estate: "property commission where payments are on" };
@@ -48,7 +77,8 @@ const MODULE_HELP: Record<string, string> = { restaurants: "restaurant orders (b
 /** GFCC registration: a draft saved as often as needed, then submitted (the same checks, quote and territory hold as a self-service application). */
 function RegisterDrawer({ draft, onClose, reload }: { draft: any; onClose: () => void; reload: () => void }) {
   const [ts, setTs] = useState<any>(null);
-  const [f, setF] = useState<any>(() => ({ countryCode: draft.countryCode ?? "ZM", ownerMsisdn: draft.personal?.msisdn ?? "", fullName: draft.personal?.fullName ?? "", nationalId: draft.personal?.nationalId ?? "",
+  const [f, setF] = useState<any>(() => ({ countryCode: draft.countryCode ?? "ZM", ownerMsisdn: draft.personal?.msisdn ?? "", fullName: draft.personal?.fullName ?? "", nationalId: draft.personal?.nationalId ?? "", idType: draft.personal?.idType ?? "",
+    ownerAddress: draft.personal?.address ?? "", ownerPicked: !!draft.personal?.msisdn,
     email: draft.personal?.email ?? "", legalName: draft.business?.legalName ?? "", tradingName: draft.business?.tradingName ?? "", entityType: draft.business?.entityType ?? "company",
     registrationNumber: draft.business?.registrationNumber ?? "", tpin: draft.business?.tpin ?? "", address: draft.business?.address ?? "", territoryIds: draft.territoryIds ?? [], primaryTerritoryId: draft.primaryTerritoryId ?? "",
     modules: draft.modules ?? [], payoutWallet: draft.payoutWallet ?? "", operatingPlan: draft.operatingPlan ?? "", staffCount: String(draft.staffing?.staffCount ?? ""), officeAddress: draft.staffing?.officeAddress ?? "",
@@ -60,7 +90,7 @@ function RegisterDrawer({ draft, onClose, reload }: { draft: any; onClose: () =>
   const toggle = (k: "territoryIds" | "modules", v: string) => set(k, f[k].includes(v) ? f[k].filter((x: string) => x !== v) : [...f[k], v]);
   const terr = (ts?.territories ?? []).filter((t: any) => t.countryCode === f.countryCode && t.status === "active");
   const payload = (submit: boolean) => ({ applicationId: draft.id, submit, countryCode: f.countryCode, ownerMsisdn: f.ownerMsisdn, territoryIds: f.territoryIds, primaryTerritoryId: f.primaryTerritoryId || f.territoryIds[0],
-    modules: f.modules, payoutWallet: f.payoutWallet, personal: { fullName: f.fullName, nationalId: f.nationalId, email: f.email },
+    modules: f.modules, payoutWallet: f.payoutWallet, personal: { fullName: f.fullName, nationalId: f.nationalId, idType: f.idType, email: f.email, address: f.ownerAddress },
     business: { legalName: f.legalName, tradingName: f.tradingName, entityType: f.entityType, registrationNumber: f.registrationNumber, tpin: f.tpin, address: f.address },
     operatingPlan: f.operatingPlan, staffing: { staffCount: Number(f.staffCount) || 0, officeAddress: f.officeAddress, supportCapacity: f.supportCapacity }, parentOrgId: f.parentOrgId || null,
     billingStartMs: f.billingStart ? Date.parse(f.billingStart) : null, durationMonths: f.durationMonths ? Number(f.durationMonths) : null, categoryId: f.categoryId || null,
@@ -71,8 +101,12 @@ function RegisterDrawer({ draft, onClose, reload }: { draft: any; onClose: () =>
     <h4>Country and owner</h4>
     <div className="toolbar"><div className="field"><label htmlFor="rg-cc">Country of operation</label><select id="rg-cc" value={f.countryCode} onChange={(e) => setF({ ...f, countryCode: e.target.value, territoryIds: [], primaryTerritoryId: "" })}>
       {(ts?.countries ?? [{ code: "ZM", name: "Zambia" }]).map((c: any) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></div>
-      {fld("ownerMsisdn", "Owner's SeloNaChipa number")}{fld("fullName", "Owner's full name")}</div>
-    <div className="toolbar">{fld("nationalId", "NRC or passport number")}{fld("email", "Owner's email", { type: "email" })}</div>
+      <OwnerPicker countryCode={f.countryCode} value={f.ownerMsisdn} onPick={(o: any) => setF({ ...f, ownerPicked: true, ownerMsisdn: o.msisdn, fullName: o.fullName, email: o.email,
+        nationalId: o.idNumber, idType: o.idType, ownerAddress: o.address, address: f.address || o.address, payoutWallet: f.payoutWallet || o.payoutWallet, tpin: f.tpin || o.tpin || "" })} />
+      {fld("fullName", "Owner's full name")}</div>
+    <div className="toolbar">{fld("nationalId", f.idType ? `${f.idType} number` : "NRC or passport number")}{fld("email", "Owner's email", { type: "email" })}</div>
+    <div className="field"><label htmlFor="rg-ownerAddress">Owner's address</label><input id="rg-ownerAddress" value={f.ownerAddress} onChange={(e) => set("ownerAddress", e.target.value)} /></div>
+    {f.ownerPicked && <p style={mute}>Filled in from the owner's SeloNaChipa account. Check them and correct anything out of date.</p>}
     <h4>Business</h4>
     <div className="toolbar">{fld("legalName", "Legal name")}{fld("tradingName", "Trading name (shown to customers)")}
       <div className="field"><label htmlFor="rg-et">Entity type</label><select id="rg-et" value={f.entityType} onChange={(e) => set("entityType", e.target.value)}><option value="company">Company</option><option value="sole_trader">Sole trader</option><option value="individual">Individual</option></select></div></div>
