@@ -376,7 +376,10 @@ export function nextExpiry(o: { licenceExpiryMs?: number | null; insuranceExpiry
 export function cleanOperator(v: any, nowMs: number) {
   const date = (x: unknown) => {
     if (x === null || x === undefined || x === "") return null;
-    const t = typeof x === "number" ? x : Date.parse(String(x));
+    // Day-first dates as printed on Zambian documents (26/03/2029) as well as YYYY-MM-DD; never month-first.
+    const dm = typeof x === "string" ? /^\s*(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{4})\s*$/.exec(x) : null;
+    const t = typeof x === "number" ? x : dm ? Date.UTC(Number(dm[3]), Number(dm[2]) - 1, Number(dm[1])) : Date.parse(String(x));
+    if (dm && (Number(dm[2]) > 12 || Number(dm[1]) > 31)) return NaN;
     return Number.isFinite(t) && t > nowMs - 50 * 365 * 86_400_000 && t < nowMs + 30 * 365 * 86_400_000 ? t : NaN;
   };
   const out = {
@@ -388,7 +391,8 @@ export function cleanOperator(v: any, nowMs: number) {
     seats: Number.isFinite(Number(v?.seats)) && Number(v.seats) >= 1 ? Math.min(14, Math.round(Number(v.seats))) : null,
   };
   const bad = (["licenceExpiryMs", "insuranceExpiryMs", "roadworthyExpiryMs"] as const).find((k) => Number.isNaN(out[k]));
-  return { out, problem: bad ? "Enter dates as YYYY-MM-DD." : null };
+  const label = { licenceExpiryMs: "licence expiry date", insuranceExpiryMs: "insurance expiry date", roadworthyExpiryMs: "roadworthiness expiry date" } as const;
+  return { out, problem: bad ? `Check the ${label[bad]}: enter it as day/month/year (for example 26/03/2029), within the next 30 years.` : null };
 }
 
 /** The current approval of every service (legacy accounts materialised), e.g. before writing a change. */

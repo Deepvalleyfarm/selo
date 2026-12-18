@@ -116,7 +116,7 @@ describe("documents and licences", () => {
   });
   it("cleans operator details and refuses bad dates", () => {
     expect(cleanOperator({ licenceClass: " b ", licenceExpiry: "2028-05-01", licenceNumber: "abc 123!" }, NOW).out).toMatchObject({ licenceClass: "B", licenceNumber: "ABC 123" });
-    expect(cleanOperator({ licenceExpiry: "soon" }, NOW).problem).toMatch(/YYYY-MM-DD/);
+    expect(cleanOperator({ licenceExpiry: "soon" }, NOW).problem).toMatch(/licence expiry date.*day\/month\/year/);
   });
 });
 
@@ -183,5 +183,17 @@ describe("driver reliability", () => {
     const d = ok("Car", { serviceApprovals: { passenger: { status: "PENDING" } } });
     expect(driverProblem(d as any, trip, "d", 0)).toBeNull();                          // legacy callers unchanged
     expect(driverProblem(d as any, trip, "d", 0, { cfg: C, nowMs: NOW })).toMatch(/waiting for approval/);
+  });
+});
+
+describe("rider sign-up dates as people type them", () => {
+  it("day-first dates are read day-first; impossible years and months are refused with the field named", async () => {
+    const { cleanOperator } = await import("../src/mobility/model");
+    const now = Date.UTC(2026, 11, 18);
+    expect(cleanOperator({ licenceExpiry: "26/03/2029" }, now).out.licenceExpiryMs).toBe(Date.UTC(2029, 2, 26));
+    expect(cleanOperator({ licenceExpiry: "2029-03-26" }, now).out.licenceExpiryMs).toBe(Date.parse("2029-03-26"));
+    expect(cleanOperator({ insuranceExpiry: "05.11.2027" }, now).out.insuranceExpiryMs).toBe(Date.UTC(2027, 10, 5));
+    expect(cleanOperator({ licenceExpiry: "26/03/3029" }, now).problem).toMatch(/licence expiry date/);
+    expect(cleanOperator({ roadworthyExpiry: "12/26/2027" }, now).problem).toMatch(/roadworthiness expiry date/);
   });
 });

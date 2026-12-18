@@ -74,7 +74,7 @@ class RegState(val role: Role) {
 }
 
 /** One wizard screen = one or more numbered steps of the role's flow. */
-private class Page(val title: String, val from: Int, val to: Int, val validate: (RegState) -> String?, val body: @Composable (RegState) -> Unit)
+internal class Page(val title: String, val from: Int, val to: Int, val validate: (RegState) -> String?, val body: @Composable (RegState) -> Unit)
 
 private fun total(role: Role) = when (role) { Role.BUYER -> 6; Role.SELLER -> 9; Role.AGENT -> 8; Role.RIDER -> 11 }
 
@@ -198,7 +198,7 @@ fun RegistrationWizard(role: Role, onExit: () -> Unit, onRegistered: (SessionUse
 
 /* =========================================================== page catalogue */
 
-private fun pagesFor(role: Role, bank: List<SecurityQuestion>): List<Page> {
+internal fun pagesFor(role: Role, bank: List<SecurityQuestion>): List<Page> {
     val security = Page("Security", 0, 0, ::validateSecurity) { SecurityPage(it, bank) }
     fun sec(n: Int) = Page(security.title, n, n, security.validate, security.body)
     val otp = Page("Confirm your number", 1, 1, { s -> if (s.otpToken == null || s.otpFor != s.msisdn()) "Confirm your number with the SMS code first." else null }) { OtpPage(it) }
@@ -236,7 +236,7 @@ private fun pagesFor(role: Role, bank: List<SecurityQuestion>): List<Page> {
             // Cyclists are never asked for a driving licence: only a profile photo.
             Page("Licence & photo", 3, 4, { s -> if (isCyclist(s)) docs(s, "portrait") else docs(s, "licenceFront", "licenceBack", "portrait")
                 ?: req(s, "licenceClass" to "licence class") ?: dateProblem(s, "licenceExpiry", "licence expiry date", required = true) }) { RiderLicence(it) },
-            Page("Your vehicle", 5, 5, { s -> if (isCyclist(s)) null else req(s, "make" to "make", "model" to "model", "plate" to "number plate") ?: docs(s, "vehicle", "blueBook")
+            Page("Your vehicle", 5, 5, { s -> noService(s) ?: if (isCyclist(s)) null else req(s, "make" to "make", "model" to "model", "plate" to "number plate") ?: docs(s, "vehicle", "blueBook")
                 ?: (if (wantsPassengers(s)) docs(s, "insurance") else null) ?: dateProblem(s, "insuranceExpiry", "insurance expiry date", required = wantsPassengers(s))
                 ?: dateProblem(s, "roadworthyExpiry", "roadworthiness expiry date", required = false) }) { RiderVehicle(it) },
             Page("Area & hours", 6, 7, { s -> req(s, "area" to "home area") ?: if (s.hours.none { it.value }) "Choose at least one working day." else null }) { RiderArea(it) },
@@ -285,8 +285,10 @@ private val CORPORATE_KEYS = setOf("regNumber", "tpin", "regAddress")
 private val PERSONAL_DOCS = setOf("idFront", "idBack", "portrait")
 private val CORPORATE_DOCS = setOf("businessReg", "tpinCert")
 /** Only the fields for the chosen account type are sent (switching type never leaks the other form's details). */
-private fun submittedText(s: RegState): Map<String, String> = s.text.toMap().filterKeys { k ->
+internal fun submittedText(s: RegState): Map<String, String> = s.text.toMap().filterKeys { k ->
     if (corporate(s)) k !in PERSONAL_KEYS else s.role != Role.SELLER && s.role != Role.AGENT || k !in CORPORATE_KEYS }
+    // Expiry dates typed day-first (26/03/2029) reach the server as YYYY-MM-DD.
+    .mapValues { (k, v) -> if (k in DATE_KEYS) selo.Nachipa01.domain.ExpiryDates.iso(v) else v }
 /** Individual agents sign up with their NRC only. */
 private fun nrcOnly(s: RegState) = s.role == Role.AGENT && !corporate(s)
 /** KYC: individuals give their ID and a selfie; corporates give the certificate of incorporation. */
@@ -299,14 +301,12 @@ private fun idProblem(s: RegState): String? = Validation.idProblem(s["idType"], 
     ?: Validation.idPhotos(s["idType"]).firstOrNull { it.first !in s.docs }?.let { "Add a photo of your ${it.second.lowercase()} — take one or choose it from your gallery." }
 
 private fun isCyclist(s: RegState) = s["operatorType"] == "CYCLIST"
-private fun wantsPassengers(s: RegState) = "passenger" in (s.chips["services"] ?: emptySet<String>()) && "passenger" in OPERATOR_SERVICES[s["operatorType"]].orEmpty()
+private fun wantsPassengers(s: RegState) = (riderServicesOf(s)["services"] as? Map<*, *>)?.get("passenger") == true
+/** Every rider offers at least one service their vehicle can do. */
+private fun noService(s: RegState) = if ((riderServicesOf(s)["services"] as? Map<*, *>)?.values?.none { it == true } != false) "Choose at least one service you want to offer." else null
 /** Dates as YYYY-MM-DD (the server checks them too); an expired document can't be submitted. */
-private fun dateProblem(s: RegState, key: String, label: String, required: Boolean): String? {
-    val v = s[key].trim()
-    if (v.isBlank()) return if (required) "Enter the $label (YYYY-MM-DD)." else null
-    val d = runCatching { java.time.LocalDate.parse(v) }.getOrNull() ?: return "Enter the $label as YYYY-MM-DD."
-    return if (d.isBefore(java.time.LocalDate.now())) "The $label has passed. Renew it before you apply." else null
-}
+private fun dateProblem(s: RegState, key: String, label: String, required: Boolean): String? = selo.Nachipa01.domain.ExpiryDates.problem(s[key], label, required)
+private val DATE_KEYS = setOf("licenceExpiry", "insuranceExpiry", "roadworthyExpiry")
 private fun docLabel(k: String) = mapOf("businessReg" to "certificate of incorporation", "nrcFront" to "NRC (front)", "nrcBack" to "NRC (back)", "portrait" to "face (portrait)",
     "licenceFront" to "driver's licence (front)", "licenceBack" to "driver's licence (back)", "vehicle" to "vehicle", "blueBook" to "vehicle registration (blue book)",
     "insurance" to "insurance certificate", "roadworthy" to "roadworthiness certificate")[k] ?: k
@@ -318,6 +318,35 @@ private val BIG_TICKET = setOf(selo.Nachipa01.domain.RestaurantForm.CAR_DEALER, 
 
 @Composable private fun F(s: RegState, key: String, label: String, kb: KeyboardType = KeyboardType.Text, m: Modifier = Modifier, ph: String? = null) =
     SeloField(label, s[key], { s.set(key, it) }, m, keyboard = kb, placeholder = ph)
+
+/**
+ * An expiry date: typed as on the document (26/03/2029) or picked from a calendar. A date that can't be used says why
+ * right under the field, so nobody is stopped at the end of the form.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun DateField(s: RegState, key: String, label: String, m: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Column(m) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SeloField(label, s[key], { s.set(key, it) }, Modifier.weight(1f), placeholder = "DD/MM/YYYY")
+            IconButton(onClick = { open = true }) { Icon(Icons.Outlined.CalendarMonth, "Pick the date", tint = Selo.Red) }
+        }
+        val v = s[key]
+        val what = mapOf("licenceExpiry" to "licence expiry date", "insuranceExpiry" to "insurance expiry date", "roadworthyExpiry" to "roadworthiness expiry date")[key] ?: "date"
+        val hint = if (v.isBlank()) null else selo.Nachipa01.domain.ExpiryDates.problem(v, what, required = false)
+        if (hint != null && (v.length >= 8)) Text(hint, color = Selo.Red, fontSize = 11.sp)
+    }
+    if (open) {
+        val start = selo.Nachipa01.domain.ExpiryDates.parse(s[key]) ?: java.time.LocalDate.now().plusYears(1)
+        val st = rememberDatePickerState(initialSelectedDateMillis = start.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli())
+        DatePickerDialog(onDismissRequest = { open = false }, confirmButton = {
+            TextButton(onClick = {
+                st.selectedDateMillis?.let { ms -> s.set(key, selo.Nachipa01.domain.ExpiryDates.display(java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC).toLocalDate())) }
+                open = false
+            }) { Text("OK") }
+        }, dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } }) { DatePicker(st) }
+    }
+}
 
 @Composable private fun MobileField(s: RegState) =
     F(s, "mobile", "Mobile number * (your login)", KeyboardType.Phone, ph = "097 123 4567")
@@ -754,7 +783,7 @@ private fun RiderLicence(s: RegState) {
         DocGrid(s, listOf("licenceFront" to "Licence front", "licenceBack" to "Licence back"))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             F(s, "licenceClass", "Licence class *", m = Modifier.weight(1f), ph = when (s["operatorType"]) { "MOTORCYCLE" -> "A"; "TRUCK" -> "C"; else -> "B" })
-            F(s, "licenceExpiry", "Expiry date *", m = Modifier.weight(1f), ph = "YYYY-MM-DD")
+            DateField(s, "licenceExpiry", "Expiry date *", Modifier.weight(1f))
         }
         F(s, "licenceNumber", "Licence number", ph = "As printed on the licence")
         Sub("We remind you before it expires. Requests that need it stop when it has expired.")
@@ -790,8 +819,8 @@ private fun RiderVehicle(s: RegState) {
             if (type == "VAN" || type == "TRUCK") F(s, "capacityKg", "Load capacity (kg)", ph = "e.g. 1500")
             DocGrid(s, listOf("vehicle" to "Vehicle photo *", "blueBook" to "Registration (blue book) *", "insurance" to "Insurance certificate", "roadworthy" to "Roadworthiness"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                F(s, "insuranceExpiry", "Insurance expiry", m = Modifier.weight(1f), ph = "YYYY-MM-DD")
-                F(s, "roadworthyExpiry", "Roadworthy expiry", m = Modifier.weight(1f), ph = "YYYY-MM-DD")
+                DateField(s, "insuranceExpiry", if (wantsPassengers(s)) "Insurance expiry *" else "Insurance expiry", Modifier.weight(1f))
+                DateField(s, "roadworthyExpiry", "Roadworthy expiry", Modifier.weight(1f))
             }
         } else DocGrid(s, listOf("vehicle" to "Bicycle photo (optional)"))
         RiderServicesPicker(s)
