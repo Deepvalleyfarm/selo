@@ -788,6 +788,8 @@ export const rider_acceptOrder = onCall(async (req) => {
   if (rider.fleetOrgId && rider.fleetExclusive !== false) throw new HttpsError("failed-precondition", "Riders in a courier company's fleet take that company's shipments only.");
   const tariffs = await import("./tariffs");
   const riderTariffs = await tariffSetFor(cfg, String(rider.countryCode ?? "ZM"));
+  const shown = await import("./riderPhoto");
+  const photo = await shown.ensureRiderPhoto(uid);
   const o = await db.runTransaction(async (tx) => {
     const snap = await tx.get(orderRef(id));
     const wallet = await tx.get(db.doc(`riderWallets/${uid}`));
@@ -798,7 +800,7 @@ export const rider_acceptOrder = onCall(async (req) => {
     if ((wallet.get("activeCount") ?? 0) >= cfg.maxConcurrentDeliveries) throw new HttpsError("resource-exhausted", `You already have ${cfg.maxConcurrentDeliveries} active deliveries.`);
     if (o.isInsured && (wallet.get("collateralNgwee") ?? 0) < o.declaredValueNgwee * 0.1)
       throw new HttpsError("failed-precondition", "Your rider fund must exceed 10% of this parcel's declared value.");
-    moveFrom(tx, id, o.state, "BROADCASTING", "RIDER_ASSIGNED", { riderUid: uid, riderName: rider.fullName, assignedAt: FieldValue.serverTimestamp() });
+    moveFrom(tx, id, o.state, "BROADCASTING", "RIDER_ASSIGNED", { riderUid: uid, ...shown.riderShown(rider, photo), assignedAt: FieldValue.serverTimestamp() });
     const offered = (wallet.get("jobsOffered") ?? 0) + 1, accepted = (wallet.get("jobsAccepted") ?? 0) + 1;
     tx.set(db.doc(`riderWallets/${uid}`), { activeCount: FieldValue.increment(1), jobsOffered: offered, jobsAccepted: accepted,
       acceptanceRate: acceptanceRate(accepted, offered),

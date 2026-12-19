@@ -8,6 +8,7 @@
  *
  * Off by default (config/trips.enabled + a per-country switch), and it needs a published vehicle tariff to price trips.
  */
+import { ensureRiderPhoto } from "../riderPhoto";
 import { randomBytes, randomInt } from "node:crypto";
 import { FieldValue, Timestamp, type Transaction } from "firebase-admin/firestore";
 import { HttpsError, onRequest } from "firebase-functions/v2/https";
@@ -821,6 +822,7 @@ export const trip_cancel = onCall(PAY, async (req) => {
 export const rider_acceptTrip = onCall(PAY, async (req) => {
   const { uid } = requireUser(req, "RIDER");
   const id = str(req.data?.tripId, "trip");
+  await ensureRiderPhoto(uid);
   const r = (await db.doc(`users/${uid}`).get()).data();
   const busy = (await db.doc(`riderPresence/${uid}`).get()).get("activeCount") ?? 0;
   const mob = { cfg: await loadMobility(), nowMs: Date.now() };
@@ -846,6 +848,7 @@ export const rider_acceptTrip = onCall(PAY, async (req) => {
 export const rider_tripBid = onCall(async (req) => {
   const { uid } = requireUser(req, "RIDER");
   const id = str(req.data?.tripId, "trip");
+  await ensureRiderPhoto(uid);
   const [ts, us, ps, ls] = await Promise.all([tref(id).get(), db.doc(`users/${uid}`).get(), db.doc(`riderPresence/${uid}`).get(), db.doc(`riderLocations/${uid}`).get()]);
   const t = ts.data(), r = us.data();
   if (!t || t.status !== "SEARCHING" || t.mode !== "OFFERS" || !(t.notifiedRiders ?? []).includes(uid) || (t.declinedBy ?? []).includes(uid)) throw new HttpsError("failed-precondition", "This trip isn't taking offers from you now.");
@@ -884,6 +887,7 @@ export const trip_chooseOffer = onCall(async (req) => {
   const id = str(req.data?.tripId, "trip");
   const driver = str(req.data?.riderUid, "driver");
   const mob = { cfg: await loadMobility(), nowMs: Date.now() };
+  await ensureRiderPhoto(driver);
   const r = (await db.doc(`users/${driver}`).get()).data();
   const code = await riderCodeOf(driver, r);
   const t = await db.runTransaction(async (tx) => {

@@ -498,6 +498,8 @@ export const auth_submitKyc = onCall(async (req) => {
   await db.doc(`kycQueue/${uid}`).set({ uid, role, status: "PENDING", documents: Object.keys(all), submittedAt: FieldValue.serverTimestamp(), reason: null }, { merge: true });
   const u = (await db.doc(`users/${uid}`).get()).data();
   if (u && u.kycStatus !== "VERIFIED") await db.doc(`users/${uid}`).update({ kycStatus: "SUBMITTED", kycReason: null });
+  // Riders and drivers: the captured sign-up selfie becomes their profile picture (kept private documents stay private).
+  if ((role === "RIDER" || u?.role === "RIDER") && (docs.portrait || docs.selfie)) await (await import("./riderPhoto")).ensureRiderPhoto(uid);
   return { ok: true };
 });
 

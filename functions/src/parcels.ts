@@ -590,6 +590,8 @@ export const rider_acceptParcel = onCall(async (req) => {
   const riderSet = tariffs.activeSet(riderCc === "ZM" ? cfg as any : ((await localContext(riderCc))?.tariffs ?? {}));
   const Mo = await import("./mobility/model");
   const mob = await (await import("./mobility")).loadMobility();
+  const shown = await import("./riderPhoto");
+  const photo = await shown.ensureRiderPhoto(uid);
   const p = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref(id));
     const p = snap.data();
@@ -608,7 +610,7 @@ export const rider_acceptParcel = onCall(async (req) => {
     if (area?.cityId && area.cityId !== p.cityId) throw new HttpsError("failed-precondition", INTERCITY_MESSAGE);
     const problem = batchProblem(mine.docs.map((m) => m.get("pickup")), p.pickup, cfg);
     if (problem) throw new HttpsError("failed-precondition", problem);
-    move(tx, id, "AWAITING_RIDER", "RIDER_ASSIGNED", { riderUid: uid, riderName: rider.fullName ?? "", riderPlate: rider.vehicleDetails?.plate ?? "",
+    move(tx, id, "AWAITING_RIDER", "RIDER_ASSIGNED", { riderUid: uid, ...shown.riderShown(rider, photo),
       riderPhotoPath: rider.photoPath ?? null, riderMsisdn: rider.msisdn ?? null, assignedAt: FieldValue.serverTimestamp(), batchSize: mine.size + 1 }, "RIDER_ACCEPTED");
     tx.set(db.doc(`riderWallets/${uid}`), { activeCount: FieldValue.increment(1), pendingNgwee: FieldValue.increment(p.fees.riderEarningsNgwee),
       jobsOffered: FieldValue.increment(1), jobsAccepted: FieldValue.increment(1) }, { merge: true });

@@ -136,8 +136,8 @@ export async function sendPickupSms(kind: Kind, id: string, deps: PickupDeps = l
     const etaText = mins != null ? localTime(deps.now() + mins * 60_000, tz) : "shortly";
     const to = kind === "order" ? d.buyerMsisdn : d.receiver?.msisdn;
     const r = kind === "order"
-      ? await deps.send("ORDER_PICKED_UP", to, [d.sellerName || "the seller", d.riderName || "your rider", etaText], id)
-      : await deps.send("PARCEL_PICKED_UP", to, [d.senderName || "the sender", d.riderName || "your rider", etaText], id);
+      ? await deps.send("ORDER_PICKED_UP", to, [d.sellerName || "the seller", d.riderFullName || d.riderName || "your rider", etaText], id)
+      : await deps.send("PARCEL_PICKED_UP", to, [d.senderName || "the sender", d.riderFullName || d.riderName || "your rider", etaText], id);
     if (r.ok) { await docRef.update({ "pickupSms.status": "SENT", "pickupSms.sentAt": deps.now(), "pickupSms.etaText": etaText, "pickupSms.error": null }); return "sent"; }
     await recordFailure(kind, id, d, to, r.error ?? "rejected by the SMS gateway", deps.now());
     await docRef.update({ "pickupSms.status": "FAILED", "pickupSms.error": r.error ?? "rejected", "pickupSms.etaText": etaText });
