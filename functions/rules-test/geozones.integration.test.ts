@@ -105,7 +105,9 @@ describe("ingestion, sweeper and map", () => {
     expect((await db.collection("riderLocationHistory").where("riderId", "==", r1).get()).size).toBe(3); // every on-delivery ping kept
   });
 
-  it("the sweeper turns silent riders offline without touching last_online_*; the map shows them grey at the last position", async () => {
+  it("the sweeper turns silent riders who are no longer online offline without touching last_online_*; the map shows them grey at the last position", async () => {
+    // Riders who are online stay online however long they are silent (until they tap Go offline): see riderOnline test.
+    await db.doc(`riderPresence/${r1}`).set({ isOnline: false }, { merge: true });
     await I.ingestPing(r2, { lat: -15.44, lng: 28.315, accuracyM: 5, heading: null, speed: null }, "online", Date.now());
     const before = (await db.doc(`riderLocations/${r1}`).get()).data()!;
     await db.doc(`riderLocations/${r1}`).update({ lastSeenAt: (await import("firebase-admin/firestore")).Timestamp.fromMillis(Date.now() - 125_000) });

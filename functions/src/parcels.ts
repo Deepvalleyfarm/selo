@@ -548,14 +548,19 @@ export async function parcelDispatchTick(nowMs: number, only?: string[]) {
   }
 }
 
-async function autoOffline(nowMs: number) {
+/**
+ * A rider or driver stays online until they tap Go offline themselves (moving between screens, closing the app or
+ * losing signal never takes them offline). When no location has come in for a while they get one reminder to open
+ * the app, so jobs near them are matched on a fresh position; they stay online either way.
+ */
+export async function autoOffline(nowMs: number) {
   const cfg = await loadConfig();
-  // auto-offline after 30 min without GPS (§18)
   const stale = await db.collection("riderPresence").where("isOnline", "==", true).where("lastPingAt", "<", Timestamp.fromMillis(nowMs - cfg.riderAutoOfflineMin * 60_000)).limit(200).get();
   for (const r of stale.docs) {
-    await r.ref.update({ isOnline: false, offlineReason: "gps_inactive" });
-    await (await import("./geozones/ingest")).markRiderOffline(r.id, "gps_inactive").catch(() => undefined);
-    await notify(r.id, "You're offline", `No GPS for ${cfg.riderAutoOfflineMin} minutes, so we set you offline. Go online again when you're ready.`, "AUTO_OFFLINE");
+    const last = (r.get("lastPingAt") as Timestamp | undefined)?.toMillis?.() ?? 0;
+    if (((r.get("gpsReminderAt") as Timestamp | undefined)?.toMillis?.() ?? 0) > last) continue; // one reminder per silence
+    await r.ref.set({ gpsReminderAt: Timestamp.fromMillis(nowMs) }, { merge: true });
+    await notify(r.id, "You're still online", `We haven't had your location for ${cfg.riderAutoOfflineMin} minutes. Open SeloNaChipa and turn on location so nearby jobs reach you. To stop receiving jobs, tap Go offline.`, "GPS_REMINDER");
   }
 }
 

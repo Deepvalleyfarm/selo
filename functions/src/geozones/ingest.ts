@@ -89,7 +89,12 @@ export async function sweepRiderLocations(nowMs = Date.now()) {
   const cutoff = Timestamp.fromMillis(nowMs - PING_RULES.offlineAfterSec * 1000);
   const silent = await db.collection("riderLocations").where("status", "in", ["online", "on_delivery"]).where("lastSeenAt", "<", cutoff).limit(500).get();
   let offline = 0;
-  for (const d of silent.docs) if (await markRiderOffline(d.id, "no_ping", nowMs)) offline++;
+  // Riders who went online stay online on the map (at their last position) until they tap Go offline.
+  const pres = silent.empty ? [] : await db.getAll(...silent.docs.map((d) => db.doc(`riderPresence/${d.id}`)));
+  for (const [i, d] of silent.docs.entries()) {
+    if (pres[i]?.get("isOnline") === true || Number(pres[i]?.get("activeCount") ?? 0) > 0) continue;
+    if (await markRiderOffline(d.id, "no_ping", nowMs)) offline++;
+  }
   await publishCountrySummary(nowMs).catch(() => undefined);
   return { offline };
 }
