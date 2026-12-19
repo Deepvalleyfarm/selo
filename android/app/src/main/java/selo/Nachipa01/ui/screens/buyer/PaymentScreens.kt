@@ -363,7 +363,7 @@ fun OrderTimeline(o: Order) {
                     contentAlignment = Alignment.Center) { if (reached && !(current && st != OrderState.DELIVERED)) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(13.dp)) }
                 Spacer(Modifier.width(10.dp))
                 Text(label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), color = if (reached) Selo.Ink else Selo.Mute)
-                Text(o.timeline[st.name] ?: "", color = Selo.Mute, fontSize = 12.sp)
+                Text(o.timeline[st.name] ?: "", color = Selo.Mute, fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 8.dp))
             }
         }
     }

@@ -337,7 +337,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         deliveryCode = getString("deliveryCodeDisplay"), distanceKm = getDouble("distanceKm") ?: 0.0,
         isParcel = getBoolean("isParcel") ?: false, insuranceId = getString("insuranceId"),
         declaredValueNgwee = getLong("declaredValueNgwee") ?: 0, lipilaRef = getString("lipilaCollectionRef"),
-        timeline = (get("timeline") as? Map<String, Any?>)?.mapValues { it.value.toString() } ?: emptyMap(),
+        timeline = (get("timeline") as? Map<String, Any?>)?.mapValues { (_, v) -> selo.Nachipa01.domain.TimelineTime.ofAny((v as? com.google.firebase.Timestamp)?.toDate() ?: v) } ?: emptyMap(),
         paymentStatus = getString("paymentStatus") ?: "PENDING", paymentFailure = getString("paymentFailure"), walletMsisdn = getString("walletMsisdn"),
         serviceFeeNgwee = getLong("serviceFeeNgwee") ?: 0, processingFeeNgwee = getLong("processingFeeNgwee") ?: 0,
         pickupSmsFeeNgwee = getLong("pickupSmsFeeNgwee") ?: 0, smsCouponDiscountNgwee = getLong("smsCouponDiscountNgwee") ?: 0,
