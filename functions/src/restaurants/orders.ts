@@ -60,7 +60,9 @@ export interface RestaurantCheckout {
 export async function restaurantCheckout(sellerUid: string, listings: FirebaseFirestore.DocumentSnapshot[], items: { listingId: string; qty: number; mods?: Picks }[],
   o: { mode?: unknown; branchId?: unknown; point?: { lat: number; lng: number } | null; at?: number }): Promise<RestaurantCheckout | null> {
   const orgs = await db.collection("orgs").where("legacySellerUid", "==", sellerUid).where("status", "==", "active").limit(1).get();
-  if (orgs.empty) {
+  // Only menu items go through the kitchen. A seller who also runs a restaurant keeps the normal marketplace flow
+  // (Confirm & pack, then riders) for everything else they sell: produce, groceries, farm inputs…
+  if (orgs.empty || (orgs.docs[0].get("kind") && orgs.docs[0].get("kind") !== "restaurant") || !listings.every(isMenuListing)) {
     if (items.some((i) => i.mods && Object.keys(i.mods).length)) throw new HttpsError("failed-precondition", "This seller doesn't offer options.");
     if (o.mode === "collection") throw new HttpsError("failed-precondition", "This seller only delivers.");
     return null;
@@ -102,6 +104,9 @@ export async function restaurantCheckout(sellerUid: string, listings: FirebaseFi
   return { contract, orgId: org.id, brandId: null, branchId: branch.id, branchName: branch.name, branchGeo: branch.lat != null && branch.lng != null ? { lat: branch.lat, lng: branch.lng } : null,
     mode, extras, modLabels, picks, stations, restaurantName: org.get("name") ?? "" };
 }
+
+/** A restaurant menu item: set up in the restaurant menu, or listed as Fast food. */
+export const isMenuListing = (l: { get(k: string): unknown }) => Boolean(l.get("restaurant")) || l.get("category") === "Fast food";
 
 /** The new pickup code for a collection order: the buyer keeps the code, the order keeps only its hash. */
 export function newPickupCode(orderId: string) {

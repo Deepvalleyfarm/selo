@@ -153,3 +153,24 @@ describe("rejection, auto-cancel and access", () => {
     await expect(call(K.order_pickupCode, as(owner, { orderId: r.orderId }))).rejects.toThrow(/not found/i);
   });
 });
+
+describe("a seller who also runs a restaurant: other products skip the kitchen", () => {
+  it("produce goes the normal marketplace way (Confirm & pack, then riders), not to the restaurant", async () => {
+    const produce = `produce-${Date.now()}`;
+    await db.doc(`listings/${produce}`).set({ sellerUid: owner, title: "Tomatoes (crate)", category: "Fresh produce", priceNgwee: 12000, status: "live", stock: 20 });
+    const r = await call(E.order_create, as(buyer, { items: [{ listingId: produce, qty: 1 }], walletMsisdn: "0971000002", dropoff: "Woodlands", dropoffGeo: { lat: -15.43, lng: 28.31 } }, "BUYER"));
+    const o = (await db.doc(`orders/${r.orderId}`).get()).data()!;
+    expect(o.orgId ?? null).toBeNull();
+    expect(o.kitchen ?? null).toBeNull();
+    await pay(r.orderId);
+    const paid = (await db.doc(`orders/${r.orderId}`).get()).data()!;
+    expect(paid.kitchen ?? null).toBeNull();
+    expect(paid.state === "BROADCASTING" || paid.awaitingPack === true).toBe(true);
+  });
+  it("Fast food listed by the same seller still goes to the kitchen", async () => {
+    const meal = `meal-${Date.now()}`;
+    await db.doc(`listings/${meal}`).set({ sellerUid: owner, title: "Nshima & chicken", category: "Fast food", priceNgwee: 5000, status: "live", stock: 20 });
+    const r = await call(E.order_create, as(buyer, { items: [{ listingId: meal, qty: 1 }], walletMsisdn: "0971000002", fulfilment: "collection" }, "BUYER"));
+    expect((await db.doc(`orders/${r.orderId}`).get()).get("orgId")).toBe(orgId);
+  });
+});
