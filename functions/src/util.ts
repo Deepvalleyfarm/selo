@@ -38,11 +38,31 @@ export async function securityEvent(type: string, data: Record<string, unknown>)
 export async function notify(uid: string, title: string, body: string, type: string, deepLink?: string) {
   await db.collection(`notifications/${uid}/items`).add({ type, title, body, deepLink: deepLink ?? null, readAt: null,
     createdAt: FieldValue.serverTimestamp() });
-  const tokens = ((await db.doc(`users/${uid}/private/devices`).get()).data()?.fcmTokens as string[] | undefined) ?? [];
+  const dev = (await db.doc(`users/${uid}/private/devices`).get()).data();
+  const tokens = (dev?.fcmTokens as string[] | undefined) ?? [];
   if (!tokens.length) return;
-  const r = await getMessaging().sendEachForMulticast({ tokens, ...pushMessage(title, body, type, deepLink) }).catch(() => undefined);
-  const dead = r ? deadTokens(tokens, r.responses) : [];
-  if (dead.length) await db.doc(`users/${uid}/private/devices`).set({ fcmTokens: FieldValue.arrayRemove(...dead) }, { merge: true }).catch(() => undefined);
+  // Job offers to riders and drivers: phones with the ringing job alert get it (Selo ring + full-screen alert);
+  // older app versions keep the normal notification.
+  const ringing = RIDER_JOB_TYPES.includes(type) ? new Set((dev?.jobAlertTokens as string[] | undefined) ?? []) : new Set<string>();
+  const send = async (list: string[], msg: object) => {
+    if (!list.length) return [];
+    const r = await getMessaging().sendEachForMulticast({ tokens: list, ...msg } as any).catch(() => undefined);
+    return r ? deadTokens(list, r.responses) : [];
+  };
+  const dead = [...await send(tokens.filter((t) => ringing.has(t)), jobAlertMessage(title, body, type, deepLink)),
+    ...await send(tokens.filter((t) => !ringing.has(t)), pushMessage(title, body, type, deepLink))];
+  if (dead.length) await db.doc(`users/${uid}/private/devices`).set({ fcmTokens: FieldValue.arrayRemove(...dead), jobAlertTokens: FieldValue.arrayRemove(...dead) }, { merge: true }).catch(() => undefined);
+}
+
+/** New jobs offered to riders and drivers (they ring until the rider answers). */
+export const RIDER_JOB_TYPES = ["NEW_ORDER_AVAILABLE", "NEW_TRIP"];
+
+/**
+ * A job offer for an app that rings: data only and high priority, so the app itself shows the full-screen alert with
+ * the Selo ring even when it is closed. Short-lived: an offer nobody saw in 2 minutes has gone to other riders.
+ */
+export function jobAlertMessage(title: string, body: string, type: string, deepLink?: string) {
+  return { data: { type, title, body, deepLink: deepLink ?? "", jobAlert: "1" }, android: { priority: "high" as const, ttl: 120_000 } };
 }
 
 /**

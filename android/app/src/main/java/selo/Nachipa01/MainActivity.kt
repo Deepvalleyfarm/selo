@@ -129,9 +129,10 @@ class MainActivity : ComponentActivity() {
     /** Session start/end events feed session-time KPIs and the daily-minutes guardrail. */
     override fun onStart() {
         super.onStart()
+        selo.Nachipa01.push.JobAlert.appVisible = true
         if (state.session.value != null) state.tracker.sessionStart(android.os.Build.MODEL, BuildConfig.VERSION_NAME)
     }
-    override fun onStop() { state.tracker.sessionEnd(); super.onStop() }
+    override fun onStop() { selo.Nachipa01.push.JobAlert.appVisible = false; state.tracker.sessionEnd(); super.onStop() }
 
     /** selonachipa://listing/{id} or https://mabala-f2d65.web.app/l/{id} */
 

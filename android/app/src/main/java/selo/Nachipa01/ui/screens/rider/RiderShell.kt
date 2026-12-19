@@ -47,6 +47,9 @@ fun RiderShell(initialTab: String = "home", initialScreen: String? = null, initi
     val jobs by app.backend.availableJobs().collectAsState(emptyList())
     val active by app.backend.riderActiveJobs().collectAsState(emptyList())
     var online by rememberSaveable { mutableStateOf(initialOnline) }
+    // The server's state wins: a rider who went online stays online after leaving this screen or closing the app.
+    val serverOnline by remember { app.backend.riderOnline() }.collectAsState(null)
+    LaunchedEffect(serverOnline) { serverOnline?.let { online = it } }
     var handled by remember { mutableStateOf(setOf<String>()) }
     val rc = rememberRouteController(active, profile?.vehicle ?: "Motorbike")
     // GPS every 30 s while online or on a delivery: geofence source of truth + live tracking for senders and receivers (§6, §9.1)
@@ -70,6 +73,10 @@ fun RiderShell(initialTab: String = "home", initialScreen: String? = null, initi
         }
     }
     val offer = if (online) jobs.firstOrNull { it.id !in handled && active.none { a -> a.id == it.id } } else null
+    // The Selo ring while a job offer is waiting for an answer.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(offer?.id) { if (offer != null) selo.Nachipa01.push.JobRing.start(ctx) else selo.Nachipa01.push.JobRing.stop() }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { selo.Nachipa01.push.JobRing.stop() } }
 
     // Notification deep links (busy-zone alert → demand map)
     val screenRequest = app.riderScreenRequest.value
@@ -129,6 +136,7 @@ fun RiderHome(profile: RiderProfile?, stats: RiderStats, online: Boolean, onTogg
                 scope.launch { runCatching { app.backend.setOnline(on) }.onFailure { onToggle(!on); toggleError = it.message } }
             }
             toggleError?.let { Text(it, color = Selo.Red, fontSize = 12.sp) }
+            JobAlertSetup()
             Row(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).clickable { app.riderScreenRequest.value = "demand" }.padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Whatshot, null, tint = Selo.Coral)
@@ -220,5 +228,32 @@ fun TargetBonusCard(weekTarget: Long, weekNetNgwee: Long) {
     Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).border(1.5.dp, colour.copy(.35f), RoundedCornerShape(14.dp)).padding(12.dp)) {
         Text(title, fontWeight = FontWeight.Bold, color = colour)
         Text(body, color = Selo.Mute, fontSize = 12.sp)
+    }
+}
+
+/**
+ * New jobs ring with the Selo ring and fill the screen. Android asks the rider to allow that once: over other apps
+ * ("Display over other apps") and, on Android 14 and later, full screen on a locked phone. Shown until both are on.
+ */
+@Composable
+fun JobAlertSetup() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var tick by remember { mutableStateOf(0) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) tick++ }
+        owner.lifecycle.addObserver(o); onDispose { owner.lifecycle.removeObserver(o) }
+    }
+    val overlay = remember(tick) { selo.Nachipa01.push.JobAlert.canOverlay(ctx) }
+    val full = remember(tick) { selo.Nachipa01.push.JobAlert.canFullScreen(ctx) }
+    if (overlay && full) return
+    Column(Modifier.fillMaxWidth().background(Selo.RedTint, RoundedCornerShape(14.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Don't miss a job", fontWeight = FontWeight.ExtraBold, color = Selo.Red)
+        Text("New jobs ring with the Selo ring and pop up over your screen, even when you're in another app or the phone is locked. Allow it once:",
+            fontSize = 12.sp, color = Selo.Ink)
+        if (!overlay) androidx.compose.material3.Button({ runCatching { ctx.startActivity(selo.Nachipa01.push.JobAlert.overlaySettings(ctx)) } },
+            Modifier.fillMaxWidth(), colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Selo.Red)) { Text("Allow job alerts over other apps") }
+        if (!full) androidx.compose.material3.Button({ runCatching { ctx.startActivity(selo.Nachipa01.push.JobAlert.fullScreenSettings(ctx)) } },
+            Modifier.fillMaxWidth(), colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Selo.Red)) { Text("Allow full-screen job alerts") }
     }
 }

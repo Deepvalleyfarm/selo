@@ -19,7 +19,7 @@ import selo.Nachipa01.R
 class SeloMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         FirebaseFunctions.getInstance(BuildConfig.FUNCTIONS_REGION).getHttpsCallable("user_registerFcmToken")
-            .call(mapOf("token" to token))
+            .call(mapOf("token" to token, "jobAlerts" to true))
         FirebaseMessaging.getInstance().subscribeToTopic("config-updates")
     }
 
@@ -37,6 +37,11 @@ class SeloMessagingService : FirebaseMessagingService() {
                 .setContentTitle("Your delivery code is ready").setContentText("Your rider has arrived. Tap to see the code — share it only when the item is in your hands.")
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(pi).setPriority(NotificationCompat.PRIORITY_MAX).build()
             getSystemService(NotificationManager::class.java).notify(("code_" + id).hashCode(), notif)
+            return
+        }
+        // A job offered to this rider or driver: the Selo ring and the full-screen alert.
+        if (message.data["jobAlert"] == "1") {
+            JobAlert.show(this, message.data["title"] ?: "New job", message.data["body"] ?: "", message.data["deepLink"])
             return
         }
         // Data-only config pushes just wake the process; Firestore listeners pick up the change.

@@ -108,6 +108,8 @@ interface Backend {
     fun riderStats(): Flow<RiderStats>
     fun availableJobs(): Flow<List<Order>>
     suspend fun setOnline(online: Boolean)
+    /** The rider's online state as the server has it (stays on until they tap Go offline); null when unknown. */
+    fun riderOnline(): Flow<Boolean?> = kotlinx.coroutines.flow.flowOf(null)
     suspend fun acceptJob(orderId: String)
     fun riderActiveJobs(): Flow<List<Order>>
     suspend fun markCollected(orderId: String)

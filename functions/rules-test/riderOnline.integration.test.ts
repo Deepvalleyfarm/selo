@@ -43,3 +43,21 @@ describe("online until the rider taps Go offline", () => {
     expect((await db.doc(`riderLocations/${off}`).get()).get("status")).toBe("offline");
   });
 });
+
+describe("ringing job alerts: which phones get them", () => {
+  const call = (fn: any, req: any) => fn.run(req);
+  const as = (uid: string, data: any) => ({ auth: { uid, token: { role: "RIDER" } }, data, rawRequest: { ip: "127.0.0.1", headers: {} } });
+  it("only app versions that say they ring are put on the ringing list; logout removes both", async () => {
+    const A = await import("../src/auth");
+    const uid = `ring-${Date.now()}`;
+    await call(A.user_registerFcmToken, as(uid, { token: "new-app", jobAlerts: true }));
+    await call(A.user_registerFcmToken, as(uid, { token: "old-app" }));
+    let d = (await db.doc(`users/${uid}/private/devices`).get()).data()!;
+    expect(d.fcmTokens.sort()).toEqual(["new-app", "old-app"]);
+    expect(d.jobAlertTokens).toEqual(["new-app"]);
+    await call(A.user_unregisterFcmToken, as(uid, { token: "new-app" }));
+    d = (await db.doc(`users/${uid}/private/devices`).get()).data()!;
+    expect(d.fcmTokens).toEqual(["old-app"]);
+    expect(d.jobAlertTokens).toEqual([]);
+  });
+});

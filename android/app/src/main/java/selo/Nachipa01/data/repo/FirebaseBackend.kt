@@ -111,7 +111,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     private suspend fun registerPushToken() {
         runCatching {
             val token = com.google.firebase.messaging.FirebaseMessaging.getInstance().token.await()
-            functions.getHttpsCallable("user_registerFcmToken").call(mapOf("token" to token)).await()
+            functions.getHttpsCallable("user_registerFcmToken").call(mapOf("token" to token, "jobAlerts" to true)).await() // this version rings for new jobs
             com.google.firebase.messaging.FirebaseMessaging.getInstance().subscribeToTopic("config-updates").await()
         }
     }
@@ -560,12 +560,15 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             priority = getString("priority") ?: "STANDARD", awaitingSenderPayment = p.status == ParcelStatus.AWAITING_PAYMENT)
     }
 
+    override fun riderOnline(): Flow<Boolean?> = uid()?.let { u ->
+        db.collection("riderPresence").document(u).live().map<com.google.firebase.firestore.DocumentSnapshot, Boolean?> { it.getBoolean("isOnline") ?: false }.catch { emit(null) }
+    } ?: flowOf(null)
+
     override suspend fun setOnline(online: Boolean) {
         val u = uid() ?: return
         val ref = rtdb.getReference("presence/$u")
-        if (online) {
-            ref.onDisconnect().updateChildren(mapOf("isOnline" to false, "lastSeen" to ServerValue.TIMESTAMP))
-        }
+        // Online stays on until the rider taps Go offline: closing the app or losing signal doesn't change it.
+        ref.onDisconnect().cancel()
         ref.updateChildren(mapOf("isOnline" to online, "lastSeen" to ServerValue.TIMESTAMP)).await()
         call("rider_setPresence", mapOf("online" to online))
     }

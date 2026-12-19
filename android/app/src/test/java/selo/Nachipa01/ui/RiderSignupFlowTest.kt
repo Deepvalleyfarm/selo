@@ -15,6 +15,7 @@ import selo.Nachipa01.ui.screens.auth.RegState
 import selo.Nachipa01.ui.screens.auth.pagesFor
 import selo.Nachipa01.ui.screens.auth.riderServicesOf
 import selo.Nachipa01.ui.screens.auth.submittedText
+import selo.Nachipa01.ui.screens.auth.licenceFromId
 import java.time.LocalDate
 
 /**
@@ -84,5 +85,18 @@ class RiderSignupFlowTest {
         assertNull(ExpiryDates.parse("31/02/2029"))
         assertTrue(ExpiryDates.problem("01/01/2020", "licence expiry date", true, today)!!.contains("has passed"))
         assertNull(ExpiryDates.problem("26/03/2029", "licence expiry date", true, today))
+    }
+
+    @Test fun driversWhoUseTheirLicenceAsIdAddItOnce() {
+        for (type in listOf("MOTORCYCLE", "CAR", "VAN", "TRUCK")) {
+            val s = rider(type).apply { set("idType", "Driver's licence"); set("idNumber", "50524753"); docs.remove("licenceFront"); docs.remove("licenceBack") }
+            assertNull(type, stuckAt(s)) // the licence page doesn't ask for the photos again
+            val sent = licenceFromId(s, s.docs.toMap())
+            assertEquals(sent["idFront"], sent["licenceFront"]); assertEquals(sent["idBack"], sent["licenceBack"])
+        }
+        // With an NRC as ID the licence photos are still asked for.
+        val nrc = rider("CAR").apply { docs.remove("licenceFront") }
+        assertTrue(stuckAt(nrc)!!.contains("licence"))
+        assertEquals(null, licenceFromId(nrc, nrc.docs.toMap())["licenceFront"])
     }
 }

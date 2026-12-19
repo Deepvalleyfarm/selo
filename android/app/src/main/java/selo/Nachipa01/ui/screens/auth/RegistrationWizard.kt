@@ -135,7 +135,7 @@ fun RegistrationWizard(role: Role, onExit: () -> Unit, onRegistered: (SessionUse
                         (if (role == Role.RIDER) riderServicesOf(state) else emptyMap()),
                     payoutWallet = Validation.normaliseMsisdn(state["wallet"]),
                     referralCode = state["referral"].ifBlank { null },
-                    kycDocs = state.docs.filterKeys { k -> if (corporate(state)) k !in PERSONAL_DOCS else k !in CORPORATE_DOCS }, otpToken = state.otpToken,
+                    kycDocs = licenceFromId(state, state.docs.filterKeys { k -> if (corporate(state)) k !in PERSONAL_DOCS else k !in CORPORATE_DOCS }), otpToken = state.otpToken,
                     pendingRegId = state.pendingRegId, retryPayment = state.paymentFailed,
                 )) { submitting = it }
             }.onSuccess {
@@ -234,7 +234,7 @@ internal fun pagesFor(role: Role, bank: List<SecurityQuestion>): List<Page> {
             Page("Your service & NRC", 1, 2, { s -> (if (s["operatorType"].isBlank()) "Choose the type of service you want to provide." else null)
                 ?: req(s, "firstName" to "first name", "surname" to "surname") ?: mobileProblem(s) ?: idProblem(s) }) { OperatorTypePicker(it); RiderPersonal(it) },
             // Cyclists are never asked for a driving licence: only a profile photo.
-            Page("Licence & photo", 3, 4, { s -> if (isCyclist(s)) docs(s, "portrait") else docs(s, "licenceFront", "licenceBack", "portrait")
+            Page("Licence & photo", 3, 4, { s -> if (isCyclist(s) || licenceIsId(s)) docs(s, "portrait") else docs(s, "licenceFront", "licenceBack", "portrait")
                 ?: req(s, "licenceClass" to "licence class") ?: dateProblem(s, "licenceExpiry", "licence expiry date", required = true) }) { RiderLicence(it) },
             Page("Your vehicle", 5, 5, { s -> noService(s) ?: if (isCyclist(s)) null else req(s, "make" to "make", "model" to "model", "plate" to "number plate") ?: docs(s, "vehicle", "blueBook")
                 ?: (if (wantsPassengers(s)) docs(s, "insurance") else null) ?: dateProblem(s, "insuranceExpiry", "insurance expiry date", required = wantsPassengers(s))
@@ -265,6 +265,13 @@ private fun req(s: RegState, vararg f: Pair<String, String>): String? = f.firstO
 private fun mobileProblem(s: RegState) = if (s.msisdn() == null) (if (selo.Nachipa01.domain.Dialing.of(s["mobile"]).code == "ZM") "Enter a valid Airtel, MTN or Zamtel number." else "Enter a valid ${selo.Nachipa01.domain.Dialing.of(s["mobile"]).name} mobile number.")
     // only countries activated in the back office (the picker's list) can sign up
     else selo.Nachipa01.domain.Dialing.signupProblem(s.msisdn(), selo.Nachipa01.ui.components.MsisdnInput.countries.value)
+/** The rider chose their driver's licence as ID on the first page: those photos are the licence photos too (asked once). */
+internal fun licenceIsId(s: RegState) = s["idType"] == "Driver's licence"
+
+/** Licence photos sent with the application: the ID photos when the licence is the ID. */
+internal fun <T> licenceFromId(s: RegState, docs: Map<String, T>): Map<String, T> =
+    if (!licenceIsId(s)) docs else docs + listOfNotNull(docs["idFront"]?.let { "licenceFront" to it }, docs["idBack"]?.let { "licenceBack" to it })
+
 private fun docs(s: RegState, vararg keys: String) = keys.firstOrNull { it !in s.docs }?.let { "Add a photo of your ${docLabel(it)}." }
 private fun terms(s: RegState, vararg keys: String) = if (keys.any { s.ticks[it] != true }) "Tick each agreement to continue." else null
 private fun walletMode(s: RegState) = s["walletMode"].ifBlank { Payout.REGISTERED }
@@ -780,11 +787,13 @@ private fun OperatorTypePicker(s: RegState) {
 private fun RiderLicence(s: RegState) {
     if (!isCyclist(s)) {
         H("Driver's licence", 14)
-        DocGrid(s, listOf("licenceFront" to "Licence front", "licenceBack" to "Licence back"))
+        if (licenceIsId(s)) NoteBox("Your licence photos from the first page are used here. No need to add them again.", Tone.OK, Icons.Outlined.CheckCircle)
+        else DocGrid(s, listOf("licenceFront" to "Licence front", "licenceBack" to "Licence back"))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             F(s, "licenceClass", "Licence class *", m = Modifier.weight(1f), ph = when (s["operatorType"]) { "MOTORCYCLE" -> "A"; "TRUCK" -> "C"; else -> "B" })
             DateField(s, "licenceExpiry", "Expiry date *", Modifier.weight(1f))
         }
+        if (licenceIsId(s)) LaunchedEffect(Unit) { if (s["licenceNumber"].isBlank()) s.set("licenceNumber", s["idNumber"]) }
         F(s, "licenceNumber", "Licence number", ph = "As printed on the licence")
         Sub("We remind you before it expires. Requests that need it stop when it has expired.")
     } else NoteBox("Cyclists don't need a driving licence. We only need your photo and ID.", Tone.OK, Icons.Outlined.CheckCircle)

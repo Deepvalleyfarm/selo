@@ -506,7 +506,9 @@ export const auth_submitKyc = onCall(async (req) => {
 export const user_registerFcmToken = onCall(async (req) => {
   const { uid } = requireUser(req);
   const t = str(req.data?.token, "token", 400);
-  await db.doc(`users/${uid}/private/devices`).set({ fcmTokens: FieldValue.arrayUnion(t) }, { merge: true });
+  // App versions with the ringing job alert say so; their job offers come as full-screen alerts with the Selo ring.
+  await db.doc(`users/${uid}/private/devices`).set({ fcmTokens: FieldValue.arrayUnion(t),
+    jobAlertTokens: req.data?.jobAlerts === true ? FieldValue.arrayUnion(t) : FieldValue.arrayRemove(t) }, { merge: true });
   return { ok: true };
 });
 
@@ -514,7 +516,7 @@ export const user_registerFcmToken = onCall(async (req) => {
 export const user_unregisterFcmToken = onCall(async (req) => {
   const { uid } = requireUser(req);
   const t = str(req.data?.token, "token", 400);
-  await db.doc(`users/${uid}/private/devices`).set({ fcmTokens: FieldValue.arrayRemove(t) }, { merge: true });
+  await db.doc(`users/${uid}/private/devices`).set({ fcmTokens: FieldValue.arrayRemove(t), jobAlertTokens: FieldValue.arrayRemove(t) }, { merge: true });
   // Logout: a rider shows as offline on the live map straight away (last position kept), unless a job is in progress.
   if (req.auth?.token?.role === "RIDER" && !((await db.doc(`riderPresence/${uid}`).get()).get("activeCount") > 0))
     await (await import("./geozones/ingest")).markRiderOffline(uid, "logout").catch(() => undefined);
