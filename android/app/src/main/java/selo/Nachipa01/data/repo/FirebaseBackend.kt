@@ -303,6 +303,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         }
 
     override suspend fun logout() {
+        selo.Nachipa01.push.RiderOnlineService.stop(appContext) // the background online service ends with the session
+        selo.Nachipa01.push.JobAlert.dismiss(appContext)
         // Stop this phone receiving the previous user's pushes (delivery codes, orders, payouts).
         runCatching {
             val token = com.google.firebase.messaging.FirebaseMessaging.getInstance().token.await()

@@ -77,6 +77,10 @@ fun RiderShell(initialTab: String = "home", initialScreen: String? = null, initi
     val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(offer?.id) { if (offer != null) selo.Nachipa01.push.JobRing.start(ctx) else selo.Nachipa01.push.JobRing.stop() }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { selo.Nachipa01.push.JobRing.stop() } }
+    // Online (or carrying a job): keep running in the background — location keeps going when the app is minimised.
+    LaunchedEffect(online, active.isNotEmpty()) {
+        if (online || active.isNotEmpty()) selo.Nachipa01.push.RiderOnlineService.start(ctx) else selo.Nachipa01.push.RiderOnlineService.stop(ctx)
+    }
 
     // Notification deep links (busy-zone alert → demand map)
     val screenRequest = app.riderScreenRequest.value
