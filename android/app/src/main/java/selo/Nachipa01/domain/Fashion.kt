@@ -79,3 +79,34 @@ object Fashion {
             existing.firstOrNull { it.colour == c && it.size == s && it.sizeSystem == system } ?: ListingVariant("", c, system, s, "", null, 0)
         } }
 }
+
+/** What the AI drafted from the seller's photos (all editable; brand/material are suggestions to confirm). */
+data class FashionDraft(
+    val title: String, val description: String, val features: List<String>, val colours: List<String>, val patterns: List<String>,
+    val department: String?, val productType: String?, val audience: String?, val style: List<String>, val occasion: List<String>,
+    val keywords: List<String>, val tags: List<String>, val whatsapp: String, val facebook: String, val tiktok: String, val hashtags: List<String>,
+    val brandSuggestion: String?, val materialSuggestion: String?, val removed: List<String>,
+)
+data class EnhancedPhoto(val id: String, val label: String, val url: String)
+
+object FashionStudio {
+    val TYPES = mapOf(
+        "clothing" to listOf("T-shirts & tops", "Shirts & blouses", "Dresses", "Skirts", "Trousers & pants", "Jeans & denim", "Shorts", "Jackets & coats", "Hoodies & sweaters",
+            "Suits & formal wear", "Tracksuits & sportswear", "Leggings", "Underwear & lingerie", "Nightwear & pyjamas", "Swimwear", "Traditional & cultural clothing",
+            "School uniforms", "Workwear & protective clothing", "Maternity clothing", "Baby clothing", "Clothing sets & matching outfits"),
+        "footwear" to listOf("Sneakers", "Sports shoes", "Running shoes", "Formal shoes", "Casual shoes", "Sandals", "Slippers", "Boots", "High heels", "Flats", "Loafers",
+            "School shoes", "Baby shoes", "Children's shoes", "Safety footwear"),
+        "accessories" to listOf("Handbags", "Backpacks", "Wallets", "Belts", "Hats & caps", "Sunglasses", "Watches", "Jewellery", "Scarves", "Socks", "Other accessories"))
+    val PROMPTS = listOf("Create a premium advertisement", "Make it look like a professional fashion catalogue", "Promotional advert with a 15% discount", "Short, fun post for TikTok")
+
+    @Suppress("UNCHECKED_CAST")
+    fun parseDraft(m: Map<*, *>): FashionDraft {
+        fun l(k: String, src: Map<*, *> = m) = (src[k] as? List<*>).orEmpty().map { it.toString() }
+        val social = m["social"] as? Map<*, *> ?: emptyMap<String, Any>()
+        val sug = m["suggestions"] as? Map<*, *> ?: emptyMap<String, Any>()
+        return FashionDraft(m["title"] as? String ?: "", m["description"] as? String ?: "", l("features"), l("colours"), l("patterns"),
+            m["department"] as? String, m["productType"] as? String, m["audience"] as? String, l("style"), l("occasion"), l("keywords"), l("tags"),
+            social["whatsapp"] as? String ?: "", social["facebook"] as? String ?: "", social["tiktok"] as? String ?: "", l("hashtags", social),
+            sug["brand"] as? String, sug["material"] as? String, l("removed"))
+    }
+}

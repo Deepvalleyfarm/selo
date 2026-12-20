@@ -13,7 +13,9 @@ const EXCLUSIVE = ["rules-test/guardian.integration.test.ts", "rules-test/mobili
   // opens the paid blue tick for ZM (config/sellerBadge) and clears legacy ticks on listings
   "rules-test/sellerBadge.integration.test.ts",
   // switches seller withdrawal fees on (withdrawalFeeSettings/main), which changes every seller credit while it runs
-  "rules-test/withdrawalFees.integration.test.ts"];
+  "rules-test/withdrawalFees.integration.test.ts",
+  // both switch Fashion on and off and set its size systems and AI limit (platformConfig/fashion)
+  "rules-test/fashionVariants.integration.test.ts", "rules-test/fashionAi.integration.test.ts"];
 export default defineConfig({
   test: {
     testTimeout: 20000,

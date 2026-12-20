@@ -26,7 +26,7 @@ Built on what SeloNaChipa already has. No second marketplace, cart, ledger or pa
 - The cart keeps each variant separately.
 - Size guide: the seller's own chart comes first, and standard conversions are labelled "approximate".
 
-**3. Fashion Creation Studio (AI).**
+**3. Fashion Creation Studio (AI).** ✅ Done (server and app 7.50.0).
 - AI Studio → Fashion: pick the audience and product type, upload several photos and videos (reorder, choose the main one, remove).
 - Gemini fills in the title, description, features, colours, category, keywords, tags and social copy. Brand, material, size and authenticity are never stated as fact: they show as suggestions for the seller to confirm.
 - Cloudinary enhancement and backgrounds that keep the product's real colour. Originals are kept separately.
@@ -57,3 +57,20 @@ Phases 2 to 4 change the app screens, so they ship in new APKs. Phase 1 and the 
 - Stock: comes off the variant on payment and goes back on refund (the same rule as now). If two buyers pay for the last one at the same moment, stock stops at 0 and a `stockShortfalls` record is written.
 - Security rules: the app can't edit `variants` or the total stock of a product with sizes. The inventory log and shortfalls are server-only.
 - Tests: `test/fashionVariants.test.ts` (7) and `rules-test/fashionVariants.integration.test.ts` (7, real callables), plus 3 rules tests.
+
+## Phase 3: what's in place
+- Server `functions/src/fashion/ai.ts`:
+  - `fashion_analyze` uses Gemini, on up to 4 of the seller's own photos plus an optional instruction.
+  - `fashion_enhance` makes catalogue versions through Cloudinary: background, padding and sharpening only, no colour filters. The original is kept.
+  - `fashion_applyDetails` is the seller's Apply. Brand and material are saved only when ticked. The enhanced photo leads and the originals go to `originalPhotoUrls` (restorable). Every apply is logged in `listings/{id}/aiLog`.
+- Guards (`fashion/ai-rules.ts`):
+  - The photos are the only source of truth. Unprovable claims (genuine, authentic, designer, 100% cotton, waterproof, true to size…) are removed: whole sentences from text, words from titles. The seller sees the list of what was removed.
+  - Brand and material come back only as "Please confirm" suggestions. Sizes are never suggested.
+- Limits and logging: Fashion switch, daily limit per seller (`platformConfig/fashion.aiDailyLimit`, default 30), listing ownership checks. Photos are only read from our own storage or image service. Every run is logged in `fashionAiRuns` (ok or failed, time) for the back office.
+- App:
+  - Listings → **Fashion AI** opens the studio: photos, audience, the PRD's 21 clothing / 15 footwear / 11 accessory types, an instruction box with quick prompts, an editable draft, "Please confirm", social posts with Copy, catalogue photos, Apply, and Create advert.
+  - The Ad Studio gains a **Fashion** family with 15 templates, the best fit first (sneakers, baby, kids, occasion, African, office, sport, sets, men, women).
+- Tests:
+  - Server: 6 unit tests and 6 emulator tests (the AI model and image upload are stubbed, since the emulator has no network).
+  - App: 3 tests, including screenshots of all 15 templates.
+- Not tested live yet: real Gemini output and Cloudinary background removal. Background removal needs the Cloudinary background-removal add-on; without it, the "Sharper original" version still works.

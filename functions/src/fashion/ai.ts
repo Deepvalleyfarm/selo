@@ -1,0 +1,141 @@
+/**
+ * Fashion Creation Studio (Phase 3): AI analysis of the seller's photos, catalogue-style photo versions, and applying
+ * the seller-approved result to the listing. Nothing here publishes on its own: analyse and enhance return drafts;
+ * only fashion_applyDetails (the seller's "Apply") changes the listing, and the originals are always kept.
+ *
+ *   fashionAiRuns/{id}   every AI call (who, what, ok/failed, time) for usage and failure review in the back office
+ */
+import { createHash } from "node:crypto";
+import { FieldValue } from "firebase-admin/firestore";
+import { getStorage } from "firebase-admin/storage";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "../activity";
+import { GEMINI_API_KEY, db } from "../config";
+import { CLOUDINARY_URL, cloudinaryCreds, cloudinaryUpload } from "../studio/providers";
+import { requireUser, str } from "../util";
+import { cleanFashionDraft, enhancedVariants, fashionPrompt, stripClaims } from "./ai-rules";
+import { cleanFashion, fashionConfig } from "./index";
+
+const MAX_PHOTOS = 4, MAX_BYTES = 8 * 1024 * 1024;
+/** Only our own storage and image service are fetched (never an arbitrary URL from the app). */
+const OWN_HOSTS = /^https:\/\/(firebasestorage\.googleapis\.com|storage\.googleapis\.com|res\.cloudinary\.com)\//;
+
+async function ownedListing(uid: string, id: string) {
+  const ref = db.doc(`listings/${id}`);
+  const l = (await ref.get()).data();
+  if (!l || (l.sellerUid !== uid && l.agentUid !== uid)) throw new HttpsError("not-found", "Listing not found.");
+  return { ref, l };
+}
+
+async function photoBytes(uid: string, src: string): Promise<Buffer> {
+  if (src.startsWith(`fashion/${uid}/`) || src.startsWith(`adgen/${uid}/`) || src.startsWith(`listings/${uid}/`)) {
+    const [b] = await getStorage().bucket().file(src).download().catch(() => { throw new HttpsError("not-found", "We couldn't read a photo. Upload it again."); });
+    return b;
+  }
+  if (!OWN_HOSTS.test(src)) throw new HttpsError("invalid-argument", "Use photos from this listing or upload new ones.");
+  const r = await fetch(src).catch(() => null);
+  if (!r?.ok) throw new HttpsError("not-found", "We couldn't read a photo. Upload it again.");
+  return Buffer.from(await r.arrayBuffer());
+}
+
+async function logRun(uid: string, kind: "analyse" | "enhance", listingId: string | null, ok: boolean, ms: number, error?: string) {
+  await db.collection("fashionAiRuns").add({ uid, kind, listingId, ok, ms, error: error ?? null, at: FieldValue.serverTimestamp() }).catch(() => undefined);
+}
+
+async function quota(uid: string) {
+  const d = (await db.doc("platformConfig/fashion").get()).data() ?? {};
+  const cap = Math.max(1, Math.min(500, Number(d.aiDailyLimit ?? 30)));
+  const { adQuota } = await import("../adgen");
+  if (!(await adQuota(`fashion_${uid}`, cap))) throw new HttpsError("resource-exhausted", `You've used the Fashion Studio ${cap} times today. Try again tomorrow.`);
+}
+
+/** AI draft from the seller's photos (up to 4): what the product is, copy, keywords and social posts. Edited before use. */
+export const fashion_analyze = onCall({ secrets: [GEMINI_API_KEY], timeoutSeconds: 120, memory: "1GiB" }, async (req) => {
+  const { uid } = requireUser(req, "SELLER", "AGENT");
+  if (!(await fashionConfig()).enabled) throw new HttpsError("failed-precondition", "The Fashion Studio isn't switched on yet.");
+  const listingId = typeof req.data?.listingId === "string" ? req.data.listingId : null;
+  const l = listingId ? (await ownedListing(uid, listingId)).l : null;
+  const sources = (Array.isArray(req.data?.photos) && req.data.photos.length ? req.data.photos : [l?.thumbUrl, ...(l?.photoUrls ?? [])])
+    .filter((x: unknown): x is string => typeof x === "string" && !!x).filter((x: string, i: number, a: string[]) => a.indexOf(x) === i).slice(0, MAX_PHOTOS);
+  if (!sources.length) throw new HttpsError("invalid-argument", "Add at least one photo of the product.");
+  await quota(uid);
+  const t0 = Date.now();
+  try {
+    const images = await Promise.all(sources.map((s: string) => photoBytes(uid, s)));
+    if (images.some((b) => b.length > MAX_BYTES)) throw new HttpsError("invalid-argument", "A photo is too large (8 MB max).");
+    const seller = (await db.doc(`users/${uid}`).get()).data() ?? {};
+    const prompt = fashionPrompt({ audience: req.data?.audience, productType: req.data?.productType, instruction: req.data?.instruction, title: l?.title, shop: seller.storeName ?? seller.fullName });
+    const r = await (await import("../gemini")).generate({ config: { responseMimeType: "application/json", temperature: 0.5 },
+      contents: [{ role: "user", parts: [...images.map((b) => ({ inlineData: { mimeType: "image/jpeg", data: b.toString("base64") } })), { text: prompt }] }] });
+    let raw: unknown;
+    try { raw = JSON.parse(r.text ?? "{}"); } catch { throw new HttpsError("unavailable", "The AI returned something unexpected. Try again."); }
+    const draft = cleanFashionDraft(raw, l?.title ?? "");
+    // The seller's own choices win over the AI's guess.
+    if (typeof req.data?.audience === "string" && req.data.audience) draft.audience = req.data.audience;
+    if (typeof req.data?.productType === "string" && req.data.productType) draft.productType = req.data.productType;
+    await logRun(uid, "analyse", listingId, true, Date.now() - t0);
+    return { draft, photosUsed: sources.length };
+  } catch (e) {
+    await logRun(uid, "analyse", listingId, false, Date.now() - t0, String((e as Error)?.message ?? e).slice(0, 300));
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError("unavailable", "The AI is busy. Try again in a minute.");
+  }
+});
+
+/** Catalogue-style versions of one photo (white, studio grey, square, sharper). The original stays as it is. */
+export const fashion_enhance = onCall({ secrets: [CLOUDINARY_URL], timeoutSeconds: 120, memory: "512MiB" }, async (req) => {
+  const { uid } = requireUser(req, "SELLER", "AGENT");
+  if (!(await fashionConfig()).enabled) throw new HttpsError("failed-precondition", "The Fashion Studio isn't switched on yet.");
+  const listingId = typeof req.data?.listingId === "string" ? req.data.listingId : null;
+  if (listingId) await ownedListing(uid, listingId);
+  const src = str(req.data?.photo, "photo", 2000);
+  await quota(uid);
+  const creds = cloudinaryCreds();
+  if (!creds) throw new HttpsError("failed-precondition", "The image service isn't configured yet.");
+  const t0 = Date.now();
+  try {
+    const bytes = await photoBytes(uid, src);
+    if (bytes.length > MAX_BYTES) throw new HttpsError("invalid-argument", "That photo is too large (8 MB max).");
+    const publicId = `selo/fashion/${uid.replace(/[^\w-]/g, "_")}/${createHash("sha256").update(bytes).digest("hex").slice(0, 20)}`;
+    await cloudinaryUpload(`data:image/jpeg;base64,${bytes.toString("base64")}`, { publicId, resourceType: "image", overwrite: false });
+    await logRun(uid, "enhance", listingId, true, Date.now() - t0);
+    return { original: src, variants: enhancedVariants(creds.cloud, publicId) };
+  } catch (e) {
+    await logRun(uid, "enhance", listingId, false, Date.now() - t0, String((e as Error)?.message ?? e).slice(0, 300));
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError("unavailable", "Photo enhancement is busy. Try again in a minute.");
+  }
+});
+
+/**
+ * The seller's "Apply": the edited title, description, tags and fashion details, and optionally an enhanced photo as
+ * the main photo (originals kept in originalPhotoUrls). Brand and material are saved only when the seller confirmed
+ * them. Logged in listings/{id}/aiLog.
+ */
+export const fashion_applyDetails = onCall(async (req) => {
+  const { uid } = requireUser(req, "SELLER", "AGENT");
+  const id = str(req.data?.listingId, "listing");
+  const { ref, l } = await ownedListing(uid, id);
+  const title = stripClaims(String(req.data?.title ?? "").replace(/\s+/g, " ").trim(), new Set()).slice(0, 80) || l.title;
+  const description = String(req.data?.description ?? "").trim().slice(0, 1200);
+  // The seller may write their own facts in the description; the AI's unprovable wording was already removed from the draft.
+  const tags = (Array.isArray(req.data?.tags) ? req.data.tags : []).map((t: unknown) => String(t).toLowerCase().replace(/^#/, "").trim().slice(0, 30)).filter(Boolean).slice(0, 8);
+  const f = req.data?.fashion ?? {};
+  const fashion = cleanFashion({ ...(l.fashion ?? {}), ...f, brand: req.data?.brandConfirmed === true ? f.brand : (l.fashion?.brand ?? null),
+    material: req.data?.materialConfirmed === true ? f.material : (l.fashion?.material ?? null) });
+  const upd: Record<string, unknown> = { title, ...(description ? { description } : {}), ...(tags.length ? { tags } : {}), fashion, category: "Fashion",
+    aiApprovedAt: FieldValue.serverTimestamp(), aiApprovedBy: uid, updatedAt: FieldValue.serverTimestamp() };
+  const photo = typeof req.data?.mainPhotoUrl === "string" ? req.data.mainPhotoUrl : null;
+  if (photo) {
+    const creds = cloudinaryCreds();
+    const mine = creds && photo.startsWith(`https://res.cloudinary.com/${creds.cloud}/image/upload/`) && photo.includes(`/selo/fashion/${uid.replace(/[^\w-]/g, "_")}/`);
+    if (!mine) throw new HttpsError("invalid-argument", "Use a photo made in the Fashion Studio for this product.");
+    const originals: string[] = Array.isArray(l.originalPhotoUrls) ? l.originalPhotoUrls : (l.photoUrls ?? []);
+    Object.assign(upd, { originalPhotoUrls: originals, photoUrls: [photo, ...originals.filter((u) => u !== photo)].slice(0, 10), thumbUrl: photo, aiEnhanced: true });
+  }
+  if (req.data?.restoreOriginals === true && Array.isArray(l.originalPhotoUrls)) Object.assign(upd, { photoUrls: l.originalPhotoUrls, thumbUrl: l.originalPhotoUrls[0] ?? l.thumbUrl ?? null });
+  await ref.update(upd);
+  await ref.collection("aiLog").add({ by: uid, action: "fashion.apply", before: { title: l.title, description: l.description ?? null, tags: l.tags ?? [], fashion: l.fashion ?? null, thumbUrl: l.thumbUrl ?? null },
+    after: { title, description, tags, fashion, mainPhotoUrl: photo }, at: FieldValue.serverTimestamp() });
+  return { ok: true, title, fashion, mainPhotoUrl: photo };
+});

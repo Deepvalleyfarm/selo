@@ -203,7 +203,29 @@ object SeloAiDirector {
      * family in the editor. Car dealers and real estate never see restaurant or promo templates unless they choose them.
      */
     enum class Family(val label: String, val noun: String) { GENERAL("General products", "general product"), FOOD("Restaurants & food", "restaurant & food"),
-        CAR("Car dealers", "car dealer"), PROPERTY("Real estate", "real estate") }
+        CAR("Car dealers", "car dealer"), PROPERTY("Real estate", "real estate"), FASHION("Fashion", "fashion") }
+
+    /**
+     * Fashion Creation Studio templates (15). Built from the renderer's existing scenes, layouts and fonts; the product
+     * photo is shown as it is (no colour changes), so an advert never misrepresents the item.
+     */
+    val FASHION_TEMPLATES = listOf(
+        Style("fx_premium_catalogue", "Premium fashion catalogue", "studio", "#FFFFFF", "#E7E5E4", listOf("light_leaks"), listOf("dolly_in", "orbit"), "fade", "natural", "minimal", "elegant", "#111827", textColour = "#111827"),
+        Style("fx_luxury", "Luxury collection", "spotlight", "#1C1917", "#000000", listOf("god_rays", "sparkle"), listOf("orbit", "crane_down"), "dip", "cinematic", "minimal", "elegant", "#D4AF37"),
+        Style("fx_mens", "Men's collection", "gradient", "#1F2937", "#0B1220", listOf("lens_flare"), listOf("pan_left", "dolly_in"), "wipe", "moody", "split", "condensed", "#60A5FA", details = "Men's collection"),
+        Style("fx_womens", "Women's collection", "gradient", "#FCE7F3", "#F5D0FE", listOf("petals", "bokeh"), listOf("float", "arc_left"), "fade", "warm", "minimal", "script", "#BE185D", textColour = "#3B0A2A", details = "Women's collection"),
+        Style("fx_kids", "Children's catalogue", "party", "#38BDF8", "#A78BFA", listOf("confetti", "bubbles"), listOf("float", "spin"), "circle", "bright", "poster", "rounded", "#FACC15", details = "For little ones"),
+        Style("fx_baby", "Baby clothing collection", "gradient", "#E0F2FE", "#FCE7F3", listOf("bubbles", "sparkle"), listOf("float", "dolly_in"), "fade", "bright", "minimal", "rounded", "#0EA5E9", textColour = "#0F172A", details = "Soft & gentle"),
+        Style("fx_sneakers", "Sneakers & footwear showcase", "neon_night", "#0F172A", "#020617", listOf("neon", "lens_flare"), listOf("orbit", "push_in"), "glitch", "cinematic", "split", "condensed", "#22D3EE"),
+        Style("fx_office", "Formal & office wear", "marble", "#F5F5F4", "#D6D3D1", listOf("light_leaks"), listOf("dolly_in", "pan_right"), "wipe", "natural", "lower_third", "elegant", "#1E3A8A", textColour = "#111827", details = "Office ready"),
+        Style("fx_street", "Casual & streetwear", "neon_night", "#18181B", "#3F3F46", listOf("bokeh", "lens_flare"), listOf("handheld", "arc_right"), "glitch", "moody", "split", "condensed", "#FACC15"),
+        Style("fx_active", "Sportswear & activewear", "gradient", "#16A34A", "#052E16", listOf("splash", "lens_flare"), listOf("push_in", "arc_left"), "whip", "vivid", "poster", "bold", "#FACC15", details = "Move freely"),
+        Style("fx_african", "Traditional & African fashion", "golden", "#B45309", "#451A03", listOf("god_rays", "bokeh"), listOf("dolly_out", "pan_right"), "fade", "warm", "poster", "bold", "#FACC15", details = "Proudly African"),
+        Style("fx_occasion", "Wedding & special occasion", "spotlight", "#FFF7ED", "#FDE68A", listOf("sparkle", "petals"), listOf("crane_down", "orbit"), "dip", "bright", "minimal", "script", "#B45309", textColour = "#3F2A0A", details = "For your special day"),
+        Style("fx_seasonal", "Seasonal promotion", "sunburst", "#F97316", "#B91C1C", listOf("leaves", "sparkle"), listOf("float", "push_in"), "zoom", "vivid", "promo", "bold", "#FFFFFF", details = "New season · New styles"),
+        Style("fx_sale", "Fashion sale & discount", "poster", "#E11D48", "#4C0519", listOf("confetti", "sparkle"), listOf("push_in", "float"), "flash", "vivid", "promo", "bold", "#FACC15", headline = "Fashion sale", cta = "Shop now", anim = "pop"),
+        Style("fx_sets", "Matching outfits & sets", "studio", "#F1F5F9", "#CBD5E1", listOf("light_leaks"), listOf("pan_left", "pan_right"), "slide_left", "natural", "split", "bold", "#7C3AED", textColour = "#111827", details = "Complete the look"))
+    private val FASHION_RX = Regex("fashion|cloth|dress|skirt|blouse|shirt|t-shirt|tee\\b|top\\b|trouser|pants|jeans|denim|shorts|jacket|coat|hoodie|sweater|suit\\b|tracksuit|legging|lingerie|underwear|pyjama|swimwear|uniform|chitenge|kitenge|sneaker|shoe|sandal|slipper|boot|heels|loafer|handbag|backpack|wallet|belt|\\bcap\\b|\\bhat\\b|sunglasses|watch|jewel|necklace|earring|scarf|socks|romper|onesie|baby wear")
     private val CAR_RX = Regex("vehicle|\\bcars?\\b|motor ?vehicle|bakkie|\\bsuv\\b|pick-?up|hatchback|sedan|toyota|nissan|honda|mazda|bmw|mercedes|isuzu|ford ranger|hilux|land cruiser|prado|fortuner|bumper|tyres?|car parts?|spare parts?")
     private val PROPERTY_RX = Regex("real estate|property|propert|house for|apartment|\\bflat\\b|townhouse|bedroom|\\bplot\\b|\\bland\\b|\\bfarm for|office space|warehouse to|to let|for rent")
     private val FOOD_RX = Regex("fast food|food|chicken|burger|pizza|chips|grill|braai|meat|sausage|nshima|salad|bread|cake|snack|restaurant|ice cream|ice-cream|frozen|juice|drink|soda|smoothie|yogh?urt|milkshake|beer|meal|takeaway|bakery")
@@ -220,6 +242,7 @@ object SeloAiDirector {
             sellerProfile == "CAR" -> Family.CAR
             sellerProfile == "PROPERTY" -> Family.PROPERTY
             restaurant || FOOD_RX.containsMatchIn(c) -> Family.FOOD
+            category.equals("Fashion", true) || FASHION_RX.containsMatchIn(c) -> Family.FASHION
             else -> Family.GENERAL
         }
     }
@@ -236,6 +259,26 @@ object SeloAiDirector {
             val first = styles(category, title).filter { s -> GENERAL_ALL.any { it.id == s.id } }
             (first + GENERAL_ALL).distinctBy { it.id }
         }
+        Family.FASHION -> fashionFirst(title) + FASHION_TEMPLATES.filter { it.id != fashionFirst(title).first().id }
+    }
+
+    /** The template that fits the item best goes first (shoes → sneaker showcase, baby → baby collection…). */
+    private fun fashionFirst(title: String): List<Style> {
+        val t = title.lowercase()
+        val id = when {
+            Regex("sneaker|trainer|running shoe|sports shoe").containsMatchIn(t) -> "fx_sneakers"
+            Regex("baby|infant|newborn|romper|onesie").containsMatchIn(t) -> "fx_baby"
+            Regex("kid|child|boy|girl|school").containsMatchIn(t) -> "fx_kids"
+            Regex("wedding|bridal|gown|occasion").containsMatchIn(t) -> "fx_occasion"
+            Regex("chitenge|kitenge|traditional|african|ankara").containsMatchIn(t) -> "fx_african"
+            Regex("suit|office|formal|blazer").containsMatchIn(t) -> "fx_office"
+            Regex("sport|gym|track|active|jersey").containsMatchIn(t) -> "fx_active"
+            Regex("set|matching|outfit").containsMatchIn(t) -> "fx_sets"
+            Regex("\\bmen'?s\\b|\\bmen\\b").containsMatchIn(t) -> "fx_mens"
+            Regex("women|ladies|dress|skirt|blouse").containsMatchIn(t) -> "fx_womens"
+            else -> "fx_premium_catalogue"
+        }
+        return listOf(FASHION_TEMPLATES.first { it.id == id })
     }
     private val GENERAL_ALL get() = GENERAL + SHELF + TECH + FASHION + BEAUTY + FARM + HARDWARE
 

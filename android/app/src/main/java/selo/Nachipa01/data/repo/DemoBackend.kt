@@ -65,7 +65,7 @@ object DemoData {
         l("l7", "s6", "Chilenje Furniture Works", "Solid mukwa coffee table", "Hand-made mukwa hardwood table, 120 × 60 cm, oil finish.", 180_000, "Furniture", "Chilenje", false, 0xFF5D4037, 0xFFBCAAA4, 220, 1500, avail = "Made to Order"),
         l("l8", "s7", "Mwila Hardware", "Cement 50 kg (Dangote)", "Grade 42.5 cement. Free delivery within Matero for 20+ bags.", 13_500, "Building materials", "Matero", false, 0xFF37474F, 0xFF90A4AE, 90, 800, avail = "Last Units"),
         l("l9", "s3", "Comesa Fashions", "Men's linen shirt", "Breathable linen shirt, sizes M–XXL, four colours.", 25_000, "Fashion", "Comesa", true, 0xFF0D47A1, 0xFF64B5F6, 410, 2100, disc = 15.0)
-            .copy(variants = DemoFashion.shirtVariants, stock = DemoFashion.shirtVariants.sumOf { it.stock }, fashion = selo.Nachipa01.domain.FashionInfo("men", "clothing", "Shirts", null, "Linen (seller confirmed)",
+            .copy(variants = DemoFashion.shirtVariants, stock = DemoFashion.shirtVariants.sumOf { it.stock }, photoUrls = listOf("demo://shirt-front", "demo://shirt-back"), fashion = selo.Nachipa01.domain.FashionInfo("men", "clothing", "Shirts", null, "Linen (seller confirmed)",
                 listOf(selo.Nachipa01.domain.SizeChartRow("M", mapOf("Chest" to "96–101 cm", "Length" to "74 cm")), selo.Nachipa01.domain.SizeChartRow("L", mapOf("Chest" to "102–107 cm", "Length" to "76 cm")),
                     selo.Nachipa01.domain.SizeChartRow("XL", mapOf("Chest" to "108–113 cm", "Length" to "78 cm")), selo.Nachipa01.domain.SizeChartRow("XXL", mapOf("Chest" to "114–119 cm", "Length" to "80 cm"))))),
         l("l10", "s8", "Baby Joy Store", "Baby carrier, ergonomic", "Hip-healthy carrier for 3–36 months. Breathable mesh.", 45_000, "Baby", "Woodlands", false, 0xFFAD1457, 0xFFF8BBD0, 260, 1300),
@@ -405,6 +405,21 @@ class DemoBackend : Backend {
     }
     override suspend fun bulkListings(action: String, ids: List<String>?): Int { delay(200); return ids?.size ?: 4 }
     override suspend fun fashionSizeSystems() = true to DemoFashion.systems
+    // Demo mode only (no network): a fixed draft so the screens can be tried; the real app calls the server's AI.
+    override suspend fun fashionAnalyze(listingId: String, photos: List<String>, audience: String?, productType: String?, instruction: String?): selo.Nachipa01.domain.FashionDraft {
+        delay(400); val l = all().firstOrNull { it.id == listingId }
+        return selo.Nachipa01.domain.FashionDraft("Classic Men's Linen Shirt", "A breathable short-sleeve shirt in a relaxed cut, with a neat collar and button front. Easy to wear to the office, church or a weekend out.",
+            listOf("Button front", "Classic collar", "Short sleeves", "Relaxed fit"), listOf("White", "Navy"), listOf("plain"), "clothing", productType ?: "Shirts & blouses", audience ?: "men",
+            listOf("smart casual"), listOf("office", "weekend"), listOf("linen shirt", "men's shirt", "short sleeve shirt"), listOf("shirt", "menswear"),
+            "Fresh linen shirts in white and navy 👔 Delivered to your door — pay with mobile money.", "Stay cool in style.\n\nOrder on SeloNaChipa today.", "Cool shirts for hot days 👔",
+            listOf("Lusaka", "MensFashion"), null, l?.fashion?.material ?: "Linen", listOf("100% linen"))
+    }
+    override suspend fun fashionEnhance(listingId: String, photo: String) = run { delay(300); listOf(
+        selo.Nachipa01.domain.EnhancedPhoto("catalogue_white", "Clean catalogue (white)", photo), selo.Nachipa01.domain.EnhancedPhoto("studio_grey", "Studio (soft grey)", photo)) }
+    override suspend fun fashionApply(listingId: String, title: String, description: String, tags: List<String>, info: selo.Nachipa01.domain.FashionInfo,
+                                      brandConfirmed: Boolean, materialConfirmed: Boolean, mainPhotoUrl: String?) {
+        delay(200); myListings.value = myListings.value.map { if (it.id == listingId) it.copy(title = title, description = description, tags = tags, fashion = info) else it }
+    }
     override suspend fun saveListingVariants(listingId: String, variants: List<selo.Nachipa01.domain.ListingVariant>, fashion: selo.Nachipa01.domain.FashionInfo?): List<selo.Nachipa01.domain.ListingVariant> {
         delay(200)
         val seen = mutableSetOf<String>()

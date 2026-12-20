@@ -34,6 +34,7 @@ beforeAll(async () => {
 describe("Fashion switch and size systems", () => {
   it("off until a Super Admin switches it on (audited); sellers then see the size systems", async () => {
     const id = await listing("Tee");
+    await db.doc("platformConfig/fashion").set({ enabled: false }); // start from off, whatever ran before
     await expect(save(id, [{ sizeSystem: "alpha", size: "M", stock: 1 }])).rejects.toThrow(/aren't switched on/);
     await expect(call(F.admin_fashionConfig_save, admin({ enabled: true }, "operations"))).rejects.toThrow(/role/);
     await call(F.admin_fashionConfig_save, admin({ enabled: true, sizeSystems: [{ id: "brand_jeans", label: "Brand jeans", kind: "numeric", sizes: ["28", "30", "32"] }] }));

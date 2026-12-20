@@ -740,6 +740,19 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun bulkListings(action: String, ids: List<String>?): Int =
         (call("seller_bulkListings", mapOf("action" to action, "ids" to ids))["updated"] as? Number)?.toInt() ?: 0
 
+    override suspend fun fashionAnalyze(listingId: String, photos: List<String>, audience: String?, productType: String?, instruction: String?): selo.Nachipa01.domain.FashionDraft {
+        val r = call("fashion_analyze", mapOf("listingId" to listingId, "photos" to photos, "audience" to audience, "productType" to productType, "instruction" to instruction))
+        return selo.Nachipa01.domain.FashionStudio.parseDraft(r["draft"] as? Map<*, *> ?: emptyMap<String, Any>())
+    }
+    override suspend fun fashionEnhance(listingId: String, photo: String): List<selo.Nachipa01.domain.EnhancedPhoto> =
+        (call("fashion_enhance", mapOf("listingId" to listingId, "photo" to photo))["variants"] as? List<*>).orEmpty().mapNotNull { v ->
+            (v as? Map<*, *>)?.let { selo.Nachipa01.domain.EnhancedPhoto(it["id"] as? String ?: "", it["label"] as? String ?: "", it["url"] as? String ?: return@mapNotNull null) } }
+    override suspend fun fashionApply(listingId: String, title: String, description: String, tags: List<String>, info: selo.Nachipa01.domain.FashionInfo,
+                                      brandConfirmed: Boolean, materialConfirmed: Boolean, mainPhotoUrl: String?) {
+        call("fashion_applyDetails", mapOf("listingId" to listingId, "title" to title, "description" to description, "tags" to tags,
+            "fashion" to mapOf("audience" to info.audience, "department" to info.department, "productType" to info.productType, "brand" to info.brand, "material" to info.material),
+            "brandConfirmed" to brandConfirmed, "materialConfirmed" to materialConfirmed, "mainPhotoUrl" to mainPhotoUrl))
+    }
     override suspend fun fashionSizeSystems(): Pair<Boolean, List<selo.Nachipa01.domain.SizeSystem>> {
         val r = call("fashion_sizeSystems", emptyMap())
         return (r["enabled"] == true) to selo.Nachipa01.domain.Fashion.parseSystems(r["systems"])
