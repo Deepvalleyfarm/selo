@@ -195,6 +195,9 @@ interface Backend {
     suspend fun updateListing(id: String, changes: Map<String, Any?>)
     /** Fashion: whether sizes/colours are switched on, and the size systems (built-in plus admin-added). */
     suspend fun fashionSizeSystems(): Pair<Boolean, List<selo.Nachipa01.domain.SizeSystem>> = false to emptyList()
+    /** Fashion hub: filtered fashion listings in the buyer's country, with filter counts. */
+    suspend fun fashionBrowse(filters: selo.Nachipa01.domain.FashionFilters, offset: Int = 0): selo.Nachipa01.domain.FashionPage =
+        throw BackendException("Fashion isn't available yet.")
     /** Fashion Creation Studio: AI draft from the listing's photos, catalogue versions of a photo, and the seller's Apply. */
     suspend fun fashionAnalyze(listingId: String, photos: List<String>, audience: String?, productType: String?, instruction: String?): selo.Nachipa01.domain.FashionDraft =
         throw BackendException("The Fashion Studio isn't available yet.")

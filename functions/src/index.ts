@@ -74,6 +74,7 @@ export * from "./franchise/partnerOnboarding";
 export { scheduled_riderPhotos, admin_riderPhotos_backfill } from "./riderPhoto";
 export { fashion_sizeSystems, seller_listingVariants_save, admin_fashionConfig_save } from "./fashion";
 export { fashion_analyze, fashion_enhance, fashion_applyDetails } from "./fashion/ai";
+export { fashion_browse } from "./fashion/browse";
 export { admin_deliveryPromos, admin_deliveryPromo_save, admin_deliveryPromo_report } from "./deliveryPromos";
 export * from "./country/admin";
 export * from "./country/signup";

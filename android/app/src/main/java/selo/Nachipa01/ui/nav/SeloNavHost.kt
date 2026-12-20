@@ -184,6 +184,7 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable(R.PHOTO_BG) { PhotoBackgroundScreen(onBack = { nav.popBackStack() }) }
         composable(R.PREVIEW) { PreviewListingScreen(onBack = { if (!nav.popBackStack()) app.session.value?.let { nav.goHome(it) } },
             onPosted = { app.ok("Listing posted. It goes live after a quick automatic check."); app.session.value?.let { nav.goHome(it) } }) }
+        composable("fashion") { selo.Nachipa01.ui.screens.buyer.FashionHubScreen({ nav.popBackStack() }) { id -> nav.navigate("listing/$id") } }
         composable(R.LISTING) { e -> selo.Nachipa01.ui.screens.discover.ListingDeepLinkScreen(e.arguments?.getString("id") ?: "",
             onBuy = { nav.navigate("checkout/${it.id}") }, onBack = { if (!nav.popBackStack()) app.session.value?.let { nav.goHome(it) } }) }
         composable(R.CAMERA) { CameraScreen(onBack = { nav.popBackStack() }, onDone = { nav.navigate(R.EDITOR) { popUpTo(R.CAMERA); launchSingleTop = true } }) }

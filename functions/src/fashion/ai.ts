@@ -10,7 +10,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
-import { GEMINI_API_KEY, db } from "../config";
+import { GEMINI_API_KEY, SMS_SECRETS, db } from "../config";
 import { CLOUDINARY_URL, cloudinaryCreds, cloudinaryUpload } from "../studio/providers";
 import { requireUser, str } from "../util";
 import { cleanFashionDraft, enhancedVariants, fashionPrompt, stripClaims } from "./ai-rules";
@@ -50,7 +50,7 @@ async function quota(uid: string) {
 }
 
 /** AI draft from the seller's photos (up to 4): what the product is, copy, keywords and social posts. Edited before use. */
-export const fashion_analyze = onCall({ secrets: [GEMINI_API_KEY], timeoutSeconds: 120, memory: "1GiB" }, async (req) => {
+export const fashion_analyze = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 120, memory: "1GiB" }, async (req) => {
   const { uid } = requireUser(req, "SELLER", "AGENT");
   if (!(await fashionConfig()).enabled) throw new HttpsError("failed-precondition", "The Fashion Studio isn't switched on yet.");
   const listingId = typeof req.data?.listingId === "string" ? req.data.listingId : null;
@@ -83,7 +83,7 @@ export const fashion_analyze = onCall({ secrets: [GEMINI_API_KEY], timeoutSecond
 });
 
 /** Catalogue-style versions of one photo (white, studio grey, square, sharper). The original stays as it is. */
-export const fashion_enhance = onCall({ secrets: [CLOUDINARY_URL], timeoutSeconds: 120, memory: "512MiB" }, async (req) => {
+export const fashion_enhance = onCall({ secrets: [...SMS_SECRETS, CLOUDINARY_URL], timeoutSeconds: 120, memory: "512MiB" }, async (req) => {
   const { uid } = requireUser(req, "SELLER", "AGENT");
   if (!(await fashionConfig()).enabled) throw new HttpsError("failed-precondition", "The Fashion Studio isn't switched on yet.");
   const listingId = typeof req.data?.listingId === "string" ? req.data.listingId : null;

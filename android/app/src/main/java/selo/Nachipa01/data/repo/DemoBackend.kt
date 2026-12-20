@@ -405,6 +405,16 @@ class DemoBackend : Backend {
     }
     override suspend fun bulkListings(action: String, ids: List<String>?): Int { delay(200); return ids?.size ?: 4 }
     override suspend fun fashionSizeSystems() = true to DemoFashion.systems
+    override suspend fun fashionBrowse(filters: selo.Nachipa01.domain.FashionFilters, offset: Int): selo.Nachipa01.domain.FashionPage {
+        delay(200)
+        val fashion = all().filter { it.category == "Fashion" && it.status == "live" }
+        val hits = fashion.filter { selo.Nachipa01.domain.FashionHub.matches(it, filters) }
+        fun count(vs: List<List<String>>) = vs.flatMap { it.distinct() }.filter { it.isNotBlank() }.groupingBy { it }.eachCount().map { selo.Nachipa01.domain.FashionFacet(it.key, it.value) }
+        val inStock = { l: Listing -> l.variants.filter { it.stock > 0 } }
+        return selo.Nachipa01.domain.FashionPage(hits, hits.associate { it.id to it.priceNgwee }, hits.size, null,
+            count(fashion.map { l -> inStock(l).map { it.size } }), count(fashion.map { l -> inStock(l).map { it.colour } }), count(fashion.map { listOf(it.fashion?.productType ?: "") }),
+            count(fashion.map { listOf(it.fashion?.brand ?: "") }), count(fashion.map { listOf(it.fashion?.material ?: "") }), fashion.minOfOrNull { it.priceNgwee }, fashion.maxOfOrNull { it.priceNgwee })
+    }
     // Demo mode only (no network): a fixed draft so the screens can be tried; the real app calls the server's AI.
     override suspend fun fashionAnalyze(listingId: String, photos: List<String>, audience: String?, productType: String?, instruction: String?): selo.Nachipa01.domain.FashionDraft {
         delay(400); val l = all().firstOrNull { it.id == listingId }

@@ -740,6 +740,16 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun bulkListings(action: String, ids: List<String>?): Int =
         (call("seller_bulkListings", mapOf("action" to action, "ids" to ids))["updated"] as? Number)?.toInt() ?: 0
 
+    override suspend fun fashionBrowse(filters: selo.Nachipa01.domain.FashionFilters, offset: Int): selo.Nachipa01.domain.FashionPage {
+        val r = call("fashion_browse", filters.toMap() + ("offset" to offset))
+        val items = (r["items"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
+        val fc = r["facets"] as? Map<*, *> ?: emptyMap<String, Any>()
+        fun facet(k: String) = (fc[k] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.let { m -> selo.Nachipa01.domain.FashionFacet(m["value"] as? String ?: return@mapNotNull null, (m["n"] as? Number)?.toInt() ?: 0) } }
+        val prices = fc["prices"] as? Map<*, *>
+        return selo.Nachipa01.domain.FashionPage(items.map { it.toListing() }, items.associate { (it["id"] as String) to ((it["fromNgwee"] as? Number)?.toLong() ?: 0L) },
+            (r["total"] as? Number)?.toInt() ?: 0, (r["nextOffset"] as? Number)?.toInt(), facet("sizes"), facet("colours"), facet("productTypes"), facet("brands"), facet("materials"),
+            (prices?.get("min") as? Number)?.toLong(), (prices?.get("max") as? Number)?.toLong())
+    }
     override suspend fun fashionAnalyze(listingId: String, photos: List<String>, audience: String?, productType: String?, instruction: String?): selo.Nachipa01.domain.FashionDraft {
         val r = call("fashion_analyze", mapOf("listingId" to listingId, "photos" to photos, "audience" to audience, "productType" to productType, "instruction" to instruction))
         return selo.Nachipa01.domain.FashionStudio.parseDraft(r["draft"] as? Map<*, *> ?: emptyMap<String, Any>())

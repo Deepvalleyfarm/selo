@@ -34,7 +34,7 @@ Built on what SeloNaChipa already has. No second marketplace, cart, ledger or pa
 - An assistant that takes instructions such as "premium advert for these sneakers with 15% off".
 - Nothing publishes without the seller's approval.
 
-**4. Buyer Fashion hub.**
+**4. Buyer Fashion hub.** ✅ Done (server and app 7.51.0).
 - Men, Women, Boys, Girls, Children, Baby, Shoes and Accessories.
 - Filters: size, colour, audience, type, brand, price, material, style, occasion, location, availability and discounts. The server indexes listings by size and colour so the filters give accurate results.
 - Product cards show the colours and sizes available.
@@ -74,3 +74,15 @@ Phases 2 to 4 change the app screens, so they ship in new APKs. Phase 1 and the 
   - Server: 6 unit tests and 6 emulator tests (the AI model and image upload are stubbed, since the emulator has no network).
   - App: 3 tests, including screenshots of all 15 templates.
 - Not tested live yet: real Gemini output and Cloudinary background removal. Background removal needs the Cloudinary background-removal add-on; without it, the "Sharper original" version still works.
+
+## Phase 4: what's in place
+- Server `fashion_browse` (`functions/src/fashion/browse.ts`):
+  - Reads live Fashion listings in the buyer's country (newest 400, via the existing status + category + date index).
+  - Sections: Women, Men, Girls, Boys, Children, Baby, Shoes, Accessories.
+  - Filters: type, size in stock, colour in stock (size + colour together must be one in-stock combination), brand, material, style, occasion, price (cheapest in-stock size after the discount), province or district, in stock only, deals.
+  - Sorts: newest, price up, price down. Pages of 24. Filter counts per section.
+- App:
+  - The Home **Fashion** tile opens the Fashion hub: section tabs, sort and Deals chips, a filter sheet, and product cards (photo, price and old price, discount badge, colour swatches, sizes in stock, seller and tick, stock status).
+  - Tapping a card opens the product, where the size picker from Phase 2 is used.
+- Tests: 6 server unit tests, 3 emulator tests, 2 app tests (with screenshots).
+- Limit: the hub filters the newest 400 Fashion listings in memory. That's plenty to start; at large volume it needs a search index.

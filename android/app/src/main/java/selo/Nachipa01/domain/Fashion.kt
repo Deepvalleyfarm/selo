@@ -110,3 +110,41 @@ object FashionStudio {
             sug["brand"] as? String, sug["material"] as? String, l("removed"))
     }
 }
+
+/** Fashion hub page (server fashion_browse): cards, filter counts and the next page. */
+data class FashionFacet(val value: String, val n: Int)
+data class FashionPage(val items: List<selo.Nachipa01.data.model.Listing>, val fromNgwee: Map<String, Long>, val total: Int, val nextOffset: Int?,
+                       val sizes: List<FashionFacet>, val colours: List<FashionFacet>, val productTypes: List<FashionFacet>, val brands: List<FashionFacet>,
+                       val materials: List<FashionFacet>, val minPrice: Long?, val maxPrice: Long?)
+data class FashionFilters(val section: String? = null, val productType: String? = null, val size: String? = null, val colour: String? = null, val brand: String? = null,
+                          val material: String? = null, val style: String? = null, val occasion: String? = null, val minPrice: Long? = null, val maxPrice: Long? = null,
+                          val province: String? = null, val inStock: Boolean = false, val discounted: Boolean = false, val sort: String = "newest") {
+    fun toMap() = mapOf("section" to section, "productType" to productType, "size" to size, "colour" to colour, "brand" to brand, "material" to material, "style" to style,
+        "occasion" to occasion, "minPrice" to minPrice, "maxPrice" to maxPrice, "province" to province, "inStock" to inStock, "discounted" to discounted, "sort" to sort)
+    /** How many filters are set besides the section (for the "Filters (3)" button). */
+    val count get() = listOfNotNull(productType, size, colour, brand, material, style, occasion, minPrice, maxPrice, province).size + (if (inStock) 1 else 0) + (if (discounted) 1 else 0)
+}
+
+object FashionHub {
+    val SECTIONS = listOf(null to "All", "women" to "Women", "men" to "Men", "girls" to "Girls", "boys" to "Boys", "children" to "Children", "baby" to "Baby",
+        "footwear" to "Shoes", "accessories" to "Accessories")
+    val STYLES = listOf("casual", "formal", "streetwear", "smart casual", "sporty", "traditional")
+    val OCCASIONS = listOf("everyday", "office", "weddings", "church", "parties", "school", "holidays")
+
+    /** Same matching as the server (used offline and in demo mode). */
+    fun matches(l: selo.Nachipa01.data.model.Listing, f: FashionFilters): Boolean {
+        val fx = l.fashion
+        val aud = mapOf("women" to listOf("women", "unisex"), "men" to listOf("men", "unisex"), "boys" to listOf("boys", "children"), "girls" to listOf("girls", "children"),
+            "children" to listOf("children", "boys", "girls"), "baby" to listOf("babies", "newborns"))
+        f.section?.let { s -> aud[s]?.let { if (fx?.audience !in it) return false }; if (s == "footwear" && fx?.department != "footwear") return false; if (s == "accessories" && fx?.department != "accessories") return false }
+        if (f.productType != null && !f.productType.equals(fx?.productType, true)) return false
+        val inStock = l.variants.filter { it.stock > 0 }
+        if (f.size != null && inStock.none { it.size.equals(f.size, true) }) return false
+        if (f.colour != null && inStock.none { it.colour.equals(f.colour, true) }) return false
+        if (f.size != null && f.colour != null && inStock.none { it.size.equals(f.size, true) && it.colour.equals(f.colour, true) }) return false
+        if (f.brand != null && !f.brand.equals(fx?.brand, true)) return false
+        if (f.inStock && l.stock <= 0) return false
+        if (f.discounted && l.discountPct <= 0 && l.discountNgwee <= 0 && l.promoLabel == null) return false
+        return true
+    }
+}

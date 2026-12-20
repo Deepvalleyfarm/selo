@@ -109,7 +109,7 @@ private fun BuyerHome(onParcel: () -> Unit, onCategory: (String) -> Unit, onOrde
             Triple(Icons.Outlined.Handyman, "Hardware", null), Triple(Icons.Outlined.GridView, "All", null))
         tiles.chunked(4).forEach { row ->
             Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                row.forEach { (i, l, b) -> CategoryTile(i, l, b, Modifier.weight(1f)) { if (l == "Insure parcel") onParcel() else onCategory(l) } }
+                row.forEach { (i, l, b) -> CategoryTile(i, l, b, Modifier.weight(1f)) { when (l) { "Insure parcel" -> onParcel(); "Fashion" -> app.navRequest.value = "fashion"; else -> onCategory(l) } } }
             }
         }
         selo.Nachipa01.ui.screens.discover.HomeRails(onOpen)
