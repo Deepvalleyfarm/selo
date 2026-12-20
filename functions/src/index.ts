@@ -72,6 +72,7 @@ export * from "./franchise/commissions";
 export * from "./franchise/succession";
 export * from "./franchise/partnerOnboarding";
 export { scheduled_riderPhotos, admin_riderPhotos_backfill } from "./riderPhoto";
+export { admin_deliveryPromos, admin_deliveryPromo_save, admin_deliveryPromo_report } from "./deliveryPromos";
 export * from "./country/admin";
 export * from "./country/signup";
 export * from "./country/commerce";

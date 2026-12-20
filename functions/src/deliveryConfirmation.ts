@@ -307,7 +307,8 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
     }
   }
   // Optional rider cover (Safety Centre): a small premium per completed delivery, taken from that delivery's earnings.
-  const premium = Math.min(riderEarnings, Math.max(0, Number(w.coverPremiumNgwee ?? 0)));
+  // Delivery promotions (SELOTEST1): the rider is credited exactly what the buyer paid for delivery — no premium taken.
+  const premium = d.deliveryPromo ? 0 : Math.min(riderEarnings, Math.max(0, Number(w.coverPremiumNgwee ?? 0)));
   if (premium > 0) {
     L("insurance", "platform", premium, { partyUid: riderUid, note: `rider cover premium · held for ${w.coverInsurer}` }); riderEarnings -= premium;
     // Premiums are held for the insurer (not platform revenue) and remitted by finance against this log.
@@ -315,7 +316,7 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
       remitted: false, at: FieldValue.serverTimestamp() });
   }
   // Weekly Earnings Target bonus (targetBonus.ts): the week's earnings and the platform's delivery revenue from this job.
-  recordWeekInTx(tx, riderUid, riderEarnings, riderPlatformFee);
+  if (!d.deliveryPromo) recordWeekInTx(tx, riderUid, riderEarnings, riderPlatformFee); // promo jobs don't count toward platform-paid weekly bonuses
   const before = w.availableNgwee ?? 0;
   L("rider_earnings", "rider", riderEarnings, { partyUid: riderUid, balanceBefore: before, balanceAfter: before + riderEarnings });
   L("social_fund", "rider_social_fund", fund, { partyUid: riderUid, balanceBefore: w.socialFundNgwee ?? 0, balanceAfter: (w.socialFundNgwee ?? 0) + fund });

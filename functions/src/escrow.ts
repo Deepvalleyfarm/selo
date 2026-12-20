@@ -177,7 +177,15 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   if (goods < com.minOrderMinor) throw new HttpsError("failed-precondition", `The minimum order is ${(await import("./country/commerce")).formatMoney(com.minOrderMinor, com.currency)}.`);
   if (pricing.invalidChoice) throw new HttpsError("invalid-argument", "That delivery vehicle isn't available for this order. Choose another.");
   const contracted = rest?.contract ? (await import("./restaurants/finance-rules")).applyContract(quote(goods, distanceKm, pricing.feeCfg, 0, !collection), rest.contract) : null;
-  const q = contracted?.quote ?? quote(goods, distanceKm, pricing.feeCfg, 0, !collection);
+  const q0 = contracted?.quote ?? quote(goods, distanceKm, pricing.feeCfg, 0, !collection);
+  // Delivery promotion code (e.g. SELOTEST1): checked here on the server; counted inside the order transaction below.
+  const promoCode = req.data?.promoCode ? (await import("./deliveryPromo-rules")).normalisePromoCode(req.data.promoCode) : null;
+  if (req.data?.promoCode && !promoCode) { await (await import("./deliveryPromos")).failDeliveryPromo(String(req.data.promoCode).slice(0, 30), uid, "order", "bad format"); throw new HttpsError("invalid-argument", "That promotion code isn't valid."); }
+  const promoCtx = { uid, currency: com.currency, countryCode: com.countryCode, collection };
+  const promoPre = promoCode ? await (await import("./deliveryPromos")).previewDeliveryPromo(promoCode, promoCtx) : null;
+  if (promoPre?.problem) throw new HttpsError("failed-precondition", `${promoPre.problem} The normal delivery fee applies; review your order before paying.`);
+  const PR = await import("./deliveryPromo-rules");
+  const q = promoPre?.promo ? PR.applyFixedDelivery(q0, promoPre.promo.customerDeliveryNgwee, Number((pricing.feeCfg as any).paymentProcessingPct ?? 0)) : q0;
   // Stale checkout guard: a client that shows a delivery price sends it; if the authoritative price moved, re-quote first.
   if (typeof req.data?.expectedDeliveryNgwee === "number" && req.data.expectedDeliveryNgwee !== q.deliveryNgwee)
     throw new HttpsError("failed-precondition", `The delivery price is now ${(await import("./country/commerce")).formatMoney(q.deliveryNgwee, com.currency)}. Please review your order before paying.`);
@@ -219,7 +227,9 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
     etaMinutes: (route?.durationMin ?? 20) + 10, deliveryFee: q.deliveryNgwee / 100, distanceApproximate: route?.approximate ?? true, addressId: req.data?.addressId ?? null, zoneName: seller.area ?? "", walletMsisdn: wallet,
     state: "INITIATED", isParcel: false, riderUid: null, notifiedRiders: [],
     deliveryTariff: pricing.tariff, deliveryVehicleCategory: pricing.tariff?.categoryId ?? null,
-    feeSnapshot: { ...feeSnapshot(pricing.feeCfg as PlatformConfig), deliveryMinFee: (pricing.feeCfg as any).deliveryMinFee ?? 0, deliverySurchargeNgwee: (pricing.feeCfg as any).deliverySurchargeNgwee ?? 0, ...(contracted ? { restaurant: { commissionPct: contracted.finance.commissionPct, restaurantProcessingNgwee: contracted.finance.restaurantProcessingNgwee } } : {}) },
+    ...(promoPre?.promo ? { deliveryPromo: { code: promoPre.promo.code, name: promoPre.promo.name, type: promoPre.promo.type, normalDeliveryNgwee: q0.deliveryNgwee,
+      deliveryNgwee: promoPre.promo.customerDeliveryNgwee, riderCreditNgwee: promoPre.promo.riderCreditNgwee } } : {}),
+    feeSnapshot: ((snap: Record<string, unknown>) => (promoPre?.promo ? PR.promoFeeSnapshot(snap) : snap))({ ...feeSnapshot(pricing.feeCfg as PlatformConfig), deliveryMinFee: (pricing.feeCfg as any).deliveryMinFee ?? 0, deliverySurchargeNgwee: (pricing.feeCfg as any).deliverySurchargeNgwee ?? 0, ...(contracted ? { restaurant: { commissionPct: contracted.finance.commissionPct, restaurantProcessingNgwee: contracted.finance.restaurantProcessingNgwee } } : {}) }),
     finance: contracted?.finance ?? null,
     shareId: shareRef,
     ...(rest ? { orgId: rest.orgId, branchId: rest.branchId, branchName: rest.branchName, fulfilment: rest.mode, kitchen: initialKitchen(rest, pickup?.hash ?? null),
@@ -230,6 +240,7 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   try {
     await db.runTransaction(async (tx) => {
       if (couponCode) await redeemCouponTx(tx, couponCode, { uid, msisdn: buyer.msisdn }, "order", id);
+      if (promoPre?.promo) await (await import("./deliveryPromos")).redeemDeliveryPromoTx(tx, promoPre.promo.code, promoCtx, id, q0.deliveryNgwee);
       if (sms.optIn && sms.feeNgwee > 0) recordNotificationChargeInTx(tx, "pickup_sms", id, { payerUid: uid, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, kind: "order" });
       tx.set(orderRef(id), orderDoc);
       if (pickup) tx.set(orderRef(id).collection("buyerOnly").doc("pickup"), { code: pickup.code, createdAt: FieldValue.serverTimestamp() });
@@ -290,9 +301,16 @@ export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, a
   const ex = await extrasFor(String(seller.countryCode ?? "ZM"), cfg);
   const couponIssue = code ? (!(ex.coupons && ex.pickupSms) ? "SMS coupons aren't available in this country yet." : (await previewCoupon(code, { uid: req.auth!.uid, msisdn: me.msisdn })).problem) : null;
   const sms = pickupSmsLines(ex.pickupSms && (req.data?.pickupSms === true || (!!code && !couponIssue)), ex.pickupSmsFee, !!code && !couponIssue);
-  const q = { ...q0, pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, totalNgwee: q0.totalNgwee + sms.netNgwee };
+  // Delivery promotion code: the same server check order_create runs; the quote shows the promotional fee or why not.
+  const promo = req.data?.promoCode ? await (await import("./deliveryPromos")).previewDeliveryPromo(req.data.promoCode,
+    { uid: req.auth!.uid, currency: com.currency, countryCode: com.countryCode, collection }) : null;
+  const PR = await import("./deliveryPromo-rules");
+  const qp = promo?.promo ? PR.applyFixedDelivery(q0, promo.promo.customerDeliveryNgwee, Number((pricing.feeCfg as any).paymentProcessingPct ?? 0)) : q0;
+  const q = { ...qp, pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, totalNgwee: qp.totalNgwee + sms.netNgwee };
+  const promoOut = promo?.promo ? { code: promo.promo.code, name: promo.promo.name, deliveryNgwee: promo.promo.customerDeliveryNgwee, normalDeliveryNgwee: q0.deliveryNgwee,
+    message: PR.PROMO_SUCCESS((await import("./country/commerce")).formatMoney(promo.promo.customerDeliveryNgwee, com.currency)) } : null;
   return { ...q, currency: com.currency, countryCode: com.countryCode, minOrderNgwee: com.minOrderMinor, localExtras: com.home, extras: { pickupSms: ex.pickupSms, coupons: ex.coupons, growth: ex.growth },
-    pickupSmsAvailableFeeNgwee: ex.pickupSms ? ex.pickupSmsFee : 0, smsCouponProblem: couponIssue, fullGoodsNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, deals: priced.applied.map((a) => ({ title: a.title, type: a.type, savingNgwee: a.savingNgwee })),
+    pickupSmsAvailableFeeNgwee: ex.pickupSms ? ex.pickupSmsFee : 0, smsCouponProblem: couponIssue, promo: promoOut, promoProblem: promo?.problem ?? null, fullGoodsNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, deals: priced.applied.map((a) => ({ title: a.title, type: a.type, savingNgwee: a.savingNgwee })),
     restaurant: rest ? { branchId: rest.branchId, branchName: rest.branchName, mode: rest.mode, modsNgwee, modLabels: rest.modLabels } : null,
     freeItems: priced.lines.filter((l) => l.freeQty > 0).map((l) => ({ title: l.title, qty: l.freeQty })), distanceKm: route.distanceKm, approximate: route.approximate || !from, etaMin: route.durationMin + 10, unavailable,
     feeBreakdown: { baseFee: pricing.feeCfg.deliveryBaseFee, perKm: pricing.feeCfg.deliveryFeePerKm, km: route.distanceKm, minFee: (pricing.feeCfg as any).deliveryMinFee ?? 0,
@@ -591,7 +609,7 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
       onBehalfOf: { type: o.agentUid ? "agent" : "seller", name: seller, uid: o.sellerUid, via: agent ? `agent ${agent}` : null },
       lines: [...(o.items ?? []).map((i: { title: string; qty: number; unitNgwee: number; freeQty?: number; lineNgwee?: number }) => ({
           label: `${i.title} × ${i.qty}${i.freeQty ? ` (${i.freeQty} free)` : ""}`, amountNgwee: i.lineNgwee ?? i.qty * i.unitNgwee, onBehalfOf: seller })),
-        ...(o.deliveryNgwee ? [{ label: `Delivery (${o.distanceKm ?? "—"} km)`, amountNgwee: o.deliveryNgwee, onBehalfOf: "the delivery rider" }] : []),
+        ...(o.deliveryNgwee ? [{ label: o.deliveryPromo ? `Delivery (${o.distanceKm ?? "—"} km) · promotion ${o.deliveryPromo.code}` : `Delivery (${o.distanceKm ?? "—"} km)`, amountNgwee: o.deliveryNgwee, onBehalfOf: "the delivery rider" }] : []),
         ...(o.serviceFeeNgwee ? [{ label: "Service fee", amountNgwee: o.serviceFeeNgwee, onBehalfOf: "SeloNaChipa" }] : []),
         ...(o.processingFeeNgwee ? [{ label: "Transaction fee", amountNgwee: o.processingFeeNgwee, onBehalfOf: "SeloNaChipa" }] : []),
         ...(o.pickupSmsFeeNgwee ? [{ label: "Pickup SMS notification", amountNgwee: o.pickupSmsFeeNgwee, onBehalfOf: "SeloNaChipa" }] : []),
