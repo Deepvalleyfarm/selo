@@ -380,7 +380,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "fulfilment" to req.fulfilment, "instructions" to req.instructions,
         "dropoffGeo" to req.dropoffPlace?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "addressId" to req.dropoffPlace?.addressId, "dropoffLandmark" to req.dropoffPlace?.landmark,
         "pickupSms" to req.pickupSms, "smsCouponCode" to req.smsCouponCode, "shareId" to req.shareId, "useGrowthCredits" to req.useGrowthCredits,
-        "vehicleCategory" to req.vehicleCategory, "expectedDeliveryNgwee" to req.expectedDeliveryNgwee,
+        "vehicleCategory" to req.vehicleCategory, "expectedDeliveryNgwee" to req.expectedDeliveryNgwee, "promoCode" to req.promoCode,
     ))["orderId"] as String
 
     /** Growth Network callables (growth_*): the screens read the maps directly; the server does every calculation. */
@@ -1083,11 +1083,12 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             "addressId" to addressId, "isDefault" to makeDefault, "updatedAt" to FieldValue.serverTimestamp())).await().id
     }
     override suspend fun deleteMyAddress(id: String) { uid()?.let { db.collection("users").document(it).collection("addresses").document(id).delete().await() } }
-    override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place?, pickupSms: Boolean, smsCouponCode: String?, fulfilment: String, vehicleCategory: String?): OrderQuoteResult {
+    override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place?, pickupSms: Boolean, smsCouponCode: String?, fulfilment: String, vehicleCategory: String?, promoCode: String?): OrderQuoteResult {
         val r = call("order_quote", mapOf("items" to items.map { mapOf("listingId" to it.listingId, "qty" to it.qty, "mods" to it.mods) },
             "dropoffGeo" to dropoff?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "fulfilment" to fulfilment,
-            "pickupSms" to pickupSms, "smsCouponCode" to smsCouponCode, "vehicleCategory" to vehicleCategory))
+            "pickupSms" to pickupSms, "smsCouponCode" to smsCouponCode, "vehicleCategory" to vehicleCategory, "promoCode" to promoCode))
         val fb = r["feeBreakdown"] as? Map<*, *>
+        val promo = r["promo"] as? Map<*, *>
         val rest = r["restaurant"] as? Map<*, *>
         fun l(k: String) = (r[k] as? Number)?.toLong() ?: 0
         @Suppress("UNCHECKED_CAST")
@@ -1101,7 +1102,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             modsNgwee = (rest?.get("modsNgwee") as? Number)?.toLong() ?: 0, branchName = rest?.get("branchName") as? String, fulfilment = rest?.get("mode") as? String ?: fulfilment,
             vehicleCategory = r["vehicleCategory"] as? String, vehicleLabel = fb?.get("vehicle") as? String,
             vehicleOptions = (r["vehicleOptions"] as? List<Map<*, *>>).orEmpty().mapNotNull { o -> (o["categoryId"] as? String)?.let { VehicleOption(it, o["label"] as? String ?: it, (o["deliveryNgwee"] as? Number)?.toLong() ?: 0) } },
-            deliverySurcharges = (fb?.get("surcharges") as? List<Map<*, *>>).orEmpty().map { (it["label"] as? String ?: "Surcharge") to ((it["ngwee"] as? Number)?.toLong() ?: 0) })
+            deliverySurcharges = (fb?.get("surcharges") as? List<Map<*, *>>).orEmpty().map { (it["label"] as? String ?: "Surcharge") to ((it["ngwee"] as? Number)?.toLong() ?: 0) },
+            promoCode = promo?.get("code") as? String, promoMessage = promo?.get("message") as? String, promoProblem = r["promoProblem"] as? String,
+            normalDeliveryNgwee = (promo?.get("normalDeliveryNgwee") as? Number)?.toLong())
     }
     override suspend fun orderPickupCode(orderId: String): String? = call("order_pickupCode", mapOf("orderId" to orderId))["code"] as? String
 

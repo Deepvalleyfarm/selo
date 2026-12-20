@@ -466,7 +466,7 @@ class DemoBackend : Backend {
     override fun savedAddresses() = v64.saved()
     override suspend fun saveMyAddress(nickname: String, p: Place, makeDefault: Boolean): String { delay(200); return v64.saveMine(nickname, p, makeDefault) }
     override suspend fun deleteMyAddress(id: String) { delay(150); v64.deleteMine(id) }
-    override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place?, pickupSms: Boolean, smsCouponCode: String?, fulfilment: String, vehicleCategory: String?): OrderQuoteResult {
+    override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place?, pickupSms: Boolean, smsCouponCode: String?, fulfilment: String, vehicleCategory: String?, promoCode: String?): OrderQuoteResult {
         delay(250)
         if (dropoff == null) throw BackendException("Choose a delivery address.")
         if (!dropoff.inServiceArea) throw BackendException("That address is outside our delivery area.")
@@ -476,8 +476,16 @@ class DemoBackend : Backend {
         val q = Fees.quote(items.sumOf { it.unitNgwee * it.qty }, d.distanceKm, PlatformConfig(paymentProcessingPct = 1.0))
         val unavailable = items.filter { i -> listings.firstOrNull { it.id == i.listingId }?.let { it.stock <= 0 || it.availability.equals("Sold out", true) } ?: false }.map { it.listingId }
         val sms = demoSms(pickupSms, smsCouponCode)
-        return OrderQuoteResult(q.goodsNgwee, q.deliveryNgwee, q.serviceFeeNgwee, q.processingFeeNgwee, q.totalNgwee + sms.first - sms.second, d.distanceKm, d.approximate, d.durationMin + 10, unavailable,
-            pickupSmsFeeNgwee = sms.first, smsCouponDiscountNgwee = sms.second, smsCouponProblem = sms.third)
+        // Demo delivery promotion: SELOTEST1 = K1.00 delivery at any distance (the server does this for real).
+        val code = promoCode?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
+        val promoOk = code == "SELOTEST1"
+        val delivery = if (promoOk) 100L else q.deliveryNgwee
+        val processing = if (promoOk) Math.round((q.goodsNgwee + 100 + q.serviceFeeNgwee) * 0.01) else q.processingFeeNgwee
+        val total = q.totalNgwee - q.deliveryNgwee - q.processingFeeNgwee + delivery + processing
+        return OrderQuoteResult(q.goodsNgwee, delivery, q.serviceFeeNgwee, processing, total + sms.first - sms.second, d.distanceKm, d.approximate, d.durationMin + 10, unavailable,
+            pickupSmsFeeNgwee = sms.first, smsCouponDiscountNgwee = sms.second, smsCouponProblem = sms.third,
+            promoCode = code.takeIf { promoOk }, promoMessage = if (promoOk) "Promotion successfully applied. Your delivery fee is K1.00." else null,
+            promoProblem = if (code != null && !promoOk) "That promotion code isn't valid." else null, normalDeliveryNgwee = q.deliveryNgwee.takeIf { promoOk })
     }
 
     override suspend fun createShareLink(listingId: String): Pair<String, String> {

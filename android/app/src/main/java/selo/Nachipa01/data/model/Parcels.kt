@@ -61,6 +61,8 @@ data class OrderQuoteResult(
     /** Vehicle tariffs (when published): the vehicle this price is for, the vehicles the buyer may choose, and surcharges included in delivery. */
     val vehicleCategory: String? = null, val vehicleLabel: String? = null, val vehicleOptions: List<VehicleOption> = emptyList(),
     val deliverySurcharges: List<Pair<String, Long>> = emptyList(),
+    /** Delivery promotion code (e.g. SELOTEST1): applied by the server, with its message; or why it can't be used. */
+    val promoCode: String? = null, val promoMessage: String? = null, val promoProblem: String? = null, val normalDeliveryNgwee: Long? = null,
 )
 
 /** A delivery vehicle the buyer can choose at checkout, with its delivery fee for this order. */

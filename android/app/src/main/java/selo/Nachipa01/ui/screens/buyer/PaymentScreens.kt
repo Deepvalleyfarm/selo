@@ -67,6 +67,7 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
     var pickupSms by remember { mutableStateOf(false) }
     var useRewards by remember { mutableStateOf(false) }; var rewardsNgwee by remember { mutableLongStateOf(0L) }
     var smsCoupon by remember { mutableStateOf<String?>(null) }
+    var promo by remember { mutableStateOf<String?>(null) } // delivery promotion code applied (checked by the server)
     // Vehicle tariffs: null = the smallest suitable vehicle; requote bumps when the server says the price moved.
     var vehicle by remember { mutableStateOf<String?>(null) }
     var requote by remember { mutableIntStateOf(0) }
@@ -80,14 +81,14 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
     LaunchedEffect(items.map { it.listing.id }) { items.forEach { ci -> if (ci.listing.menuOptions.isNotEmpty() && ci.listing.id !in picks) picks[ci.listing.id] = MenuOptions.defaults(ci.listing.menuOptions) } }
     val modsProblem = items.firstNotNullOfOrNull { ci -> MenuOptions.problem(ci.listing.menuOptions, picks[ci.listing.id].orEmpty())?.let { "${ci.listing.title}: $it" } }
     fun orderItems() = items.map { OrderItem(it.listing.id, it.listing.title, it.qty, it.listing.priceNgwee, picks[it.listing.id].orEmpty(), MenuOptions.labels(it.listing.menuOptions, picks[it.listing.id].orEmpty())) }
-    val key = items.joinToString { "${it.listing.id}:${it.qty}:${picks[it.listing.id]}" } + dropoff?.let { "@${it.lat},${it.lng}" } + "|$pickupSms|$smsCoupon|$collection|$vehicle|$requote"
+    val key = items.joinToString { "${it.listing.id}:${it.qty}:${picks[it.listing.id]}" } + dropoff?.let { "@${it.lat},${it.lng}" } + "|$pickupSms|$smsCoupon|$collection|$vehicle|$requote|$promo"
     LaunchedEffect(key) {
         quote = null; quoteError = null
         if (items.isEmpty() || modsProblem != null) return@LaunchedEffect
         val d = if (collection) null else (dropoff ?: return@LaunchedEffect)
         if (d != null && !d.inServiceArea) return@LaunchedEffect
         quoting = true
-        runCatching { app.backend.orderQuote(orderItems(), d, pickupSms && !collection, smsCoupon.takeIf { !collection }, if (collection) "collection" else "delivery", vehicle.takeIf { !collection }) }
+        runCatching { app.backend.orderQuote(orderItems(), d, pickupSms && !collection, smsCoupon.takeIf { !collection }, if (collection) "collection" else "delivery", vehicle.takeIf { !collection }, promo.takeIf { !collection }) }
             .onSuccess { quote = it }.onFailure { quoteError = it.message ?: "Couldn't work out the delivery fee. Check your connection." }
         quoting = false
     }
@@ -149,6 +150,7 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
             PaymentMethodPicker(choice)
             if (!collection) PickupSmsOption("Text me when the rider picks up my order", "SMS with the rider's name and arrival time", quote?.pickupSmsPriceNgwee ?: 150,
                 pickupSms, { pickupSms = it }, smsCoupon, { smsCoupon = it }, quote?.smsCouponProblem, quote?.smsCouponDiscountNgwee ?: 0)
+            if (!collection) PromoCodeField(promo, quote?.promoMessage, quote?.promoProblem) { promo = it }
             quote?.let { qq -> GrowthRewardsOption(if (restaurant) "restaurant" else "product", qq.totalNgwee, useRewards, { useRewards = it }) { rewardsNgwee = it } }
             when {
                 modsProblem != null -> NoteBox(modsProblem, Tone.WARN)
@@ -165,7 +167,8 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                                 val other = q.savingsNgwee - q.deals.sumOf { it.second }; if (other > 0) add(AmountLine("Product discounts", -other)) }
                         }
                         if (q.modsNgwee != 0L) add(AmountLine("Options", q.modsNgwee))
-                        if (!collection) add(AmountLine("Delivery · ${q.vehicleLabel?.let { "$it · " } ?: ""}${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km", q.deliveryNgwee))
+                        if (!collection) add(AmountLine("Delivery · ${q.vehicleLabel?.let { "$it · " } ?: ""}${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km" +
+                            (q.promoCode?.let { " · promo $it" } ?: ""), q.deliveryNgwee))
                         if (q.serviceFeeNgwee > 0) add(AmountLine("Platform fee (${trimPct(cfg.buyerServiceFeePct)}%)", q.serviceFeeNgwee))
                         if (q.processingFeeNgwee > 0) add(AmountLine("Transaction fee (${trimPct(cfg.paymentProcessingPct)}%)", q.processingFeeNgwee))
                         if (q.pickupSmsFeeNgwee > 0) add(AmountLine("Pickup SMS notification", q.pickupSmsFeeNgwee))
@@ -211,7 +214,7 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                             pickupSms = !collection && (pickupSms || (smsCoupon != null && q.smsCouponProblem == null)), smsCouponCode = smsCoupon?.takeIf { !collection && q.smsCouponProblem == null },
                             shareId = items.firstNotNullOfOrNull { app.shareIdFor[it.listing.id] },
                             fulfilment = if (collection) "collection" else "delivery", instructions = kitchenNote.trim().ifBlank { null }.takeIf { restaurant }, useGrowthCredits = useRewards && rewardsNgwee > 0,
-                            vehicleCategory = q.vehicleCategory.takeIf { !collection }, expectedDeliveryNgwee = q.deliveryNgwee.takeIf { !collection }))
+                            vehicleCategory = q.vehicleCategory.takeIf { !collection }, expectedDeliveryNgwee = q.deliveryNgwee.takeIf { !collection }, promoCode = q.promoCode.takeIf { !collection }))
                     }.onSuccess { app.removeFromCart(items.map { it.listing.id }); onPaid(it) }
                         .onFailure { e ->
                             val m = e.message ?: ""
@@ -421,5 +424,21 @@ fun TrackingScreen(orderId: String, onBack: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+/** Delivery promotion code at checkout (e.g. SELOTEST1). The server decides; this only shows its answer. */
+@Composable
+fun PromoCodeField(applied: String?, message: String?, problem: String?, onApply: (String?) -> Unit) {
+    var text by remember(applied) { mutableStateOf(applied ?: "") }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Promotion code", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SeloField("Enter a code", text, { text = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(20) }, modifier = Modifier.weight(1f))
+            if (applied != null && problem == null) OutlineButton("Remove", modifier = Modifier.width(110.dp)) { text = ""; onApply(null) }
+            else OutlineButton("Apply", modifier = Modifier.width(110.dp)) { onApply(text.ifBlank { null }) }
+        }
+        if (applied != null && message != null) NoteBox(message, Tone.OK, Icons.Outlined.CheckCircle)
+        if (applied != null && problem != null) NoteBox("$problem The normal delivery fee applies.", Tone.WARN)
     }
 }
