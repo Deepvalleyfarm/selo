@@ -103,8 +103,8 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
             "slide_up" -> { c.save(); c.translate(0f, -e * h); drawA(); c.restore(); c.save(); c.translate(0f, (1 - e) * h); drawB(); c.restore() }
             "wipe" -> { drawA(); c.save(); c.clipRect(0f, 0f, e * w, h.toFloat()); drawB(); c.restore(); fill.reset(); fill.color = Color.WHITE; c.drawRect(e * w - 4 * u, 0f, e * w + 4 * u, h.toFloat(), fill) }
             "zoom" -> {
-                alpha(c, w, h, 1 - e) { c.save(); val s = 1 + e * 0.8f; c.scale(s, s, w / 2f, h / 2f); drawA(); c.restore() }
-                alpha(c, w, h, e) { c.save(); val s = 1.4f - 0.4f * e; c.scale(s, s, w / 2f, h / 2f); drawB(); c.restore() }
+                alpha(c, w, h, 1 - e) { c.save(); val s = 1 + e * 0.12f; c.scale(s, s, w / 2f, h / 2f); drawA(); c.restore() }   // a soft zoom, never a crop
+                alpha(c, w, h, e) { c.save(); val s = 1.12f - 0.12f * e; c.scale(s, s, w / 2f, h / 2f); drawB(); c.restore() }
             }
             "circle" -> { drawA(); c.save(); path.reset(); path.addCircle(w / 2f, h / 2f, e * hypot(w.toFloat(), h.toFloat()) / 2, Path.Direction.CW); c.clipPath(path); drawB(); c.restore() }
             "glitch" -> {
@@ -155,8 +155,8 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
         val scene = s.scene ?: d.scene
         val fx = s.effects.ifEmpty { d.effects }
         val cm = camera(s.camera, (local / max(0.1f, len)).coerceIn(0f, 1f), t, w)
-        if (d.text.isProperty) {   // never cut out or re-staged: the whole photo with a gentle move
-            c.save(); val k = max(1.06f, cm.s * 1.04f); c.translate(cm.dx * 0.5f, cm.dy * 0.5f); c.scale(k, k, w / 2f, h / 2f); cover(c, src.photo, w, h); c.restore()
+        if (d.text.isProperty) {   // never cut out or re-staged: the whole photo (nothing cropped) with a gentle move
+            backdrop(c, src, w, h); contain(c, src.photo, w, h, cm)
             val full = RectF(0f, 0f, w.toFloat(), h.toFloat()); effects(c, w, h, t, fx, full, u, false, null); effects(c, w, h, t, fx, full, u, true, null); return
         }
         val subject = src.subject
@@ -166,15 +166,16 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
         background(c, w, h, t, scene, src, cm, u)
         c.restore()
         val usesPhotoAsScene = scene == "original" || (subject == null && scene == "blur")
-        if (usesPhotoAsScene && subject == null) {   // full-bleed photo with the camera move (Ken Burns)
-            c.save(); c.translate(cm.dx, cm.dy); c.scale(cm.s, cm.s, w / 2f, h / 2f); c.rotate(cm.rot, w / 2f, h / 2f); cover(c, src.photo, w, h); c.restore()
+        if (usesPhotoAsScene && subject == null) {   // the whole photo over a blurred copy of itself, inside the layout's product area
+            backdrop(c, src, w, h); contain(c, src.photo, w, h, cm, box)
             effects(c, w, h, t, fx, box, u, false, null); effects(c, w, h, t, fx, box, u, true, null); return
         }
         effects(c, w, h, t, fx, box, u, false, subject)
         // product: cut-out (or a framed photo card when no cut-out), with floor shadow and the camera move
         val img = subject ?: src.photo
         val fit = min(box.width() / img.width, box.height() / img.height) * (if (subject == null) 0.92f else 1f)
-        val pw = img.width * fit * cm.s; val ph = img.height * fit * cm.s
+        val k = min(cm.s, Framing.maxScale(img.width * fit, img.height * fit, w, h))   // the move never pushes the product out of the frame
+        val pw = img.width * fit * k; val ph = img.height * fit * k
         val cx = box.centerX() + cm.dx; val cy = box.centerY() + cm.dy
         fill.reset(); fill.isAntiAlias = true
         fill.color = Color.BLACK; fill.alpha = 70
@@ -331,6 +332,20 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
             }
             else -> if (!car.scene(c, w, h, t, scene, u)) c.drawColor(c1)
         }
+    }
+
+    /** Blurred, darkened copy of the photo filling the frame (decoration only; the product is drawn whole on top). */
+    private fun backdrop(c: Canvas, src: AdAssets.Source, w: Int, h: Int) { cover(c, src.tiny, w, h); overlay(c, w, h, Color.BLACK, 0.28f) }
+
+    /** The whole photo, proportions kept, centred inside a margin; the camera move is clamped so nothing leaves the frame. */
+    private fun contain(c: Canvas, b: Bitmap, w: Int, h: Int, cm: Cam, area: RectF? = null) {
+        val f = if (area == null) Framing.contain(b.width, b.height, w, h, cm.s, cm.dx, cm.dy)
+            else Framing.contain(b.width, b.height, area.width().toInt(), area.height().toInt(), cm.s, cm.dx, cm.dy).let { x ->
+                Framing.Box(x.left + area.left, x.top + area.top, x.right + area.left, x.bottom + area.top) }
+        r.set(f.left, f.top, f.right, f.bottom); bmp.reset(); bmp.isFilterBitmap = true; bmp.isAntiAlias = true
+        fill.reset(); fill.isAntiAlias = true; fill.color = Color.BLACK; fill.alpha = 60
+        c.drawRect(r.left + 6, r.top + 10, r.right + 6, r.bottom + 10, fill)   // soft drop shadow
+        c.drawBitmap(b, null, r, bmp)
     }
 
     private fun cover(c: Canvas, b: Bitmap, w: Int, h: Int) {
@@ -814,5 +829,27 @@ class AdRenderer(private val d: AdDesign, private val a: AdAssets) {
             }
             return ColorMatrixColorFilter(cm)
         }
+    }
+}
+
+/**
+ * How a photo is placed in an advert frame (pure, unit-tested). The product photo is always shown whole: fitted
+ * inside a 6% margin, never cropped or stretched, never enlarged past 1.0× of the fitted size plus the small room left
+ * by the margin, and the drift is limited to that room.
+ */
+object Framing {
+    const val MARGIN = 0.06f
+    data class Box(val left: Float, val top: Float, val right: Float, val bottom: Float) { val width get() = right - left; val height get() = bottom - top }
+
+    /** Largest scale at which a pw×ph product still fits inside the w×h frame (with a 1% edge). */
+    fun maxScale(pw: Float, ph: Float, w: Int, h: Int): Float = min(w * 0.98f / max(1f, pw), h * 0.98f / max(1f, ph))
+
+    fun contain(srcW: Int, srcH: Int, w: Int, h: Int, scale: Float = 1f, dx: Float = 0f, dy: Float = 0f): Box {
+        val fit = min(w * (1 - 2 * MARGIN) / max(1, srcW), h * (1 - 2 * MARGIN) / max(1, srcH))
+        val k = scale.coerceIn(0.9f, maxScale(srcW * fit, srcH * fit, w, h))
+        val bw = srcW * fit * k; val bh = srcH * fit * k
+        val rx = max(0f, (w - bw) / 2 - w * 0.01f); val ry = max(0f, (h - bh) / 2 - h * 0.01f)
+        val cx = w / 2f + dx.coerceIn(-rx, rx); val cy = h / 2f + dy.coerceIn(-ry, ry)
+        return Box(cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2)
     }
 }

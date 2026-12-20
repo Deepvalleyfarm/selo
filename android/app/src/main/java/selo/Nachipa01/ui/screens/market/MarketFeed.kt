@@ -192,7 +192,7 @@ internal fun MarketCard(c: Map<String, Any?>, saved: Boolean, topInset: androidx
         HorizontalPager(pages, Modifier.fillMaxSize()) { p ->
             val url = photos.getOrNull(p)
             Box(Modifier.fillMaxSize().background(if (isCar) Color(0xFF1F2733) else Color(0xFF223024)).clickable(onClickLabel = "Open details", onClick = onOpen), contentAlignment = Alignment.Center) {
-                if (url != null) coil3.compose.AsyncImage(url, "${c["title"].str()} photo ${p + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (url != null) selo.Nachipa01.ui.components.ProductImage(url, "${c["title"].str()} photo ${p + 1}", Modifier.fillMaxSize())
                 else Icon(if (isCar) Icons.Outlined.DirectionsCar else if (c["segment"] == "LAND") Icons.Outlined.Landscape else Icons.Outlined.HomeWork, null,
                     tint = Color.White.copy(alpha = .35f), modifier = Modifier.size(96.dp))
             }

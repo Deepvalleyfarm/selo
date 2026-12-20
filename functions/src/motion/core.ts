@@ -210,7 +210,8 @@ export function motionPrompt(shot: { camera: string; effects: string[]; sceneTex
     fx.length ? `Effects: ${fx.join("; ")}.` : "",
     shot.sceneText ? `Setting: ${shot.sceneText}.` : "",
     shot.lifestyle ? "Natural lifestyle moment showing the product in real use." : "",
-    "Keep the product identical to the photo: same shape, colours, label and logo. Photorealistic, sharp focus on the product, rich lighting, smooth motion, no morphing.",
+    "Keep the whole product in frame at all times; never zoom in so far that any part of it is cut off.",
+    "Keep the product identical to the photo: same shape, colours, proportions, label and logo. Photorealistic, sharp focus on the product, rich lighting, smooth motion, no morphing.",
     o.text.protectPosterText ? "Any printed text, logos and lettering stay perfectly still and legible; do not add new text." : "Do not add any text or watermarks.",
   ];
   return parts.filter(Boolean).join(" ").replace(/\s+/g, " ").slice(0, 950);
@@ -264,17 +265,40 @@ export function dt(text: string): string {
 }
 const colour = (h: string, a = 1) => `0x${h.replace("#", "")}${a < 1 ? `@${a}` : ""}`;
 
+/**
+ * Camera moves are kept gentle so they never push the product out of the frame: zoom at most 1.1× and drift at most
+ * 4% of the frame (the product sits inside a 6% margin, see fitGraph). Before this, moves zoomed up to 1.45× on a
+ * photo that had already been cropped to fill the frame.
+ */
+export function safeMove(m: { z0: number; z1: number; dx: number; dy: number }) {
+  const over = Math.max(m.z0, m.z1) - 1;
+  const k = over > 0.1 ? 0.1 / over : 1;
+  const c = (v: number) => Math.max(-0.04, Math.min(0.04, v));
+  return { z0: 1 + (m.z0 - 1) * k, z1: 1 + (m.z1 - 1) * k, dx: c(m.dx), dy: c(m.dy) };
+}
+
 /** Camera move emulated on a still or a clip (used when there's no generative video, and as gentle motion on videos). */
 export function cameraFilter(move: string, w: number, h: number, fps: number, seconds: number, still: boolean): string {
-  const m = (CAMERA_MOVES[move] ?? CAMERA_MOVES.dolly_in).fx;
+  const m = safeMove((CAMERA_MOVES[move] ?? CAMERA_MOVES.dolly_in).fx);
   const n = Math.max(1, Math.round(seconds * fps));
-  const z = `(${m.z0}+(${m.z1}-${m.z0})*on/${n})`;
+  const z = `(${m.z0.toFixed(4)}+(${m.z1.toFixed(4)}-${m.z0.toFixed(4)})*on/${n})`;
   const x = `(iw-iw/zoom)/2+${m.dx}*iw*(on/${n}-0.5)`;
   const y = `(ih-ih/zoom)/2+${m.dy}*ih*(on/${n}-0.5)`;
-  // Upscale first so zoompan doesn't jitter, then frame it.
-  const W = Math.round(w * 1.5 / 2) * 2, H = Math.round(h * 1.5 / 2) * 2;
-  const pre = `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}`;
-  return `${pre},zoompan=z='${z}':x='${x}':y='${y}':d=${still ? n : 1}:s=${w}x${h}:fps=${fps}`;
+  return `zoompan=z='${z}':x='${x}':y='${y}':d=${still ? n : 1}:s=${w}x${h}:fps=${fps}`;
+}
+
+/**
+ * Frames input k for a w×h shot WITHOUT cropping it: the whole picture is scaled to fit (keeping its proportions)
+ * and centred over a blurred, darkened copy of itself. Stills get a 6% margin so the gentle camera move stays inside
+ * the frame; they are framed at 1.5× so zoompan doesn't jitter.
+ */
+export function fitGraph(k: number, w: number, h: number, still: boolean): string {
+  const W = still ? Math.round(w * 1.5 / 2) * 2 : w, H = still ? Math.round(h * 1.5 / 2) * 2 : h;
+  const fw = still ? Math.round(W * 0.88 / 2) * 2 : W, fh = still ? Math.round(H * 0.88 / 2) * 2 : H;
+  return `[${k}:v]split=2[f${k}a][f${k}b];` +
+    `[f${k}a]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=28:2,eq=brightness=-0.08[f${k}bg];` +
+    `[f${k}b]scale=${fw}:${fh}:force_original_aspect_ratio=decrease[f${k}fg];` +
+    `[f${k}bg][f${k}fg]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2`;
 }
 
 /** Text overlays: brand top, headline + subheadline, price badge, CTA + details at the bottom, animated in. */
@@ -318,9 +342,8 @@ export function renderArgs(inputs: RenderInput[], o: MotionOptions, files: { out
   const brandHex = (o.text.brandColour || "#F59E0B").replace("#", "");
   const segs: { label: string; seconds: number }[] = [];
   inputs.forEach((i, k) => {
-    const cam = i.kind === "still" ? cameraFilter(i.camera, w, h, fps, i.seconds, true)
-      : `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},fps=${fps}`;
-    f.push(`[${k}:v]${cam},${look},format=yuv420p,setsar=1,trim=duration=${i.seconds},setpts=PTS-STARTPTS[v${k}]`);
+    const cam = i.kind === "still" ? `${fitGraph(k, w, h, true)},${cameraFilter(i.camera, w, h, fps, i.seconds, true)}` : `${fitGraph(k, w, h, false)},fps=${fps}`;
+    f.push(`${cam},${look},format=yuv420p,setsar=1,trim=duration=${i.seconds},setpts=PTS-STARTPTS[v${k}]`);
     segs.push({ label: `v${k}`, seconds: i.seconds });
   });
   if (o.endCard) {

@@ -120,7 +120,7 @@ fun FashionCard(l: Listing, fromNgwee: Long?, onClick: () -> Unit) {
         Box(Modifier.fillMaxWidth().aspectRatio(0.8f).clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
             .background(Brush.verticalGradient(listOf(Color(l.colorA), Color(l.colorB))))) {
             val img = l.thumbUrl ?: l.photoUrls.firstOrNull { it.startsWith("http") }
-            if (img != null) coil3.compose.AsyncImage(img, l.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (img != null) selo.Nachipa01.ui.components.ProductImage(img, l.title, Modifier.fillMaxSize(), selo.Nachipa01.ui.components.Backdrop.LIGHT)
             else Icon(Icons.Outlined.Checkroom, null, tint = Color.White.copy(.8f), modifier = Modifier.align(Alignment.Center).size(48.dp))
             if (was != null && was > price) Text("-${if (l.discountPct > 0) "${l.discountPct.toInt()}%" else Fees.formatK(l.discountNgwee)}", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp,
                 modifier = Modifier.padding(8.dp).background(Selo.Red, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp))

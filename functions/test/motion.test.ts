@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { catalogue, cleanOptions, colourName, dt, motionPrompt, planShots, renderArgs, renderLength, restylePrompt, runwaySeconds, type Source } from "../src/motion/core";
+import { safeMove, fitGraph, catalogue, cleanOptions, colourName, dt, motionPrompt, planShots, renderArgs, renderLength, restylePrompt, runwaySeconds, type Source } from "../src/motion/core";
 
 const img: Source = { url: "https://x.test/a.jpg", type: "image" }, vid: Source = { url: "https://x.test/v.mp4", type: "video" };
 
@@ -88,4 +88,18 @@ describe("render graph", () => {
       expect(Math.abs(d - renderLength([4, 4], "whip", true))).toBeLessThan(0.2);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 120_000);
+});
+
+describe("motion framing", () => {
+  it("camera moves are capped so the product stays in frame", () => {
+    const m = safeMove({ z0: 1, z1: 1.45, dx: 0.16, dy: -0.2 });
+    expect(Math.max(m.z0, m.z1)).toBeLessThanOrEqual(1.1 + 1e-9);
+    expect(Math.abs(m.dx)).toBeLessThanOrEqual(0.04); expect(Math.abs(m.dy)).toBeLessThanOrEqual(0.04);
+    expect(safeMove({ z0: 1, z1: 1.05, dx: 0, dy: 0 })).toEqual({ z0: 1, z1: 1.05, dx: 0, dy: 0 });
+  });
+  it("inputs are fitted over a blurred copy, never cropped to fill", () => {
+    const g = fitGraph(0, 1080, 1920, true);
+    expect(g).toContain("force_original_aspect_ratio=decrease"); // the product: fitted
+    expect(g).toContain("boxblur"); // only the backdrop fills the frame
+  });
 });

@@ -39,13 +39,20 @@ export interface VideoEdit {
 }
 
 /**
- * Vertical 9:16 1080×1920 with smart crop, stabilisation, colour/contrast lift, trimmed to ≤30 s, fade in/out,
+ * Fit for the vertical 9:16 frame WITHOUT cropping: the whole video is scaled to fit (portrait fills the frame,
+ * landscape or square sits centred) over a blurred copy of itself. Before this, "c_fill,g_auto" cropped landscape
+ * videos to a narrow vertical slice, which zoomed in and cut the product off.
+ */
+export const VIDEO_FIT = "c_pad,b_blurred:400:15,w_1080,h_1920";
+
+/**
+ * Vertical 9:16 1080×1920 (whole video visible, see VIDEO_FIT), stabilisation, colour/contrast lift, trimmed to ≤30 s, fade in/out,
  * headline + price lower-third, brand tag, optional voiceover mixed over the (lowered) original sound, optional
  * burned-in captions, auto codec/quality.
  */
 export function videoTransformation(e: VideoEdit): string {
   const parts: string[] = [
-    "c_fill,g_auto,w_1080,h_1920", `du_${Math.min(60, Math.max(5, e.maxSeconds ?? 30))}`,
+    VIDEO_FIT, `du_${Math.min(60, Math.max(5, e.maxSeconds ?? 30))}`,
     ...(e.stabilize !== false ? ["e_deshake"] : []), "e_contrast:12", "e_saturation:12", "e_vibrance:20", "e_fade:400", "e_fade:-600",
   ];
   if (e.voicePublicId) parts.push("e_volume:-75", `l_audio:${layerId(e.voicePublicId)}`, "fl_layer_apply");
@@ -58,16 +65,18 @@ export function videoTransformation(e: VideoEdit): string {
 }
 
 /**
- * Product photo: smart square crop, auto-improve, light sharpen, optional background removal.
+ * Product photo: keeps the seller's framing and aspect ratio (never cropped, never enlarged past the source),
+ * auto-improve, light sharpen, optional background removal. Before this, "c_auto,g_auto" cut every photo to a
+ * square around what it guessed was the subject, which zoomed in and cropped sleeves, shoes, bumpers and rooms.
  * The cut-out goes onto the seller's chosen colour (white by default). A blur or scene was already composited on
  * the phone, so the server leaves that background alone.
  */
 export function photoTransformation(o: { backgroundRemoval?: boolean; size?: number; background?: StudioBackground | null } = {}): string {
-  const s = o.size ?? 1080;
+  const s = o.size ?? 1600;
   const bg = o.background;
   const remove = !!o.backgroundRemoval && (!bg || bg.kind === "color");
   const fill = bg?.kind === "color" && bg.hex ? `b_rgb:${bg.hex}` : "b_white";
-  return [...(remove ? ["e_background_removal", fill] : []), `c_auto,g_auto,w_${s},h_${s}`, "e_improve", "e_sharpen:60", "f_auto,q_auto"].join("/");
+  return [...(remove ? ["e_background_removal", fill] : []), `c_limit,w_${s},h_${s}`, "e_improve", "e_sharpen:60", "f_auto,q_auto"].join("/");
 }
 
 export type StudioBackground = { kind: "color" | "blur" | "scene"; id: string; hex: string | null };
@@ -95,7 +104,23 @@ export function sanitizeStudioEdit(raw: unknown): StudioEdit | null {
 }
 
 /** Poster frame for the feed card. */
-export const posterTransformation = "so_auto,c_fill,g_auto,w_1080,h_1920/e_improve/f_jpg,q_auto";
+export const posterTransformation = `so_auto,${VIDEO_FIT}/e_improve/f_jpg,q_auto`;
+
+/**
+ * Hero still for Runway, which crops its input to the clip's 9:16 ratio: we pad it to 720×1280 first (with the
+ * photo's own edge colour) so the whole product stays in the shot.
+ */
+export const runwayHeroFit = "c_pad,b_auto,w_720,h_1280";
+
+/**
+ * Old Studio URLs (cropped) → the same media with the new framing. Pure string rewrite of the transformation; the
+ * stored originals are untouched, so this is safe to run on existing listings and to undo.
+ */
+export function reframeUrl(url: string): string {
+  if (typeof url !== "string" || !url.includes("res.cloudinary.com/")) return url;
+  return url.replace(/c_auto,g_auto,w_(\d+),h_\1/g, (_m, n) => `c_limit,w_${Math.max(Number(n), 1600)},h_${Math.max(Number(n), 1600)}`)
+    .replace(/c_fill,g_auto,w_1080,h_1920/g, VIDEO_FIT);
+}
 
 export const deliveryUrl = (cloud: string, kind: "video" | "image", transformation: string, publicId: string, ext?: string) =>
   `https://res.cloudinary.com/${cloud}/${kind}/upload/${transformation}/${publicId}${ext ? `.${ext}` : ""}`;
@@ -115,12 +140,15 @@ export function wordsToVtt(words: { word: string; punctuated_word?: string; star
 }
 
 /** The Gemini creative brief must come back in this shape; anything missing is filled safely. */
+/** Every generative prompt ends with the framing and fidelity rules (no zooming in, nothing cropped or redesigned). */
+export const FRAMING_RULE = "Keep the whole product in frame at all times; do not zoom in or crop it. Keep its real shape, colours, proportions and details unchanged.";
+export const withFraming = (p: string) => (p.includes(FRAMING_RULE) ? p : `${p.trim()} ${FRAMING_RULE}`).slice(0, 900);
 export interface StudioScript { headline: string; voiceover: string; runwayPrompt: string; hashtags: string[] }
 export function cleanScript(raw: any, fallbackTitle: string): StudioScript {
   const s = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
   const words = s(raw?.voiceover, 400).split(" ").slice(0, 45).join(" ");
   return { headline: s(raw?.headline, 40) || fallbackTitle.slice(0, 40), voiceover: words,
-    runwayPrompt: s(raw?.runwayPrompt, 400) || "Slow, smooth cinematic push-in on the product, soft studio lighting, shallow depth of field. The product stays exactly as shown. No text, no people.",
+    runwayPrompt: withFraming(s(raw?.runwayPrompt, 400) || "Slow, gentle camera drift, soft studio lighting. The product stays exactly as shown. No text, no people."),
     hashtags: Array.isArray(raw?.hashtags) ? raw.hashtags.slice(0, 5).map((h: unknown) => s(h, 30).replace(/^#?/, "#")) : [] };
 }
 

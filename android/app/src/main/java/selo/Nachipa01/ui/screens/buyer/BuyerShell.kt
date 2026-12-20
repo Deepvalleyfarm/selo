@@ -147,8 +147,8 @@ private fun CartScreen(onCheckout: () -> Unit, onBrowse: () -> Unit) {
                 SeloCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(54.dp).background(Selo.RedTint, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                            if (ci.listing.thumbUrl != null) coil3.compose.AsyncImage(ci.listing.thumbUrl, null, Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                            if (ci.listing.thumbUrl != null) selo.Nachipa01.ui.components.ProductImage(ci.listing.thumbUrl, null, Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+                                selo.Nachipa01.ui.components.Backdrop.LIGHT)
                             else Icon(Icons.Outlined.Inventory2, null, tint = Selo.Red)
                         }
                         Spacer(Modifier.width(10.dp))

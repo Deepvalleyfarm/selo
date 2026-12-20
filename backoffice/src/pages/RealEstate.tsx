@@ -238,7 +238,7 @@ function Moderation() {
       <div className="row"><S s={open.listing.status} /><Pill tone="grey">{open.card.categoryLabel}</Pill><Pill tone="grey">{open.card.priceText}</Pill><Pill tone={open.docStatus.reviewed ? "ok" : "grey"}>{open.docStatus.label}</Pill>
         <Pill tone={open.card.pinned ? "info" : "grey"}>{open.card.pinned ? "Exact map pin (verified seller)" : open.card.gps ? "Approximate area on the map" : "No map location"}</Pill>
         {open.card.gps && <a className="btn sm out" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${open.card.gps.lat}&mlon=${open.card.gps.lng}#map=${open.card.pinned ? 18 : 14}/${open.card.gps.lat}/${open.card.gps.lng}`}>View on map</a>}</div>
-      <div className="row">{(open.card.photos ?? []).map((u: string, i: number) => <a key={i} href={u} target="_blank" rel="noreferrer"><img src={u} alt={`Photo ${i + 1}`} style={{ width: 120, height: 90, objectFit: "cover", borderRadius: 8 }} /></a>)}
+      <div className="row">{(open.card.photos ?? []).map((u: string, i: number) => <a key={i} href={u} target="_blank" rel="noreferrer"><img src={u} alt={`Photo ${i + 1}`} style={{ width: 120, height: 90, objectFit: "contain", background: "#f4f4f6", borderRadius: 8 }} /></a>)}
         {open.card.videoUrl && <a className="btn sm out" href={open.card.videoUrl} target="_blank" rel="noreferrer">Walk-around video</a>}</div>
       <p style={{ whiteSpace: "pre-wrap" }}>{open.listing.description}</p>
       {(open.listing.flags ?? []).length > 0 && <div className="banner err">Automatic checks: {(open.listing.flags ?? []).map((f: any) => `${words(f.type ?? f)}${f.detail ? ` (${f.detail})` : ""}`).join(" · ")}</div>}

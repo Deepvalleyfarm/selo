@@ -49,6 +49,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import androidx.compose.ui.draw.blur
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import selo.Nachipa01.data.model.Listing
@@ -176,7 +177,7 @@ private fun PhotoLayer(l: Listing, photos: List<String>, index: Int) {
     val shift by animateFloatAsState(index.toFloat(), label = "photo")
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(l.colorA), Color(l.colorB))))) {
         if (url.startsWith("http") || url.startsWith("content:") || url.startsWith("file:"))
-            AsyncImage(url, l.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            selo.Nachipa01.ui.components.ProductImage(url, l.title, Modifier.fillMaxSize())
         else Icon(Icons.Outlined.Image, null, tint = Color.White.copy(.35f), modifier = Modifier.size(96.dp).align(Alignment.Center).graphicsLayer { rotationZ = shift * 4 })
     }
 }
@@ -213,7 +214,10 @@ private fun VideoLayer(l: Listing, active: Boolean, muted: Boolean, onWatched: (
             onDispose { if (startedAt > 0) { onWatched(System.currentTimeMillis() - startedAt, player.duration.takeIf { it > 0 } ?: 1, replays > 0); startedAt = 0 } }
         }
         DisposableEffect(player) { onDispose { player.release() } }
-        AndroidView({ PlayerView(it).apply { useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM; this.player = player } }, Modifier.fillMaxSize())
+        // The whole video, never cropped (RESIZE_MODE_FIT); a blurred copy of its poster fills the space around it.
+        l.thumbUrl?.let { coil3.compose.AsyncImage(it, null, Modifier.fillMaxSize().blur(28.dp), contentScale = ContentScale.Crop, alpha = .6f) }
+        AndroidView({ PlayerView(it).apply { useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT); setBackgroundColor(android.graphics.Color.TRANSPARENT); this.player = player } }, Modifier.fillMaxSize())
     }
     // thin progress line at the very top
     Box(Modifier.fillMaxWidth().height(3.dp).background(Color.White.copy(.25f))) { Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(Color.White)) }

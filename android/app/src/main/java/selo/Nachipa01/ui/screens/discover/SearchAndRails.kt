@@ -45,7 +45,7 @@ fun ListingTile(l: Listing, modifier: Modifier = Modifier, onClick: () -> Unit) 
     Column(modifier.clip(RoundedCornerShape(12.dp)).background(Color.White).clickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(.8f).background(Brush.linearGradient(listOf(Color(l.colorA), Color(l.colorB))))) {
             val url = l.thumbUrl ?: l.photoUrls.firstOrNull { it.startsWith("http") }
-            if (url != null) AsyncImage(url, l.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (url != null) selo.Nachipa01.ui.components.ProductImage(url, l.title, Modifier.fillMaxSize(), selo.Nachipa01.ui.components.Backdrop.LIGHT)
             if (l.isVideo) Icon(Icons.Outlined.PlayCircle, "Video", tint = Color.White, modifier = Modifier.padding(6.dp).size(20.dp).align(Alignment.TopEnd))
             AiBadge(l, Modifier.align(Alignment.BottomStart).padding(6.dp), small = true)
             if (l.hasOffer) Text(if (l.discountPct > 0) "−${l.discountPct.toInt()}%" else "OFFER", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,

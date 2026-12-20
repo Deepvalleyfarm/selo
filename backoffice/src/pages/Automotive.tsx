@@ -130,7 +130,7 @@ function Listings() {
     <Panel title={`Listings (${d.vehicles?.length ?? 0})`} right={<select value={f} onChange={(e) => setF(e.target.value)}>
       <option value="flagged">Flagged for review</option>{["AVAILABLE", "RESERVED", "PAID", "DRAFT", "PAUSED", "SUSPENDED", "SOLD", "ALL"].map((s) => <option key={s} value={s}>{words(s)}</option>)}</select>}>
       <Table<any> rows={d.vehicles ?? []} empty="Nothing to review." cols={[
-        { h: "", r: (r) => r.coverUrl ? <img src={r.coverUrl} alt="" style={{ width: 72, height: 48, objectFit: "cover", borderRadius: 6 }} /> : null },
+        { h: "", r: (r) => r.coverUrl ? <img src={r.coverUrl} alt="" style={{ width: 72, height: 48, objectFit: "contain", background: "#f4f4f6", borderRadius: 6 }} /> : null },
         { h: "Car", r: (r) => <>{r.title}<div className="mute">{r.dealer?.name} · {r.town}</div></> }, { h: "Price", r: (r) => <>{r.priceText}{r.originalText && <div className="mute">was {r.originalText}</div>}</> },
         { h: "Advert", r: (r) => `${words(r.adStatus)}${r.adSource ? ` · ${words(r.adSource)}` : ""}` }, { h: "Views", r: (r) => r.views },
         { h: "Flags", r: (r) => r.flags.length ? r.flags.map((x: any, i: number) => <div key={i}><Pill tone={x.level === "high" ? "red" : "warn"}>{words(x.type)}</Pill> <span className="mute">{x.detail}</span></div>) : "—" },

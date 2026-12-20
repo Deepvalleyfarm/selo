@@ -84,7 +84,7 @@ fun StoryViewer(stories: List<Story>, start: Int, onClose: () -> Unit, onOpen: (
             )
         }) {
             val img = s.listing.thumbUrl ?: s.listing.photoUrls.firstOrNull()
-            if (img != null) AsyncImage(img, s.listing.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (img != null) selo.Nachipa01.ui.components.ProductImage(img, s.listing.title, Modifier.fillMaxSize())
             else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Selo.Red, Selo.RedDeep))))
             Box(Modifier.fillMaxWidth().height(140.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(.55f), Color.Transparent))))
             Box(Modifier.fillMaxWidth().fillMaxHeight(.45f).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.8f)))))

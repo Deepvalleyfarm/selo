@@ -89,7 +89,7 @@ internal fun RePage(title: String, sub: String? = null, onBack: () -> Unit, trai
 
 @Composable
 internal fun PropertyImage(url: String?, modifier: Modifier, label: String? = null) = Box(modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF2E3A2F)), contentAlignment = Alignment.Center) {
-    if (!url.isNullOrBlank()) coil3.compose.AsyncImage(url, label ?: "Property photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    if (!url.isNullOrBlank()) selo.Nachipa01.ui.components.ProductImage(url, label ?: "Property photo", Modifier.fillMaxSize())
     else Icon(Icons.Outlined.HomeWork, null, tint = Color.White.copy(alpha = .5f), modifier = Modifier.size(42.dp))
     if (label != null) Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
         modifier = Modifier.align(Alignment.TopStart).padding(8.dp).background(Color.Black.copy(alpha = .55f), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp))

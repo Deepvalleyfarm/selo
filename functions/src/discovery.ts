@@ -385,7 +385,7 @@ export const listing_preview = onRequest(async (req, res) => {
 <meta property="og:site_name" content="SeloNaChipa">
 ${x.thumbUrl ? `<meta property="og:image" content="${esc(x.thumbUrl)}">` : ""}<meta property="og:type" content="product">
 <style>body{margin:0;font-family:system-ui,sans-serif;background:#f5f5f5;color:#1a1a2e}main{max-width:460px;margin:0 auto;padding:16px}
-img{width:100%;border-radius:16px;aspect-ratio:4/5;object-fit:cover;background:#ffe1e6}h1{font-size:20px;margin:14px 0 4px}.p{color:#CC0023;font-size:24px;font-weight:800}
+img{width:100%;border-radius:16px;aspect-ratio:4/5;object-fit:contain;object-position:center;background:#f4f4f6}h1{font-size:20px;margin:14px 0 4px}.p{color:#CC0023;font-size:24px;font-weight:800}
 a.b{display:block;text-align:center;padding:14px;border-radius:99px;font-weight:800;text-decoration:none;margin-top:12px}.r{background:#CC0023;color:#fff}.o{border:1.5px solid #CC0023;color:#CC0023}</style></head>
 <body><main>${x.thumbUrl ? `<img src="${esc(x.thumbUrl)}" alt="">` : ""}<h1>${esc(x.title)}</h1><div class="p">${price}</div>
 <p>${esc(x.sellerName)} · ${esc(x.district || x.province || "")}</p><p>${esc(x.description)}</p>

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { cleanScript, cloudinarySignature, layerId, overlayText, photoTransformation, planSteps, videoTransformation, wordsToVtt } from "../src/studio/edit";
+import { cleanScript, cloudinarySignature, FRAMING_RULE, layerId, overlayText, photoTransformation, planSteps, posterTransformation, reframeUrl, videoTransformation, wordsToVtt } from "../src/studio/edit";
 import { _setStudioTransport, cloudinaryUpload, runwayStart, transcribe, voiceover } from "../src/studio/providers";
 
 const all = { voiceover: true, runway: true, captions: true, backgroundRemoval: false };
@@ -23,14 +23,14 @@ describe("Cloudinary edit recipe", () => {
   });
   it("vertical branded edit with voiceover and captions", () => {
     const t = videoTransformation({ headline: "Fresh Chongwe Tomatoes", priceText: "K 85.00", voicePublicId: "studio/l1/voice", captionsPublicId: "studio/l1/captions.vtt" });
-    expect(t.startsWith("c_fill,g_auto,w_1080,h_1920/du_30/e_deshake/")).toBe(true);
+    expect(t.startsWith("c_pad,b_blurred:400:15,w_1080,h_1920/du_30/e_deshake/")).toBe(true); // whole video, never cropped
     expect(t).toContain("e_volume:-75/l_audio:studio:l1:voice/fl_layer_apply");
     expect(t).toContain("l_subtitles:arial_44_bold:studio:l1:captions.vtt");
     expect(t).toContain("l_text:Arial_72_heavy:K%2085.00");
     expect(t.endsWith("q_auto,vc_auto")).toBe(true);
   });
   it("photo enhancement recipe", () => {
-    expect(photoTransformation()).toBe("c_auto,g_auto,w_1080,h_1080/e_improve/e_sharpen:60/f_auto,q_auto");
+    expect(photoTransformation()).toBe("c_limit,w_1600,h_1600/e_improve/e_sharpen:60/f_auto,q_auto"); // own framing, never enlarged
     expect(photoTransformation({ backgroundRemoval: true })).toMatch(/^e_background_removal\/b_white\//);
   });
 });
@@ -161,5 +161,23 @@ describe("Replicate video background calls", () => {
     expect(seen[0].init.headers.Authorization).toBe("Bearer r8_test");
     expect(await videoBgPrediction("pred1")).toMatchObject({ status: "succeeded", output: "https://r/o.webm" });
     delete process.env.REPLICATE_API_TOKEN;
+  });
+});
+
+describe("framing: nothing is cropped or zoomed in", () => {
+  it("no Studio transformation crops", () => {
+    for (const t of [photoTransformation(), photoTransformation({ backgroundRemoval: true }), videoTransformation({ headline: "x" }), posterTransformation])
+      expect(t).not.toMatch(/(^|[\/,])(c_fill|c_crop|c_auto|c_thumb|g_auto)\b/);
+  });
+  it("old cropped Studio URLs are rewritten to the full picture, other URLs untouched", () => {
+    const old = "https://res.cloudinary.com/demo/image/upload/e_background_removal/b_white/c_auto,g_auto,w_1080,h_1080/e_improve/e_sharpen:60/f_auto,q_auto/studio/l1/photo-1";
+    expect(reframeUrl(old)).toBe("https://res.cloudinary.com/demo/image/upload/e_background_removal/b_white/c_limit,w_1600,h_1600/e_improve/e_sharpen:60/f_auto,q_auto/studio/l1/photo-1");
+    expect(reframeUrl("https://res.cloudinary.com/demo/video/upload/c_fill,g_auto,w_1080,h_1920/du_30/studio/l1/source.mp4")).toContain("c_pad,b_blurred:400:15,w_1080,h_1920/du_30");
+    expect(reframeUrl(reframeUrl(old))).toBe(reframeUrl(old)); // idempotent
+    expect(reframeUrl("https://firebasestorage.googleapis.com/x/c_auto,g_auto,w_1080,h_1080.jpg")).toContain("c_auto"); // not ours
+  });
+  it("the generative prompt always carries the framing rule", () => {
+    expect(cleanScript({ runwayPrompt: "fast push-in on the shoe" }, "Shoe").runwayPrompt).toContain(FRAMING_RULE);
+    expect(cleanScript({}, "Shoe").runwayPrompt).toContain(FRAMING_RULE);
   });
 });
