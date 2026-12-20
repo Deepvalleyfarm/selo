@@ -108,6 +108,7 @@ fun CarDetailScreen(id: String, onBack: () -> Unit, open: (String) -> Unit) {
     val (v, err, retry) = rememberAuto("auto_vehicle", mapOf("id" to id))
     val act = rememberAct()
     var showOriginals by remember { mutableStateOf(false) }
+    var openAt by remember { mutableStateOf<Int?>(null) }
     var saved by remember(v) { mutableStateOf(v?.get("saved") == true) }
     AutoPage(v?.get("title")?.s() ?: "Car", v?.get("town")?.s(), onBack) {
         if (v == null) { Loading(err, retry); return@AutoPage }
@@ -116,8 +117,11 @@ fun CarDetailScreen(id: String, onBack: () -> Unit, open: (String) -> Unit) {
         val pics = if (showOriginals || enhanced.isEmpty()) originals else enhanced
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (pics.isEmpty()) CarImage(null, Modifier.size(300.dp, 200.dp))
-            pics.forEachIndexed { i, p -> CarImage(p["url"]?.s(), Modifier.size(300.dp, 200.dp), if (pics === enhanced) "AI-ENHANCED ${i + 1}/${pics.size}" else "ORIGINAL · ${p["label"] ?: p["slot"].s()}") }
+            pics.forEachIndexed { i, p -> CarImage(p["url"]?.s(), Modifier.size(300.dp, 200.dp).clickable(onClickLabel = "View full screen") { openAt = i },
+                if (pics === enhanced) "AI-ENHANCED ${i + 1}/${pics.size}" else "ORIGINAL · ${p["label"] ?: p["slot"].s()}") }
         }
+        openAt?.let { at -> selo.Nachipa01.ui.components.MediaViewer(pics.mapNotNull { p -> p["url"]?.s()?.takeIf { it.isNotBlank() }?.let {
+            selo.Nachipa01.ui.components.GalleryItem(it, label = if (pics === enhanced) "AI-enhanced" else "Original · ${p["label"] ?: p["slot"].s()}") } }, at, v["title"]?.s()) { openAt = null } }
         if (enhanced.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SeloChip("AI-enhanced", !showOriginals) { showOriginals = false }
             SeloChip("View ${originals.size} original photos", showOriginals) { showOriginals = true }

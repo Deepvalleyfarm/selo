@@ -62,22 +62,35 @@ What was already fine:
   - `Framing` keeps every shape (landscape, portrait, square, panoramic) inside every frame (9:16, 1:1, 16:9) at any camera scale or drift, with the aspect ratio kept.
   - A landscape photo with red and blue edges keeps both edges visible in every frame of four camera moves.
 
-## Phase 2: buyer gallery and AI Studio controls (next)
-- **Full-screen gallery for buyers:** swipe, next and previous, pinch and double-tap zoom (controlled by the buyer), the whole photo shown first, video in the same gallery.
-- **AI Studio for sellers:**
-  - original and enhanced side by side, with a before-and-after slider;
-  - full-screen preview;
-  - original and enhanced dimensions;
-  - a quality indicator (resolution, sharpness and exposure, scored on the phone with the existing `MediaPrep.sharpness`);
-  - regenerate, and restore the original;
-  - "keep my background" or "creative background";
-  - "Preview as buyers see it", using the same `ProductImage` as the buyer screens.
-- **Category framing rules:**
-  - fashion and footwear: full item and sole;
-  - vehicles: whole car;
-  - property: whole room;
-  - food: whole plate.
-  - These go in the renderer margins and in the AI prompts.
+## Phase 2: buyer gallery and AI Studio controls (done, app 7.51.0)
+- **Full-screen gallery for buyers (`MediaViewer`):**
+  - Every photo opens whole, and the buyer controls the zoom: pinch, or double-tap for 2.5× and again to go back, up to 5×.
+  - Panning is limited so the photo can't be dragged off screen. The pager only swipes when the photo isn't zoomed.
+  - Next and previous arrows, a "2 / 5" counter, and thumbnails to jump to any photo. Videos play in the same gallery at their own proportions, with controls.
+  - It opens from the feed's new **View** button, the photo strip at the top of product details, the property photo pager and the car photos (AI-enhanced or original).
+- **Seller compare screen (`CompareScreen`), used in the Fashion Studio's catalogue photos:**
+  - A before-and-after slider (drag or tap) with both photos shown whole in the same place.
+  - "As buyers see it": the feed and a product card, drawn with the same `ProductImage` the buyer screens use.
+  - Full-screen view of both photos.
+  - The real dimensions, orientation and quality of the original and the enhanced photo. The app downloads each one at full size and checks its sharpness on the phone, with plain advice when a photo is small or blurry, and a note if the enhanced version is larger than the source.
+  - Use as main photo, Regenerate, and Restore my original.
+  - "Clean background" or "Keep my background".
+  - Catalogue thumbnails are now shown whole (not cropped).
+- **Category framing rules (PRD §7) in every generative prompt** (Listing Studio Runway and Motion Studio):
+  - fashion: the complete garment, sleeves and hem, never a cropped model;
+  - footwear: the whole shoe including sole and heel;
+  - vehicles: bumpers, wheels and roof;
+  - property: the complete room with true proportions;
+  - food: the complete dish, natural colours;
+  - anything else: the complete product, centred.
+- **Tests:**
+  - quality levels and orientation;
+  - sharpness tells crisp from blurry;
+  - zoom pan limits;
+  - gallery screenshots (landscape and portrait photos whole, counter, arrows);
+  - compare and buyer-preview screenshots with real image files;
+  - server tests for the category rules.
+- The blur threshold was measured on test images. Treat it as advice to the seller, not a hard rule.
 
 ## Phase 3: media versions and delivery
 - Store the dimensions (width, height, orientation) of each photo and video on the listing at upload, so screens reserve the right space and avoid layout jumps.

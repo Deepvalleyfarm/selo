@@ -19,7 +19,7 @@ import { onCall } from "../activity";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { DB_ID, GEMINI_API_KEY, db, loadConfig, SMS_SECRETS } from "../config";
 import { requireUser } from "../util";
-import { cleanScript, deliveryUrl, photoTransformation, planSteps, posterTransformation, replicateOutputUrl, runwayHeroFit, videoBackgroundSupported, videoTransformation, wordsToVtt, type StudioBackground, type StudioScript, type StudioStep } from "./edit";
+import { cleanScript, deliveryUrl, photoTransformation, planSteps, posterTransformation, replicateOutputUrl, runwayHeroFit, withFraming, FRAMING_RULE, videoBackgroundSupported, videoTransformation, wordsToVtt, type StudioBackground, type StudioScript, type StudioStep } from "./edit";
 import { OPEN_SECRETS } from "../open/model";
 import { STUDIO_SECRETS, cloudinaryCreds, cloudinaryEager, cloudinaryUpload, runwayStart, runwayTask, transcribe, videoBgPrediction, videoBgStart, voiceover } from "./providers";
 
@@ -137,7 +137,7 @@ async function runStep(id: string, j: any, step: StudioStep, cfg: Record<string,
       }
       if (!(await underCap("runway", Number(cfg.studioDailyCapRunway ?? 100)))) throw new Error("Runway daily cap reached");
       const hero = deliveryUrl(c.cloud, "image", photoTransformation({ backgroundRemoval: cfg.studioBackgroundRemoval === true, background: j.background ?? null, size: 1280 }).replace("f_auto,q_auto", `${runwayHeroFit}/f_jpg,q_auto`), j.out.photoPublicIds[0]);
-      await job(id).update({ "out.runwayTaskId": await runwayStart(hero, j.out.script?.runwayPrompt ?? "") });
+      await job(id).update({ "out.runwayTaskId": await runwayStart(hero, withFraming(String(j.out.script?.runwayPrompt ?? "").replace(FRAMING_RULE, "").trim() || "Slow, gentle camera drift.", j.category, j.title)) });
       return "wait";
     }
     case "voiceover": {

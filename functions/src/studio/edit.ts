@@ -142,7 +142,20 @@ export function wordsToVtt(words: { word: string; punctuated_word?: string; star
 /** The Gemini creative brief must come back in this shape; anything missing is filled safely. */
 /** Every generative prompt ends with the framing and fidelity rules (no zooming in, nothing cropped or redesigned). */
 export const FRAMING_RULE = "Keep the whole product in frame at all times; do not zoom in or crop it. Keep its real shape, colours, proportions and details unchanged.";
-export const withFraming = (p: string) => (p.includes(FRAMING_RULE) ? p : `${p.trim()} ${FRAMING_RULE}`).slice(0, 900);
+/** What "the whole product" means for each kind of item (PRD §7). */
+export function categoryFraming(category: string | undefined, title = ""): string {
+  const t = `${category ?? ""} ${title}`.toLowerCase();
+  if (/shoe|sneaker|boot|sandal|heel|slipper|trainer|footwear/.test(t)) return "Show the complete shoe, including the sole and heel, at its true proportions.";
+  if (/fashion|cloth|dress|shirt|jacket|trouser|skirt|suit|wear|chitenge/.test(t)) return "Show the complete garment, including sleeves and hem; never crop a model's head, body or the clothing; keep the real fabric colour and texture.";
+  if (/car|vehicle|truck|motor|bike|bus|auto/.test(t)) return "Show the whole vehicle: bumpers, wheels and roof stay in frame.";
+  if (/property|house|land|room|apartment|real estate|plot|office/.test(t)) return "Show the complete room or building with straight, true architectural proportions.";
+  if (/food|meal|restaurant|drink|cake|snack|fast food|bakery/.test(t)) return "Show the complete dish or drink as served; natural colours, nothing added.";
+  return "Keep the complete product visible and centred.";
+}
+export const withFraming = (p: string, category?: string, title?: string) => {
+  const rule = `${FRAMING_RULE}${category !== undefined || title ? ` ${categoryFraming(category, title)}` : ""}`;
+  return (p.includes(FRAMING_RULE) ? p : `${p.trim()} ${rule}`).slice(0, 900);
+};
 export interface StudioScript { headline: string; voiceover: string; runwayPrompt: string; hashtags: string[] }
 export function cleanScript(raw: any, fallbackTitle: string): StudioScript {
   const s = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);

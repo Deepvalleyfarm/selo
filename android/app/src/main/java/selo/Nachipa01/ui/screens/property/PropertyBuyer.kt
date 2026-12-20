@@ -333,8 +333,12 @@ fun PropertyDetailScreen(id: String, onBack: () -> Unit, open: (String) -> Unit)
         if (r == null) { ReLoading(err, retry); return@RePage }
         val photos = r["media"].mp()["photos"].lm()
         val pages = rememberPagerState { photos.size.coerceAtLeast(1) }
+        var openAt by remember { mutableStateOf<Int?>(null) }
+        val media = remember(photos) { photos.mapNotNull { ph -> ph["url"]?.str()?.takeIf { it.isNotBlank() }?.let { selo.Nachipa01.ui.components.GalleryItem(it, label = ph["label"]?.str()) } } +
+            listOfNotNull(r["media"].mp()["video"].mp()["url"]?.str()?.takeIf { it.isNotBlank() }?.let { selo.Nachipa01.ui.components.GalleryItem(it, isVideo = true, label = "Video") }) }
         HorizontalPager(pages, Modifier.fillMaxWidth().height(240.dp)) { p -> val ph = photos.getOrNull(p)
-            PropertyImage(ph?.get("url")?.str(), Modifier.fillMaxSize(), ph?.get("label")?.str()) }
+            PropertyImage(ph?.get("url")?.str(), Modifier.fillMaxSize().clickable(onClickLabel = "View full screen") { if (media.isNotEmpty()) openAt = p.coerceAtMost(media.lastIndex) }, ph?.get("label")?.str()) }
+        openAt?.let { selo.Nachipa01.ui.components.MediaViewer(media, it, r["title"].str()) { openAt = null } }
         r["media"].mp()["video"].mp().takeIf { it.isNotEmpty() }?.let { v -> OutlineButton("▶ ${v["label"].str()}") { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(v["url"].str()), "video/*")) } } }
         SeloCard {
             Text(priceLine(r), color = Selo.Red, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp)

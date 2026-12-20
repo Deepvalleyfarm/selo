@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { cleanScript, cloudinarySignature, FRAMING_RULE, layerId, overlayText, photoTransformation, planSteps, posterTransformation, reframeUrl, videoTransformation, wordsToVtt } from "../src/studio/edit";
+import { categoryFraming, withFraming, cleanScript, cloudinarySignature, FRAMING_RULE, layerId, overlayText, photoTransformation, planSteps, posterTransformation, reframeUrl, videoTransformation, wordsToVtt } from "../src/studio/edit";
 import { _setStudioTransport, cloudinaryUpload, runwayStart, transcribe, voiceover } from "../src/studio/providers";
 
 const all = { voiceover: true, runway: true, captions: true, backgroundRemoval: false };
@@ -179,5 +179,17 @@ describe("framing: nothing is cropped or zoomed in", () => {
   it("the generative prompt always carries the framing rule", () => {
     expect(cleanScript({ runwayPrompt: "fast push-in on the shoe" }, "Shoe").runwayPrompt).toContain(FRAMING_RULE);
     expect(cleanScript({}, "Shoe").runwayPrompt).toContain(FRAMING_RULE);
+  });
+});
+
+describe("category framing (PRD §7)", () => {
+  it("names what must stay in frame for each kind of item", () => {
+    expect(categoryFraming("Fashion", "Leather boots")).toMatch(/sole and heel/);
+    expect(categoryFraming("Fashion", "Summer dress")).toMatch(/sleeves and hem/);
+    expect(categoryFraming("Vehicles", "Toyota Hilux")).toMatch(/bumpers, wheels and roof/);
+    expect(categoryFraming("Property", "3-bed house")).toMatch(/architectural/);
+    expect(categoryFraming("Fast food", "Burger")).toMatch(/complete dish/);
+    expect(withFraming("Slow drift.", "Vehicles", "Hilux")).toContain(FRAMING_RULE);
+    expect(withFraming("Slow drift.", "Vehicles", "Hilux")).toMatch(/bumpers/);
   });
 });

@@ -1,5 +1,8 @@
 package selo.Nachipa01.ui.screens.discover
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.clip
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -170,6 +173,18 @@ fun DiscoverScreen(onBuy: (Listing) -> Unit, startWith: Listing? = null, source:
 
 @Composable
 private fun DetailsSheet(l: Listing, onBuy: () -> Unit, onAddToCart: () -> Unit, onEnquire: () -> Unit) {
+    // Photos (and the video), each shown whole; tap one for the full-screen gallery with zoom.
+    val media = remember(l.id) { galleryOf(l) }
+    var openAt by remember(l.id) { mutableStateOf<Int?>(null) }
+    if (media.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        media.forEachIndexed { i, g ->
+            Box(Modifier.size(96.dp, 120.dp).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "View full screen") { openAt = i }, contentAlignment = Alignment.Center) {
+                if (g.isVideo) Box(Modifier.fillMaxSize().background(Color(0xFF15151C)), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.PlayCircle, "Video", tint = Color.White, modifier = Modifier.size(36.dp)) }
+                else selo.Nachipa01.ui.components.ProductImage(g.url, "${l.title} photo ${i + 1}", Modifier.fillMaxSize(), selo.Nachipa01.ui.components.Backdrop.LIGHT)
+            }
+        }
+    }
+    openAt?.let { selo.Nachipa01.ui.components.MediaViewer(media, it, l.title) { openAt = null } }
     H(l.title, 18)
     Row(verticalAlignment = Alignment.Bottom) {
         Text(Fees.formatK(l.offerPriceNgwee), color = Selo.Red, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)

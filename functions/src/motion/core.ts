@@ -9,6 +9,7 @@
  *            →  ffmpeg render graph (normalise, camera-move fallback, look, xfade transitions, text, end card, audio)
  */
 
+import { categoryFraming } from "../studio/edit";
 export type Aspect = "9:16" | "1:1" | "16:9";
 export const ASPECTS: Record<Aspect, { w: number; h: number; runway: string; label: string }> = {
   "9:16": { w: 1080, h: 1920, runway: "720:1280", label: "Vertical · Stories, TikTok, WhatsApp Status" },
@@ -210,7 +211,7 @@ export function motionPrompt(shot: { camera: string; effects: string[]; sceneTex
     fx.length ? `Effects: ${fx.join("; ")}.` : "",
     shot.sceneText ? `Setting: ${shot.sceneText}.` : "",
     shot.lifestyle ? "Natural lifestyle moment showing the product in real use." : "",
-    "Keep the whole product in frame at all times; never zoom in so far that any part of it is cut off.",
+    "Keep the whole product in frame at all times; never zoom in so far that any part of it is cut off.", categoryFraming(b.category, b.product),
     "Keep the product identical to the photo: same shape, colours, proportions, label and logo. Photorealistic, sharp focus on the product, rich lighting, smooth motion, no morphing.",
     o.text.protectPosterText ? "Any printed text, logos and lettering stay perfectly still and legible; do not add new text." : "Do not add any text or watermarks.",
   ];

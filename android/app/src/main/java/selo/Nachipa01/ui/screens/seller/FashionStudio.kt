@@ -65,6 +65,9 @@ fun FashionStudioScreen(listingId: String, onDismiss: () -> Unit, onApplied: (St
     var material by remember { mutableStateOf("") }; var materialOk by remember { mutableStateOf(false) }
     var enhanced by remember { mutableStateOf<List<EnhancedPhoto>>(emptyList()) }
     var mainPhoto by remember { mutableStateOf<String?>(null) }
+    var enhancedFrom by remember { mutableStateOf<String?>(null) }   // the seller's photo the catalogue versions were made from
+    var keepBackground by remember { mutableStateOf(false) }          // "Keep my background" shows only the sharpened original
+    var comparing by remember { mutableStateOf<EnhancedPhoto?>(null) }
 
     LaunchedEffect(Unit) { runCatching { app.backend.fashionSettings() }.onSuccess { settings = it } }
     LaunchedEffect(listingId) {
@@ -152,19 +155,24 @@ fun FashionStudioScreen(listingId: String, onDismiss: () -> Unit, onApplied: (St
                     HorizontalDivider()
                     Text("5 · Catalogue photos (optional)", fontWeight = FontWeight.ExtraBold)
                     Text("Clean backgrounds and sharper detail from your own photo. Colours are left as they are; your original is kept.", color = Selo.Mute, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SeloChip("Clean background", !keepBackground) { keepBackground = false }; SeloChip("Keep my background", keepBackground) { keepBackground = true }
+                    }
                     OutlineButton(if (enhanced.isEmpty()) "Make catalogue photos" else "Make them again") {
                         val p = chosen.firstOrNull() ?: return@OutlineButton
                         busy = "enhance"; error = null
-                        scope.launch { runCatching { app.backend.fashionEnhance(listingId, p) }.onSuccess { enhanced = it }.onFailure { error = it.message }; busy = null }
+                        scope.launch { runCatching { app.backend.fashionEnhance(listingId, p) }.onSuccess { enhanced = it; enhancedFrom = p }.onFailure { error = it.message }; busy = null }
                     }
                     if (busy == "enhance") LinearProgressIndicator(Modifier.fillMaxWidth(), color = Selo.Red)
                     if (enhanced.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        enhanced.forEach { e ->
+                        enhanced.filter { (it.id == "sharpened") == keepBackground }.ifEmpty { enhanced }.forEach { e ->
                             val on = mainPhoto == e.url
-                            Column(Modifier.width(150.dp).clickable { mainPhoto = if (on) null else e.url }) {
-                                coil3.compose.AsyncImage(e.url, e.label, Modifier.size(150.dp).clip(RoundedCornerShape(10.dp))
-                                    .border(if (on) 3.dp else 1.dp, if (on) Selo.Red else Color(0xFFCBD5E1), RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                            Column(Modifier.width(150.dp).clickable(onClickLabel = "Compare with your photo") { comparing = e }) {
+                                // shown whole (never cropped), exactly as buyers will see it on a card
+                                selo.Nachipa01.ui.components.ProductImage(e.url, e.label, Modifier.size(150.dp).clip(RoundedCornerShape(10.dp))
+                                    .border(if (on) 3.dp else 1.dp, if (on) Selo.Red else Color(0xFFCBD5E1), RoundedCornerShape(10.dp)), selo.Nachipa01.ui.components.Backdrop.LIGHT)
                                 Text((if (on) "✓ Main photo · " else "") + e.label, fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
+                                Text("Tap to compare", color = Selo.Mute, fontSize = 10.sp)
                             }
                         }
                     }
@@ -185,5 +193,12 @@ fun FashionStudioScreen(listingId: String, onDismiss: () -> Unit, onApplied: (St
                 }
             }
         }
+    }
+    comparing?.let { e ->
+        selo.Nachipa01.ui.components.CompareScreen(enhancedFrom ?: chosen.firstOrNull() ?: e.url, e.url, listingTitle.ifBlank { "Your product" }, e.label, { comparing = null },
+            useLabel = "Use as main photo", onUse = { mainPhoto = e.url; comparing = null },
+            onRestore = { mainPhoto = null; comparing = null },
+            onRegenerate = { val p = enhancedFrom ?: return@CompareScreen; comparing = null; busy = "enhance"; error = null
+                scope.launch { runCatching { app.backend.fashionEnhance(listingId, p) }.onSuccess { enhanced = it }.onFailure { error = it.message }; busy = null } })
     }
 }

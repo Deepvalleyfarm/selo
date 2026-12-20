@@ -80,6 +80,7 @@ fun FeedCard(l: Listing, active: Boolean, liked: Boolean, saved: Boolean, follow
     // photos auto-advance every 3 s while visible
     LaunchedEffect(active, l.id) { if (active && !l.isVideo && photos.size > 1) while (true) { delay(3_000); photo = (photo + 1) % photos.size } }
     LaunchedEffect(heart) { if (heart) { delay(700); heart = false } }
+    var gallery by remember(l.id) { mutableStateOf(false) }
 
     Box(modifier.fillMaxSize().background(Color.Black)
         .offset { IntOffset(drag.value.roundToInt(), 0) }
@@ -123,11 +124,14 @@ fun FeedCard(l: Listing, active: Boolean, liked: Boolean, saved: Boolean, follow
         // right action bar
         Column(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 10.dp, bottom = 96.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            ActionButton(Icons.Outlined.Fullscreen, "View", "View full screen and zoom") { gallery = true }
             ActionButton(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, compact(l.likes + (if (liked) 1 else 0)), "Like", if (liked) Selo.Coral else Color.White) { actions.onLike(!liked) }
             ActionButton(Icons.Outlined.Share, compact(l.shares), "Share") { actions.onShare() }
             ActionButton(Icons.AutoMirrored.Outlined.Chat, "Enquire", "Enquire") { actions.onEnquire() }
             ActionButton(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, "Save", "Save to wishlist", if (saved) Selo.Amber else Color.White) { actions.onSaveLongPress() }
         }
+
+        if (gallery) selo.Nachipa01.ui.components.MediaViewer(galleryOf(l), if (l.isVideo) 0 else photo, l.title) { gallery = false }
 
         // bottom-left: seller, title, price, details
         Column(Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, end = 84.dp, bottom = 92.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -263,3 +267,8 @@ fun aiExplanation(l: Listing): String? = when {
 
 /** "Posted by agent Chanda" (or "Posted by an agent" for older listings without the name). */
 fun postedByLabel(l: Listing) = if (l.agentName.isNotBlank()) "Posted by agent ${l.agentName}" else "Posted by an agent"
+
+/** The listing's photos (and video first, if any) for the full-screen gallery. */
+internal fun galleryOf(l: Listing): List<selo.Nachipa01.ui.components.GalleryItem> =
+    listOfNotNull(l.videoUrl?.takeIf { it.isNotBlank() }?.let { selo.Nachipa01.ui.components.GalleryItem(it, isVideo = true, label = l.title) }) +
+        l.photoUrls.filter { it.startsWith("http") || it.startsWith("content:") || it.startsWith("file:") }.map { selo.Nachipa01.ui.components.GalleryItem(it, label = l.title) }
