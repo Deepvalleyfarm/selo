@@ -10,6 +10,7 @@ import { getDatabase } from "firebase-admin/database";
 import { DB_ID, LIPILA_API_KEY, LIPILA_WEBHOOK_SECRET, MAPS_API_KEY, PlatformConfig, db, loadConfig, SMS_SECRETS } from "./config";
 import { acceptanceRate, haversineKm, withinWorkingHours, canTransition, collectionFailureReason, network, nextRetryMinutes, normaliseMsisdn, operatorLabel, OrderState, quote, split, deliveryFee } from "./domain";
 import { onPromoCollection } from "./promotions";
+import { chooseVariant, variantLabel } from "./fashion/variants";
 import { creditSellerInTx, writeLedger, type Leg } from "./ledger";
 import { sellerCutInTx, sellerFeeMode } from "./payouts/withdrawalFees";
 import { sellerCut } from "./deliveryConfirmation";
@@ -152,8 +153,9 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   const seller = (await db.doc(`users/${sellerUid}`).get()).data() ?? {};
   const buyer = (await db.doc(`users/${uid}`).get()).data() ?? {};
   const com = await commerceFor(seller, buyer, wallet, listings);
+  const choices = variantChoices(items as any, listings); // sizes and colours: chosen, in stock, priced per variant
   // Listing discounts and Marketing Centre deals (pricing.ts) — the same numbers the checkout quote showed.
-  const priced = priceCart(items.map((i, k) => cartLine(i, listings[k])), await sellerCampaigns(sellerUid));
+  const priced = priceCart(items.map((i, k) => cartLine(i, listings[k], choices[k].unitNgwee)), await sellerCampaigns(sellerUid));
   const buyerPoint = buyer.location && Number.isFinite(buyer.location.latitude) ? { lat: buyer.location.latitude, lng: buyer.location.longitude } : buyer.geo ?? null;
   const dropGeo = isGeo(req.data?.dropoffGeo) ? { lat: Number(req.data.dropoffGeo.lat), lng: Number(req.data.dropoffGeo.lng) } : buyerPoint;
   // Restaurants (Phases 3–4): availability, server-priced options, delivery or collection, and the branch that makes it.
@@ -166,6 +168,7 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
     return { listingId: l.listingId, title: l.title, qty: l.qty, unitNgwee: l.unitNgwee, listNgwee: l.listNgwee, freeQty: l.freeQty,
       category: String(listings.find((x) => x.id === l.listingId)?.get("category") ?? "") || null,
       lineNgwee: l.lineNgwee + modsNgwee * Math.max(0, l.qty - (l.freeQty ?? 0)), promo: l.promo,
+      ...(choices[k].variant ? { variantId: choices[k].variant!.id, variantLabel: variantLabel(choices[k].variant!), sku: choices[k].variant!.sku } : {}),
       ...(rest ? { mods: rest.modLabels[k], modPicks: rest.picks[k], modsNgwee } : {}) };
   });
   const goods = lines.reduce((a, l) => a + l.lineNgwee, 0) - (priced.lines.reduce((a, l) => a + l.lineNgwee, 0) - priced.goodsNgwee);
@@ -256,8 +259,16 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   return { orderId: id, totalNgwee, currency: com.currency, growthCreditNgwee: growthCredit, paid: totalNgwee <= 0 };
 });
 
-const cartLine = (i: { listingId: string; qty: number }, l: FirebaseFirestore.DocumentSnapshot) => ({ listingId: i.listingId, title: String(l.get("title") ?? ""),
-  qty: i.qty, priceNgwee: Number(l.get("priceNgwee") ?? 0), discountPct: Number(l.get("discountPct") ?? 0), discountNgwee: Number(l.get("discountNgwee") ?? 0) });
+/** Fashion variants: every line with sizes must name an in-stock variant; its price replaces the product price. */
+function variantChoices(items: { listingId: string; qty: number; variantId?: unknown }[], listings: FirebaseFirestore.DocumentSnapshot[]) {
+  return items.map((i, k) => {
+    const c = chooseVariant((listings[k].data() ?? {}) as any, i.variantId, Math.max(1, Math.floor(Number(i.qty) || 1)));
+    if (!c.ok) throw new HttpsError("failed-precondition", c.problem);
+    return c;
+  });
+}
+const cartLine = (i: { listingId: string; qty: number }, l: FirebaseFirestore.DocumentSnapshot, unitNgwee?: number) => ({ listingId: i.listingId, title: String(l.get("title") ?? ""),
+  qty: i.qty, priceNgwee: unitNgwee ?? Number(l.get("priceNgwee") ?? 0), discountPct: Number(l.get("discountPct") ?? 0), discountNgwee: Number(l.get("discountNgwee") ?? 0) });
 const isGeo = (v: any) => v && Number.isFinite(Number(v.lat)) && Number.isFinite(Number(v.lng));
 /** Seller pickup point: the saved store location (users.location) first, the legacy geo field second. */
 /** Rider's pickup line from the shop's saved spot ("Kabwata Market, Stand 14 · on Burma Road · near Shoprite"). */
@@ -280,7 +291,8 @@ export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, a
   const cfg = await loadConfig();
   const listings = await Promise.all(items.map((i) => db.doc(`listings/${i.listingId}`).get()));
   const unavailable = listings.filter((l) => !l.exists || l.get("status") !== "live" || (l.get("stock") ?? 1) <= 0 || !!l.get("origin")).map((l) => l.id);
-  const priced = priceCart(items.map((i, k) => cartLine(i, listings[k])), await sellerCampaigns(String(listings[0].get("sellerUid") ?? "")));
+  const choices = variantChoices(items as any, listings);
+  const priced = priceCart(items.map((i, k) => cartLine(i, listings[k], choices[k].unitNgwee)), await sellerCampaigns(String(listings[0].get("sellerUid") ?? "")));
   const { restaurantCheckout } = await import("./restaurants/orders");
   const rest = await restaurantCheckout(String(listings[0].get("sellerUid") ?? ""), listings, items, { mode: req.data?.fulfilment, branchId: req.data?.branchId, point: drop });
   const modsNgwee = rest ? priced.lines.reduce((a, l, k) => a + rest.extras[k] * Math.max(0, l.qty - (l.freeQty ?? 0)), 0) : 0;
@@ -619,7 +631,7 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
   }
   await recordCampaignSales(o.items ?? [], orderId);
   // Sellers who track a quantity: it goes down with each paid order.
-  await (await import("./listings")).adjustStock((o.items ?? []).map((i: { listingId: string; qty: number }) => ({ listingId: i.listingId, qty: i.qty })), -1);
+  await (await import("./listings")).adjustStock((o.items ?? []).map((i: { listingId: string; qty: number; variantId?: string }) => ({ listingId: i.listingId, qty: i.qty, variantId: i.variantId })), -1, orderId);
   await sendTemplate("ORDER_CONFIRMED", o.buyerMsisdn, [orderId, o.sellerName ?? "your seller"], orderId);
   if (!o.isParcel) await notify(o.sellerUid, "New order", `${o.items.map((i: { title: string; qty: number }) => `${i.title} × ${i.qty}`).join(", ")} · escrow held`, "NEW_ORDER", `selo://seller/orders/${orderId}`);
   // Restaurant orders wait for the kitchen to accept; a rider is called on acceptance (delivery) or never (collection).
@@ -714,7 +726,7 @@ export async function refund(orderId: string, reason: string, opts: { onlyIfUnco
   });
   if (!o) return false;
   if (o.totalNgwee > 0) await disburse(`SELO-REF-${orderId}`, "refund", o.buyerUid, o.totalNgwee, o.walletMsisdn, orderId, { currency: o.currency ?? "ZMW" });
-  await (await import("./listings")).adjustStock((o.items ?? []).map((i: { listingId: string; qty: number }) => ({ listingId: i.listingId, qty: i.qty })), 1);
+  await (await import("./listings")).adjustStock((o.items ?? []).map((i: { listingId: string; qty: number; variantId?: string }) => ({ listingId: i.listingId, qty: i.qty, variantId: i.variantId })), 1);
   // Reward credits used on the order go back to the rewards wallet (never paid out as cash) — see growth/engine onGrowthOrder.
   await notify(o.buyerUid, "Order refunded", `${reason}. ${o.totalNgwee > 0 ? `${fm(o.totalNgwee, o.currency)} is on its way back to your wallet.` : ""}${o.growthCreditNgwee ? ` ${fm(o.growthCreditNgwee, o.currency)} in Growth Rewards is back in your rewards wallet.` : ""}`.trim(), "REFUND");
   return true;

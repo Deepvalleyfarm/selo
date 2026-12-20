@@ -217,6 +217,8 @@ export const listing_update = onCall(async (req) => {
   if (typeof c.availability === "string" && AVAILABILITY.includes(c.availability)) upd.availability = c.availability;
   if (typeof c.condition === "string" && CONDITIONS.includes(c.condition)) upd.condition = c.condition;
   // Quantity: a number tracks stock (0 = sold out); null clears it (available, not counted).
+  // Products with sizes/colours keep their stock per variant (seller_listingVariants_save), so a plain quantity is ignored.
+  if (Array.isArray(cur.variants) && cur.variants.length && "stock" in c) delete c.stock;
   if (c.stock === null) Object.assign(upd, stockFields(null));
   else if (typeof c.stock === "number" && Number.isFinite(c.stock)) Object.assign(upd, c.stock <= 0 ? { stock: 0, stockTracked: true } : stockFields(c.stock));
   if (Array.isArray(c.tags)) upd.tags = c.tags.slice(0, 8).map((t) => String(t).toLowerCase().slice(0, 30));
@@ -250,13 +252,24 @@ export async function repairListingStock(limit = 5000) {
 }
 
 /** Tracked stock goes down by what was paid for (never below 0); refunds put it back. Untracked listings are unchanged. */
-export async function adjustStock(items: { listingId: string; qty: number }[], sign: -1 | 1) {
+export async function adjustStock(items: { listingId: string; qty: number; variantId?: string }[], sign: -1 | 1, orderId?: string) {
   for (const i of items ?? []) {
     if (!i?.listingId || !(i.qty > 0)) continue;
     await db.runTransaction(async (tx) => {
       const ref = db.doc(`listings/${i.listingId}`);
       const l = (await tx.get(ref)).data();
       if (!l) return;
+      // Fashion: the size/colour bought is the stock line that moves; the listing total and filters follow.
+      if (i.variantId && Array.isArray(l.variants) && l.variants.length) {
+        const { moveVariantStock, variantSummary } = await import("./fashion/variants");
+        const m = moveVariantStock(l.variants, i.variantId, sign * i.qty);
+        if (!m.found) { logger.warn("variant gone", i.listingId, i.variantId); tx.update(ref, { "stats.orders": FieldValue.increment(-sign) }); return; }
+        tx.update(ref, { variants: m.variants, ...variantSummary(m.variants), "stats.orders": FieldValue.increment(-sign), updatedAt: FieldValue.serverTimestamp() });
+        tx.set(ref.collection("inventoryLog").doc(), { by: "system", action: sign < 0 ? "variant.sold" : "variant.restocked", variantId: i.variantId, qty: i.qty, orderId: orderId ?? null, at: FieldValue.serverTimestamp() });
+        // Two buyers paid for the last one at the same moment: recorded for the seller and operations, never negative.
+        if (m.shortfall > 0) tx.set(db.collection("stockShortfalls").doc(), { listingId: i.listingId, variantId: i.variantId, orderId: orderId ?? null, sellerUid: l.sellerUid, shortBy: m.shortfall, at: FieldValue.serverTimestamp() });
+        return;
+      }
       // Paid orders per listing (conversion: verified vs not, back office Blue tick → Conversion).
       if (l.stockTracked !== true) { tx.update(ref, { "stats.orders": FieldValue.increment(-sign) }); return; }
       tx.update(ref, { stock: Math.max(0, Number(l.stock ?? 0) + sign * i.qty), "stats.orders": FieldValue.increment(-sign), updatedAt: FieldValue.serverTimestamp() });

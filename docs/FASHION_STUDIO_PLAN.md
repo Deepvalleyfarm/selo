@@ -13,7 +13,7 @@ Built on what SeloNaChipa already has. No second marketplace, cart, ledger or pa
 
 ## Phases (each one tested and shipped before the next)
 
-**1. Variant inventory (server). Money-critical, so it comes first.**
+**1. Variant inventory (server). Money-critical, so it comes first.** ✅ Done (server, tests). Switched off until a Super Admin turns Fashion on.
 - `listings/{id}.variants[]`: `{ id, colour, sizeSystem, size, sku, priceNgwee?, stock }`, plus `fashion` attributes (audience, type, brand, material, occasion…).
 - Size systems as data, which admins can edit: alpha XXS–8XL and S/M-style ranges; women UK/US/EU/IT/FR numeric; men waist/inseam/collar/chest/suit; children (months, 2T–5T, ages 2–16); baby (preemie/newborn/months, weight/height); shoes UK, US men, US women, EU, JP/cm and Mondopoint, with children's and infant tables kept separate and half sizes supported.
 - `order_quote`/`order_create` take `variantId`. The server refuses missing or out-of-stock variants and prices each line from the variant. Stock comes off per variant, inside a transaction, on payment, and goes back on refund (the existing rule).
@@ -48,3 +48,12 @@ Commission, settlement, withdrawal fees, delivery fees, promotions, the ledger a
 
 ## Needs an app update
 Phases 2 to 4 change the app screens, so they ship in new APKs. Phase 1 and the back office ship with a server deploy.
+
+## Phase 1: what's in place
+- `functions/src/fashion/sizes.ts`: 35 built-in size systems (adult alpha and ranges; women US/UK/EU/IT/FR, petite, plus; men waist, waist × inseam, collar in and cm, chest, suit UK/US and EU; baby months and cm; toddler; children age and cm; shoes UK adult, US men, US women, EU adult, JP/cm, Mondopoint, UK/US/EU children, infant). Admins can add their own.
+- `functions/src/fashion/variants.ts`: colour × size lines, each with stock, SKU and optional price. Stable ids, validation, the buyer's choice, stock moves that never go negative.
+- Callables: `fashion_sizeSystems`, `seller_listingVariants_save` (owner or agent only, logged in `listings/{id}/inventoryLog`), `admin_fashionConfig_save` (Super Admin, audited).
+- Checkout: `order_quote` and `order_create` need an in-stock variant for products with sizes, price it from the variant, and keep `variantId`, `variantLabel` and `sku` on the order line.
+- Stock: comes off the variant on payment and goes back on refund (the same rule as now). If two buyers pay for the last one at the same moment, stock stops at 0 and a `stockShortfalls` record is written.
+- Security rules: the app can't edit `variants` or the total stock of a product with sizes. The inventory log and shortfalls are server-only.
+- Tests: `test/fashionVariants.test.ts` (7) and `rules-test/fashionVariants.integration.test.ts` (7, real callables), plus 3 rules tests.

@@ -81,6 +81,8 @@ service cloud.firestore {
       allow update: if signedIn() && (resource.data.sellerUid == request.auth.uid || resource.data.agentUid == request.auth.uid)
         && resource.data.status != 'removed'
         && onlyChanges(['status', 'stock', 'title', 'description', 'priceNgwee', 'tags'])
+        // Products with sizes/colours keep stock per variant (server only); their total can't be edited here.
+        && (resource.data.get('variants', []).size() == 0 || request.resource.data.get('stock', null) == resource.data.get('stock', null))
         && request.resource.data.status in ['live', 'paused', 'draft']
         && (request.resource.data.status != 'live' || resource.data.status != 'draft');
       allow create, delete: if false;

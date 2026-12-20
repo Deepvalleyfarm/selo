@@ -155,3 +155,23 @@ describe("Growth Network: server-only (no client can read or change rewards, ref
   it("admins can't write either (only the audited callables can)", () => assertFails(setDoc(doc(as("a1", { admin: "super_admin" }), "growthWallets", "u1"), { availableNgwee: 5 })));
   it("users can't set their own sponsor or referral code on their profile", () => assertFails(updateDoc(doc(as("u1"), "users", "u1"), { referredBy: "u2" })));
 });
+
+describe("listings with sizes/colours (Fashion)", () => {
+  const seed = async (id: string, extra: Record<string, unknown>) => env.withSecurityRulesDisabled(async (c) => {
+    await setDoc(doc(c.firestore(), "listings", id), { sellerUid: "s1", status: "live", stock: 5, title: "Dress", priceNgwee: 100, ...extra });
+  });
+  it("the seller can't change the total stock of a product with sizes (it follows the variants)", async () => {
+    await seed("fv1", { variants: [{ id: "a", stock: 5 }] });
+    await assertFails(updateDoc(doc(as("s1", { role: "SELLER" }), "listings", "fv1"), { stock: 99 }));
+    await assertFails(updateDoc(doc(as("s1", { role: "SELLER" }), "listings", "fv1"), { variants: [{ id: "a", stock: 99 }] }));
+    await assertSucceeds(updateDoc(doc(as("s1", { role: "SELLER" }), "listings", "fv1"), { title: "Summer dress" }));
+  });
+  it("a product without sizes keeps working as before", async () => {
+    await seed("fv2", {});
+    await assertSucceeds(updateDoc(doc(as("s1", { role: "SELLER" }), "listings", "fv2"), { stock: 7 }));
+  });
+  it("inventory logs and shortfalls are server-only", async () => {
+    await assertFails(getDoc(doc(as("s1", { role: "SELLER" }), "listings/fv1/inventoryLog/x")));
+    await assertFails(setDoc(doc(as("s1", { role: "SELLER" }), "stockShortfalls", "x"), { a: 1 }));
+  });
+});
