@@ -50,10 +50,10 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
     val app = LocalAppState.current
     val cfg by app.config.collectAsState()
     // legacy "checkout/{listingId}" links become Buy: cart + that item selected
-    LaunchedEffect(listingId) { if (listingId != "cart" && listingId.isNotBlank()) runCatching { app.backend.listing(listingId) }.getOrNull()?.let { if (app.cart.none { c -> c.listing.id == it.id }) app.addToCart(it) } }
+    LaunchedEffect(listingId) { if (listingId != "cart" && listingId.isNotBlank()) runCatching { app.backend.listing(listingId) }.getOrNull()?.let { if (!it.hasVariants && app.cart.none { c -> c.listing.id == it.id }) app.addToCart(it) } }
     val focus = select ?: listingId.takeIf { it != "cart" }
-    var selected by remember(app.cart.size) { mutableStateOf(app.cart.map { it.listing.id }.filter { focus == null || it == focus }.toSet().ifEmpty { app.cart.map { it.listing.id }.toSet() }) }
-    val items = app.cart.filter { it.listing.id in selected }
+    var selected by remember(app.cart.size) { mutableStateOf(app.cart.map { it.key }.filter { focus == null || it == focus || it.substringBefore('#') == focus }.toSet().ifEmpty { app.cart.map { it.key }.toSet() }) }
+    val items = app.cart.filter { it.key in selected }
     val saved by app.backend.savedAddresses().collectAsState(emptyList())
     var dropoff by remember { mutableStateOf<Place?>(null) }
     LaunchedEffect(saved) { if (dropoff == null) dropoff = saved.firstOrNull { it.isDefault }?.place ?: saved.firstOrNull()?.place }
@@ -80,8 +80,9 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
     val picks = remember { mutableStateMapOf<String, Map<String, List<String>>>() }
     LaunchedEffect(items.map { it.listing.id }) { items.forEach { ci -> if (ci.listing.menuOptions.isNotEmpty() && ci.listing.id !in picks) picks[ci.listing.id] = MenuOptions.defaults(ci.listing.menuOptions) } }
     val modsProblem = items.firstNotNullOfOrNull { ci -> MenuOptions.problem(ci.listing.menuOptions, picks[ci.listing.id].orEmpty())?.let { "${ci.listing.title}: $it" } }
-    fun orderItems() = items.map { OrderItem(it.listing.id, it.listing.title, it.qty, it.listing.priceNgwee, picks[it.listing.id].orEmpty(), MenuOptions.labels(it.listing.menuOptions, picks[it.listing.id].orEmpty())) }
-    val key = items.joinToString { "${it.listing.id}:${it.qty}:${picks[it.listing.id]}" } + dropoff?.let { "@${it.lat},${it.lng}" } + "|$pickupSms|$smsCoupon|$collection|$vehicle|$requote|$promo"
+    fun orderItems() = items.map { OrderItem(it.listing.id, it.listing.title, it.qty, it.unitNgwee, picks[it.listing.id].orEmpty(), MenuOptions.labels(it.listing.menuOptions, picks[it.listing.id].orEmpty()),
+        variantId = it.variant?.id, variantLabel = it.variant?.label) }
+    val key = items.joinToString { "${it.key}:${it.qty}:${picks[it.listing.id]}" } + dropoff?.let { "@${it.lat},${it.lng}" } + "|$pickupSms|$smsCoupon|$collection|$vehicle|$requote|$promo"
     LaunchedEffect(key) {
         quote = null; quoteError = null
         if (items.isEmpty() || modsProblem != null) return@LaunchedEffect
@@ -102,7 +103,8 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
         return
     }
     val seller = app.cart.first().listing
-    val unavailable = quote?.unavailable.orEmpty().toSet() + items.filter { !app.inStock(it.listing) }.map { it.listing.id }
+    // Server says which products are unavailable (by product id); a sold-out size is unavailable on its own.
+    val unavailable = app.cart.filter { it.listing.id in quote?.unavailable.orEmpty() || !app.inStock(it.listing) || (it.variant != null && it.variant.stock <= 0) }.map { it.key }.toSet()
     val payer = choice.msisdn
     val q = quote
 
@@ -112,19 +114,20 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
         FormColumn {
             SeloCard {
                 app.cart.toList().forEach { ci ->
-                    val out = ci.listing.id in unavailable
+                    val out = ci.key in unavailable
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(ci.listing.id in selected, { on -> selected = if (on) selected + ci.listing.id else selected - ci.listing.id },
+                        Checkbox(ci.key in selected, { on -> selected = if (on) selected + ci.key else selected - ci.key },
                             colors = CheckboxDefaults.colors(checkedColor = Selo.Red))
                         Column(Modifier.weight(1f)) {
                             Text(ci.listing.title, fontWeight = FontWeight.SemiBold, maxLines = 1, color = if (out) Selo.Mute else Selo.Ink)
-                            Text(if (out) "Out of stock — remove to continue" else Fees.formatK(ci.listing.priceNgwee) + " each", color = if (out) Selo.Red else Selo.Mute, fontSize = 12.sp)
+                            ci.variant?.let { Text("Size: ${it.label}", fontSize = 12.sp, color = Selo.Ink) }
+                            Text(if (out) "Out of stock — remove to continue" else Fees.formatK(ci.unitNgwee) + " each", color = if (out) Selo.Red else Selo.Mute, fontSize = 12.sp)
                         }
-                        TextButton({ app.setQty(ci.listing.id, ci.qty - 1) }) { Text(if (ci.qty == 1) "✕" else "−", color = Selo.Red, fontSize = 18.sp) }
+                        TextButton({ app.setQty(ci.key, ci.qty - 1) }) { Text(if (ci.qty == 1) "✕" else "−", color = Selo.Red, fontSize = 18.sp) }
                         Text("${ci.qty}", fontWeight = FontWeight.Bold)
-                        TextButton({ app.setQty(ci.listing.id, ci.qty + 1) }, enabled = ci.qty < ci.listing.stock.coerceAtLeast(1)) { Text("+", color = Selo.Red, fontSize = 18.sp) }
+                        TextButton({ app.setQty(ci.key, ci.qty + 1) }, enabled = ci.qty < ci.maxQty) { Text("+", color = Selo.Red, fontSize = 18.sp) }
                     }
-                    if (ci.listing.id in selected && ci.listing.menuOptions.isNotEmpty())
+                    if (ci.key in selected && ci.listing.menuOptions.isNotEmpty())
                         MenuOptionsPicker(ci.listing.menuOptions, picks[ci.listing.id].orEmpty()) { picks[ci.listing.id] = it }
                 }
             }
@@ -159,7 +162,7 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                 quoteError != null -> NoteBox(quoteError!!, Tone.BRAND)
                 q != null -> {
                     AmountBreakdown(buildList {
-                        items.forEach { add(AmountLine("${it.listing.title} × ${it.qty}", it.listing.priceNgwee * it.qty)) }
+                        items.forEach { add(AmountLine("${it.listing.title}${it.variant?.let { v -> " (${v.label})" } ?: ""} × ${it.qty}", it.unitNgwee * it.qty)) }
                         // Listing discounts and Marketing Centre deals, as applied by the server (buyers pay exactly this).
                         if (q.savingsNgwee > 0) {
                             if (q.deals.isEmpty()) add(AmountLine("Discounts", -q.savingsNgwee))
@@ -215,7 +218,7 @@ fun CheckoutScreen(listingId: String, onBack: () -> Unit, onPaid: (String) -> Un
                             shareId = items.firstNotNullOfOrNull { app.shareIdFor[it.listing.id] },
                             fulfilment = if (collection) "collection" else "delivery", instructions = kitchenNote.trim().ifBlank { null }.takeIf { restaurant }, useGrowthCredits = useRewards && rewardsNgwee > 0,
                             vehicleCategory = q.vehicleCategory.takeIf { !collection }, expectedDeliveryNgwee = q.deliveryNgwee.takeIf { !collection }, promoCode = q.promoCode.takeIf { !collection }))
-                    }.onSuccess { app.removeFromCart(items.map { it.listing.id }); onPaid(it) }
+                    }.onSuccess { app.removeFromCart(items.map { it.key }); onPaid(it) }
                         .onFailure { e ->
                             val m = e.message ?: ""
                             // Stale-price guard: the delivery price changed since this quote — fetch the new price and let the buyer review it.

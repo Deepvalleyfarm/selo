@@ -81,6 +81,12 @@ export function publicListing(d: DocumentSnapshot, extra: Record<string, unknown
     promo: x.promo && (x.promo.endsAt == null || x.promo.endsAt > Date.now()) ? { label: x.promo.label, type: x.promo.type, endsAt: x.promo.endsAt ?? null } : null,
     // Open Network: sold on another platform's own checkout — the app shows "Buy on <platform>" and opens checkoutUrl
     origin: x.origin?.checkoutUrl ? { platform: x.origin.partnerName ?? null, checkoutUrl: x.origin.checkoutUrl } : null,
+    // Fashion: sizes, colours and stock per variant (the buyer picks one; SKUs stay with the seller), and the size guide.
+    ...(Array.isArray(x.variants) && x.variants.length ? {
+      variants: x.variants.map((v: any) => ({ id: v.id, colour: v.colour ?? "", sizeSystem: v.sizeSystem, size: v.size, priceNgwee: v.priceNgwee ?? null, stock: Number(v.stock ?? 0) })),
+      variantSizes: x.variantSizes ?? [], variantColours: x.variantColours ?? [] } : {}),
+    ...(x.fashion ? { fashion: { audience: x.fashion.audience ?? null, department: x.fashion.department ?? null, productType: x.fashion.productType ?? null,
+      brand: x.fashion.brand ?? null, material: x.fashion.material ?? null, sizeChart: x.fashion.sizeChart ?? [] } } : {}),
     ...postedByOf(x), ...extra,
   };
 }

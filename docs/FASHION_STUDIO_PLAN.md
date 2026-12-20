@@ -20,7 +20,7 @@ Built on what SeloNaChipa already has. No second marketplace, cart, ledger or pa
 - Seller ownership checks and an audit log for variant and stock changes. Listings without variants work exactly as now.
 - Tests: PRD §18 items 2–13 and 19–21 on the emulator.
 
-**2. App: selling and buying with variants.**
+**2. App: selling and buying with variants.** ✅ Done in app 7.49.0.
 - Seller variant editor: pick the size system, tick sizes and colours, then a stock, price and SKU grid.
 - Buyer size and colour chips: sold-out sizes are greyed out, and a size must be picked before Add to cart.
 - The cart keeps each variant separately.

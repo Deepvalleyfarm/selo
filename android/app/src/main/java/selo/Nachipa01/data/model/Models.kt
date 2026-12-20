@@ -156,7 +156,10 @@ data class Listing(
     val colorA: Long = 0xFFB0281A, val colorB: Long = 0xFFF2B33D,
     /** Restaurant menu item (Phase 3): sold by a restaurant (delivery or collection) and its option groups. */
     val restaurant: Boolean = false, val menuOptions: List<selo.Nachipa01.domain.MenuOptions.Group> = emptyList(),
+    /** Fashion: sizes/colours with stock per variant (buyers must pick one) and seller-confirmed details for the size guide. */
+    val variants: List<selo.Nachipa01.domain.ListingVariant> = emptyList(), val fashion: selo.Nachipa01.domain.FashionInfo? = null,
 ) {
+    val hasVariants get() = variants.isNotEmpty()
     val isVideo get() = mediaType == "video"
     val isExternal get() = !checkoutUrl.isNullOrBlank()
     val hasOffer get() = discountPct > 0 || discountNgwee > 0
@@ -192,7 +195,9 @@ data class SellerDashboard(
 
 data class OrderItem(val listingId: String, val title: String, val qty: Int, val unitNgwee: Long,
     /** Restaurant options picked (group id → option ids) and their names, as the server priced them. */
-    val mods: Map<String, List<String>> = emptyMap(), val modLabels: List<String> = emptyList())
+    val mods: Map<String, List<String>> = emptyMap(), val modLabels: List<String> = emptyList(),
+    /** Fashion: the size/colour bought ("Black / M"). */
+    val variantId: String? = null, val variantLabel: String? = null)
 
 data class Order(
     val id: String, val buyerUid: String, val sellerUid: String, val sellerName: String,
@@ -298,7 +303,12 @@ data class SecurityQuestion(val id: String, val text: String)
 data class Zone(val id: String, val name: String, val city: String)
 
 /** Cart line; one seller per cart (one rider pickup). */
-data class CartItem(val listing: Listing, val qty: Int)
+data class CartItem(val listing: Listing, val qty: Int, val variant: selo.Nachipa01.domain.ListingVariant? = null) {
+    /** One cart line per product and size/colour. */
+    val key get() = listing.id + (variant?.let { "#${it.id}" } ?: "")
+    val unitNgwee get() = variant?.priceNgwee ?: listing.priceNgwee
+    val maxQty get() = (variant?.stock ?: listing.stock).coerceAtLeast(1)
+}
 
 /** Who a Boost or Feed Story is shown to. Empty lists mean "anyone". */
 data class Targeting(

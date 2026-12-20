@@ -193,6 +193,11 @@ interface Backend {
     suspend fun sellerDashboard(): SellerDashboard
     suspend fun bulkListings(action: String, ids: List<String>?): Int
     suspend fun updateListing(id: String, changes: Map<String, Any?>)
+    /** Fashion: whether sizes/colours are switched on, and the size systems (built-in plus admin-added). */
+    suspend fun fashionSizeSystems(): Pair<Boolean, List<selo.Nachipa01.domain.SizeSystem>> = false to emptyList()
+    /** Fashion: saves the seller's sizes, colours, stock, SKUs and prices (the server checks everything). */
+    suspend fun saveListingVariants(listingId: String, variants: List<selo.Nachipa01.domain.ListingVariant>, fashion: selo.Nachipa01.domain.FashionInfo?): List<selo.Nachipa01.domain.ListingVariant> =
+        throw BackendException("Sizes and colours aren't available yet.")
     suspend fun saveSellerSettings(settings: Map<String, Any?>)
     suspend fun publishListingV2(req: PublishRequest): String
 

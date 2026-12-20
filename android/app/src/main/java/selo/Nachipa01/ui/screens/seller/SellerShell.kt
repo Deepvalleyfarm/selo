@@ -217,6 +217,7 @@ private fun ListingManager(d: SellerDashboard, onPromote: (String, String) -> Un
     val scope = rememberCoroutineScope()
     var filter by remember { mutableStateOf("all") }
     var editing by remember { mutableStateOf<SellerListingCard?>(null) }
+    var sizing by remember { mutableStateOf<SellerListingCard?>(null) }
     var confirmDelete by remember { mutableStateOf<SellerListingCard?>(null) }
     var msg by remember { mutableStateOf<String?>(null) }
     fun act(action: String, ids: List<String>?, done: String) = scope.launch {
@@ -245,6 +246,7 @@ private fun ListingManager(d: SellerDashboard, onPromote: (String, String) -> Un
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 QuickLink("Edit") { editing = c }
+                QuickLink("Sizes") { sizing = c }
                 if (c.status == "live") QuickLink("Pause") { act("pause", listOf(c.id), "Paused") }
                 if (c.status == "paused") QuickLink("Resume") { act("resume", listOf(c.id), "Live again") }
                 if (c.status in listOf("live", "paused")) QuickLink("Mark sold") { act("sold", listOf(c.id), "Marked as sold") }
@@ -259,6 +261,7 @@ private fun ListingManager(d: SellerDashboard, onPromote: (String, String) -> Un
             }
         }
     }
+    sizing?.let { c -> VariantEditor(c.id, c.title, { sizing = null }) { m -> msg = m; sizing = null; onChanged() } }
     editing?.let { c -> EditListingDialog(c, { editing = null }) { changes -> scope.launch { runCatching { app.backend.updateListing(c.id, changes) }
         .onSuccess { msg = "Saved ${c.title}"; onChanged() }.onFailure { msg = it.message }; editing = null } } }
     confirmDelete?.let { c -> AlertDialog({ confirmDelete = null }, title = { Text("Delete ${c.title}?") },

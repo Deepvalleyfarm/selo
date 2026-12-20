@@ -154,15 +154,16 @@ private fun CartScreen(onCheckout: () -> Unit, onBrowse: () -> Unit) {
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(ci.listing.title, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                            Text(Fees.formatK(ci.listing.priceNgwee * ci.qty), color = Selo.Red, fontWeight = FontWeight.ExtraBold)
+                            ci.variant?.let { Text(it.label, color = Selo.Mute, fontSize = 12.sp) }
+                            Text(Fees.formatK(ci.unitNgwee * ci.qty), color = Selo.Red, fontWeight = FontWeight.ExtraBold)
                         }
-                        TextButton({ app.setQty(ci.listing.id, ci.qty - 1) }) { Text(if (ci.qty == 1) "✕" else "−", color = Selo.Red, fontSize = 18.sp) }
+                        TextButton({ app.setQty(ci.key, ci.qty - 1) }) { Text(if (ci.qty == 1) "✕" else "−", color = Selo.Red, fontSize = 18.sp) }
                         Text("${ci.qty}", fontWeight = FontWeight.Bold)
-                        TextButton({ app.setQty(ci.listing.id, ci.qty + 1) }, enabled = ci.qty < ci.listing.stock.coerceAtLeast(1)) { Text("+", color = Selo.Red, fontSize = 18.sp) }
+                        TextButton({ app.setQty(ci.key, ci.qty + 1) }, enabled = ci.qty < ci.maxQty) { Text("+", color = Selo.Red, fontSize = 18.sp) }
                     }
                 }
             }
-            val goods = app.cart.sumOf { it.listing.priceNgwee * it.qty }
+            val goods = app.cart.sumOf { it.unitNgwee * it.qty }
             SeloCard {
                 KvRow("Items (${app.cartCount})", Fees.formatK(goods))
                 KvRow("Delivery, platform and transaction fees", "at checkout")

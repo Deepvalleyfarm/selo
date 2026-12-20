@@ -109,32 +109,45 @@ class AppState(val backend: Backend) : ViewModel() {
     val cartCount get() = cart.sumOf { it.qty }
     /** Set by MainActivity: writes "listingId:qty,…" to private storage after every change (cart survives restarts). */
     var persistCart: (String) -> Unit = {}
-    private fun saveCart() = persistCart(cart.joinToString(",") { "${it.listing.id}:${it.qty}" })
+    private fun saveCart() = persistCart(cart.joinToString(",") { "${it.key}:${it.qty}" })
     fun inStock(l: selo.Nachipa01.data.model.Listing) = l.stock > 0 && !l.availability.equals("Sold out", true) && l.status == "live"
 
     /** Adds [qty] units. Returns a message for the toast (added, replaced the other seller's cart, or out of stock). */
-    fun addToCart(l: selo.Nachipa01.data.model.Listing, qty: Int = 1): String? {
+    fun addToCart(l: selo.Nachipa01.data.model.Listing, qty: Int = 1, variant: selo.Nachipa01.domain.ListingVariant? = null): String? {
         if (!inStock(l)) return "${l.title} is out of stock."
         if (l.isExternal) return "${l.title} is sold on ${l.originPlatform ?: "another platform"}. Tap Buy on ${l.originPlatform ?: "platform"} to order it there."
+        // Fashion: a size (and colour) must be chosen, and only an in-stock one.
+        if (l.hasVariants && variant == null) return "Choose a size for ${l.title}."
+        if (variant != null && variant.stock <= 0) return "${l.title} in ${variant.label} is sold out."
         val notice = if (cart.isNotEmpty() && cart.first().listing.sellerUid != l.sellerUid) { cart.clear(); "Your cart now holds items from ${l.sellerName} only. One seller per order keeps delivery in one trip." } else null
-        val i = cart.indexOfFirst { it.listing.id == l.id }
-        val max = l.stock.coerceAtLeast(1)
-        if (i >= 0) cart[i] = cart[i].copy(listing = l, qty = (cart[i].qty + qty).coerceAtMost(max)) else cart.add(selo.Nachipa01.data.model.CartItem(l, qty.coerceIn(1, max)))
+        val line = selo.Nachipa01.data.model.CartItem(l, qty, variant)
+        val i = cart.indexOfFirst { it.key == line.key }
+        val max = line.maxQty
+        if (i >= 0) cart[i] = cart[i].copy(listing = l, variant = variant, qty = (cart[i].qty + qty).coerceAtMost(max)) else cart.add(line.copy(qty = qty.coerceIn(1, max)))
         saveCart()
         return notice
     }
-    fun setQty(listingId: String, qty: Int) {
-        val i = cart.indexOfFirst { it.listing.id == listingId }; if (i < 0) return
-        if (qty <= 0) cart.removeAt(i) else cart[i] = cart[i].copy(qty = qty.coerceAtMost(cart[i].listing.stock.coerceAtLeast(1)))
+    /** [key] is the cart line (product, or product#size for fashion). */
+    fun setQty(key: String, qty: Int) {
+        val i = cart.indexOfFirst { it.key == key }; if (i < 0) return
+        if (qty <= 0) cart.removeAt(i) else cart[i] = cart[i].copy(qty = qty.coerceAtMost(cart[i].maxQty))
         saveCart()
     }
-    fun removeFromCart(ids: Collection<String>) { cart.removeAll { it.listing.id in ids }; saveCart() }
+    /** Removes cart lines by key; a bare product id removes every size of that product. */
+    fun removeFromCart(keys: Collection<String>) { cart.removeAll { it.key in keys || it.listing.id in keys }; saveCart() }
     /** Restores the saved cart, refreshing each listing so price and stock are current. */
     fun restoreCart(saved: String?) {
         if (saved.isNullOrBlank() || cart.isNotEmpty()) return
         val wanted = saved.split(",").mapNotNull { e -> e.split(":").takeIf { it.size == 2 }?.let { (id, q) -> q.toIntOrNull()?.let { id to it } } }
         kotlinx.coroutines.MainScope().launch {
-            wanted.forEach { (id, q) -> runCatching { backend.listing(id) }.getOrNull()?.let { l -> cart.add(selo.Nachipa01.data.model.CartItem(l, q.coerceAtLeast(1))) } }
+            wanted.forEach { (key, q) ->
+                val (id, variantId) = key.split("#", limit = 2).let { it[0] to it.getOrNull(1) }
+                runCatching { backend.listing(id) }.getOrNull()?.let { l ->
+                    val v = variantId?.let { vid -> l.variants.firstOrNull { it.id == vid } }
+                    // A saved size that no longer exists is dropped; the buyer picks again.
+                    if (variantId == null && !l.hasVariants || v != null) cart.add(selo.Nachipa01.data.model.CartItem(l, q.coerceAtLeast(1), v))
+                }
+            }
         }
     }
 
@@ -169,11 +182,13 @@ class AppState(val backend: Backend) : ViewModel() {
     /** Until when "Resend code" stays paused for a number after a refused or failed request (epoch ms). */
     val otpResendPausedUntil = mutableMapOf<String, Long>()
     /** Buy: put the item in the cart if it isn't there, then open checkout with just that item selected. */
-    fun buyNow(l: selo.Nachipa01.data.model.Listing) {
+    fun buyNow(l: selo.Nachipa01.data.model.Listing, variant: selo.Nachipa01.domain.ListingVariant? = null) {
         if (!inStock(l)) { toast.value = "${l.title} is out of stock."; return }
         if (l.isExternal) { openExternal.value = l.checkoutUrl; return }
-        if (cart.none { it.listing.id == l.id }) addToCart(l)?.let { toast.value = it }
-        navRequest.value = "checkout/cart?select=${l.id}"
+        if (l.hasVariants && variant == null) { toast.value = "Choose a size for ${l.title}."; return }
+        val key = selo.Nachipa01.data.model.CartItem(l, 1, variant).key
+        if (cart.none { it.key == key }) { val n = addToCart(l, 1, variant); if (n != null && cart.none { it.key == key }) { toast.value = n; return }; n?.let { toast.value = it } }
+        navRequest.value = "checkout/cart?select=$key"
     }
 }
 

@@ -64,7 +64,10 @@ object DemoData {
         l("l6", "s5", "SunPower Zambia", "Solar lantern + phone charger kit", "10 W panel, two LED lanterns and USB charging. Ready for load-shedding.", 65_000, "Electronics", "Kitwe", true, 0xFF065F46, 0xFF0D9488, 980, 5200, province = "Copperbelt"),
         l("l7", "s6", "Chilenje Furniture Works", "Solid mukwa coffee table", "Hand-made mukwa hardwood table, 120 × 60 cm, oil finish.", 180_000, "Furniture", "Chilenje", false, 0xFF5D4037, 0xFFBCAAA4, 220, 1500, avail = "Made to Order"),
         l("l8", "s7", "Mwila Hardware", "Cement 50 kg (Dangote)", "Grade 42.5 cement. Free delivery within Matero for 20+ bags.", 13_500, "Building materials", "Matero", false, 0xFF37474F, 0xFF90A4AE, 90, 800, avail = "Last Units"),
-        l("l9", "s3", "Comesa Fashions", "Men's linen shirt", "Breathable linen shirt, sizes M–XXL, four colours.", 25_000, "Fashion", "Comesa", true, 0xFF0D47A1, 0xFF64B5F6, 410, 2100, disc = 15.0),
+        l("l9", "s3", "Comesa Fashions", "Men's linen shirt", "Breathable linen shirt, sizes M–XXL, four colours.", 25_000, "Fashion", "Comesa", true, 0xFF0D47A1, 0xFF64B5F6, 410, 2100, disc = 15.0)
+            .copy(variants = DemoFashion.shirtVariants, stock = DemoFashion.shirtVariants.sumOf { it.stock }, fashion = selo.Nachipa01.domain.FashionInfo("men", "clothing", "Shirts", null, "Linen (seller confirmed)",
+                listOf(selo.Nachipa01.domain.SizeChartRow("M", mapOf("Chest" to "96–101 cm", "Length" to "74 cm")), selo.Nachipa01.domain.SizeChartRow("L", mapOf("Chest" to "102–107 cm", "Length" to "76 cm")),
+                    selo.Nachipa01.domain.SizeChartRow("XL", mapOf("Chest" to "108–113 cm", "Length" to "78 cm")), selo.Nachipa01.domain.SizeChartRow("XXL", mapOf("Chest" to "114–119 cm", "Length" to "80 cm"))))),
         l("l10", "s8", "Baby Joy Store", "Baby carrier, ergonomic", "Hip-healthy carrier for 3–36 months. Breathable mesh.", 45_000, "Baby", "Woodlands", false, 0xFFAD1457, 0xFFF8BBD0, 260, 1300),
         l("l11", "s9", "Mazabuka Sugar Depot", "Sugar 10 kg", "Zambia Sugar white sugar, 10 kg bag.", 22_000, "Groceries", "Kabulonga", false, 0xFF4E342E, 0xFFD7CCC8, 170, 1100),
         l("l12", "s2", "Bashi Tembo Electronics", "Bluetooth speaker, 20 W", "Waterproof speaker, 12-hour battery, FM radio.", 38_000, "Electronics", "Lusaka CBD", true, 0xFF263238, 0xFF00BCD4, 720, 3300, cond = "Like new"),
@@ -401,6 +404,19 @@ class DemoBackend : Backend {
             mapOf("Lusaka" to 520, "Copperbelt" to 140, "Central" to 60), mapOf(6 to 40, 7 to 95, 8 to 70, 12 to 60, 17 to 110, 18 to 150, 19 to 130, 20 to 80))
     }
     override suspend fun bulkListings(action: String, ids: List<String>?): Int { delay(200); return ids?.size ?: 4 }
+    override suspend fun fashionSizeSystems() = true to DemoFashion.systems
+    override suspend fun saveListingVariants(listingId: String, variants: List<selo.Nachipa01.domain.ListingVariant>, fashion: selo.Nachipa01.domain.FashionInfo?): List<selo.Nachipa01.domain.ListingVariant> {
+        delay(200)
+        val seen = mutableSetOf<String>()
+        val out = variants.map { v ->
+            val id = listOf(v.colour.ifBlank { "any" }, v.sizeSystem, v.size).joinToString("_") { it.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-') }
+            if (!seen.add(id)) throw BackendException("${v.label} is listed twice.")
+            if (v.stock < 0) throw BackendException("${v.label}: stock must be 0 or more.")
+            v.copy(id = id, sku = v.sku.ifBlank { id.uppercase() })
+        }
+        myListings.value = myListings.value.map { if (it.id == listingId) it.copy(variants = out, stock = out.sumOf { v -> v.stock }, fashion = fashion ?: it.fashion) else it }
+        return out
+    }
     override suspend fun updateListing(id: String, changes: Map<String, Any?>) {
         delay(150); myListings.value = myListings.value.map { if (it.id == id && changes["status"] is String) it.copy(status = changes["status"] as String) else it }
     }
@@ -698,4 +714,22 @@ class DemoBackend : Backend {
         return RiderIdCard("SNR-4F2A9C", "https://mabala-f2d65.web.app/v/SNR-4F2A9C", session?.fullName?.ifBlank { null } ?: "Chanda Mulenga", null, "ALB 4521", "Motorbike Honda CG125", true, "ACTIVE", "Mar 2026") }
     override suspend fun addDeliveryEvidence(kind: String, id: String, photo: android.net.Uri, stage: String, lat: Double?, lng: Double?): Int {
         delay(500); safety = safety.copy(evidenceCount = safety.evidenceCount + 1); return 1 }
+}
+
+/** Demo fashion data: a few size systems and a shirt in two colours (one size sold out). */
+object DemoFashion {
+    val systems = listOf(
+        selo.Nachipa01.domain.SizeSystem("alpha", "International (XXS–8XL)", "alpha", listOf("men", "women", "unisex"), listOf("XXS", "XS", "S", "M", "L", "XL", "XXL", "3XL", "4XL", "5XL")),
+        selo.Nachipa01.domain.SizeSystem("women_uk", "Women · UK", "numeric", listOf("women"), (4..24 step 2).map { "$it" }),
+        selo.Nachipa01.domain.SizeSystem("kids_age", "Children · Age (2–16 years)", "age", listOf("children", "boys", "girls"), (2..16).map { "$it yrs" }),
+        selo.Nachipa01.domain.SizeSystem("baby_months", "Baby (preemie–24 months)", "baby", listOf("babies", "newborns"), listOf("Preemie", "Newborn", "0-3M", "3-6M", "6-9M", "9-12M", "12-18M", "18-24M")),
+        selo.Nachipa01.domain.SizeSystem("shoe_uk_adult", "Shoes · UK (adult)", "shoe", listOf("men", "women", "unisex"), (6..11).flatMap { listOf("$it", "$it.5") },
+            (6..11).flatMap { listOf("$it" to it * 0.847 + 18.4, "$it.5" to (it + 0.5) * 0.847 + 18.4) }.toMap()),
+        selo.Nachipa01.domain.SizeSystem("shoe_eu_adult", "Shoes · EU (adult)", "shoe", listOf("men", "women", "unisex"), (36..46).map { "$it" }),
+        selo.Nachipa01.domain.SizeSystem("custom", "Manufacturer's own sizes", "custom", emptyList(), emptyList()),
+    )
+    val shirtVariants = listOf("White", "Navy").flatMap { c -> listOf("M", "L", "XL", "XXL").map { s ->
+        val stock = when { c == "Navy" && s == "XXL" -> 0; c == "White" && s == "M" -> 2; else -> 5 }
+        selo.Nachipa01.domain.ListingVariant("${c.lowercase()}_alpha_${s.lowercase()}", c, "alpha", s, "SHIRT-${c.uppercase()}-$s", if (s == "XXL") 27_000 else null, stock)
+    } }
 }

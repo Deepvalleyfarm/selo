@@ -323,6 +323,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         aiEnhanced = getBoolean("aiEnhanced") == true, aiGeneratedMotion = getBoolean("aiGeneratedMotion") == true,
         originPlatform = getString("origin.partnerName"), checkoutUrl = getString("origin.checkoutUrl"),
         restaurant = get("restaurant.orgId") != null, menuOptions = selo.Nachipa01.domain.MenuOptions.parse(get("restaurant.modifierGroups")),
+        variants = selo.Nachipa01.domain.Fashion.parseVariants(get("variants")), fashion = selo.Nachipa01.domain.Fashion.parseInfo(get("fashion")),
     )
 
     @Suppress("UNCHECKED_CAST")
@@ -331,7 +332,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         sellerName = getString("sellerName") ?: "", riderUid = getString("riderUid"), riderName = getString("riderName"),
         items = (get("items") as? List<Map<String, Any?>>)?.map {
             OrderItem(it["listingId"] as? String ?: "", it["title"] as? String ?: "",
-                (it["qty"] as? Number)?.toInt() ?: 1, (it["unitNgwee"] as? Number)?.toLong() ?: 0)
+                (it["qty"] as? Number)?.toInt() ?: 1, (it["unitNgwee"] as? Number)?.toLong() ?: 0,
+                variantId = it["variantId"] as? String, variantLabel = it["variantLabel"] as? String)
         } ?: emptyList(),
         goodsNgwee = getLong("goodsNgwee") ?: 0, deliveryNgwee = getLong("deliveryNgwee") ?: 0,
         totalNgwee = getLong("totalNgwee") ?: 0, state = OrderState.from(getString("state")),
@@ -378,7 +380,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     override suspend fun checkout(req: CheckoutRequest): String = call("order_create", mapOf(
         "sellerUid" to req.sellerUid, "dropoff" to req.dropoff, "walletMsisdn" to req.walletMsisdn,
-        "items" to req.items.map { mapOf("listingId" to it.listingId, "qty" to it.qty, "mods" to it.mods) },
+        "items" to req.items.map { mapOf("listingId" to it.listingId, "qty" to it.qty, "mods" to it.mods, "variantId" to it.variantId) },
         "fulfilment" to req.fulfilment, "instructions" to req.instructions,
         "dropoffGeo" to req.dropoffPlace?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "addressId" to req.dropoffPlace?.addressId, "dropoffLandmark" to req.dropoffPlace?.landmark,
         "pickupSms" to req.pickupSms, "smsCouponCode" to req.smsCouponCode, "shareId" to req.shareId, "useGrowthCredits" to req.useGrowthCredits,
@@ -596,6 +598,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val st = this["stats"] as? Map<String, Any?> ?: emptyMap()
         fun n(k: String) = (this[k] as? Number)
         return Listing(
+            variants = selo.Nachipa01.domain.Fashion.parseVariants(this["variants"]), fashion = selo.Nachipa01.domain.Fashion.parseInfo(this["fashion"]),
             id = this["id"] as String, sellerUid = this["sellerUid"] as? String ?: "", sellerName = this["sellerName"] as? String ?: "",
             title = this["title"] as? String ?: "", description = this["description"] as? String ?: "", priceNgwee = n("priceNgwee")?.toLong() ?: 0,
             category = this["category"] as? String ?: "", zone = this["district"] as? String ?: "", thumbUrl = this["thumbUrl"] as? String,
@@ -736,6 +739,18 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     override suspend fun bulkListings(action: String, ids: List<String>?): Int =
         (call("seller_bulkListings", mapOf("action" to action, "ids" to ids))["updated"] as? Number)?.toInt() ?: 0
+
+    override suspend fun fashionSizeSystems(): Pair<Boolean, List<selo.Nachipa01.domain.SizeSystem>> {
+        val r = call("fashion_sizeSystems", emptyMap())
+        return (r["enabled"] == true) to selo.Nachipa01.domain.Fashion.parseSystems(r["systems"])
+    }
+    override suspend fun saveListingVariants(listingId: String, variants: List<selo.Nachipa01.domain.ListingVariant>, fashion: selo.Nachipa01.domain.FashionInfo?): List<selo.Nachipa01.domain.ListingVariant> {
+        val r = call("seller_listingVariants_save", mapOf("listingId" to listingId,
+            "variants" to variants.map { mapOf("colour" to it.colour, "sizeSystem" to it.sizeSystem, "size" to it.size, "sku" to it.sku.ifBlank { null }, "priceNgwee" to it.priceNgwee, "stock" to it.stock) },
+            "fashion" to fashion?.let { f -> mapOf("audience" to f.audience, "department" to f.department, "productType" to f.productType, "brand" to f.brand, "material" to f.material,
+                "sizeChart" to f.sizeChart.map { mapOf("size" to it.size, "measurements" to it.measurements) }) }))
+        return selo.Nachipa01.domain.Fashion.parseVariants(r["variants"])
+    }
 
     override suspend fun updateListing(id: String, changes: Map<String, Any?>) { call("listing_update", mapOf("listingId" to id, "changes" to changes)) }
 
@@ -1086,7 +1101,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     }
     override suspend fun deleteMyAddress(id: String) { uid()?.let { db.collection("users").document(it).collection("addresses").document(id).delete().await() } }
     override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place?, pickupSms: Boolean, smsCouponCode: String?, fulfilment: String, vehicleCategory: String?, promoCode: String?): OrderQuoteResult {
-        val r = call("order_quote", mapOf("items" to items.map { mapOf("listingId" to it.listingId, "qty" to it.qty, "mods" to it.mods) },
+        val r = call("order_quote", mapOf("items" to items.map { mapOf("listingId" to it.listingId, "qty" to it.qty, "mods" to it.mods, "variantId" to it.variantId) },
             "dropoffGeo" to dropoff?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "fulfilment" to fulfilment,
             "pickupSms" to pickupSms, "smsCouponCode" to smsCouponCode, "vehicleCategory" to vehicleCategory, "promoCode" to promoCode))
         val fb = r["feeBreakdown"] as? Map<*, *>
