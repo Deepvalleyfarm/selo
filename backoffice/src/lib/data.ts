@@ -104,6 +104,13 @@ const mobilityDemoFns: Record<string, (d: any) => unknown> = {
   admin_riderReliability: (d) => { const r = mobilityDemoDrivers.find((x) => x.uid === d.uid); if (r) { r.restrictedUntilMs = null; Object.values(r.services).forEach((s: any) => { s.problem = null; }); } return { ok: true }; },
 };
 const demoFns: Record<string, (d: any) => unknown> = {
+  admin_deliveryPromos: () => ({ preset: null, promos: [{ code: "SELOTEST1", name: "Permanent K1 Delivery Test Promotion", customerDeliveryNgwee: 100, riderCreditNgwee: 100, active: true,
+    expiresAt: null, maxRedemptions: null, maxPerBuyer: null, redemptions: 3, lastRedeemedAt: Date.now() - 3_600_000 }],
+    failures: [{ id: "f1", code: "SELOTEST1", stage: "quote", reason: "This promotion is for delivery orders.", uid: "buyer-demo", at: Date.now() - 7_200_000 }] }),
+  admin_deliveryPromo_report: () => ({ code: "SELOTEST1", totals: { orders: 3, delivered: 2, deliveryPaidNgwee: 300, riderCreditedNgwee: 200, mismatches: 0 }, csv: "orderId\n",
+    rows: [["SNC-1042233", "COMPLETED", 3.2, 1_150, 100, 100, "BALANCED"], ["SNC-1042871", "DELIVERED", 14.8, 4_400, 100, 100, "BALANCED"], ["SNC-1043310", "IN_TRANSIT", 7.1, 2_300, 100, 0, "OPEN"]].map(([orderId, state, distanceKm, normal, paid, credited, status], i) =>
+      ({ orderId, state, distanceKm, normalDeliveryNgwee: normal, deliveryPaidNgwee: paid, riderCreditedNgwee: credited, differenceNgwee: (paid as number) - (credited as number), status,
+        riderCredits: credited ? 1 : 0, paymentRef: `SELO-COL-${orderId}`, ledgerEntryIds: credited ? [`led${i}a9f`] : [], at: Date.now() - (i + 1) * 3_600_000 })) }),
   ...liveMapDemoFns,
   ...bannerDemoFns,
   // Demo only: illustrative counts so the panel renders. Production numbers come from live listing counters.
