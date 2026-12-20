@@ -195,6 +195,13 @@ interface Backend {
     suspend fun updateListing(id: String, changes: Map<String, Any?>)
     /** Fashion: whether sizes/colours are switched on, and the size systems (built-in plus admin-added). */
     suspend fun fashionSizeSystems(): Pair<Boolean, List<selo.Nachipa01.domain.SizeSystem>> = false to emptyList()
+    /** Fashion settings from the back office (switch, product types, templates switched off). */
+    suspend fun fashionSettings(): selo.Nachipa01.domain.FashionSettings = selo.Nachipa01.domain.FashionSettings()
+    /** Seller collections: the seller's own (seller app), and the newest in the buyer's country (Fashion hub). */
+    suspend fun sellerCollections(): List<selo.Nachipa01.domain.FashionCollection> = emptyList()
+    suspend fun saveCollection(id: String?, name: String, listingIds: List<String>): selo.Nachipa01.domain.FashionCollection = throw BackendException("Collections aren't available yet.")
+    suspend fun deleteCollection(id: String) { throw BackendException("Collections aren't available yet.") }
+    suspend fun fashionCollections(): List<selo.Nachipa01.domain.FashionCollection> = emptyList()
     /** Fashion hub: filtered fashion listings in the buyer's country, with filter counts. */
     suspend fun fashionBrowse(filters: selo.Nachipa01.domain.FashionFilters, offset: Int = 0): selo.Nachipa01.domain.FashionPage =
         throw BackendException("Fashion isn't available yet.")

@@ -405,10 +405,23 @@ class DemoBackend : Backend {
     }
     override suspend fun bulkListings(action: String, ids: List<String>?): Int { delay(200); return ids?.size ?: 4 }
     override suspend fun fashionSizeSystems() = true to DemoFashion.systems
+    override suspend fun fashionSettings() = selo.Nachipa01.domain.FashionSettings(enabled = true)
+    private val demoCollections = mutableListOf(selo.Nachipa01.domain.FashionCollection("c1", "Men's Office Wear", "Chanda Styles", listOf("l9")))
+    override suspend fun sellerCollections(): List<selo.Nachipa01.domain.FashionCollection> { delay(150); return demoCollections.toList() }
+    override suspend fun saveCollection(id: String?, name: String, listingIds: List<String>): selo.Nachipa01.domain.FashionCollection {
+        delay(150)
+        if (name.trim().length < 3) throw BackendException("Give the collection a name (e.g. Summer Collection).")
+        if (listingIds.isEmpty()) throw BackendException("Choose at least one product.")
+        val c = selo.Nachipa01.domain.FashionCollection(id ?: "c${demoCollections.size + 1}", name.trim(), "Chanda Styles", listingIds.distinct())
+        demoCollections.removeAll { it.id == c.id }; demoCollections.add(0, c); return c
+    }
+    override suspend fun deleteCollection(id: String) { delay(100); demoCollections.removeAll { it.id == id } }
+    override suspend fun fashionCollections(): List<selo.Nachipa01.domain.FashionCollection> { delay(150); return demoCollections.toList() }
     override suspend fun fashionBrowse(filters: selo.Nachipa01.domain.FashionFilters, offset: Int): selo.Nachipa01.domain.FashionPage {
         delay(200)
         val fashion = all().filter { it.category == "Fashion" && it.status == "live" }
-        val hits = fashion.filter { selo.Nachipa01.domain.FashionHub.matches(it, filters) }
+        val inCollection = filters.collectionId?.let { id -> demoCollections.firstOrNull { it.id == id }?.listingIds?.toSet() ?: emptySet() }
+        val hits = fashion.filter { (inCollection == null || it.id in inCollection) && selo.Nachipa01.domain.FashionHub.matches(it, filters) }
         fun count(vs: List<List<String>>) = vs.flatMap { it.distinct() }.filter { it.isNotBlank() }.groupingBy { it }.eachCount().map { selo.Nachipa01.domain.FashionFacet(it.key, it.value) }
         val inStock = { l: Listing -> l.variants.filter { it.stock > 0 } }
         return selo.Nachipa01.domain.FashionPage(hits, hits.associate { it.id to it.priceNgwee }, hits.size, null,

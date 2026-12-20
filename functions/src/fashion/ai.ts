@@ -131,7 +131,8 @@ export const fashion_applyDetails = onCall(async (req) => {
     const mine = creds && photo.startsWith(`https://res.cloudinary.com/${creds.cloud}/image/upload/`) && photo.includes(`/selo/fashion/${uid.replace(/[^\w-]/g, "_")}/`);
     if (!mine) throw new HttpsError("invalid-argument", "Use a photo made in the Fashion Studio for this product.");
     const originals: string[] = Array.isArray(l.originalPhotoUrls) ? l.originalPhotoUrls : (l.photoUrls ?? []);
-    Object.assign(upd, { originalPhotoUrls: originals, photoUrls: [photo, ...originals.filter((u) => u !== photo)].slice(0, 10), thumbUrl: photo, aiEnhanced: true });
+    const maxPhotos = (await fashionConfig()).maxPhotos; // back office upload limit
+    Object.assign(upd, { originalPhotoUrls: originals, photoUrls: [photo, ...originals.filter((u) => u !== photo)].slice(0, maxPhotos), thumbUrl: photo, aiEnhanced: true });
   }
   if (req.data?.restoreOriginals === true && Array.isArray(l.originalPhotoUrls)) Object.assign(upd, { photoUrls: l.originalPhotoUrls, thumbUrl: l.originalPhotoUrls[0] ?? l.thumbUrl ?? null });
   await ref.update(upd);

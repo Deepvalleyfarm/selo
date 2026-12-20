@@ -39,7 +39,7 @@ Built on what SeloNaChipa already has. No second marketplace, cart, ledger or pa
 - Filters: size, colour, audience, type, brand, price, material, style, occasion, location, availability and discounts. The server indexes listings by size and colour so the filters give accurate results.
 - Product cards show the colours and sizes available.
 
-**5. Back office and collections.**
+**5. Back office and collections.** ✅ Done (server and back office; app part in code 7.51.0, not built yet).
 - Fashion switch (off until you turn it on), taxonomy, size standards, shoe tables, size-guide and advert templates, upload limits, AI usage and cost, failed generations, and moderation of misleading listings.
 - Seller collections ("Summer Collection" and so on): one advert for several products, each keeping its own price and stock.
 
@@ -86,3 +86,19 @@ Phases 2 to 4 change the app screens, so they ship in new APKs. Phase 1 and the 
   - Tapping a card opens the product, where the size picker from Phase 2 is used.
 - Tests: 6 server unit tests, 3 emulator tests, 2 app tests (with screenshots).
 - Limit: the hub filters the newest 400 Fashion listings in memory. That's plenty to start; at large volume it needs a search index.
+
+## Phase 5: what's in place
+- Back office **Fashion** page (Content → Fashion), for Super Admin, Operations, Moderators and Finance (only Super Admin can change settings):
+  - Figures: live fashion listings, listings with sizes, units in stock, AI-approved listings, 30-day fashion orders, units and sales.
+  - Settings: the Fashion switch (still off until you turn it on), AI generations per seller per day (1–500), photos per listing (1–10), extra product types per department.
+  - Advert templates: switch any of the 15 fashion templates off (at least one stays on). The app hides switched-off templates.
+  - Size standards: the built-in systems, plus your own (add, edit, remove).
+  - AI usage for 30 days (analyses and catalogue photos), the latest failed generations, and stock shortfalls.
+  - Newest fashion listings, with Pause and Remove (through the existing moderation, so it is audited).
+  - Every settings change is audited.
+- Seller collections ("Summer Collection", "Men's Office Wear"):
+  - Seller app: Listings → **Collections**: create, rename, choose products, delete. Only the seller's own products; up to 60 per collection.
+  - Buyer Fashion hub: a row of collections; tapping one shows exactly its live products, each with its own price, sizes and stock.
+- The app follows the admin settings: extra product types appear in the Fashion Studio; switched-off templates are hidden in the Ad Studio.
+- Tests: 4 emulator tests (admin settings and permissions, overview, collection ownership, buyer browsing by collection), 2 app unit tests, a seller Collections screen test and a hub collections check.
+- New indexes: `fashionAiRuns (ok, at)` and `sellerCollections (countryCode, updatedAt)`. They deploy with `firestore:indexes`.

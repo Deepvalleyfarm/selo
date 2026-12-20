@@ -104,6 +104,15 @@ const mobilityDemoFns: Record<string, (d: any) => unknown> = {
   admin_riderReliability: (d) => { const r = mobilityDemoDrivers.find((x) => x.uid === d.uid); if (r) { r.restrictedUntilMs = null; Object.values(r.services).forEach((s: any) => { s.problem = null; }); } return { ok: true }; },
 };
 const demoFns: Record<string, (d: any) => unknown> = {
+  admin_fashionOverview: () => ({ config: { enabled: true, aiDailyLimit: 30, maxPhotos: 8, extraTypes: { clothing: ["Chitenge dresses"], footwear: [], accessories: [] }, disabledTemplates: ["fx_luxury"],
+      customSystems: [{ id: "brand_jeans", label: "Brand X jeans", kind: "numeric", sizes: ["28", "30", "32", "34"] }],
+      builtInSystems: [{ id: "alpha", label: "International (XXS–8XL)", kind: "alpha", sizes: 18 }, { id: "women_uk", label: "Women · UK", kind: "numeric", sizes: 15 }, { id: "shoe_uk_adult", label: "Shoes · UK (adult)", kind: "shoe", sizes: 27 }] },
+    listings: { live: 128, withSizes: 96, unitsInStock: 1432, aiApproved: 41 }, sales30d: { orders: 212, units: 268, salesNgwee: 6_480_000 },
+    ai30d: { analyse: { total: 184, failed: 3 }, enhance: { total: 97, failed: 5 } },
+    failures: [{ id: "f1", kind: "enhance", uid: "seller-12", listingId: "lst_dress_01", error: "Cloudinary upload: timeout", at: Date.now() - 3_600_000 }],
+    shortfalls: [{ id: "s1", orderId: "SNC-2041771", listingId: "lst_sneaker_7", variantId: "any_shoe-uk-adult_8", shortBy: 1, at: Date.now() - 7_200_000 }],
+    recent: [{ id: "l9", title: "Men's linen shirt", sellerName: "Comesa Fashions", priceNgwee: 25_000, audience: "men", productType: "Shirts & blouses", sizes: 8, stock: 32, aiApproved: true, status: "live" },
+      { id: "l21", title: "Floral summer dress", sellerName: "Style Hub", priceNgwee: 32_000, audience: "women", productType: "Dresses", sizes: 6, stock: 14, aiApproved: false, status: "live" }] }),
   admin_deliveryPromos: () => ({ preset: null, promos: [{ code: "SELOTEST1", name: "Permanent K1 Delivery Test Promotion", customerDeliveryNgwee: 100, riderCreditNgwee: 100, active: true,
     expiresAt: null, maxRedemptions: null, maxPerBuyer: null, redemptions: 3, lastRedeemedAt: Date.now() - 3_600_000 }],
     failures: [{ id: "f1", code: "SELOTEST1", stage: "quote", reason: "This promotion is for delivery orders.", uid: "buyer-demo", at: Date.now() - 7_200_000 }] }),

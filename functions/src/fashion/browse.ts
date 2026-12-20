@@ -96,15 +96,24 @@ export const fashion_browse = onCall(async (req) => {
   const f = cleanFilters(req.data ?? {});
   const offset = Math.max(0, Math.min(SCAN, Math.round(Number(req.data?.offset ?? 0)) || 0));
   const cc = String((await db.doc(`users/${uid}`).get()).get("countryCode") ?? "ZM");
-  const snap = await db.collection("listings").where("status", "==", "live").where("category", "==", "Fashion").orderBy("publishedAt", "desc").limit(SCAN).get()
-    .catch(() => { throw new HttpsError("unavailable", "Couldn't load fashion right now. Try again."); });
-  const all = snap.docs.filter((d) => String(d.get("countryCode") ?? "ZM") === cc && !d.get("origin"));
-  const inSection = all.filter((d) => matchFashion(d.data(), { section: f.section }));
-  const matched = all.filter((d) => matchFashion(d.data(), f));
-  if (f.sort === "price_asc") matched.sort((a, b) => effectivePrice(a.data()) - effectivePrice(b.data()));
-  if (f.sort === "price_desc") matched.sort((a, b) => effectivePrice(b.data()) - effectivePrice(a.data()));
+  // A seller collection: exactly its products (still live, same country), in the seller's order.
+  const collectionId = typeof req.data?.collectionId === "string" && req.data.collectionId ? req.data.collectionId : null;
+  let docs: FirebaseFirestore.DocumentSnapshot[];
+  if (collectionId) {
+    const c = (await db.doc(`sellerCollections/${collectionId}`).get()).data();
+    if (!c) throw new HttpsError("not-found", "That collection is no longer available.");
+    docs = (await db.getAll(...(c.listingIds as string[]).slice(0, 60).map((i) => db.doc(`listings/${i}`)))).filter((d) => d.exists && d.get("status") === "live");
+  } else {
+    docs = (await db.collection("listings").where("status", "==", "live").where("category", "==", "Fashion").orderBy("publishedAt", "desc").limit(SCAN).get()
+      .catch(() => { throw new HttpsError("unavailable", "Couldn't load fashion right now. Try again."); })).docs;
+  }
+  const all = docs.filter((d) => String(d.get("countryCode") ?? "ZM") === cc && !d.get("origin"));
+  const inSection = all.filter((d) => matchFashion(d.data()!, { section: f.section }));
+  const matched = all.filter((d) => matchFashion(d.data()!, f));
+  if (f.sort === "price_asc") matched.sort((a, b) => effectivePrice(a.data()!) - effectivePrice(b.data()!));
+  if (f.sort === "price_desc") matched.sort((a, b) => effectivePrice(b.data()!) - effectivePrice(a.data()!));
   const page = matched.slice(offset, offset + PAGE);
-  return { items: page.map((d) => ({ ...publicListing(d), fromNgwee: effectivePrice(d.data()) })), total: matched.length,
-    nextOffset: offset + PAGE < matched.length ? offset + PAGE : null, facets: facets(inSection.map((d) => d.data())),
+  return { items: page.map((d) => ({ ...publicListing(d), fromNgwee: effectivePrice(d.data()!) })), total: matched.length,
+    nextOffset: offset + PAGE < matched.length ? offset + PAGE : null, facets: facets(inSection.map((d) => d.data()!)),
     sections: Object.entries(SECTIONS).map(([id, s]) => ({ id, label: s.label })) };
 });

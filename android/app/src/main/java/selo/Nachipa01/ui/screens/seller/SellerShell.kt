@@ -219,6 +219,7 @@ private fun ListingManager(d: SellerDashboard, onPromote: (String, String) -> Un
     var editing by remember { mutableStateOf<SellerListingCard?>(null) }
     var sizing by remember { mutableStateOf<SellerListingCard?>(null) }
     var styling by remember { mutableStateOf<SellerListingCard?>(null) }
+    var collections by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<SellerListingCard?>(null) }
     var msg by remember { mutableStateOf<String?>(null) }
     fun act(action: String, ids: List<String>?, done: String) = scope.launch {
@@ -238,6 +239,7 @@ private fun ListingManager(d: SellerDashboard, onPromote: (String, String) -> Un
             ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/csv"; putExtra(Intent.EXTRA_SUBJECT, "SeloNaChipa listings"); putExtra(Intent.EXTRA_TEXT, csv) }, "Export listings"))
         }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Export CSV", color = Selo.Red, fontSize = 12.sp, maxLines = 1) }
     }
+    OutlinedButton({ collections = true }, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Collections", color = Selo.Red, fontSize = 12.sp, maxLines = 1) }
     msg?.let { NoteBox(it, Tone.OK) }
     if (rows.isEmpty()) NoteBox("No listings here yet. Tap + to record a video listing.")
     rows.forEach { c ->
@@ -263,6 +265,7 @@ private fun ListingManager(d: SellerDashboard, onPromote: (String, String) -> Un
             }
         }
     }
+    if (collections) CollectionsScreen(d.listings) { collections = false }
     styling?.let { c -> FashionStudioScreen(c.id, { styling = null }) { m -> msg = m; styling = null; onChanged() } }
     sizing?.let { c -> VariantEditor(c.id, c.title, { sizing = null }) { m -> msg = m; sizing = null; onChanged() } }
     editing?.let { c -> EditListingDialog(c, { editing = null }) { changes -> scope.launch { runCatching { app.backend.updateListing(c.id, changes) }

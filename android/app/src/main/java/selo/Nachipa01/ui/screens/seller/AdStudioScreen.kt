@@ -98,6 +98,9 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
     var property by remember { mutableStateOf<PropertyAdDirector.Property?>(null) }
     // Template family for ordinary listings: from the item, then the seller profile it's posted from; the seller can switch.
     var family by rememberSaveable { mutableStateOf<String?>(null) }
+    // Fashion templates the back office switched off (never all of them).
+    var offTemplates by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(family) { if (family == SeloAiDirector.Family.FASHION.name) runCatching { app.backend.fashionSettings() }.onSuccess { offTemplates = it.disabledTemplates } }
 
     suspend fun rebuildAssets(bitmaps: List<Bitmap>) {
         status = if (propertyId != null) "Selo AI is preparing your photos…" else "Selo AI is cutting out your product…"
@@ -211,7 +214,7 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
             when (tab) {
                 0 -> if (property != null) PropertyStylesTab(d, a, property!!) { ps -> update(0.2f) { PropertyAdDirector.restyle(this, ps, property!!) }; restored = false }
                     else if (car != null) CarStylesTab(d, a, car!!) { cs -> update(0.2f) { CarAdDirector.restyle(this, cs, car!!) }; restored = false }
-                    else StylesTab(d, a, listing, SeloAiDirector.Family.valueOf(family ?: "GENERAL"), { family = it.name }) { s -> update(0.2f) { SeloAiDirector.restyle(this, s) }; restored = false }
+                    else StylesTab(d, a, listing, SeloAiDirector.Family.valueOf(family ?: "GENERAL"), { family = it.name }, offTemplates) { s -> update(0.2f) { SeloAiDirector.restyle(this, s) }; restored = false }
                 1 -> if (property != null || d.text.isProperty) {
                     Text("Property photos are shown whole and full-frame, exactly as you took them — never cut out or placed on a drawn scene. Each photo is one shot; the ad pans gently across it.",
                         color = Selo.Mute, fontSize = 12.sp)
@@ -298,8 +301,8 @@ fun AdPreview(design: AdDesign, assets: AdAssets, time: Float, modifier: Modifie
 
 @Composable
 internal fun StylesTab(d: AdDesign, a: AdAssets, l: selo.Nachipa01.data.model.Listing?, family: SeloAiDirector.Family, onFamily: (SeloAiDirector.Family) -> Unit,
-                      onPick: (SeloAiDirector.Style) -> Unit) {
-    val all = remember(l, family) { SeloAiDirector.familyStyles(family, l?.category ?: "", l?.title ?: "") }
+                      off: Set<String> = emptySet(), onPick: (SeloAiDirector.Style) -> Unit) {
+    val all = remember(l, family, off) { SeloAiDirector.familyStyles(family, l?.category ?: "", l?.title ?: "", off) }
     Text("Template type", fontWeight = FontWeight.Bold, fontSize = 14.sp)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SeloAiDirector.Family.entries.forEach { f -> SeloChip(f.label, f == family) { onFamily(f) } }

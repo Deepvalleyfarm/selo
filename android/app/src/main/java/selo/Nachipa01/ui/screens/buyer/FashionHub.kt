@@ -57,6 +57,8 @@ fun FashionHubScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var sheet by remember { mutableStateOf(false) }
+    val collections = remember { mutableStateListOf<selo.Nachipa01.domain.FashionCollection>() }
+    LaunchedEffect(Unit) { runCatching { app.backend.fashionCollections() }.onSuccess { collections.clear(); collections.addAll(it.filter { c -> c.count > 0 }) } }
     LaunchedEffect(filters) {
         loading = true; error = null
         runCatching { app.backend.fashionBrowse(filters, 0) }
@@ -67,7 +69,15 @@ fun FashionHubScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     Column(Modifier.fillMaxSize().background(Selo.Surface)) {
         SeloHeader("Fashion", page?.let { "${it.total} item${if (it.total == 1) "" else "s"}" } ?: "Clothing, shoes & accessories", onBack = onBack)
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FashionHub.SECTIONS.forEach { (id, label) -> SeloChip(label, filters.section == id) { filters = FashionFilters(section = id, sort = filters.sort) } }
+            FashionHub.SECTIONS.forEach { (id, label) -> SeloChip(label, filters.section == id && filters.collectionId == null) { filters = FashionFilters(section = id, sort = filters.sort) } }
+        }
+        // Seller collections ("Summer Collection"): tap to see exactly those products; tap again to go back.
+        if (collections.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            collections.forEach { c ->
+                SeloChip("${c.name}${if (c.sellerName.isNotBlank()) " · " + c.sellerName else ""}", filters.collectionId == c.id) {
+                    filters = if (filters.collectionId == c.id) FashionFilters(sort = filters.sort) else FashionFilters(collectionId = c.id, sort = filters.sort)
+                }
+            }
         }
         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ sheet = true }, shape = RoundedCornerShape(50)) {

@@ -43,4 +43,19 @@ class FashionTest {
         val v = Fashion.parseVariants(listOf(mapOf("id" to "black_alpha_m", "colour" to "Black", "sizeSystem" to "alpha", "size" to "M", "priceNgwee" to 26000L, "stock" to 4L), mapOf("x" to 1)))
         assertEquals(listOf(ListingVariant("black_alpha_m", "Black", "alpha", "M", "", 26_000, 4)), v)
     }
+
+    @Test fun adminSettingsAddTypesAndSwitchTemplatesOff() {
+        val st = FashionSettings.parse(mapOf("enabled" to true, "productTypes" to mapOf("clothing" to listOf("Dresses", "Chitenge suits")), "disabledTemplates" to listOf("fx_baby"), "maxPhotos" to 5L))
+        assertEquals("Chitenge suits", st.types("clothing").last())
+        assertEquals(1, st.types("clothing").count { it == "Dresses" })
+        assertEquals(FashionStudio.TYPES["footwear"], st.types("footwear"))
+        val ids = selo.Nachipa01.domain.adstudio.SeloAiDirector.familyStyles(selo.Nachipa01.domain.adstudio.SeloAiDirector.Family.FASHION, "Fashion", "Baby romper", st.disabledTemplates).map { it.id }
+        assertEquals(false, "fx_baby" in ids)
+        val all = selo.Nachipa01.domain.adstudio.SeloAiDirector.FASHION_TEMPLATES.map { it.id }.toSet()
+        assertEquals(all.size, selo.Nachipa01.domain.adstudio.SeloAiDirector.familyStyles(selo.Nachipa01.domain.adstudio.SeloAiDirector.Family.FASHION, "Fashion", "x", all).size) // never all off
+    }
+    @Test fun parsesCollections() {
+        val c = FashionCollection.parse(listOf(mapOf("id" to "c1", "name" to "Summer", "sellerName" to "Chanda", "count" to 3L), mapOf("name" to "no id")))
+        assertEquals(listOf(FashionCollection("c1", "Summer", "Chanda", emptyList(), 3)), c)
+    }
 }

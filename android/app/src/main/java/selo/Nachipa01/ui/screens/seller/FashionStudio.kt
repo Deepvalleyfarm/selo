@@ -53,6 +53,7 @@ fun FashionStudioScreen(listingId: String, onDismiss: () -> Unit, onApplied: (St
     var audience by remember { mutableStateOf<String?>(null) }
     var department by remember { mutableStateOf<String?>(null) }
     var productType by remember { mutableStateOf<String?>(null) }
+    var settings by remember { mutableStateOf(selo.Nachipa01.domain.FashionSettings()) }
     var instruction by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -65,6 +66,7 @@ fun FashionStudioScreen(listingId: String, onDismiss: () -> Unit, onApplied: (St
     var enhanced by remember { mutableStateOf<List<EnhancedPhoto>>(emptyList()) }
     var mainPhoto by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(Unit) { runCatching { app.backend.fashionSettings() }.onSuccess { settings = it } }
     LaunchedEffect(listingId) {
         runCatching { app.backend.listing(listingId) }.getOrNull()?.let { l ->
             listingTitle = l.title
@@ -99,7 +101,7 @@ fun FashionStudioScreen(listingId: String, onDismiss: () -> Unit, onApplied: (St
                     Text("3 · Product type", fontWeight = FontWeight.ExtraBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Fashion.DEPARTMENTS.forEach { (id, label) -> SeloChip(label, department == id) { department = id; productType = null } } }
                     department?.let { d -> FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FashionStudio.TYPES[d].orEmpty().forEach { t -> SeloChip(t, productType == t) { productType = t } } } }
+                        settings.types(d).forEach { t -> SeloChip(t, productType == t) { productType = t } } } }
                     Text("4 · Tell the AI what you want (optional)", fontWeight = FontWeight.ExtraBold)
                     SeloField("e.g. Create a premium advert with a 15% discount", instruction, { instruction = it.take(200) }, singleLine = false)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

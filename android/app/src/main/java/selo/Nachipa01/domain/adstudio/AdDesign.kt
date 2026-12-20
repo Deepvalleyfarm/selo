@@ -248,7 +248,10 @@ object SeloAiDirector {
     }
 
     /** The family's templates, the best fit for this item first. Never mixes families. */
-    fun familyStyles(f: Family, category: String, title: String): List<Style> = when (f) {
+    fun familyStyles(f: Family, category: String, title: String, disabled: Set<String> = emptySet()): List<Style> = familyAll(f, category, title).let { all ->
+        all.filter { it.id !in disabled }.ifEmpty { all } // the back office can switch templates off, but never all of them
+    }
+    private fun familyAll(f: Family, category: String, title: String): List<Style> = when (f) {
         Family.CAR -> CarAdDirector.ALL.filter { it.fits(CarAdDirector.Car(model = title)) }.map { CarAdDirector.resolved(it, CarAdDirector.Car(model = title)) }
         Family.PROPERTY -> PropertyAdDirector.ALL.filter { it.fits(PropertyAdDirector.Property(title = title)) }.map { PropertyAdDirector.resolved(it, PropertyAdDirector.Property(title = title)) }
         Family.FOOD -> {

@@ -15,7 +15,7 @@ const EXCLUSIVE = ["rules-test/guardian.integration.test.ts", "rules-test/mobili
   // switches seller withdrawal fees on (withdrawalFeeSettings/main), which changes every seller credit while it runs
   "rules-test/withdrawalFees.integration.test.ts",
   // both switch Fashion on and off and set its size systems and AI limit (platformConfig/fashion)
-  "rules-test/fashionVariants.integration.test.ts", "rules-test/fashionAi.integration.test.ts"];
+  "rules-test/fashionVariants.integration.test.ts", "rules-test/fashionAi.integration.test.ts", "rules-test/fashionAdmin.integration.test.ts"];
 export default defineConfig({
   test: {
     testTimeout: 20000,

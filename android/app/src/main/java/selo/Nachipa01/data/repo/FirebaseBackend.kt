@@ -767,6 +767,14 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val r = call("fashion_sizeSystems", emptyMap())
         return (r["enabled"] == true) to selo.Nachipa01.domain.Fashion.parseSystems(r["systems"])
     }
+    override suspend fun fashionSettings() = selo.Nachipa01.domain.FashionSettings.parse(call("fashion_sizeSystems", emptyMap()))
+    override suspend fun sellerCollections() = selo.Nachipa01.domain.FashionCollection.parse(call("seller_collections", emptyMap())["collections"])
+    override suspend fun saveCollection(id: String?, name: String, listingIds: List<String>): selo.Nachipa01.domain.FashionCollection {
+        val r = call("seller_collection_save", mapOf("id" to id, "name" to name, "listingIds" to listingIds))
+        return selo.Nachipa01.domain.FashionCollection(r["id"] as String, r["name"] as? String ?: name, "", (r["listingIds"] as? List<*>).orEmpty().map { it.toString() })
+    }
+    override suspend fun deleteCollection(id: String) { call("seller_collection_delete", mapOf("id" to id)) }
+    override suspend fun fashionCollections() = selo.Nachipa01.domain.FashionCollection.parse(call("fashion_collections", emptyMap())["collections"])
     override suspend fun saveListingVariants(listingId: String, variants: List<selo.Nachipa01.domain.ListingVariant>, fashion: selo.Nachipa01.domain.FashionInfo?): List<selo.Nachipa01.domain.ListingVariant> {
         val r = call("seller_listingVariants_save", mapOf("listingId" to listingId,
             "variants" to variants.map { mapOf("colour" to it.colour, "sizeSystem" to it.sizeSystem, "size" to it.size, "sku" to it.sku.ifBlank { null }, "priceNgwee" to it.priceNgwee, "stock" to it.stock) },

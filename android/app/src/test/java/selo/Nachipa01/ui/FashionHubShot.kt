@@ -36,6 +36,13 @@ class FashionHubShot {
         assertEquals(listOf("l9"), b.fashionBrowse(FashionFilters(size = "XL", colour = "navy")).items.map { it.id })
         assertTrue(b.fashionBrowse(FashionFilters(size = "XXL", colour = "Navy")).items.isEmpty()) // Navy XXL is sold out
         assertEquals(listOf("M", "L", "XL", "XXL"), b.fashionBrowse(FashionFilters()).sizes.map { it.value })
+        // collections: exactly the seller's chosen products
+        assertEquals(listOf("l9"), b.fashionBrowse(FashionFilters(collectionId = "c1")).items.map { it.id })
+        val made = b.saveCollection(null, "Summer Collection", listOf("l9"))
+        assertEquals(true, b.fashionCollections().any { it.id == made.id })
+        b.deleteCollection(made.id)
+        assertEquals(false, b.fashionCollections().any { it.id == made.id })
+        assertTrue(b.fashionBrowse(FashionFilters(collectionId = "gone")).items.isEmpty())
     }
 
     @Test fun hubShowsCardsWithColoursAndSizes() {
@@ -45,6 +52,7 @@ class FashionHubShot {
         rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
         rule.onNodeWithText("Men's linen shirt").assertExists()
         assertTrue(rule.onAllNodesWithText("Sizes: M L XL XXL").fetchSemanticsNodes().isNotEmpty())
+        rule.onNodeWithText("Men's Office Wear", substring = true).assertExists()
         rule.onRoot().captureRoboImage("build/outputs/roborazzi/FH1-fashion-hub.png")
         rule.onNodeWithText("Men", substring = false).performClick()
         rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()

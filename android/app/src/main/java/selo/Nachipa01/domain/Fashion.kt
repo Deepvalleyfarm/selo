@@ -112,14 +112,37 @@ object FashionStudio {
 }
 
 /** Fashion hub page (server fashion_browse): cards, filter counts and the next page. */
+/** Admin settings the app follows: extra product types per department and templates switched off in the back office. */
+data class FashionSettings(val enabled: Boolean = false, val productTypes: Map<String, List<String>> = FashionStudio.TYPES, val disabledTemplates: Set<String> = emptySet(), val maxPhotos: Int = 8) {
+    fun types(department: String?): List<String> = productTypes[department ?: ""].orEmpty().ifEmpty { FashionStudio.TYPES[department ?: ""].orEmpty() }
+    companion object {
+        @Suppress("UNCHECKED_CAST")
+        fun parse(r: Map<*, *>): FashionSettings {
+            val pt = (r["productTypes"] as? Map<*, *>).orEmpty().mapNotNull { (k, v) -> (k as? String)?.let { it to (v as? List<*>).orEmpty().mapNotNull { x -> x as? String } } }.toMap()
+            return FashionSettings(r["enabled"] == true, FashionStudio.TYPES.mapValues { (k, d) -> (d + pt[k].orEmpty()).distinct() },
+                (r["disabledTemplates"] as? List<*>).orEmpty().mapNotNull { it as? String }.toSet(), (r["maxPhotos"] as? Number)?.toInt() ?: 8)
+        }
+    }
+}
+
+/** A seller's named group of products ("Summer Collection"); each product keeps its own price, sizes and stock. */
+data class FashionCollection(val id: String, val name: String, val sellerName: String = "", val listingIds: List<String> = emptyList(), val count: Int = listingIds.size) {
+    companion object {
+        fun parse(raw: Any?): List<FashionCollection> = (raw as? List<*>).orEmpty().mapNotNull { r -> (r as? Map<*, *>)?.let { m ->
+            val ids = (m["listingIds"] as? List<*>).orEmpty().map { it.toString() }
+            FashionCollection(m["id"] as? String ?: return@mapNotNull null, m["name"] as? String ?: "", m["sellerName"] as? String ?: "", ids, (m["count"] as? Number)?.toInt() ?: ids.size) } }
+    }
+}
+
 data class FashionFacet(val value: String, val n: Int)
 data class FashionPage(val items: List<selo.Nachipa01.data.model.Listing>, val fromNgwee: Map<String, Long>, val total: Int, val nextOffset: Int?,
                        val sizes: List<FashionFacet>, val colours: List<FashionFacet>, val productTypes: List<FashionFacet>, val brands: List<FashionFacet>,
                        val materials: List<FashionFacet>, val minPrice: Long?, val maxPrice: Long?)
 data class FashionFilters(val section: String? = null, val productType: String? = null, val size: String? = null, val colour: String? = null, val brand: String? = null,
                           val material: String? = null, val style: String? = null, val occasion: String? = null, val minPrice: Long? = null, val maxPrice: Long? = null,
-                          val province: String? = null, val inStock: Boolean = false, val discounted: Boolean = false, val sort: String = "newest") {
-    fun toMap() = mapOf("section" to section, "productType" to productType, "size" to size, "colour" to colour, "brand" to brand, "material" to material, "style" to style,
+                          val province: String? = null, val inStock: Boolean = false, val discounted: Boolean = false, val sort: String = "newest",
+                          val collectionId: String? = null) {
+    fun toMap() = mapOf("collectionId" to collectionId, "section" to section, "productType" to productType, "size" to size, "colour" to colour, "brand" to brand, "material" to material, "style" to style,
         "occasion" to occasion, "minPrice" to minPrice, "maxPrice" to maxPrice, "province" to province, "inStock" to inStock, "discounted" to discounted, "sort" to sort)
     /** How many filters are set besides the section (for the "Filters (3)" button). */
     val count get() = listOfNotNull(productType, size, colour, brand, material, style, occasion, minPrice, maxPrice, province).size + (if (inStock) 1 else 0) + (if (discounted) 1 else 0)
