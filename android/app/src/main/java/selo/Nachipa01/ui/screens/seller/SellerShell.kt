@@ -2,6 +2,7 @@ package selo.Nachipa01.ui.screens.seller
 
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -364,88 +365,100 @@ internal fun SellerSettings(onLogout: () -> Unit, onRestaurant: () -> Unit = {})
     }
     val pickPhoto = selo.Nachipa01.ui.screens.auth.rememberPhotoCapture { upload(it, "photoUrl") { photo = true } }
     val pickCover = selo.Nachipa01.ui.screens.auth.rememberPhotoCapture { upload(it, "coverUrl") { cover = true } }
-    selo.Nachipa01.ui.components.ParcelServicesCard()
-    SeloCard(Modifier.clickable { onRestaurant() }) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Storefront, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) { Text("Restaurant headquarters", fontWeight = FontWeight.Bold); Sub("Register your restaurant, branches and staff, or accept a staff invitation") }
-            Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
-        }
-    }
-    val appNav = selo.Nachipa01.ui.LocalAppState.current
-    SeloCard(Modifier.clickable { appNav.navRequest.value = "sellerType" }) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.DirectionsCar, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) { Text("Sell cars · seller type", fontWeight = FontWeight.Bold); Sub("Car dealer or private car seller on this same account: AI adverts, offers and escrow sales") }
-            Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
-        }
-    }
-    SeloCard(Modifier.clickable { appNav.navRequest.value = "propertySeller/home" }) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.HomeWork, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) { Text("Real estate · my properties", fontWeight = FontWeight.Bold); Sub("Sell or rent land and buildings on this same account: offers, viewings, instalments and escrow") }
-            Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
-        }
-    }
-    SeloCard(Modifier.clickable { appNav.navRequest.value = "dealerHome" }) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Dashboard, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) { Text("My car sales", fontWeight = FontWeight.Bold); Sub("Listings, orders, enquiries, buyer requests and settlements") }
-            Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
-        }
-    }
     val save: () -> Unit = { scope.launch {
         runCatching { app.backend.saveSellerSettings(mapOf("storeName" to name, "province" to province, "district" to district, "businessTags" to tags.toList(),
             "paymentPrefs" to mapOf("mobileMoney" to momo), "notificationPrefs" to mapOf("likes" to nLikes, "enquiries" to nEnq, "algorithm" to nAlgo))) }
             .onSuccess { saved = "Settings saved." }.onFailure { saved = it.message } } }
-    H("Shop settings", 16)
-    selo.Nachipa01.ui.screens.account.ExpandableMenuCard(listOf(
-        selo.Nachipa01.ui.screens.account.ExpandSection(Icons.Outlined.Storefront, "Business profile", "Name, photos, area and categories") {
-            Box(Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(Selo.RedDeep, Selo.Red))).clickable { pickCover() }, contentAlignment = Alignment.Center) {
-                Text(if (cover) "Cover image set ✓ · tap to change" else "Tap to add a cover image", color = Color.White, fontWeight = FontWeight.Bold)
-            }
+    // Settings are grouped under scrollable headings; only the chosen group shows.
+    val groups = listOf("Shop settings", "Sell more", "Parcels", "Account & support")
+    var group by rememberSaveable { mutableStateOf(groups.first()) }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        groups.forEach { g -> SeloChip(g, g == group) { group = g; saved = null } }
+    }
+    when (group) {
+        "Shop settings" -> {
+        selo.Nachipa01.ui.screens.account.ExpandableMenuCard(listOf(
+            selo.Nachipa01.ui.screens.account.ExpandSection(Icons.Outlined.Storefront, "Business profile", "Name, photos, area and categories") {
+                Box(Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(Selo.RedDeep, Selo.Red))).clickable { pickCover() }, contentAlignment = Alignment.Center) {
+                    Text(if (cover) "Cover image set ✓ · tap to change" else "Tap to add a cover image", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(26.dp)).background(if (photo) Selo.Green else Selo.RedTint).clickable { pickPhoto() }, contentAlignment = Alignment.Center) {
+                        Icon(if (photo) Icons.Outlined.Check else Icons.Outlined.PhotoCamera, "Profile photo", tint = if (photo) Color.White else Selo.Red) }
+                    Spacer(Modifier.width(10.dp)); SeloField("Business name", name, { name = it }, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { SeloField("Province", province, { province = it }, Modifier.weight(1f)); SeloField("District", district, { district = it }, Modifier.weight(1f)) }
+                Text("Business categories (up to 5)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Taxonomy.CATEGORIES.forEach { c -> SeloChip(c, c in tags) { tags = if (c in tags) tags - c else if (tags.size < 5) tags + c else tags } }
+                }
+                PrimaryButton("Save business profile", onClick = save)
+            },
+            selo.Nachipa01.ui.screens.account.ExpandSection(Icons.Outlined.AccountBalanceWallet, "Payments", "Mobile money and payout wallet") {
+                SwitchRow("Mobile Money", momo, { momo = it }, sub = "Airtel Money, MTN MoMo, Zamtel Kwacha via Lipila")
+                Row(Modifier.fillMaxWidth().clickable { payout = true }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.AccountBalanceWallet, null, tint = Selo.Red); Text("  Payout wallet", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); Text("Change", color = Selo.Red, fontWeight = FontWeight.Bold)
+                }
+                PrimaryButton("Save payments", onClick = save)
+            },
+            selo.Nachipa01.ui.screens.account.ExpandSection(Icons.Outlined.LocationOn, "Shop location", "Where riders collect your orders") {
+                Sub("Riders collect here, and buyers' delivery fees are worked out from this point.")
+                selo.Nachipa01.ui.components.AddressCard("Pickup point", shop, { p -> shop = p
+                    if (p.inServiceArea) scope.launch { runCatching { app.backend.saveMyLocation(p) }
+                        .onSuccess { saved = "Shop location saved." }.onFailure { saved = it.message } } }, hint = "Search your shop's street or landmark", icon = Icons.Outlined.Storefront)
+            },
+            selo.Nachipa01.ui.screens.account.ExpandSection(Icons.Outlined.Notifications, "Notifications", "Likes, enquiries and performance alerts") {
+                SwitchRow("New likes", nLikes, { nLikes = it }); SwitchRow("New enquiries", nEnq, { nEnq = it })
+                SwitchRow("Algorithm performance alerts", nAlgo, { nAlgo = it }, sub = "e.g. a listing is trending or getting skipped")
+                PrimaryButton("Save notifications", onClick = save)
+            },
+            selo.Nachipa01.ui.screens.account.ExpandSection(Icons.Outlined.Verified, "Verified seller badge", "Blue tick: apply, pay and check status") {
+                selo.Nachipa01.ui.screens.seller.BlueTickEntryContent(agent = false)
+            },
+            selo.Nachipa01.ui.screens.account.ExpandSection(Icons.Outlined.Handshake, "Sales agents", "Agents who list for you on commission") {
+                Sub("Let an agent list for you on agreed commission. Buyers always pay you; the commission is set aside only when a sale is delivered.")
+                OutlineButton("Agents & agreements") { app.navRequest.value = "agency" }
+            },
+        ))
+            saved?.let { NoteBox(it, Tone.OK) }
+        }
+        "Sell more" -> {
+        SeloCard(Modifier.clickable { onRestaurant() }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(52.dp).clip(RoundedCornerShape(26.dp)).background(if (photo) Selo.Green else Selo.RedTint).clickable { pickPhoto() }, contentAlignment = Alignment.Center) {
-                    Icon(if (photo) Icons.Outlined.Check else Icons.Outlined.PhotoCamera, "Profile photo", tint = if (photo) Color.White else Selo.Red) }
-                Spacer(Modifier.width(10.dp)); SeloField("Business name", name, { name = it }, Modifier.weight(1f))
+                Icon(Icons.Outlined.Storefront, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) { Text("Restaurant headquarters", fontWeight = FontWeight.Bold); Sub("Register your restaurant, branches and staff, or accept a staff invitation") }
+                Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { SeloField("Province", province, { province = it }, Modifier.weight(1f)); SeloField("District", district, { district = it }, Modifier.weight(1f)) }
-            Text("Business categories (up to 5)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Taxonomy.CATEGORIES.forEach { c -> SeloChip(c, c in tags) { tags = if (c in tags) tags - c else if (tags.size < 5) tags + c else tags } }
+        }
+        val appNav = selo.Nachipa01.ui.LocalAppState.current
+        SeloCard(Modifier.clickable { appNav.navRequest.value = "sellerType" }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.DirectionsCar, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) { Text("Sell cars · seller type", fontWeight = FontWeight.Bold); Sub("Car dealer or private car seller on this same account: AI adverts, offers and escrow sales") }
+                Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
             }
-            PrimaryButton("Save business profile", onClick = save)
-        },
-        selo.Nachipa01.ui.screens.account.ExpandSection(Icons.Outlined.AccountBalanceWallet, "Payments", "Mobile money and payout wallet") {
-            SwitchRow("Mobile Money", momo, { momo = it }, sub = "Airtel Money, MTN MoMo, Zamtel Kwacha via Lipila")
-            Row(Modifier.fillMaxWidth().clickable { payout = true }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.AccountBalanceWallet, null, tint = Selo.Red); Text("  Payout wallet", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); Text("Change", color = Selo.Red, fontWeight = FontWeight.Bold)
+        }
+        SeloCard(Modifier.clickable { appNav.navRequest.value = "propertySeller/home" }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.HomeWork, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) { Text("Real estate · my properties", fontWeight = FontWeight.Bold); Sub("Sell or rent land and buildings on this same account: offers, viewings, instalments and escrow") }
+                Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
             }
-            PrimaryButton("Save payments", onClick = save)
-        },
-        selo.Nachipa01.ui.screens.account.ExpandSection(Icons.Outlined.LocationOn, "Shop location", "Where riders collect your orders") {
-            Sub("Riders collect here, and buyers' delivery fees are worked out from this point.")
-            selo.Nachipa01.ui.components.AddressCard("Pickup point", shop, { p -> shop = p
-                if (p.inServiceArea) scope.launch { runCatching { app.backend.saveMyLocation(p) }
-                    .onSuccess { saved = "Shop location saved." }.onFailure { saved = it.message } } }, hint = "Search your shop's street or landmark", icon = Icons.Outlined.Storefront)
-        },
-        selo.Nachipa01.ui.screens.account.ExpandSection(Icons.Outlined.Notifications, "Notifications", "Likes, enquiries and performance alerts") {
-            SwitchRow("New likes", nLikes, { nLikes = it }); SwitchRow("New enquiries", nEnq, { nEnq = it })
-            SwitchRow("Algorithm performance alerts", nAlgo, { nAlgo = it }, sub = "e.g. a listing is trending or getting skipped")
-            PrimaryButton("Save notifications", onClick = save)
-        },
-        selo.Nachipa01.ui.screens.account.ExpandSection(Icons.Outlined.Verified, "Verified seller badge", "Blue tick: apply, pay and check status") {
-            selo.Nachipa01.ui.screens.seller.BlueTickEntryContent(agent = false)
-        },
-        selo.Nachipa01.ui.screens.account.ExpandSection(Icons.Outlined.Handshake, "Sales agents", "Agents who list for you on commission") {
-            Sub("Let an agent list for you on agreed commission. Buyers always pay you; the commission is set aside only when a sale is delivered.")
-            OutlineButton("Agents & agreements") { app.navRequest.value = "agency" }
-        },
-    ))
-    saved?.let { NoteBox(it, Tone.OK) }
-    H("Account & support", 16)
-    selo.Nachipa01.ui.screens.account.AccountSettingsCard(open = { app.navRequest.value = "account?r=$it" })
-    OutlineButton("Log out") { scope.launch { app.backend.logout(); ProfileLanding.done = false; onLogout() } }
+        }
+        SeloCard(Modifier.clickable { appNav.navRequest.value = "dealerHome" }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Dashboard, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) { Text("My car sales", fontWeight = FontWeight.Bold); Sub("Listings, orders, enquiries, buyer requests and settlements") }
+                Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
+            }
+        }
+        }
+        "Parcels" -> selo.Nachipa01.ui.components.ParcelServicesCard()
+        else -> {
+        selo.Nachipa01.ui.screens.account.AccountSettingsCard(open = { app.navRequest.value = "account?r=$it" })
+        OutlineButton("Log out") { scope.launch { app.backend.logout(); ProfileLanding.done = false; onLogout() } }
+        }
+    }
     Spacer(Modifier.height(32.dp))
     if (payout) selo.Nachipa01.ui.screens.account.PayoutWalletDialog { payout = false }
 }

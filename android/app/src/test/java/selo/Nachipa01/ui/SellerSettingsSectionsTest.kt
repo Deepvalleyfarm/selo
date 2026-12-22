@@ -54,4 +54,20 @@ class SellerSettingsSectionsTest {
         rule.onNodeWithText("Notifications").performScrollTo().performClick(); rule.waitForIdle()
         rule.onNodeWithText("New likes").assertDoesNotExist()
     }
+
+    @Test fun groupsSwitchWithHeadings() {
+        show()
+        rule.onNodeWithText("Log out").assertDoesNotExist()
+        rule.onNodeWithText("Real estate · my properties").assertDoesNotExist()
+        rule.onNodeWithText("Sell more").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Real estate · my properties").assertExists()
+        rule.onNodeWithText("Business profile").assertDoesNotExist()
+        rule.onRoot().captureRoboImage("build/outputs/roborazzi/SS3-settings-sell-more.png")
+        rule.onNodeWithText("Account & support").performScrollTo().performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Log out").assertExists()
+        rule.onNodeWithText("Support", substring = false).assertExists()
+        rule.onRoot().captureRoboImage("build/outputs/roborazzi/SS4-settings-account.png")
+        rule.onNodeWithText("Parcels").performScrollTo().performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Send a parcel", substring = true).assertExists()
+    }
 }
