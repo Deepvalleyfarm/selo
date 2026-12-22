@@ -54,9 +54,11 @@ const stopsOf = (s: any) => [{ seatId: s.id, kind: "pickup", lat: s.pickup.lat, 
 async function soloFare(cc: string, km: number) {
   const { loadTrips } = await import("./index");
   const c = await loadTrips();
-  const ride = (c.rides[cc] ?? []).find((r) => r.id === "ordinary" && r.active) ?? (c.rides[cc] ?? []).find((r) => r.active);
-  if (!ride) throw new HttpsError("failed-precondition", "Ride prices aren't set in this country yet, so carpool prices can't be checked.");
   const cfg = await loadConfig();
+  const { effectiveRides, defaultTariffFor } = await import("./model");
+  const rides = effectiveRides(c, cc, await defaultTariffFor(cfg as Record<string, any>)).rides;
+  const ride = rides.find((r) => r.id === "ordinary" && r.active) ?? rides.find((r) => r.active);
+  if (!ride) throw new HttpsError("failed-precondition", "Ride prices aren't set in this country yet, so carpool prices can't be checked.");
   return { fare: tripFare(ride, km, Number((cfg as any).socialFundPct ?? 5)).fareNgwee, platformPct: ride.platformPct, socialFundPct: Number((cfg as any).socialFundPct ?? 5) };
 }
 async function currencyOf(cc: string) {

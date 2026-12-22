@@ -89,7 +89,7 @@ const mobilityDemoFns: Record<string, (d: any) => unknown> = {
   admin_mobility_config: (d) => { if (d?.set) { Object.assign(mobilityDemoCfg, d.set); return { config: mobilityDemoCfg }; }
     return { config: mobilityDemoCfg, defaults: { passengerVehicles: ["Car", "SUV"], authorisable: ["Car", "SUV", "Van", "Pickup", "Small truck", "Medium truck", "Heavy truck"] } }; },
   // Demo ride settings (example prices to show the page; production comes from config/trips).
-  admin_trip_config: (d) => { if (d?.set) Object.assign(tripDemoCfg, d.set); return { config: tripDemoCfg }; },
+  admin_trip_config: (d) => { if (d?.set) Object.assign(tripDemoCfg, d.set); return { config: tripDemoCfg, defaults: { ZM: [{ id: "ordinary", label: "Ordinary", seats: 4, baseFee: 20, perKm: 6.5, minFee: 35, platformPct: 8, active: true }, { id: "comfort", label: "Comfort", seats: 6, baseFee: 25, perKm: 7.5, minFee: 40, platformPct: 8, active: true }] } }; },
   admin_mobilityDrivers: (d) => { const now = Date.now(); const f = d?.filter ?? "all";
     return { drivers: mobilityDemoDrivers.filter((x) => f === "pending" ? Object.values(x.services).some((s: any) => s.status === "PENDING") : f === "restricted" ? (x.restrictedUntilMs ?? 0) > now
       : f === "expiring" ? x.nextExpiry && x.nextExpiry.days <= 30 : true) }; },

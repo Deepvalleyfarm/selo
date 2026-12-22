@@ -222,9 +222,32 @@ export function ridePriceProblems(list: RideType[]): string[] {
   }
   return p;
 }
-export function tripsProblems(c: TripsConfig, cc?: string): string[] {
+/**
+ * Default ride prices: when a Super Admin hasn't saved ride prices for Zambia, rides are priced from the platform's
+ * published vehicle tariff (the same Car and SUV prices deliveries use): Ordinary = the Car category, Comfort = the
+ * SUV category (only if it is dearer at every distance). Luxury has no tariff, so it stays off until priced.
+ * Saved ride prices always win. Other countries have no ZMW tariff to borrow, so they need their own prices.
+ */
+type TariffCat = { id: string; baseFee: number; perKm: number; minFee: number; platformPct: number; active: boolean };
+export function defaultRides(set: { categories: TariffCat[] } | null | undefined): RideType[] {
+  const of = (id: string) => (set?.categories ?? []).find((c) => c.id === id && c.active && c.perKm > 0 && c.minFee > 0);
+  const make = (tier: RideTier, c: TariffCat): RideType => ({ id: tier, label: RIDE_TIER_LABEL[tier], seats: RIDE_TIER_MAX_SEATS[tier], vehicles: RIDE_TIER_VEHICLES[tier],
+    baseFee: c.baseFee, perKm: c.perKm, minFee: c.minFee, platformPct: c.platformPct, active: true });
+  const car = of("car"), suv = of("suv");
+  const out: RideType[] = car ? [make("ordinary", car)] : [];
+  if (suv) { const comfort = make("comfort", suv); if (!out.length || ridePriceProblems([...out, comfort]).length === 0) out.push(comfort); }
+  return out;
+}
+/** The ride prices in force for a country: saved ones, else (Zambia) the defaults from the published vehicle tariff. */
+export function effectiveRides(c: Pick<TripsConfig, "rides">, cc: string, tariff: { categories: TariffCat[] } | null | undefined): { rides: RideType[]; fromTariff: boolean } {
+  const saved = c.rides[cc] ?? [];
+  if (saved.some((r) => r.active) || cc !== "ZM") return { rides: saved, fromTariff: false };
+  const d = defaultRides(tariff);
+  return { rides: d, fromTariff: d.length > 0 };
+}
+export function tripsProblems(c: TripsConfig, cc?: string, tariff?: { categories: TariffCat[] } | null): string[] {
   const p: string[] = [];
-  if (cc) p.push(...ridePriceProblems(c.rides[cc] ?? []).map((x) => `${cc}: ${x}`));
+  if (cc) p.push(...ridePriceProblems(effectiveRides(c, cc, tariff).rides).map((x) => `${cc}: ${x}`));
   for (const [k, m] of Object.entries(c.vehiclePricePct ?? {})) for (const [v, pct] of Object.entries(m))
     if (!(pct >= 50 && pct <= 300)) p.push(`${k}: ${v} price must be 50–300% of the ride type's price.`);
   if (!(c.maxSearchMin >= 2 && c.maxSearchMin <= 60)) p.push("Driver search time must be 2–60 minutes.");
@@ -328,4 +351,10 @@ export function classChangeProblem(cur: string | null | undefined, next: string,
   if (!verified || !cur) return null;
   const i = PASSENGER_CLASSES.indexOf(cur as PassengerClass), j = PASSENGER_CLASSES.indexOf(next as PassengerClass);
   return j > i ? "Moving up a class needs a vehicle check. Contact support to arrange it." : null;
+}
+
+/** The tariff ride defaults come from: the published vehicle tariff, else the platform's recommended starting tariff. */
+export async function defaultTariffFor(cfg: Record<string, any>): Promise<{ categories: TariffCat[] }> {
+  const T = await import("../tariffs");
+  return T.activeSet(cfg) ?? T.proposedSet();
 }

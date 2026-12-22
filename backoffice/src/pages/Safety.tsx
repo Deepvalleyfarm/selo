@@ -155,11 +155,12 @@ function Settings() {
   const sa = admin?.role === "super_admin", compliance = admin?.role === "compliance";
   const [cfg, setCfg] = useState<any>(null);
   const [trips, setTrips] = useState<any>(null);
+  const [rideDefaults, setRideDefaults] = useState<Record<string, any[]>>({});
   const [confirm, setConfirm] = useState("");
   const [counselRef, setCounselRef] = useState("");
   const [cc, setCc] = useState("ZM");
   const { busy, run, Msg } = useAction();
-  const load = () => { callAdmin("admin_guardian_config", {}).then((r) => setCfg(r.config ?? null)).catch(() => setCfg(null)); callAdmin("admin_trip_config", {}).then((r) => setTrips(r.config ?? null)).catch(() => setTrips(null)); };
+  const load = () => { callAdmin("admin_guardian_config", {}).then((r) => setCfg(r.config ?? null)).catch(() => setCfg(null)); callAdmin("admin_trip_config", {}).then((r) => { setTrips(r.config ?? null); setRideDefaults(r.defaults ?? {}); }).catch(() => setTrips(null)); };
   useEffect(load, []);
   if (!cfg) return <Panel title="Guardian settings"><p>Loading…</p></Panel>;
   const set = (patch: any) => setCfg({ ...cfg, ...patch });
@@ -211,7 +212,7 @@ function Settings() {
       <button className="btn" disabled={busy} onClick={() => save()}>Save Guardian settings</button>
       {sa && <button className="btn out" disabled={busy} style={{ marginLeft: 8 }} onClick={() => run("admin_guardian_importRiderContacts", {}, "Rider emergency contacts imported (unverified; riders are asked to confirm).")}>Import rider emergency contacts</button>}
     </Panel>}
-    {trips && <TripSettings cfg={trips} sa={sa} onSaved={load} />}
+    {trips && <TripSettings cfg={trips} defaults={rideDefaults} sa={sa} onSaved={load} />}
   </>;
 }
 
@@ -236,7 +237,7 @@ const CAR_TYPES = [
 /** Example car type prices (% of the ride type's price) to review before saving: not live until saved. */
 const EXAMPLE_PCT = { Car: 100, SUV: 120, Van: 135 };
 
-function TripSettings({ cfg: initial, sa, onSaved }: { cfg: any; sa: boolean; onSaved: () => void }) {
+function TripSettings({ cfg: initial, defaults = {}, sa, onSaved }: { cfg: any; defaults?: Record<string, any[]>; sa: boolean; onSaved: () => void }) {
   const [cfg, setCfg] = useState<any>({ ...initial, rides: initial.rides ?? {}, areas: initial.areas ?? {}, vehiclePricePct: initial.vehiclePricePct ?? {} });
   const [cc, setCc] = useState("ZM");
   const [confirm, setConfirm] = useState("");
@@ -259,7 +260,12 @@ function TripSettings({ cfg: initial, sa, onSaved }: { cfg: any; sa: boolean; on
   };
   const fare = (r: any, km: number) => Math.max(Number(r.minFee) || 0, (Number(r.baseFee) || 0) + km * (Number(r.perKm) || 0));
   const active = RIDE_TIERS.map((t) => row(t.id)).filter((r) => r && r.active !== false);
+  const dflt: any[] = defaults[cc] ?? [];
+  const usingDefaults = !active.length && dflt.length > 0;
   return <Panel title="Rides (people only)" right={<Pill tone={cfg.enabled ? "ok" : "grey"}>{cfg.enabled ? "On" : "Off"}</Pill>}>
+    {usingDefaults && <p className="note"><b>Default prices in use.</b> No ride prices are saved for {cname(cc)}, so rides are priced from the vehicle tariff:{" "}
+      {dflt.map((r) => `${r.label} K${r.baseFee} + K${r.perKm}/km (minimum K${r.minFee})`).join("; ")}. Switching rides on works with these.
+      {sa && <> <button className="btn ghost" onClick={() => setList(dflt.map((r) => ({ ...r })))}>Copy them into the form to edit</button></>}</p>}
     <Msg />
     <p><small>Rides carry people, never goods (goods go by Parcels, priced from the vehicle tariff). Each ride type has its own price,
       paid by the passenger for the transport they choose. Motorbikes never carry passengers. Ordinary &lt; Comfort &lt; Luxury at every distance;

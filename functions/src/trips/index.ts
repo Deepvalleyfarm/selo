@@ -27,7 +27,7 @@ import { formatMoney } from "../country/commerce";
 import { audit, notify, requireAdmin, requireUser, str } from "../util";
 import {
   ACTIVE_TRIP, BOARDING_PIN_ATTEMPTS, CANCELLABLE, PAID_STATES, WITHDRAWABLE, authorisedRides, canMoveTrip, countriesWithRidesOn, driverProblem, endOutcome, mergeTrips, metres,
-  moneyHeld, overdueAfterMin, passengerOptions, payAtOf, payProblem, tripsProblems, tripFare, vehiclePct, vehicleRide, RIDE_TIERS, RIDE_TIER_VEHICLES, RIDE_VEHICLE_HINT, type RideTier,
+  defaultTariffFor, effectiveRides, moneyHeld, overdueAfterMin, passengerOptions, payAtOf, payProblem, tripsProblems, tripFare, vehiclePct, vehicleRide, RIDE_TIERS, RIDE_TIER_VEHICLES, RIDE_VEHICLE_HINT, type RideTier,
   type RideType, type TripState, type TripsConfig,
 } from "./model";
 import { loadMobility, recordReliability } from "../mobility";
@@ -54,11 +54,12 @@ export async function loadTrips(force = false) {
 export const _clearTripsCache = () => { cache = null; };
 
 /** Ride prices and money settings of a country: its ride types (config/trips), Social Fund % and currency. */
-async function ridesFor(c: TripsConfig, cc: string): Promise<{ cats: RideType[]; socialFundPct: number; currency: string }> {
+async function ridesFor(c: TripsConfig, cc: string): Promise<{ cats: RideType[]; socialFundPct: number; currency: string; fromTariff: boolean }> {
   const cfg = await loadConfig();
+  const eff = effectiveRides(c, cc, await defaultTariffFor(cfg as Record<string, any>));
   let currency = "ZMW";
   if (cc !== "ZM") currency = (await (await import("../country/local")).localContext(cc))?.currency ?? currency;
-  return { cats: c.rides[cc] ?? [], socialFundPct: Number((cfg as any).socialFundPct ?? 5), currency };
+  return { cats: eff.rides, socialFundPct: Number((cfg as any).socialFundPct ?? 5), currency, fromTariff: eff.fromTariff };
 }
 
 /**
@@ -1367,7 +1368,11 @@ export const admin_trip_settle = onCall(PAY, async (req) => {
 export const admin_trip_config = onCall(async (req) => {
   const a = requireAdmin(req, "operations", "finance");
   const before = await loadTrips(true);
-  if (!req.data?.set) return { config: before };
+  if (!req.data?.set) {
+    // The default prices (from the vehicle tariff) Zambia uses while no ride prices are saved, for the back office to show.
+    const { defaultRides } = await import("./model");
+    return { config: before, defaults: { ZM: defaultRides(await defaultTariffFor((await loadConfig()) as Record<string, any>)) } };
+  }
   if (a.role !== "super_admin") throw new HttpsError("permission-denied", "Only a Super Admin changes passenger trip settings.");
   const next = mergeTrips({ ...before, ...req.data.set });
   const turnedOn = [...Object.entries(next.countries).filter(([cc, on]) => on && !before.countries[cc]).map(([cc]) => cc),
@@ -1383,8 +1388,9 @@ export const admin_trip_config = onCall(async (req) => {
   for (const z of g?.zones ?? []) cityCountry[`zone:${z.id}`] = cityCountry[`city:${z.cityId}`] ?? "ZM";
   for (const p of g?.provinces ?? []) cityCountry[`province:${p.id}`] = p.countryCode ?? "ZM";
   for (const k of Object.keys(next.areas)) if (!k.startsWith("country:") && !cityCountry[k]) cityCountry[k] = "ZM";
+  const tariff = await defaultTariffFor((await loadConfig()) as Record<string, any>);
   for (const cc of new Set([...countriesWithRidesOn(next, cityCountry), ...Object.keys(next.rides)])) {
-    const p = tripsProblems(next, cc);
+    const p = tripsProblems(next, cc, tariff);
     if (p.length) throw new HttpsError("invalid-argument", p[0]);
   }
   await db.doc(TRIPS_REF).set({ ...next, updatedAt: FieldValue.serverTimestamp(), updatedBy: a.email });

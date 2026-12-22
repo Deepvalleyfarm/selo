@@ -290,7 +290,11 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
   it("are off until a Super Admin turns them on with TURN ON", async () => {
     expect((await errOf(call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }))))?.message).toMatch(/isn't available/);
     expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true } } }))))?.message).toMatch(/TURN ON/);
-    expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true } }, confirm: "TURN ON" }))))?.message).toMatch(/at least one ride type/);
+    // Default pricing: with no ride prices saved, Zambia's rides are priced from the vehicle tariff (Car = Ordinary, SUV = Comfort).
+    await call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true } }, confirm: "TURN ON" }));
+    const dq = await call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }));
+    expect(dq.options.map((o: any) => o.tier)).toContain("ordinary");
+    expect(dq.options.every((o: any) => o.fareNgwee > 0)).toBe(true);
     // Comfort priced like Ordinary is refused: each dearer ride type must cost more
     const flat = RIDES.map((r) => r.id === "comfort" ? { ...r, baseFee: 20, perKm: 7, minFee: 30 } : r);
     expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, rides: { ZM: flat } }, confirm: "TURN ON" }))))?.message)
