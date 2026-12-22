@@ -100,8 +100,9 @@ export const market_feed = onCall(async (req) => {
   ]);
   const raw = new Map<string, { type: "CAR" | "PROPERTY"; id: string; data: any }>();
   const items: MarketItem[] = [];
-  for (const x of vs?.docs ?? []) { const it = carItem(x.id, x.data()); items.push(it); raw.set(it.key, { type: "CAR", id: x.id, data: x.data() }); }
-  for (const x of ps?.docs ?? []) { const it = propItem(x.id, x.data()); items.push(it); raw.set(it.key, { type: "PROPERTY", id: x.id, data: x.data() }); }
+  // Only car dealers' vehicles and Real Estate sellers' properties (never general Shop listings).
+  for (const x of (vs?.docs ?? []).filter((v) => v.get("dealerUid"))) { const it = carItem(x.id, x.data()); items.push(it); raw.set(it.key, { type: "CAR", id: x.id, data: x.data() }); }
+  for (const x of (ps?.docs ?? []).filter((v) => v.get("sellerUid"))) { const it = propItem(x.id, x.data()); items.push(it); raw.set(it.key, { type: "PROPERTY", id: x.id, data: x.data() }); }
   const pool = items.filter((it) => !exclude.has(it.key) && (segment === "ALL" || it.segment === segment));
 
   const p = profileOf(prof?.get("market"));

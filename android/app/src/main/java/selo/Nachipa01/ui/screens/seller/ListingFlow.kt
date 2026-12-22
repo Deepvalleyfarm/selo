@@ -399,6 +399,10 @@ fun PreviewListingScreen(onBack: () -> Unit, onPosted: () -> Unit) {
         condition = f.condition, availability = f.availability, province = f.province, district = f.district, tags = f.tags, discountPct = f.discountPct.toDoubleOrNull() ?: 0.0,
         locationLabel = StoreLocation.label(f))
     val ctx = LocalContext.current
+    // Fashion: right after posting, the seller adds the sizes (from the configured size systems: S, M, L, XL, 2XL…, shoe
+    // and children's sizes) and colours in stock, with stock per size and colour. Buyers then pick from exactly these.
+    var sizingId by remember { mutableStateOf<String?>(null) }
+    fun finish() { StoreLocation.save(ctx, u?.uid, f); leaving = true; onPosted(); app.resetListingFlow(); app.listingForm.value = null }
     fun post(asDraft: Boolean) {
         busy = true; error = null
         scope.launch {
@@ -410,7 +414,8 @@ fun PreviewListingScreen(onBack: () -> Unit, onPosted: () -> Unit) {
                 f.discountPct.toDoubleOrNull() ?: 0.0, f.aiUsed, asDraft, area = f.area.trim(), standNo = f.standNo.trim(), lat = app.listingGeo.value?.first, lng = app.listingGeo.value?.second,
                 stock = f.stock.toIntOrNull()?.takeIf { it > 0 },
                 studioEdit = if (video) app.studioEditMeta.value else app.photoBackground.value?.let { selo.Nachipa01.domain.StudioEffects.meta(emptyList(),
-                    selo.Nachipa01.domain.StudioEffects.LOOKS.first(), selo.Nachipa01.domain.StudioEffects.Transition.NONE, selo.Nachipa01.domain.StudioEffects.Overlays(), it) })) }.onSuccess { StoreLocation.save(ctx, u?.uid, f); leaving = true; onPosted(); app.resetListingFlow(); app.listingForm.value = null }.onFailure { error = it.message }
+                    selo.Nachipa01.domain.StudioEffects.LOOKS.first(), selo.Nachipa01.domain.StudioEffects.Transition.NONE, selo.Nachipa01.domain.StudioEffects.Overlays(), it) })) }
+                .onSuccess { id -> if (f.category == "Fashion" && !asDraft && id.isNotBlank()) sizingId = id else finish() }.onFailure { error = it.message }
             busy = false
         }
     }
@@ -428,9 +433,10 @@ fun PreviewListingScreen(onBack: () -> Unit, onPosted: () -> Unit) {
                 OutlineButton("Save draft", Modifier.weight(1f)) { post(true) }
                 PrimaryButton("Post listing", Modifier.weight(1.4f), loading = busy) { post(false) }
             }
-            Sub("Posted listings are checked automatically and go live straight away unless something needs a closer look.")
+            Sub(if (f.category == "Fashion") "Next you'll add the sizes and colours you have in stock, so buyers can choose." else "Posted listings are checked automatically and go live straight away unless something needs a closer look.")
         }
     }
+    sizingId?.let { id -> VariantEditor(id, f.title, { sizingId = null; finish() }) { sizingId = null; finish() } }
 }
 
 

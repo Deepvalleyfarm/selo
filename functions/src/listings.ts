@@ -140,6 +140,9 @@ export const listing_publish = onCall({ timeoutSeconds: 120 }, async (req) => {
     const link = await db.collection("agentLinks").where("agentUid", "==", uid).where("sellerUid", "==", sellerUid).where("status", "==", "ACTIVE").limit(1).get();
     if (link.empty) throw new HttpsError("permission-denied", "You don't manage this seller.");
   }
+  // Shop never takes whole cars or property: they're listed in Cars & Property by dealers and Real Estate sellers.
+  const sp = (await import("./shopRules")).shopProblem({ title: String(d.title ?? ""), description: String(d.description ?? ""), category: String(d.category ?? ""), priceNgwee: Number(d.priceNgwee ?? 0) });
+  if (sp) throw new HttpsError("failed-precondition", sp, { reason: "use_cars_property" });
   const seller = (await db.doc(`users/${sellerUid}`).get()).data() ?? {};
   // Posted by an agent: buyers always see who posted it and whether that agent is verified.
   const agent = role === "AGENT" ? (await db.doc(`users/${uid}`).get()).data() ?? {} : null;

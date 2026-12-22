@@ -319,6 +319,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         priceNgwee = getLong("priceNgwee") ?: 0, category = getString("category") ?: "",
         zone = getString("zoneName") ?: "", thumbUrl = getString("thumbUrl"), videoUrl = getString("videoUrl"),
         stock = (getLong("stock") ?: 99).toInt(), stockTracked = getBoolean("stockTracked") ?: false, status = getString("status") ?: "live",
+        sellerLat = getDouble("geo.lat")?.let { Math.round(it * 1000) / 1000.0 }, sellerLng = getDouble("geo.lng")?.let { Math.round(it * 1000) / 1000.0 },
         views = (getLong("viewCount") ?: 0).toInt(), saves = (getLong("saveCount") ?: 0).toInt(),
         aiEnhanced = getBoolean("aiEnhanced") == true, aiGeneratedMotion = getBoolean("aiGeneratedMotion") == true,
         originPlatform = getString("origin.partnerName"), checkoutUrl = getString("origin.checkoutUrl"),
@@ -610,6 +611,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             // Without these every feed/search/shop product looked sold out (Buy and Add to Cart hidden).
             stock = n("stock")?.toInt() ?: 99, stockTracked = this["stockTracked"] == true, status = this["status"] as? String ?: "live",
             province = this["province"] as? String ?: "", district = this["district"] as? String ?: "", locationLabel = this["locationLabel"] as? String ?: "", tags = (this["tags"] as? List<String>) ?: emptyList(),
+            sellerLat = ((this["sellerGeo"] ?: this["geo"]) as? Map<*, *>)?.get("lat")?.let { (it as? Number)?.toDouble() },
+            sellerLng = ((this["sellerGeo"] ?: this["geo"]) as? Map<*, *>)?.get("lng")?.let { (it as? Number)?.toDouble() },
             likes = (st["likes"] as? Number)?.toInt() ?: 0, shares = (st["shares"] as? Number)?.toInt() ?: 0, views = (st["views"] as? Number)?.toInt() ?: 0,
             discountPct = n("discountPct")?.toDouble() ?: 0.0, discountNgwee = n("discountNgwee")?.toLong() ?: 0,
             rankSource = this["rankSource"] as? String, publishedAt = n("publishedAt")?.toLong() ?: 0, promoId = this["promoId"] as? String,

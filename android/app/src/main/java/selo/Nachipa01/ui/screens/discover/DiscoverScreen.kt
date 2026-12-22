@@ -186,6 +186,8 @@ private fun DetailsSheet(l: Listing, onBuy: () -> Unit, onAddToCart: () -> Unit,
     }
     openAt?.let { selo.Nachipa01.ui.components.MediaViewer(media, it, l.title) { openAt = null } }
     H(l.title, 18)
+    selo.Nachipa01.ui.components.SellerLine(l)
+    selo.Nachipa01.ui.components.SizesColoursLine(l)
     Row(verticalAlignment = Alignment.Bottom) {
         Text(Fees.formatK(l.offerPriceNgwee), color = Selo.Red, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
         if (l.hasOffer) Text("  was ${Fees.formatK(l.priceNgwee)}", color = Selo.Mute, fontSize = 13.sp)

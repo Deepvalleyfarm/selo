@@ -137,7 +137,7 @@ fun FeedCard(l: Listing, active: Boolean, liked: Boolean, saved: Boolean, follow
         Column(Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, end = 84.dp, bottom = 92.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             DealBadge(l)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(l.sellerName.ifBlank { "SeloNaChipa shop" }, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, modifier = Modifier.clickable { shopApp.navRequest.value = "shop/${l.sellerUid}" })
+                selo.Nachipa01.ui.components.SellerLine(l, Color.White)
                 if (l.sellerVerified) Icon(Icons.Filled.Verified, "Verified seller", tint = Color(0xFF4FC3F7), modifier = Modifier.padding(start = 4.dp).size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(if (following) "Following" else "Follow", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,

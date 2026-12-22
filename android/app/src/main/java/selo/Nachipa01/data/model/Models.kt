@@ -142,6 +142,7 @@ data class Listing(
     val postedByAgent: Boolean = false, val agentName: String = "", val agentVerified: Boolean = false,
     val province: String = "", val district: String = "", val tags: List<String> = emptyList(),
     /** Seller's place for buyers, e.g. "Kabwata Market, Stand 14, Lusaka". */ val locationLabel: String = "",
+    /** Seller's pickup point (rounded by the server to ~100 m), for "2.3 km from you". */ val sellerLat: Double? = null, val sellerLng: Double? = null,
     val likes: Int = 0, val shares: Int = 0, val enquiries: Int = 0, val discountPct: Double = 0.0, val discountNgwee: Long = 0,
     val rankSource: String? = null, val publishedAt: Long = 0, val durationMs: Long = 0,
     /** Set when this card is a paid Boost placement (shown with a "Sponsored" label). */

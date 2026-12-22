@@ -5,6 +5,7 @@
 import { androidIntentUrl, cleanShareId, playStoreUrl } from "./buyNow";
 import { FieldValue, Timestamp, type DocumentSnapshot } from "firebase-admin/firestore";
 import { HttpsError, onRequest } from "firebase-functions/v2/https";
+import { isShopListing } from "./shopRules";
 import { onCall } from "./activity";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { DB_ID, db } from "./config";
@@ -87,6 +88,8 @@ export function publicListing(d: DocumentSnapshot, extra: Record<string, unknown
       variantSizes: x.variantSizes ?? [], variantColours: x.variantColours ?? [] } : {}),
     ...(x.fashion ? { fashion: { audience: x.fashion.audience ?? null, department: x.fashion.department ?? null, productType: x.fashion.productType ?? null,
       brand: x.fashion.brand ?? null, material: x.fashion.material ?? null, sizeChart: x.fashion.sizeChart ?? [] } } : {}),
+    // Seller's pickup point, rounded to ~100 m: enough for "2.3 km from you", not an exact address.
+    ...(x.geo && Number.isFinite(x.geo.lat) && Number.isFinite(x.geo.lng) ? { sellerGeo: { lat: Math.round(x.geo.lat * 1000) / 1000, lng: Math.round(x.geo.lng * 1000) / 1000 } } : {}),
     ...postedByOf(x), ...extra,
   };
 }
@@ -100,8 +103,11 @@ let poolCache: { at: number; docs: DocumentSnapshot[] } | null = null;
 async function livePool(): Promise<DocumentSnapshot[]> {
   if (poolCache && Date.now() - poolCache.at < 60_000) return poolCache.docs;
   const s = await db.collection("listings").where("status", "==", "live").orderBy("publishedAt", "desc").limit(1500).get();
-  poolCache = { at: Date.now(), docs: s.docs };
-  return s.docs;
+  // Shop never shows whole cars or property: those belong to Cars & Property (dealers and Real Estate sellers).
+  const { isShopListing } = await import("./shopRules");
+  const docs = s.docs.filter((d) => isShopListing(d.data() ?? {}));
+  poolCache = { at: Date.now(), docs };
+  return docs;
 }
 
 /* ---------------------------------------------------------- event ingestion (trigger) */
@@ -313,7 +319,7 @@ export const search_listings = onCall(async (req) => {
   let docs: DocumentSnapshot[];
   if (toks.length) {
     docs = (await db.collection("listings").where("status", "==", "live").where("searchTokens", "array-contains", toks[0]).limit(300).get()).docs
-      .filter((d) => toks.every((t) => (d.get("searchTokens") ?? []).includes(t)));
+      .filter((d) => toks.every((t) => (d.get("searchTokens") ?? []).includes(t)) && isShopListing(d.data() ?? {}));
   } else docs = await livePool();
   const cc = await countryOfUid(uid);
   docs = docs.filter((d) => sameCountry(d, cc));
