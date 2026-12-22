@@ -99,7 +99,8 @@ async function prepareRegistration(d: Record<string, any>): Promise<Prepared> {
   const corporate = (role === "SELLER" || role === "AGENT") && isCorporate(profile);
   // Fail early (before any payment) if the number or ID is already registered.
   const [idx, idDoc] = await Promise.all([db.doc(`msisdnIndex/${msisdn}`).get(), db.doc(`idIndex/${id.key}`).get()]);
-  if (idx.exists) throw new HttpsError("already-exists", "This number is already registered. Log in or contact support.");
+  if (idx.exists && !(idx.get("lite") === true && msisdnVerified)) throw new HttpsError("already-exists", idx.get("lite") === true
+    ? "Confirm your number with the SMS code to finish setting up the account you used for checkout." : "This number is already registered. Log in or contact support.");
   if (idDoc.exists) throw new HttpsError("already-exists", `This ${id.idType} number is already registered to another account. Contact support if this is you.`);
   let referredBy: string | null = null;
   if (typeof d.referralCode === "string" && d.referralCode.trim()) {
@@ -128,7 +129,7 @@ function sameCountry(wallet: string | null, msisdn: string): string | null {
  * the "number verified" pass in the same transaction. Throws already-exists if the number or ID was taken meanwhile.
  */
 async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): Promise<string> {
-  const uid = randomUUID();
+  let uid: string = randomUUID();
   const profile = p.profile;
   const referralCode = randomBytes(4).toString("hex").toUpperCase();
   // Riders: operator type, the services they asked for (each PENDING until staff approve it) and declared licence / document details.
@@ -136,15 +137,19 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
   await db.runTransaction(async (tx) => {
     const idx = db.doc(`msisdnIndex/${p.msisdn}`), idRef = db.doc(`idIndex/${p.id.key}`), otp = db.doc(`otp/${p.msisdn}`);
     const [idxSnap, idSnap] = await Promise.all([tx.get(idx), tx.get(idRef)]);
-    if (idxSnap.exists) throw new HttpsError("already-exists", "This number is already registered. Log in or contact support.");
+    // A light buyer profile from web checkout (Selo Escrow link) becomes this account: same uid, its orders kept.
+    const claim = idxSnap.exists && idxSnap.get("lite") === true && p.msisdnVerified;
+    if (idxSnap.exists && !claim) throw new HttpsError("already-exists", "This number is already registered. Log in or contact support.");
+    if (claim) uid = String(idxSnap.get("uid"));
     if (idSnap.exists) throw new HttpsError("already-exists", `This ${p.id.idType} number is already registered to another account. Contact support if this is you.`);
     tx.delete(otp);
-    tx.create(idx, { uid, role: p.role, createdAt: FieldValue.serverTimestamp() });
+    tx.set(idx, { uid, role: p.role, createdAt: FieldValue.serverTimestamp(), ...(claim ? { claimedFromLiteAt: FieldValue.serverTimestamp() } : {}) });
     tx.create(idRef, { uid, idType: p.id.idType, createdAt: FieldValue.serverTimestamp() });
     tx.create(db.doc(`users/${uid}/private/kyc`), { idType: p.id.idType, idNumber: p.id.idNumber, tpin: profile.tpin && !tpinProblem(profile.tpin) ? String(profile.tpin).trim() : null,
       corporate: p.corporate ? { regNumber: p.id.idNumber, regAddress: String(profile.regAddress ?? "").trim().slice(0, 200) } : null,
       ...(licenceNumber ? { licenceNumber } : {}), createdAt: FieldValue.serverTimestamp() });
-    tx.create(db.doc(`users/${uid}`), {
+    tx.set(db.doc(`users/${uid}`), {
+      ...(claim ? { lite: FieldValue.delete(), claimedFromLite: true } : {}),
       role: p.role, msisdn: p.msisdn, msisdnVerified: p.msisdnVerified, countryCode: p.countryCode ?? "ZM", currency: p.currency ?? "ZMW", fullName: p.fullName, firstName: p.corporate ? p.fullName : String(profile.firstName ?? p.fullName.split(" ")[0] ?? ""),
       accountStatus: p.accountStatus, kycStatus: p.role === "BUYER" ? "NOT_REQUIRED" : "SUBMITTED",
       storeName: profile.storeName ?? null, area: profile.area ?? profile.hub ?? null, province: profile.province ?? null,
@@ -164,7 +169,7 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
       payoutWallet: p.payoutWallet, payoutWalletNetwork: profile.walletNetwork ?? null, referralCode, referredBy: null,
       acceptedTermsVersion: p.acceptedTermsVersion, consentAt: FieldValue.serverTimestamp(),
       memberSince: new Date().toLocaleString("en-GB", { month: "short", year: "numeric" }), createdAt: FieldValue.serverTimestamp(), ...extra,
-    });
+    }, { merge: true });
     tx.create(db.doc(`users/${uid}/private/security`), {
       pinHash: p.pinHash, securityQuestions: p.answerHashes, failedPinAttempts: 0, pinLockedUntil: null, sqAttempts: 0, sqWindowStart: null, sqLockedUntil: null,
     });
@@ -345,6 +350,7 @@ export const auth_loginWithPin = onCall(async (req) => {
   const secRef = db.doc(`users/${uid}/private/security`);
   const [secSnap, userSnap] = uid ? await Promise.all([secRef.get(), db.doc(`users/${uid}`).get()]) : [null, null];
   const sec = secSnap?.data();
+  if (idx.get("lite") === true) throw new HttpsError("failed-precondition", "You used this number to buy with a Selo Escrow link. Tap Sign up and use this number to set your PIN; your orders stay with you.", { reason: "lite_account" });
   if (typeof sec?.pinHash !== "string" || !userSnap?.exists) {
     logger.error("login: account records incomplete", { uid, security: !!sec, pin: typeof sec?.pinHash, profile: !!userSnap?.exists });
     throw new HttpsError("failed-precondition", "Your account setup didn't finish. Contact SeloNaChipa support and we'll fix it.");
