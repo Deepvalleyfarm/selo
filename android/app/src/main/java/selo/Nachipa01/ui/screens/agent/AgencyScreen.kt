@@ -63,7 +63,7 @@ private fun Agreements(agent: Boolean) {
     fun act(name: String, data: Map<String, Any?>, ok: String) = scope.launch {
         runCatching { app.backend.agency(name, data) }.onSuccess { app.ok(ok); reload++ }.onFailure { app.fail(it.message ?: "Something went wrong.") }
     }
-    FormColumn(Modifier.verticalScroll(rememberScrollState())) {
+    FormColumn() {
         NoteBox(if (agent) "Buyers always pay the seller, never you. When a sale you made is delivered, your commission is credited to your Selo Ledger, after SeloNaChipa's platform fee on the commission."
             else "Buyers always pay you. When an agent's sale is delivered, the agreed commission is set aside from that sale's proceeds and credited to the agent. Agents can't see your balance or bank details.", Tone.INFO, Icons.Outlined.Info)
         if (proposing) ProposeForm(agent, onCancel = { proposing = false }) { data -> proposing = false; act("agency_agreementPropose", data, "Proposal sent. It starts once they accept.") }
@@ -144,7 +144,7 @@ private fun MySales() {
     var d by remember { mutableStateOf<Map<String, Any?>?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { runCatching { app.backend.agency("agency_mySales").m() }.onSuccess { d = it }.onFailure { err = it.message } }
-    FormColumn(Modifier.verticalScroll(rememberScrollState())) {
+    FormColumn() {
         H("My Sales & Transactions")
         val x = d
         if (x == null) { if (err != null) NoteBox(err!!, Tone.BRAND) else Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Selo.Red) }; return@FormColumn }
@@ -171,7 +171,7 @@ private fun SellerSales() {
     var rows by remember { mutableStateOf<List<Map<String, Any?>>?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { runCatching { app.backend.agency("agency_sellerSales")["sales"].l() }.onSuccess { rows = it }.onFailure { err = it.message } }
-    FormColumn(Modifier.verticalScroll(rememberScrollState())) {
+    FormColumn() {
         H("Sales made by your agents")
         Sub("Each buyer paid you. The commission set aside is what the agent earns under your agreement; check it against your ledger.")
         when {

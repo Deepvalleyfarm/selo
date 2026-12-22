@@ -84,7 +84,7 @@ fun StatementScreen(onBack: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().background(Selo.Surface)) {
         SeloHeader("Statement", "Selo Ledger · credits, withdrawals and deductions", onBack = onBack)
-        FormColumn(Modifier.verticalScroll(rememberScrollState())) {
+        FormColumn() {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatementPeriod.entries.forEach { p -> SeloChip(if (p == StatementPeriod.ALL) "All time" else p.label, p == period) { period = p } }
             }

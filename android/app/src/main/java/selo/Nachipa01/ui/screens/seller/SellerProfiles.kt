@@ -100,7 +100,7 @@ fun SellerProfilesScreen(onBack: () -> Unit) {
         val x = r
         if (x == null) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { if (err != null) NoteBox(err!!, Tone.BRAND) else CircularProgressIndicator(color = Selo.Red) }; return@Column }
         val (list, active) = parseProfiles(x)
-        FormColumn(Modifier.verticalScroll(rememberScrollState())) {
+        FormColumn() {
             NoteBox(x["note"].str(), Tone.INFO)
             list.forEach { p ->
                 SeloCard(Modifier.clickable {

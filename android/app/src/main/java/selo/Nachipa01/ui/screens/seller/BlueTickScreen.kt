@@ -52,7 +52,7 @@ fun BlueTickScreen(onBack: () -> Unit) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { if (err != null) NoteBox(err!!, Tone.BRAND) else CircularProgressIndicator(color = Selo.Red) }
             return@Column
         }
-        FormColumn(Modifier.verticalScroll(rememberScrollState())) {
+        FormColumn() {
             TickCard(x)
             when {
                 !x.open -> NoteBox("The paid blue tick isn't open in your country yet. We'll notify you when you can apply.", Tone.INFO)
