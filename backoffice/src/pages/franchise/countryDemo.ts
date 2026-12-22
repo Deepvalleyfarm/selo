@@ -22,7 +22,10 @@ export const countryDemoFns: Record<string, (d: any) => unknown> = {
     return { country: c, sms: null, payments: null, commerce: null, checklist: checklist(c, true, true),
       smsUsage: { messages: 1284, segments: 1390, spendMinor: 0, failures: 11 }, recentSmsErrors: [{ atMs: now - DAY / 3, to: "•••••••••001", providerId: "env", attempt: 1, error: "HTTP 503" }],
       providers: { sms: [{ id: "env", name: "Beem (deployment settings)", type: "beem", status: "enabled" }], payments: [{ id: "env", name: "Lipila (deployment settings)", type: "lipila", status: "enabled" }] },
-      health: { sms: { ok: 1273, fail: 11 }, payments: { ok: 402, fail: 2 }, byProvider: {} } };
+      health: { sms: { ok: 1273, fail: 11 }, payments: { ok: 402, fail: 2 }, byProvider: {} },
+      reference: { profile: { currency: "ZMW", callingCode: "+260", timezone: "Africa/Lusaka", language: "en" },
+        kyc: ["National Registration Card (NRC) or passport", "Representative's ID (companies)", "Certificate of incorporation or business registration (PACRA)", "TPIN certificate (ZRA)", "Proof of address", "Driving licence and vehicle documents (riders and drivers)"],
+        policies: { termsUrl: "https://mabala-f2d65.web.app/legal/terms.html", privacyUrl: "https://mabala-f2d65.web.app/legal/privacy.html", refundPolicyUrl: "https://mabala-f2d65.web.app/legal/refunds.html" } } };
   },
   admin_fxRates: () => ({ rates: [] }),
   admin_consolidatedReport: () => ({ id: "demo", reportingCurrency: "ZMW", totalConvertedMinor: 412_000, eventsWithoutRate: 0, truncated: false,

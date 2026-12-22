@@ -22,6 +22,7 @@ import {
 } from "./model";
 import { clearCountryCache, HOME_COUNTRY } from "./routing";
 import { LAUNCH_COUNTRIES } from "../phone";
+import { referenceProfile, STANDARD_POLICIES, suggestedKyc } from "./reference";
 
 const ip = (r: CallableRequest) => r.rawRequest?.ip;
 const str = (v: unknown, max = 200) => String(v ?? "").trim().slice(0, max);
@@ -77,6 +78,7 @@ export const admin_countryConfig = onCall(async (req) => {
     providers: { sms: [{ id: "env", name: "Beem (deployment settings)", type: "beem", status: "enabled" }, ...smsProviders],
       payments: [...(cc === HOME_COUNTRY ? [{ id: "env", name: "Lipila (deployment settings)", type: "lipila", status: "enabled" }] : []), ...payProviders] },
     health: { sms: h.env_sms ?? null, payments: h.env_payments ?? null, byProvider: h },
+    reference: { profile: referenceProfile(cc), kyc: suggestedKyc(cc), policies: STANDARD_POLICIES },
   };
 });
 
@@ -87,13 +89,25 @@ export const admin_countryProfile_save = onCall(async (req) => {
   const cc = ccOf(req.data?.code);
   const before = await countryDoc(cc);
   const d = req.data ?? {};
-  const supported = [...new Set([before.currency, ...((Array.isArray(d.supportedCurrencies) ? d.supportedCurrencies : []) as unknown[]).map((x) => str(x, 3).toUpperCase())])].filter((x) => /^[A-Z]{3}$/.test(x)).slice(0, 8);
-  const settleCur = str(d.settlement?.currency, 3).toUpperCase() || before.currency;
+  // Currency, calling code, timezone and language: what the admin typed, else what's saved, else the reference data.
+  const ref = referenceProfile(cc);
+  const currency = (str(d.currency, 3).toUpperCase() || before.currency || ref?.currency || "").toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) throw new HttpsError("invalid-argument", "Use the 3-letter currency code (e.g. ZMW).");
+  const callingCode = (() => { const t = str(d.callingCode, 6) || before.callingCode || ref?.callingCode || ""; const digits = t.replace(/\D/g, "");
+    if (!/^\d{1,4}$/.test(digits)) throw new HttpsError("invalid-argument", "Enter the calling code, e.g. +260."); return `+${digits}`; })();
+  const timezone = str(d.timezone, 60) || before.timezone || ref?.timezone || "";
+  if (!/^[A-Za-z]+\/[A-Za-z_\-\/]+$/.test(timezone)) throw new HttpsError("invalid-argument", "Enter the timezone, e.g. Africa/Lusaka.");
+  const language = (str(d.language, 10) || before.language || ref?.language || "").toLowerCase();
+  if (!/^[a-z]{2}(-[a-z]{2})?$/.test(language)) throw new HttpsError("invalid-argument", "Enter the language code, e.g. en.");
+  if (before.currency && currency !== before.currency) throw new HttpsError("failed-precondition", `The currency is ${before.currency}. Change it under Countries & tax, where its effect on prices is checked.`);
+  const supported = [...new Set([currency, ...((Array.isArray(d.supportedCurrencies) ? d.supportedCurrencies : []) as unknown[]).map((x) => str(x, 3).toUpperCase())])].filter((x) => /^[A-Z]{3}$/.test(x)).slice(0, 8);
+  const settleCur = str(d.settlement?.currency, 3).toUpperCase() || currency;
   if (!supported.includes(settleCur)) throw new HttpsError("invalid-argument", "The settlement currency must be one of the supported currencies.");
   const review = d.compliance?.legalReview ?? {};
   const reviewStatus = ["not_started", "in_progress", "approved", "rejected"].includes(review.status) ? review.status : "not_started";
   if (reviewStatus === "approved" && (str(review.reviewer).length < 3 || !num(review.dateMs))) throw new HttpsError("invalid-argument", "Record who approved the legal review and when.");
   const patch = {
+    currency, callingCode, timezone, language,
     supportedCurrencies: supported,
     settlement: { currency: settleCur, payoutDelayDays: Math.max(0, Math.min(30, int(d.settlement?.payoutDelayDays, 0))), notes: str(d.settlement?.notes, 500) },
     delivery: { enabled: d.delivery?.enabled !== false, distanceUnit: d.delivery?.distanceUnit === "mi" ? "mi" : "km", notes: str(d.delivery?.notes, 500) },
@@ -108,7 +122,7 @@ export const admin_countryProfile_save = onCall(async (req) => {
   };
   await db.doc(`countries/${cc}`).set(patch, { merge: true });
   clearCountryCache();
-  await audit(a, "country.profile_save", `countries/${cc}`, { supportedCurrencies: before.supportedCurrencies ?? null, settlement: before.settlement ?? null, compliance: before.compliance ?? null,
+  await audit(a, "country.profile_save", `countries/${cc}`, { currency: before.currency ?? null, callingCode: before.callingCode ?? null, timezone: before.timezone ?? null, language: before.language ?? null, supportedCurrencies: before.supportedCurrencies ?? null, settlement: before.settlement ?? null, compliance: before.compliance ?? null,
     policies: before.policies ?? null, signupOpen: before.signupOpen ?? null, registrationFeeMinor: before.registrationFeeMinor ?? null }, { ...patch, profileUpdatedAt: null }, ip(req));
   return { ok: true };
 });

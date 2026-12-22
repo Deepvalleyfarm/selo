@@ -132,7 +132,7 @@ export function CountryConfig({ sa, countries }: { sa: boolean; countries: any[]
         <p style={mute}>Webhooks, callbacks, refunds and reconciliation keep using each provider's existing setup (Payment & SMS providers → webhook link). There is one payment system; this only chooses which provider serves which country.</p>
       </Panel>
     </>}
-    {d && edit === "profile" && <ProfileDrawer c={c} onClose={close} />}
+    {d && edit === "profile" && <ProfileDrawer c={c} reference={d?.reference} onClose={close} />}
     {d && edit === "status" && <StatusDrawer c={c} checklist={d.checklist} onClose={close} />}
     {d && edit === "sms" && <SmsDrawer cc={cc} c={c} sms={d.sms} providers={d.providers.sms} onClose={close} />}
     {d && edit === "payments" && <PaymentsDrawer cc={cc} c={c} pay={d.payments} providers={d.providers.payments} onClose={close} />}
@@ -145,8 +145,10 @@ export function CountryConfig({ sa, countries }: { sa: boolean; countries: any[]
 
 const name = (ps: any[], id: string | null) => !id ? "—" : ps.find((p) => p.id === id)?.name ?? id;
 
-function ProfileDrawer({ c, onClose }: { c: any; onClose: () => void }) {
-  const [f, setF] = useState(() => ({ supported: csv(c.supportedCurrencies ?? [c.currency]), settleCur: c.settlement?.currency ?? c.currency, payoutDelayDays: c.settlement?.payoutDelayDays ?? 0,
+function ProfileDrawer({ c, reference, onClose }: { c: any; reference?: any; onClose: () => void }) {
+  const rp = reference?.profile ?? {};
+  const [f, setF] = useState(() => ({ callingCode: c.callingCode || rp.callingCode || "", timezone: c.timezone || rp.timezone || "", language: c.language || rp.language || "",
+    supported: csv(c.supportedCurrencies ?? [c.currency]), settleCur: c.settlement?.currency ?? c.currency, payoutDelayDays: c.settlement?.payoutDelayDays ?? 0,
     settleNotes: c.settlement?.notes ?? "", deliveryOn: c.delivery?.enabled !== false, unit: c.delivery?.distanceUnit ?? "km", kyc: (c.compliance?.kycDocuments ?? []).join("\n"),
     dataProtection: c.compliance?.dataProtection ?? "", regulatorNotes: c.compliance?.regulatorNotes ?? "", review: c.compliance?.legalReview?.status ?? "not_started",
     reviewer: c.compliance?.legalReview?.reviewer ?? "", firm: c.compliance?.legalReview?.firm ?? "", reviewDate: c.compliance?.legalReview?.dateMs ? new Date(c.compliance.legalReview.dateMs).toISOString().slice(0, 10) : "",
@@ -155,6 +157,12 @@ function ProfileDrawer({ c, onClose }: { c: any; onClose: () => void }) {
   const { busy, run, Msg } = useAction();
   const s = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
   return <Drawer title={`Profile — ${c.name}`} onClose={onClose}><div className="form">
+    <h4>Country profile</h4>
+    <p style={mute}>Currency: <b>{c.currency || rp.currency || "—"}</b> (changed under Countries &amp; tax).{(!c.callingCode || !c.timezone || !c.language) && rp.callingCode ? " Blank fields are filled from the reference data for this country; check them and save." : ""}</p>
+    <div className="field"><label htmlFor="cp-cc">Calling code</label><input id="cp-cc" placeholder="+260" value={f.callingCode} onChange={s("callingCode")} /></div>
+    <div className="field"><label htmlFor="cp-tz">Timezone</label><input id="cp-tz" placeholder="Africa/Lusaka" value={f.timezone} onChange={s("timezone")} /></div>
+    <div className="field"><label htmlFor="cp-lg">Language code</label><input id="cp-lg" placeholder="en" value={f.language} onChange={s("language")} /></div>
+    <h4>Money</h4>
     <div className="field"><label htmlFor="cp-sc">Supported currencies ({c.currency} always included)</label><input id="cp-sc" value={f.supported} onChange={s("supported")} /></div>
     <div className="field"><label htmlFor="cp-st">Settlement currency</label><input id="cp-st" value={f.settleCur} onChange={s("settleCur")} /></div>
     <div className="field"><label htmlFor="cp-pd">Payout delay (days)</label><input id="cp-pd" type="number" min={0} max={30} value={f.payoutDelayDays} onChange={s("payoutDelayDays")} /></div>
@@ -166,7 +174,8 @@ function ProfileDrawer({ c, onClose }: { c: any; onClose: () => void }) {
     {c.code !== "ZM" && <div className="field"><label htmlFor="cp-fee">Seller and agent registration fee in {c.currency} (blank = seller and agent sign-up not open yet; 0 = free)</label>
       <input id="cp-fee" value={f.fee} onChange={s("fee")} /></div>}
     {c.code === "ZM" && <p style={mute}>Zambia's registration fee is set under Configuration.</p>}
-    <div className="field"><label htmlFor="cp-kyc">KYC documents required (one per line)</label><textarea id="cp-kyc" rows={3} value={f.kyc} onChange={s("kyc")} /></div>
+    <div className="field"><label htmlFor="cp-kyc">KYC documents required (one per line)</label><textarea id="cp-kyc" rows={4} value={f.kyc} onChange={s("kyc")} /></div>
+    {reference?.kyc?.length > 0 && <button type="button" className="btn ghost" onClick={() => setF({ ...f, kyc: reference.kyc.join("\n") })}>Use the documents SeloNaChipa already collects</button>}
     <div className="field"><label htmlFor="cp-dp">Data protection notes</label><textarea id="cp-dp" rows={2} value={f.dataProtection} onChange={s("dataProtection")} /></div>
     <div className="field"><label htmlFor="cp-rn">Regulator notes</label><textarea id="cp-rn" rows={2} value={f.regulatorNotes} onChange={s("regulatorNotes")} /></div>
     <div className="field"><label htmlFor="cp-lr">Local legal review</label><select id="cp-lr" value={f.review} onChange={s("review")}>
@@ -179,7 +188,9 @@ function ProfileDrawer({ c, onClose }: { c: any; onClose: () => void }) {
     <div className="field"><label htmlFor="cp-t">Terms (https link)</label><input id="cp-t" value={f.terms} onChange={s("terms")} /></div>
     <div className="field"><label htmlFor="cp-p">Privacy policy (https link)</label><input id="cp-p" value={f.privacy} onChange={s("privacy")} /></div>
     <div className="field"><label htmlFor="cp-r">Refund policy (https link)</label><input id="cp-r" value={f.refund} onChange={s("refund")} /></div>
-    <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_countryProfile_save", { code: c.code, supportedCurrencies: list(f.supported),
+    {reference?.policies && <button type="button" className="btn ghost" onClick={() => setF({ ...f, terms: reference.policies.termsUrl, privacy: reference.policies.privacyUrl, refund: reference.policies.refundPolicyUrl })}>
+      Use SeloNaChipa's published Terms, Privacy Policy and refund page</button>}
+    <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_countryProfile_save", { code: c.code, callingCode: f.callingCode, timezone: f.timezone, language: f.language, supportedCurrencies: list(f.supported),
       settlement: { currency: f.settleCur, payoutDelayDays: Number(f.payoutDelayDays), notes: f.settleNotes }, delivery: { enabled: f.deliveryOn, distanceUnit: f.unit },
       compliance: { kycDocuments: f.kyc.split("\n").map((x: string) => x.trim()).filter(Boolean), dataProtection: f.dataProtection, regulatorNotes: f.regulatorNotes,
         legalReview: { status: f.review, reviewer: f.reviewer, firm: f.firm, dateMs: f.reviewDate ? Date.parse(f.reviewDate) : null, note: f.reviewNote } },

@@ -67,8 +67,10 @@ export const admin_country_save = onCall(async (req) => {
   };
   const ref = db.doc(`countries/${code}`);
   const before = (await ref.get()).data() ?? null;
-  const doc = { code, name: str(d.name, 60) || code, currency, precision: clampInt(d.precision, 0, 3, 2), timezone: str(d.timezone, 60) || "Africa/Lusaka",
-    callingCode: str(d.callingCode, 6), language: str(d.language, 10) || "en", tax: { mode: taxMode, ratePct, label: str(d.tax?.label, 20) } as TaxConfig,
+  // Blank calling code, timezone or language: keep what's saved, else the reference data for the country.
+  const refData = (await import("../country/reference")).referenceProfile(code);
+  const doc = { code, name: str(d.name, 60) || code, currency, precision: clampInt(d.precision, 0, 3, 2), timezone: str(d.timezone, 60) || before?.timezone || refData?.timezone || "Africa/Lusaka",
+    callingCode: str(d.callingCode, 6) || before?.callingCode || refData?.callingCode || "", language: str(d.language, 10) || before?.language || refData?.language || "en", tax: { mode: taxMode, ratePct, label: str(d.tax?.label, 20) } as TaxConfig,
     policy, status: d.status === "inactive" ? "inactive" : "active", updatedBy: a.email, updatedAt: FieldValue.serverTimestamp() };
   // A new country other than Zambia starts in planning (franchise Phase 8): nothing opens until it's configured.
   await ref.set(before || code === "ZM" ? doc : { ...doc, operatingStatus: "planning" }, { merge: true });
