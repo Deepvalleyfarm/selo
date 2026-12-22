@@ -337,7 +337,7 @@ class ScreensScreenshotTest {
         selo.Nachipa01.ui.screens.account.LegalScreen("terms") {} }
     @Test fun k3_privacy() = shot("K3-privacy-policy") { selo.Nachipa01.ui.screens.account.LegalScreen("privacy") {} }
     @Test fun k4_sellerTicks() = shot("K4-seller-terms-links") { RegistrationWizard(Role.SELLER, {}, {}, initialPage = 6) }
-    @Test fun k5_sellerShop() = shot("K5-seller-shop-location", Role.SELLER, act = { rule.onNode(androidx.compose.ui.test.hasText("Pickup point")).performScrollTo() }) {
+    @Test fun k5_sellerShop() = shot("K5-seller-shop-location", Role.SELLER, act = { rule.onNode(androidx.compose.ui.test.hasText("Shop location")).performScrollTo().performClick(); rule.waitForIdle(); rule.onNode(androidx.compose.ui.test.hasText("Pickup point")).performScrollTo() }) {
         SellerShell(rememberNavController(), "more") {} }
 
     // v7.25: automotive marketplace & car dealer module

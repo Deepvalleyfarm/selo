@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -88,6 +89,36 @@ fun AccountSettingsCard(open: (String) -> Unit, extra: List<Triple<ImageVector, 
         Triple(Icons.Outlined.Settings, "Settings") { open("menu/settings") },
         Triple(Icons.Outlined.SupportAgent, "Support" + if (replies > 0) " · $replies new" else "") { open("menu/support") },
     ), subs = listOf("Profile, wallets, addresses, parcels, rides, receipts", "PIN, security questions, notifications, safety", "Help centre, your requests, terms and policies"))
+}
+
+/** One heading in an [ExpandableMenuCard]: the row shows the title and a one-line summary; the details show only when tapped. */
+class ExpandSection(val icon: ImageVector, val title: String, val summary: String?, val tint: Color? = null, val content: @Composable ColumnScope.() -> Unit)
+
+/**
+ * Same look as [MenuCard] (Account & support), but each row opens its details underneath instead of a new screen.
+ * One section is open at a time; tapping the open heading closes it.
+ */
+@Composable
+fun ExpandableMenuCard(sections: List<ExpandSection>) {
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    SeloCard(padding = 4.dp) {
+        sections.forEachIndexed { i, sec ->
+            if (i > 0) HorizontalDivider(color = Selo.Line)
+            val isOpen = open == sec.title
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { open = if (isOpen) null else sec.title }
+                .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(sec.icon, null, tint = sec.tint ?: Selo.Red, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(sec.title, fontWeight = FontWeight.SemiBold)
+                    sec.summary?.let { Text(it, color = Selo.Mute, fontSize = 12.sp) }
+                }
+                Icon(if (isOpen) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown, if (isOpen) "Hide ${sec.title}" else "Show ${sec.title}", tint = Color(0xFFB5B5BE))
+            }
+            androidx.compose.animation.AnimatedVisibility(isOpen) {
+                Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = sec.content)
+            }
+        }
+    }
 }
 
 /** A card of single-line rows; each opens one thing. */

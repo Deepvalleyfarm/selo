@@ -249,11 +249,15 @@ private fun DocRow(label: String, key: String, a: BlueTickApplication?, photos: 
 
 /** Entry card to the blue tick (seller profile and agent home). */
 @Composable
-fun BlueTickEntryCard(agent: Boolean) {
+fun BlueTickEntryCard(agent: Boolean) = SeloCard { BlueTickEntryContent(agent) }
+
+/** The blue tick status line and explanation, for use inside a card or an expanded settings section. */
+@Composable
+fun BlueTickEntryContent(agent: Boolean) {
     val app = LocalAppState.current
     var tick by remember { mutableStateOf<selo.Nachipa01.data.model.BlueTickInfo?>(null) }
     LaunchedEffect(Unit) { tick = runCatching { app.backend.blueTick() }.getOrNull() }
-    SeloCard(Modifier.clickable { app.navRequest.value = "bluetick" }) {
+    Column(Modifier.fillMaxWidth().clickable { app.navRequest.value = "bluetick" }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val on = tick?.tickOn ?: false
             Icon(if (on) Icons.Filled.Verified else Icons.Outlined.Verified, null, tint = if (on) Color(0xFF1D9BF0) else Selo.Mute)
