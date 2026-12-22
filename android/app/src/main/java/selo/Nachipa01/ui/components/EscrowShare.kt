@@ -58,7 +58,7 @@ fun EscrowShareButtons(listingId: String, fallbackText: () -> String, onShared: 
         OutlinedButton({ go("other") }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = busy == null, shape = RoundedCornerShape(50)) {
             Icon(Icons.Outlined.ContentCopy, null); Text("  Copy payment link")
         }
-        Text("🛡️ Selo Escrow: buyers pay by mobile money, even without the app. The money is held until delivery, then paid to the seller.",
+        Text("🛡️ Selo Escrow: buyers pay by mobile money, even without the app. The money is held, paid to you when our rider collects the order, and the rider is paid when the buyer confirms delivery with their code.",
             style = MaterialTheme.typography.bodySmall)
     }
 }

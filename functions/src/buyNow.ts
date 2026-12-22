@@ -26,7 +26,7 @@ export const publicBase = () => { let t = ""; try { t = TRACKING_BASE_URL.value(
 
 export const buyLink = (base: string, listingId: string, shareId: string) => `${base}/l/${encodeURIComponent(listingId)}?buy=1&s=${encodeURIComponent(shareId)}`;
 export const shareText = (title: string, priceNgwee: number, url: string) =>
-  `${title} — K${(priceNgwee / 100).toFixed(2)} on SeloNaChipa\n🛡️ Pay safely with Selo Escrow: the seller is paid only after delivery. No app needed.\n🛒 Buy now: ${url}`;
+  `${title} — K${(priceNgwee / 100).toFixed(2)} on SeloNaChipa\n🛡️ Pay safely with Selo Escrow: your money is held until a rider collects your order. No app needed.\n🛒 Buy now: ${url}`;
 /** What the Play Store passes to the app after install, so it can open this listing's checkout. */
 export const installReferrer = (listingId: string, shareId: string | null) => `listing=${listingId}${shareId ? `&s=${shareId}` : ""}&buy=1`;
 export const playStoreUrl = (listingId: string, shareId: string | null) =>

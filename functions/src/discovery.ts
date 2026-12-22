@@ -397,7 +397,7 @@ export const listing_preview = onRequest(async (req, res) => {
   const media = `${x.videoUrl && /^https:\/\//.test(x.videoUrl) ? `<video src="${esc(x.videoUrl)}" controls playsinline${x.thumbUrl ? ` poster="${esc(x.thumbUrl)}"` : ""}></video>` : ""}${photos.map((u, i) => `<img src="${esc(u)}" alt="${esc(x.title)} photo ${i + 1}">`).join("") || (x.thumbUrl ? `<img src="${esc(x.thumbUrl)}" alt="">` : "")}`;
   res.set("Cache-Control", "public, max-age=300").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(x.title)} · ${offerTxt ?? price} | SeloNaChipa</title>
-<meta property="og:title" content="${esc(x.title)} · ${offerTxt ?? price}"><meta property="og:description" content="${esc(`${buy ? "Pay safely with Selo Escrow: the seller is paid only after delivery. " : ""}${String(x.description ?? "").slice(0, 140)}`)}">
+<meta property="og:title" content="${esc(x.title)} · ${offerTxt ?? price}"><meta property="og:description" content="${esc(`${buy ? "Pay safely with Selo Escrow: your money is held until a rider collects your order. " : ""}${String(x.description ?? "").slice(0, 140)}`)}">
 <meta property="og:site_name" content="SeloNaChipa">
 ${x.thumbUrl || photos[0] ? `<meta property="og:image" content="${esc(x.thumbUrl || photos[0])}">` : ""}<meta property="og:type" content="product">
 <style>body{margin:0;font-family:system-ui,sans-serif;background:#f5f5f5;color:#1a1a2e}main{max-width:460px;margin:0 auto;padding:16px}
@@ -410,7 +410,7 @@ a.b{display:block;text-align:center;padding:14px;border-radius:99px;font-weight:
 <p>${esc(x.sellerName)}${x.sellerVerified ? " ✓ Verified seller" : ""}${where ? ` · ${esc(where)}` : ""}</p>
 ${colours.length ? `<p><b>Colours:</b> ${colours.map((c) => `<span class="c">${esc(c)}</span>`).join("")}</p>` : ""}${sizes.length ? `<p><b>Sizes in stock:</b> ${sizes.map((z) => `<span class="c">${esc(z)}</span>`).join("")}</p>` : ""}
 <p style="white-space:pre-line">${esc(x.description)}</p>
-${d.get("status") === "live" ? `<div class="e">🛡️ <b>Pay safely with Selo Escrow.</b> Pay by mobile money; the seller is paid only after your order is delivered.</div>
+${d.get("status") === "live" ? `<div class="e">🛡️ <b>Pay safely with Selo Escrow.</b> Pay by mobile money. Your money is held until a rider collects your order from the seller; the rider is paid when you give them your delivery code.</div>
 <a class="b r" href="${esc(webBuy)}">Buy securely here — no app needed</a>` : `<p><b>This item has been sold.</b></p>`}
 <a class="b o" href="${esc(appLink)}">${buy ? "Buy in the SeloNaChipa app" : "Open in SeloNaChipa"}</a><a class="b o" href="${esc(playLink)}">Download the SeloNaChipa app</a></main>
 <script>if(/Android/i.test(navigator.userAgent))setTimeout(function(){location.href=${JSON.stringify(deep)}},300)</script></body></html>`);

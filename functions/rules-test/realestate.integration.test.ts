@@ -5,6 +5,7 @@
  * versioned configuration. Only the mobile-money provider's HTTP endpoint is stubbed (it answers "Pending");
  * success/failure arrives as the provider's callback would.
  */
+process.env.DELIVERY_CODE_SECRET = process.env.DELIVERY_CODE_SECRET || "test-delivery-code-secret-0123456789";
 process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || "demo-selo";
 process.env.LIPILA_BASE_URL = "https://lipila.test";
 process.env.LIPILA_API_KEY = "test-key";
@@ -428,6 +429,51 @@ describe("offers, transaction, instalments and escrow (Phases 3–4)", () => {
   it("reconciliation finds the settled sale balanced", async () => {
     const r = await call(AD.admin_re_reconcile, admin("finance"));
     expect(r.issues.filter((i: any) => i.id === X.txn)).toEqual([]);
+  });
+});
+
+describe("release code: seller asks, buyer's code releases (no finance approvals)", () => {
+  it("the buyer gets a code when the seller marks the sale done; wrong codes count; the buyer's code releases once", async () => {
+    const l = await publish(X.seller, { priceMinor: K(150_000) });
+    const b = await buyer("Coder");
+    const r = await call(D.re_buyNow, user(b, "BUYER", { listingId: l, plan: "TWO" }));
+    await call(D.re_agree, user(b, "BUYER", { txnId: r.txnId, accept: true }));
+    await payAll(b, r.txnId);
+    expect((await txn(r.txnId)).status).toBe("FULLY_PAID");
+    // no code before the seller has done their part
+    expect((await errOf(call(D.re_requestReleaseCode, user(X.seller, "SELLER", { txnId: r.txnId }))))?.message).toMatch(/obligations as done/);
+    await call(D.re_sellerComplete, user(X.seller, "SELLER", { txnId: r.txnId, items: D.SALE_CHECKLIST }));
+    const rc = db.doc(`propertyTxns/${r.txnId}/releaseCode/current`);
+    expect((await rc.get()).data()).toMatchObject({ used: false, locked: false, attempts: 0, issues: 1 });
+    expect(JSON.stringify((await rc.get()).data())).not.toMatch(/"code"/); // only a hash is stored
+    // as if the buyer read "482915" from their SMS: set the hash the server would have stored for it
+    const { codeSecret } = await import("../src/deliveryConfirmation"); const { hashCode } = await import("../src/parcel-rules");
+    await rc.update({ hash: hashCode(codeSecret(), `property:${r.txnId}`, "482915") });
+    expect((await errOf(call(D.re_releaseWithCode, user(b, "BUYER", { txnId: r.txnId, code: "482915" }))))?.code).toBe("permission-denied"); // sellers only
+    expect((await errOf(call(D.re_releaseWithCode, user(X.seller, "SELLER", { txnId: r.txnId, code: "111222" }))))?.message).toMatch(/Wrong code\. 4 tries left/);
+    expect((await txn(r.txnId)).status).toBe("COMPLETION_PENDING"); // still held
+    const before = await earnings(X.seller);
+    await call(D.re_releaseWithCode, user(X.seller, "SELLER", { txnId: r.txnId, code: "482915" }));
+    const t = await txn(r.txnId);
+    expect(t.status).toBe("SETTLED");
+    expect(t.buyerConfirmedBy).toBe("release_code");
+    expect((await earnings(X.seller)) - before).toBe(t.settlement.sellerNetMinor);
+    expect(balance(await ledger(r.txnId))).toBe(0);
+    expect((await rc.get()).get("used")).toBe(true);
+    expect((await errOf(call(D.re_releaseWithCode, user(X.seller, "SELLER", { txnId: r.txnId, code: "482915" }))))?.message).toMatch(/isn't waiting/);
+  });
+  it("five wrong codes lock it for review; the money stays in escrow", async () => {
+    const l = await publish(X.seller, { priceMinor: K(120_000) });
+    const b = await buyer("Locker");
+    const r = await call(D.re_buyNow, user(b, "BUYER", { listingId: l, plan: "TWO" }));
+    await call(D.re_agree, user(b, "BUYER", { txnId: r.txnId, accept: true }));
+    await payAll(b, r.txnId);
+    await call(D.re_sellerComplete, user(X.seller, "SELLER", { txnId: r.txnId, items: D.SALE_CHECKLIST }));
+    for (let i = 0; i < 4; i++) await errOf(call(D.re_releaseWithCode, user(X.seller, "SELLER", { txnId: r.txnId, code: "135792" })));
+    expect((await errOf(call(D.re_releaseWithCode, user(X.seller, "SELLER", { txnId: r.txnId, code: "135792" }))))?.message).toMatch(/now locked/);
+    expect((await errOf(call(D.re_requestReleaseCode, user(X.seller, "SELLER", { txnId: r.txnId }))))?.message).toMatch(/locked/);
+    expect((await txn(r.txnId)).status).toBe("COMPLETION_PENDING");
+    expect((await db.doc(`escrow_releases/property_${r.txnId}`).get()).exists).toBe(false);
   });
 });
 

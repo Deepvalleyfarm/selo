@@ -14,7 +14,9 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions/v2";
 import { onCall } from "../activity";
-import { db } from "../config";
+import { DELIVERY_CODE_SECRET, LIPILA_API_KEY, SMS_SECRETS, db } from "../config";
+/** Release-code callables read the delivery-code secret (hashing) and send SMS. */
+const CODE = { secrets: [...SMS_SECRETS, LIPILA_API_KEY, DELIVERY_CODE_SECRET] };
 import { collectionFailureReason, network, operatorLabel } from "../domain";
 import { disburse } from "../escrow";
 import { writeLedger } from "../ledger";
@@ -551,7 +553,7 @@ export const re_cancel = onCall(PAY, async (req) => {
 /* ================================================================== completion */
 
 /** Seller: transfer obligations done (checklist + optional documents) → the buyer is asked to confirm. */
-export const re_sellerComplete = onCall(async (req) => {
+export const re_sellerComplete = onCall(CODE, async (req) => {
   const { uid } = requireUser(req, "SELLER");
   const id = idOf(req.data?.txnId, "transaction");
   const items = ((req.data?.items ?? []) as unknown[]).map((x) => text(x, 120)).filter(Boolean).slice(0, 12);
@@ -565,6 +567,8 @@ export const re_sellerComplete = onCall(async (req) => {
     return t;
   });
   await notify(t.buyerUid, "Please confirm completion", `${t.sellerName} says the transfer obligations for ${t.listingTitle} are done. Check, then confirm in the app — or report a problem. Money stays held until you do.`, "RE_TXN", dl(id)).catch(() => undefined);
+  // Sales: the buyer gets the release code now; they give it to the seller only once satisfied (re_releaseWithCode).
+  if (t.kind === "SALE") await issueReleaseCode(id, uid).catch((e) => logger.warn("re release code", id, String(e)));
   return { ok: true };
 });
 
@@ -981,6 +985,8 @@ export const re_txn = onCall(async (req) => {
     if (["SETTLED", "PARTLY_REFUNDED", "ENDED"].includes(t.status)) actions.push("REVIEW");
   } else {
     if (t.status === "FULLY_PAID" && t.kind !== "RENTAL") actions.push("MARK_COMPLETE");
+    // Sales: the seller asks for release and enters the buyer's release code.
+    if (t.status === "COMPLETION_PENDING" && t.kind === "SALE") actions.push("ENTER_RELEASE_CODE");
     if (t.status === "ACTIVE_TENANCY") actions.push("PROPOSE_DEPOSIT_RETURN");
   }
   if (PAYABLE.includes(t.status)) actions.push("CANCEL");
@@ -1180,3 +1186,100 @@ export async function reTick(t = now()) {
   await db.doc("reStats/scheduler").set({ lastRunAtMs: t, last: out }, { merge: true });
   return out;
 }
+
+/* ================================================================== release code (seller requests, buyer's code releases) */
+
+/**
+ * Property sale release with the buyer's code — the same rule as cars:
+ *   1. the seller has done their part and asks for release (re_sellerComplete, or re_requestReleaseCode to resend);
+ *   2. a 6-digit release code goes to the buyer by SMS and in the app; the buyer checks the property and documents;
+ *   3. only if satisfied, the buyer gives the code to the seller, who enters it (re_releaseWithCode);
+ *   4. a valid code releases the money from escrow to the seller's Selo Ledger at once (settleTxn, exactly once).
+ * The existing safeguards still apply (paid in full, no dispute or hold, escrow arrangement confirmed, seller not
+ * restricted). Wrong codes count; after 5 the code locks for SeloNaChipa to review. Only a hash is stored.
+ */
+const REL_MAX_ATTEMPTS = 5, REL_EXPIRY_HOURS = 72, REL_MAX_ISSUES = 6;
+const relRef = (id: string) => db.doc(`propertyTxns/${id}/releaseCode/current`);
+async function relHash(id: string, code: string) {
+  const [{ codeSecret }, { hashCode }] = await Promise.all([import("../deliveryConfirmation"), import("../parcel-rules")]);
+  return hashCode(codeSecret(), `property:${id}`, code);
+}
+
+export async function issueReleaseCode(id: string, by: string) {
+  const { newCode6 } = await import("../auto/commerce");
+  const code = newCode6();
+  const hash = await relHash(id, code);
+  const t = await db.runTransaction(async (tx) => {
+    const [ts, cs] = await Promise.all([tx.get(R.txn(id)), tx.get(relRef(id))]);
+    const t = ts.data(), cur = cs.data();
+    if (!t) throw new HttpsError("not-found", "Transaction not found.");
+    if (t.kind !== "SALE") throw new HttpsError("failed-precondition", "Release codes are for property sales.");
+    if (t.status !== "COMPLETION_PENDING") throw new HttpsError("failed-precondition", "Mark your obligations as done first; then the buyer gets the release code.");
+    if (cur?.locked) throw new HttpsError("failed-precondition", "The release code is locked after too many wrong tries. SeloNaChipa support will review it.");
+    if ((cur?.issues ?? 0) >= REL_MAX_ISSUES) throw new HttpsError("resource-exhausted", "No more codes can be sent for this sale. Contact support.");
+    tx.set(relRef(id), { hash, expiresAtMs: now() + REL_EXPIRY_HOURS * 3_600_000, attempts: 0, locked: false, used: false, issues: (cur?.issues ?? 0) + 1, issuedAtMs: now(), buyerUid: t.buyerUid });
+    timeline(tx, id, "RELEASE_CODE_ISSUED", by);
+    return t;
+  });
+  if (t.buyerMsisdn) {
+    const { sendSms } = await import("../sms");
+    await sendSms(t.buyerMsisdn, `SeloNaChipa: your release code for ${t.listingTitle} is ${code}. Give it to the seller ONLY after you have checked the property and documents and are satisfied. It releases your money from escrow.`,
+      { eventType: "property_release_code", referenceId: id, sensitive: true }).catch(() => undefined);
+  }
+  await notify(t.buyerUid, "Your release code", `${t.sellerName} asked for payment for ${t.listingTitle}. Check the property first; give your code (sent by SMS) only if you're satisfied.`, "RE_RELEASE_CODE").catch(() => undefined);
+  return { ok: true, expiresInHours: REL_EXPIRY_HOURS };
+}
+
+/** Seller: send the buyer's release code (again). */
+export const re_requestReleaseCode = onCall(CODE, async (req) => {
+  const { uid } = requireUser(req, "SELLER");
+  const id = idOf(req.data?.txnId, "transaction");
+  const t = await loadTxn(id);
+  if (t.sellerUid !== uid) throw new HttpsError("not-found", "Transaction not found.");
+  return issueReleaseCode(id, uid);
+});
+
+/** Seller enters the buyer's code: a valid code releases the money from escrow to the seller. */
+export const re_releaseWithCode = onCall(CODE, async (req) => {
+  const { uid } = requireUser(req, "SELLER");
+  const id = idOf(req.data?.txnId, "transaction");
+  const code = String(req.data?.code ?? "").replace(/\D/g, "");
+  if (code.length !== 6) throw new HttpsError("invalid-argument", "Enter the buyer's 6-digit release code.");
+  const hash = await relHash(id, code);
+  const cfg = await reConfig();
+  const r = await db.runTransaction(async (tx) => {
+    const [ts, cs] = await Promise.all([tx.get(R.txn(id)), tx.get(relRef(id))]);
+    const t = ts.data(), k = cs.data();
+    if (!t || t.sellerUid !== uid) throw new HttpsError("not-found", "Transaction not found.");
+    if (t.status !== "COMPLETION_PENDING") return { ok: false as const, error: "This sale isn't waiting for a release code." };
+    const s = (await tx.get(R.seller(t.sellerUid))).data();
+    const c = countryCfg(cfg, t.countryCode);
+    // Every safeguard except the buyer's confirmation, which the code itself is.
+    const probs = releaseProblems({ status: "BUYER_CONFIRMED", receivedMinor: t.receivedMinor ?? 0, priceMinor: t.priceMinor, disputeOpen: t.disputeOpen, hold: t.hold, buyerConfirmedAtMs: now(),
+      escrowConfirmed: c.escrow.confirmed, sellerStatus: s?.status ?? "", kind: t.kind });
+    if (probs.length) return { ok: false as const, error: probs.map((p) => RELEASE_HELP[p] ?? p).join(" ") };
+    if (!k || k.used) return { ok: false as const, error: "There's no active release code. Tap 'Send code to buyer'." };
+    if (k.locked) return { ok: false as const, error: "The code is locked after too many wrong tries. SeloNaChipa support will review this sale." };
+    if (k.expiresAtMs < now()) return { ok: false as const, error: "The code has expired. Tap 'Send code to buyer' for a new one." };
+    const { timingSafeEqual } = await import("node:crypto");
+    const same = Buffer.from(k.hash).length === Buffer.from(hash).length && timingSafeEqual(Buffer.from(k.hash), Buffer.from(hash));
+    if (!same) {
+      const attempts = (k.attempts ?? 0) + 1, locked = attempts >= REL_MAX_ATTEMPTS;
+      tx.update(cs.ref, { attempts, locked, lastWrongAtMs: now() });
+      timeline(tx, id, locked ? "RELEASE_CODE_LOCKED" : "RELEASE_CODE_WRONG", uid, { attempts });
+      return { ok: false as const, locked, error: locked ? "Wrong code. The code is now locked and SeloNaChipa will review this sale." : `Wrong code. ${REL_MAX_ATTEMPTS - attempts} ${REL_MAX_ATTEMPTS - attempts === 1 ? "try" : "tries"} left.` };
+    }
+    tx.update(cs.ref, { used: true, usedAtMs: now() });
+    move(tx, id, t.status, "BUYER_CONFIRMED", { buyerConfirmedAtMs: now(), buyerConfirmedBy: "release_code" }, uid, "BUYER_RELEASE_CODE");
+    return { ok: true as const, t };
+  });
+  if (!r.ok) {
+    if ((r as any).locked) { const t = await loadTxn(id); await notify(t.buyerUid, "Release code locked", "The seller entered a wrong code too many times. Your money stays in escrow; SeloNaChipa will contact you.", "RE_CODE_LOCKED").catch(() => undefined); }
+    throw new HttpsError("failed-precondition", r.error);
+  }
+  await settleTxn(id, uid, { note: "released with the buyer's code" });
+  const t = await loadTxn(id);
+  await notify(t.buyerUid, "Payment released", `Your payment for ${t.listingTitle} has been released to ${t.sellerName}. Congratulations!`, "RE_SETTLED").catch(() => undefined);
+  await notify(t.sellerUid, "Payment released", `The buyer's code was accepted. Your proceeds for ${t.listingTitle} are in your Selo Ledger.`, "RE_SETTLED").catch(() => undefined);
+  return { ok: true };
+});

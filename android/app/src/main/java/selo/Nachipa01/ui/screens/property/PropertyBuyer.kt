@@ -449,7 +449,7 @@ fun PropertyOfferNewScreen(listingId: String, buyNow: Boolean, onBack: () -> Uni
         RadioCard(plan == "FULL", "One payment", "Pay in full through the app (several mobile money payments if needed)") { plan = "FULL" }
         RadioCard(plan == "TWO", "Two parts · 50% / 50%", "Second part about a month later") { plan = "TWO" }
         RadioCard(plan == "FOUR", "Four parts · 20 / 30 / 30 / 20%", "First 20% reserves the property; the rest monthly") { plan = "FOUR" }
-        NoteBox("Each payment goes into protected escrow, not to the seller. The seller is paid only after you confirm the transfer is complete and SeloNaChipa reviews the release.", Tone.OK, Icons.Outlined.Lock)
+        NoteBox("Each payment goes into protected escrow, not to the seller. The seller is paid only when you give them your release code, after you've checked the property and documents and are satisfied.", Tone.OK, Icons.Outlined.Lock)
         if (buyNow && r["paymentsEnabled"] != true) NoteBox("Buy now needs in-app payments, which aren't switched on in this country yet. Make an offer instead.", Tone.WARN)
         if (buyNow) PrimaryButton("Buy at ${r["priceText"]}", loading = act.busy, enabled = r["paymentsEnabled"] == true) {
             act.run("re_buyNow", mapOf("listingId" to listingId, "plan" to plan)) { x -> x["txnId"]?.str()?.let { open("propertyDeal/$it") } } }
@@ -553,10 +553,21 @@ fun PropertyDealScreen(id: String, onBack: () -> Unit, open: (String) -> Unit) {
         if ("MARK_COMPLETE" in actions) SeloCard {
             SectionLabel("Complete the transfer"); Sub("Tick what you've done. The buyer then checks and confirms.")
             r["checklists"].mp()["seller"].ls().forEach { c -> CheckRow(c in checks, { if (it) checks.add(c) else checks.remove(c) }, c) }
-            PrimaryButton("Mark as complete", loading = act.busy, enabled = checks.size >= 3, whyDisabled = "Tick at least three items.") { act.run("re_sellerComplete", mapOf("txnId" to id, "items" to checks.toList()), "Sent to the buyer to confirm.") { tick++ } }
+            PrimaryButton("Mark as complete and request payment", loading = act.busy, enabled = checks.size >= 3, whyDisabled = "Tick at least three items.") {
+                act.run("re_sellerComplete", mapOf("txnId" to id, "items" to checks.toList()), "The buyer has been sent a release code. Ask for it once they've checked the property.") { tick++ } }
+        }
+        // Sales: the buyer checks the property; if satisfied they give the seller the release code, which releases the money.
+        if ("ENTER_RELEASE_CODE" in actions) SeloCard {
+            var relCode by remember(id) { mutableStateOf("") }
+            SectionLabel("Get paid: enter the buyer's release code")
+            Sub("We sent the buyer a 6-digit release code by SMS. When they've checked the property and documents and are satisfied, they give you the code. Enter it here and the money is released from escrow to your Selo Ledger at once.")
+            SeloField("Buyer's release code", relCode, { relCode = it.filter(Char::isDigit).take(6) }, keyboard = KeyboardType.Number)
+            PrimaryButton("Release payment", loading = act.busy, enabled = relCode.length == 6, whyDisabled = "Enter the 6-digit code from the buyer.") {
+                act.run("re_releaseWithCode", mapOf("txnId" to id, "code" to relCode), "Payment released to your Selo Ledger.") { relCode = ""; tick++ } }
+            OutlineButton("Send code to buyer again") { act.run("re_requestReleaseCode", mapOf("txnId" to id), "A new release code was sent to the buyer.") { tick++ } }
         }
         if ("CONFIRM_COMPLETE" in actions) SeloCard {
-            SectionLabel("Confirm completion"); Sub("Only confirm when you have what you paid for. If anything is wrong, report a problem instead — the money stays held.")
+            SectionLabel("Confirm completion"); Sub(if (t["kind"].str() == "SALE") "We've sent you a release code by SMS. Check the property and documents. Only if you're satisfied, give the code to the seller: it releases your money to them. If anything is wrong, report a problem instead — the money stays held." else "Only confirm when you have what you paid for. If anything is wrong, report a problem instead — the money stays held.")
             r["checklists"].mp()["buyer"].ls().forEach { c -> CheckRow(c in checks, { if (it) checks.add(c) else checks.remove(c) }, c) }
             PrimaryButton("Confirm completion", loading = act.busy, enabled = checks.size == r["checklists"].mp()["buyer"].ls().size, whyDisabled = "Tick each item.") {
                 act.run("re_confirmComplete", mapOf("txnId" to id, "confirm" to true, "checks" to checks.toList()), "Confirmed. SeloNaChipa now reviews the release.") { tick++ } }

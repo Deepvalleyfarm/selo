@@ -5,7 +5,7 @@ describe("WhatsApp Buy now links", () => {
   it("share link carries the buy intent and share id", () =>
     expect(buyLink("https://mabala-f2d65.web.app", "L1", "abcDEF123")).toBe("https://mabala-f2d65.web.app/l/L1?buy=1&s=abcDEF123"));
   it("WhatsApp text: title, price, Selo Escrow, Buy now link", () =>
-    expect(shareText("Tomatoes 5 kg", 8000, "https://x/l/L1?buy=1&s=a")).toBe("Tomatoes 5 kg — K80.00 on SeloNaChipa\n🛡️ Pay safely with Selo Escrow: the seller is paid only after delivery. No app needed.\n🛒 Buy now: https://x/l/L1?buy=1&s=a"));
+    expect(shareText("Tomatoes 5 kg", 8000, "https://x/l/L1?buy=1&s=a")).toBe("Tomatoes 5 kg — K80.00 on SeloNaChipa\n🛡️ Pay safely with Selo Escrow: your money is held until a rider collects your order. No app needed.\n🛒 Buy now: https://x/l/L1?buy=1&s=a"));
   it("install referrer lets the app reopen this listing's checkout after install", () => {
     expect(installReferrer("L1", "abcDEF123")).toBe("listing=L1&s=abcDEF123&buy=1");
     expect(playStoreUrl("L1", null)).toBe("https://play.google.com/store/apps/details?id=selo.Nachipa01&referrer=listing%3DL1%26buy%3D1");

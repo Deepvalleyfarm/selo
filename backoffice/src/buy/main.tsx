@@ -36,8 +36,8 @@ const money = (minor: number, cur = "ZMW") => `${cur === "ZMW" ? "K" : `${cur} `
 const errText = (e: any) => String(e?.message ?? e ?? "Something went wrong.").replace(/^FirebaseError:\s*/, "");
 
 const STATES: [string, string][] = [["INITIATED", "Approve the payment on your phone"], ["ESCROW_LOCKED", "Paid — your money is held safely in Selo Escrow"],
-  ["RIDER_ASSIGNED", "A rider is collecting your order"], ["PICKED_UP", "On the way to you"], ["AWAITING_DELIVERY_CODE", "Rider has arrived — give them the code we sent you by SMS"],
-  ["DELIVERED", "Delivered — the seller is paid now"]];
+  ["RIDER_ASSIGNED", "A rider is collecting your order"], ["PICKED_UP", "Collected from the seller (the seller is paid now) — on the way to you"], ["AWAITING_DELIVERY_CODE", "Rider has arrived — give them the code we sent you by SMS"],
+  ["DELIVERED", "Delivered — thank you!"]];
 const ORDER = ["INITIATED", "ESCROW_LOCKED", "BROADCASTING", "RIDER_ASSIGNED", "PICKED_UP", "IN_TRANSIT", "AWAITING_DELIVERY_CODE", "DELIVERED", "COMPLETED"];
 
 function App() {
@@ -78,7 +78,7 @@ function App() {
       </div>}
       <div className="card"><p style={{ margin: 0, whiteSpace: "pre-line" }}>{p.description}</p></div>
       <label>Quantity</label><input type="number" min={1} max={20} value={qty} onChange={(e) => setQty(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} />
-      <div className="escrow card"><span aria-hidden>🛡️</span><span><b>Pay safely with Selo Escrow.</b> You pay by mobile money; we hold the money and pay the seller only after your order is delivered and you give the rider your delivery code.</span></div>
+      <div className="escrow card"><span aria-hidden>🛡️</span><span><b>Pay safely with Selo Escrow.</b> You pay by mobile money and we hold it. The seller is paid when our rider collects your order from them; the rider is paid when you give them your delivery code.</span></div>
       <button className="btn" disabled={!p.inStock || (hasVariants && !variant)} onClick={() => setStep("phone")}>{!p.inStock ? "Sold out" : hasVariants && !variant ? "Choose a size" : "Buy securely"}</button>
     </>}
 
@@ -122,7 +122,7 @@ function App() {
       <div className="row"><span>{p.title}{variant ? ` · ${[variant.colour, variant.size].filter(Boolean).join(" / ")}` : ""} × {qty}</span><span>{money(quote.goodsNgwee, p.currency)}</span></div>
       <div className="row"><span>Delivery</span><span>{money(quote.deliveryNgwee, p.currency)}</span></div>
       <div className="row total"><span>Total</span><span>{money(quote.totalNgwee ?? quote.goodsNgwee + quote.deliveryNgwee, p.currency)}</span></div>
-      <div className="escrow" style={{ marginTop: 10 }}><span aria-hidden>🛡️</span><span>Held in Selo Escrow until delivery. If the order is cancelled or not delivered, you're refunded.</span></div>
+      <div className="escrow" style={{ marginTop: 10 }}><span aria-hidden>🛡️</span><span>Held in Selo Escrow until our rider collects your order from the seller. If the seller cancels or the order isn't collected, you're refunded.</span></div>
       <button className="btn" disabled={busy} onClick={() => run(async () => {
         const r = await call("order_create", { items, walletMsisdn: wallet || phone, dropoff: address, ...(geo ? { dropoffGeo: geo } : {}), expectedDeliveryNgwee: quote.deliveryNgwee, shareId });
         setOrderId(r.orderId); setStep("order"); })}>Pay {money(quote.totalNgwee ?? quote.goodsNgwee + quote.deliveryNgwee, p.currency)} with mobile money</button>
