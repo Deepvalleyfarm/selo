@@ -379,19 +379,35 @@ export const listing_preview = onRequest(async (req, res) => {
   const deep = `selonachipa://listing/${id}${buy ? `?buy=1${shareId ? `&s=${shareId}` : ""}` : ""}`;
   const appLink = androidIntentUrl(id, shareId);
   const playLink = playStoreUrl(id, shareId);
+  // Selo Escrow: the product as posted (photos or video, sizes and colours in stock, location) and a web checkout that
+  // needs no app (/buy/{id}); the app link stays for people who have it.
+  const photos = ((x.photoUrls ?? []) as string[]).filter((u) => /^https:\/\//.test(u)).slice(0, 8);
+  const inStock = (Array.isArray(x.variants) ? x.variants : []).filter((v: any) => Number(v.stock ?? 0) > 0);
+  const sizes = [...new Set(inStock.map((v: any) => String(v.size)))], colours = [...new Set(inStock.map((v: any) => String(v.colour ?? "")).filter(Boolean))];
+  const offer = Math.max(0, Math.round((x.priceNgwee ?? 0) * (1 - (x.discountPct ?? 0) / 100) - (x.discountNgwee ?? 0)));
+  const offerTxt = offer < (x.priceNgwee ?? 0) ? `K ${(offer / 100).toLocaleString("en-ZM", { minimumFractionDigits: 2 })}` : null;
+  const where = [x.location, x.district, x.province].filter(Boolean).join(", ");
+  const webBuy = `/buy/${encodeURIComponent(id)}${shareId ? `?s=${encodeURIComponent(shareId)}` : ""}`;
+  const media = `${x.videoUrl && /^https:\/\//.test(x.videoUrl) ? `<video src="${esc(x.videoUrl)}" controls playsinline${x.thumbUrl ? ` poster="${esc(x.thumbUrl)}"` : ""}></video>` : ""}${photos.map((u, i) => `<img src="${esc(u)}" alt="${esc(x.title)} photo ${i + 1}">`).join("") || (x.thumbUrl ? `<img src="${esc(x.thumbUrl)}" alt="">` : "")}`;
   res.set("Cache-Control", "public, max-age=300").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(x.title)} · ${price} | SeloNaChipa</title>
-<meta property="og:title" content="${esc(x.title)} · ${price}"><meta property="og:description" content="${esc(buy ? `Buy now on SeloNaChipa. ${String(x.description ?? "").slice(0, 120)}` : String(x.description ?? "").slice(0, 160))}">
+<title>${esc(x.title)} · ${offerTxt ?? price} | SeloNaChipa</title>
+<meta property="og:title" content="${esc(x.title)} · ${offerTxt ?? price}"><meta property="og:description" content="${esc(`${buy ? "Pay safely with Selo Escrow: the seller is paid only after delivery. " : ""}${String(x.description ?? "").slice(0, 140)}`)}">
 <meta property="og:site_name" content="SeloNaChipa">
-${x.thumbUrl ? `<meta property="og:image" content="${esc(x.thumbUrl)}">` : ""}<meta property="og:type" content="product">
+${x.thumbUrl || photos[0] ? `<meta property="og:image" content="${esc(x.thumbUrl || photos[0])}">` : ""}<meta property="og:type" content="product">
 <style>body{margin:0;font-family:system-ui,sans-serif;background:#f5f5f5;color:#1a1a2e}main{max-width:460px;margin:0 auto;padding:16px}
-img{width:100%;border-radius:16px;aspect-ratio:4/5;object-fit:contain;object-position:center;background:#f4f4f6}h1{font-size:20px;margin:14px 0 4px}.p{color:#CC0023;font-size:24px;font-weight:800}
+.g{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory}.g img,.g video{flex:0 0 100%;scroll-snap-align:center;width:100%;border-radius:16px;aspect-ratio:4/5;object-fit:contain;object-position:center;background:#111}
+h1{font-size:20px;margin:14px 0 4px}.p{color:#CC0023;font-size:24px;font-weight:800}.was{color:#777;text-decoration:line-through;margin-left:8px}
+.c{display:inline-block;border:1.5px solid #ddd;border-radius:99px;padding:4px 10px;margin:2px;font-weight:600;font-size:14px;background:#fff}
+.e{background:#ecfdf5;color:#065f46;border-radius:12px;padding:10px 12px;font-size:14px;margin-top:12px}
 a.b{display:block;text-align:center;padding:14px;border-radius:99px;font-weight:800;text-decoration:none;margin-top:12px}.r{background:#CC0023;color:#fff}.o{border:1.5px solid #CC0023;color:#CC0023}</style></head>
-<body><main>${x.thumbUrl ? `<img src="${esc(x.thumbUrl)}" alt="">` : ""}<h1>${esc(x.title)}</h1><div class="p">${price}</div>
-<p>${esc(x.sellerName)} · ${esc(x.district || x.province || "")}</p><p>${esc(x.description)}</p>
-<a class="b r" href="${esc(appLink)}">${buy ? "Buy now in the app" : "Open in SeloNaChipa"}</a><a class="b o" href="${esc(playLink)}">Download the SeloNaChipa app</a>
-<p style="color:#666;font-size:13px">Checkout happens in the SeloNaChipa app: you'll log in or create an account, then go straight to paying for this item with mobile money.</p></main>
-<script>setTimeout(function(){location.href=${JSON.stringify(deep)}},300)</script></body></html>`);
+<body><main><div class="g">${media}</div><h1>${esc(x.title)}</h1><div><span class="p">${offerTxt ?? price}</span>${offerTxt ? `<span class="was">${price}</span>` : ""}</div>
+<p>${esc(x.sellerName)}${x.sellerVerified ? " ✓ Verified seller" : ""}${where ? ` · ${esc(where)}` : ""}</p>
+${colours.length ? `<p><b>Colours:</b> ${colours.map((c) => `<span class="c">${esc(c)}</span>`).join("")}</p>` : ""}${sizes.length ? `<p><b>Sizes in stock:</b> ${sizes.map((z) => `<span class="c">${esc(z)}</span>`).join("")}</p>` : ""}
+<p style="white-space:pre-line">${esc(x.description)}</p>
+${d.get("status") === "live" ? `<div class="e">🛡️ <b>Pay safely with Selo Escrow.</b> Pay by mobile money; the seller is paid only after your order is delivered.</div>
+<a class="b r" href="${esc(webBuy)}">Buy securely here — no app needed</a>` : `<p><b>This item has been sold.</b></p>`}
+<a class="b o" href="${esc(appLink)}">${buy ? "Buy in the SeloNaChipa app" : "Open in SeloNaChipa"}</a><a class="b o" href="${esc(playLink)}">Download the SeloNaChipa app</a></main>
+<script>if(/Android/i.test(navigator.userAgent))setTimeout(function(){location.href=${JSON.stringify(deep)}},300)</script></body></html>`);
 });
 
 /* ------------------------------------------------------------- listing lifecycle */

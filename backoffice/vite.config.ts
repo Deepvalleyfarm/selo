@@ -6,4 +6,4 @@ import { resolve } from "node:path";
 // restaurant headquarters portal (merchant/index.html, at /merchant and on restaurant subdomains).
 // server.fs.allow: the banner template catalogue is shared with the server (functions/src/banners/templates.json).
 export default defineConfig({ plugins: [react()], server: { fs: { allow: [".."] } }, build: { sourcemap: false, chunkSizeWarningLimit: 900,
-  rollupOptions: { input: { main: resolve(__dirname, "index.html"), developers: resolve(__dirname, "developers.html"), merchant: resolve(__dirname, "merchant/index.html"), business: resolve(__dirname, "business/index.html") } } } });
+  rollupOptions: { input: { main: resolve(__dirname, "index.html"), developers: resolve(__dirname, "developers.html"), merchant: resolve(__dirname, "merchant/index.html"), business: resolve(__dirname, "business/index.html"), buy: resolve(__dirname, "buy/index.html") } } } });

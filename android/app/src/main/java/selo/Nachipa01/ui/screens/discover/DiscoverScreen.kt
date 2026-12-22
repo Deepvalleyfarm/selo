@@ -230,23 +230,8 @@ private fun ShareSheet(l: Listing, onShared: (String) -> Unit) {
         scope.launch { runCatching { app.backend.shareToUser(l.id, phone) }.onSuccess { onShared("inapp") }.onFailure { err = it.message }; busy = false }
     }
     HorizontalDivider(color = Selo.Line)
-    Button({
-        // Tracked "Buy now" link (credited to whoever shares it); falls back to a plain buy link offline.
-        scope.launch {
-            val text = runCatching { app.backend.createShareLink(l.id).second }.getOrElse {
-                "${l.title} — ${Fees.formatK(l.offerPriceNgwee)} on SeloNaChipa\n🛒 Buy now: ${shareUrl(l.id)}?buy=1"
-            }
-            val wa = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text); setPackage("com.whatsapp") }
-            val waBiz = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text); setPackage("com.whatsapp.w4b") }
-            runCatching { ctx.startActivity(wa) }.recoverCatching { ctx.startActivity(waBiz) }.onFailure {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/?text=" + Uri.encode(text))))
-            }
-            onShared("whatsapp")
-        }
-    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(50), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366))) {
-        Icon(Icons.Outlined.Chat, null); Text("  Share on WhatsApp", fontWeight = FontWeight.ExtraBold)
-    }
-    Sub("WhatsApp gets the title, price, the product photo and a Buy now link. It opens checkout in SeloNaChipa (after log in or sign-up), or the download page if the app isn't installed.")
+    // Tracked Selo Escrow payment link (credited to whoever shares it); falls back to a plain buy link offline.
+    selo.Nachipa01.ui.components.EscrowShareButtons(l.id, { "${l.title} — ${Fees.formatK(l.offerPriceNgwee)} on SeloNaChipa\n🛒 Buy now: ${shareUrl(l.id)}?buy=1" }) { onShared(it) }
 }
 
 @Composable

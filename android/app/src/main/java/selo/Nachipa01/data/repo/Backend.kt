@@ -186,7 +186,7 @@ interface Backend {
     suspend fun setFollow(sellerUid: String, follow: Boolean)
     suspend fun shareToUser(listingId: String, phone: String)
     /** Tracked WhatsApp "Buy now" link for a live listing: returns the link and the ready-to-send WhatsApp text. */
-    suspend fun createShareLink(listingId: String): Pair<String, String>
+    suspend fun createShareLink(listingId: String, channel: String = "whatsapp"): Pair<String, String>
     suspend fun setLeadConsent(consent: Boolean, ageBand: String?)
 
     // seller v6.1

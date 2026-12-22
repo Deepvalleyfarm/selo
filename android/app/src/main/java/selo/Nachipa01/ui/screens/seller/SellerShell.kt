@@ -220,6 +220,7 @@ private fun ListingManager(d: SellerDashboard, onPromote: (String, String) -> Un
     var sizing by remember { mutableStateOf<SellerListingCard?>(null) }
     var styling by remember { mutableStateOf<SellerListingCard?>(null) }
     var collections by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf<SellerListingCard?>(null) }
     var confirmDelete by remember { mutableStateOf<SellerListingCard?>(null) }
     var msg by remember { mutableStateOf<String?>(null) }
     fun act(action: String, ids: List<String>?, done: String) = scope.launch {
@@ -251,6 +252,7 @@ private fun ListingManager(d: SellerDashboard, onPromote: (String, String) -> Un
                 QuickLink("Edit") { editing = c }
                 QuickLink("Sizes") { sizing = c }
                 QuickLink("Fashion AI") { styling = c }
+                if (c.status == "live") QuickLink("Share & get paid") { sharing = c }
                 if (c.status == "live") QuickLink("Pause") { act("pause", listOf(c.id), "Paused") }
                 if (c.status == "paused") QuickLink("Resume") { act("resume", listOf(c.id), "Live again") }
                 if (c.status in listOf("live", "paused")) QuickLink("Mark sold") { act("sold", listOf(c.id), "Marked as sold") }
@@ -266,6 +268,12 @@ private fun ListingManager(d: SellerDashboard, onPromote: (String, String) -> Un
         }
     }
     if (collections) CollectionsScreen(d.listings) { collections = false }
+    sharing?.let { c ->
+        androidx.compose.material3.AlertDialog({ sharing = null }, confirmButton = { androidx.compose.material3.TextButton({ sharing = null }) { Text("Close") } },
+            title = { Text("Share with Selo Escrow", fontWeight = FontWeight.Bold) },
+            text = { Column { Text(c.title, color = Selo.Mute, fontSize = 13.sp); Spacer(Modifier.height(10.dp))
+                selo.Nachipa01.ui.components.EscrowShareButtons(c.id, { "${c.title} — ${Fees.formatK(c.priceNgwee)} on SeloNaChipa" }) { msg = "Shared. You'll see clicks and orders from this link." } } })
+    }
     styling?.let { c -> FashionStudioScreen(c.id, { styling = null }) { m -> msg = m; styling = null; onChanged() } }
     sizing?.let { c -> VariantEditor(c.id, c.title, { sizing = null }) { m -> msg = m; sizing = null; onChanged() } }
     editing?.let { c -> EditListingDialog(c, { editing = null }) { changes -> scope.launch { runCatching { app.backend.updateListing(c.id, changes) }

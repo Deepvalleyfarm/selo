@@ -101,4 +101,20 @@ describe("Selo Escrow links", () => {
     const r = await O.requestOtp(guest, "signup", { ip: null, userAgent: null, uid: null });
     expect((r as any).reason).not.toBe("exists");
   });
+
+  it("the shared link page shows the photos, sizes and colours in stock, location, escrow note and the no-app checkout", async () => {
+    const D = await import("../src/discovery");
+    let html = "";
+    const res: any = { set() { return res; }, status() { return res; }, send(b: string) { html = b; return res; } };
+    await (D.listing_preview as any)({ path: `/l/${listing}`, query: { buy: "1", s: "elshareX1" }, headers: {} }, res);
+    expect(html).toContain("https://res.cloudinary.com/x/a.jpg");
+    expect(html).not.toContain("file:///local.jpg");
+    expect(html).toMatch(/Sizes in stock:.*>M</);
+    expect(html).not.toMatch(/>L<\/span>/); // L is sold out
+    expect(html).toMatch(/Colours:.*>White</);
+    expect(html).toContain("Lusaka, Lusaka");
+    expect(html).toContain("Selo Escrow");
+    expect(html).toContain(`/buy/${listing}?s=elshareX1`);
+    expect(html).toContain("K 225.00"); // 10% off K250
+  });
 });

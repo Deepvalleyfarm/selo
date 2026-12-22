@@ -32,6 +32,7 @@ export function portalAppName(path: string): string | undefined {
   if (path.startsWith("/merchant")) return "merchant";
   if (path.startsWith("/business")) return "business";
   if (path.startsWith("/developers")) return "developers";
+  if (path.startsWith("/buy")) return "buy";
   return undefined; // back office: the default app
 }
 

@@ -414,8 +414,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         }.ifEmpty { listOf(selo.Nachipa01.domain.Dialing.ZAMBIA) }
 
 
-    override suspend fun createShareLink(listingId: String): Pair<String, String> {
-        val r = call("listing_shareLink", mapOf("listingId" to listingId, "channel" to "whatsapp"))
+    override suspend fun createShareLink(listingId: String, channel: String): Pair<String, String> {
+        val r = call("listing_shareLink", mapOf("listingId" to listingId, "channel" to channel))
         return (r["url"] as String) to (r["text"] as String)
     }
 
