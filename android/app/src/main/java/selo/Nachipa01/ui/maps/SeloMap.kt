@@ -77,7 +77,19 @@ object Maps {
 /* ------------------------------------------------------------------ scene model */
 
 /** RING = start/end circle (Yango-style); ETA = red "3 min" bubble (label = minutes); CAR = rider shown as a car. */
-enum class PinKind { PICKUP, DROPOFF, RIDER, STORE, BUYER, DONE, RING, ETA, CAR }
+enum class PinKind { PICKUP, DROPOFF, RIDER, STORE, BUYER, DONE, RING, ETA, CAR, PLACE }
+
+/** Mapped places (OpenStreetMap): colour and symbol per category, shared by both map engines and the filter chips. */
+object PlaceStyle {
+    val order = listOf("food", "lodging", "fuel", "health", "money", "shopping")
+    fun label(cat: String) = when (cat) { "food" -> "Restaurants"; "lodging" -> "Lodges & hotels"; "fuel" -> "Filling stations"; "health" -> "Health"
+        "money" -> "Banks & ATMs"; "shopping" -> "Supermarkets"; else -> "Places" }
+    fun one(cat: String) = when (cat) { "food" -> "Restaurant"; "lodging" -> "Lodge / hotel"; "fuel" -> "Filling station"; "health" -> "Health"
+        "money" -> "Bank / ATM"; "shopping" -> "Supermarket / mall"; else -> "Place" }
+    fun color(cat: String?): Int = when (cat) { "food" -> 0xFFEA580C.toInt(); "lodging" -> 0xFF7C3AED.toInt(); "fuel" -> 0xFF0F766E.toInt()
+        "health" -> 0xFFDC2626.toInt(); "money" -> 0xFF15803D.toInt(); "shopping" -> 0xFF2563EB.toInt(); else -> 0xFF6B7280.toInt() }
+    fun glyph(cat: String?): String = when (cat) { "food" -> "🍴"; "lodging" -> "🛏"; "fuel" -> "⛽"; "health" -> "✚"; "money" -> "🏦"; "shopping" -> "🛒"; else -> "•" }
+}
 data class MapPin(val id: String, val at: GLatLng, val kind: PinKind, val label: String? = null, val title: String? = null, val rotation: Float = 0f)
 data class MapLine(val id: String, val points: List<GLatLng>, val color: Int, val widthDp: Float = 6f, val dashed: Boolean = false)
 /** Filled area (demand heat zone): [fill] includes alpha. */
@@ -318,6 +330,7 @@ internal object Icons {
             PinKind.ETA -> etaBubble(d, label ?: "–")
             PinKind.CAR -> car(d)
             PinKind.BUYER -> circle(d, 22, 0xFF2563EB.toInt(), null)
+            PinKind.PLACE -> pin(d, PlaceStyle.color(label), PlaceStyle.glyph(label))
             else -> pin(d, when (kind) { PinKind.PICKUP -> 0xFFC8102E.toInt(); PinKind.DROPOFF -> 0xFF1F2937.toInt(); PinKind.STORE -> 0xFFC8102E.toInt(); else -> 0xFF9CA3AF.toInt() },
                 label ?: when (kind) { PinKind.PICKUP -> "P"; PinKind.DROPOFF -> "D"; PinKind.STORE -> "S"; else -> "✓" })
         }

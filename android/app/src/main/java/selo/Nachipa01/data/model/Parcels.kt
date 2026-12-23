@@ -27,6 +27,10 @@ data class ShopProfile(val sellerUid: String, val name: String, val verified: Bo
 /** stores/{sellerUid}: public store marker. */
 data class StoreLocation(val sellerUid: String, val name: String, val address: String, val lat: Double, val lng: Double)
 
+/** A mapped place from OpenStreetMap (restaurant, lodge, filling station…); [cat] is food/lodging/fuel/health/money/shopping. */
+data class MapPlace(val id: String, val name: String, val cat: String, val lat: Double, val lng: Double)
+data class PlacesResult(val places: List<MapPlace>, val attribution: String = "© OpenStreetMap contributors", val stale: Boolean = false, val unavailable: Boolean = false)
+
 /** A confirmed point: from a suggestion, the map pin, or the user's current location. */
 data class Place(
     val id: String, val label: String, val address: String, val lat: Double, val lng: Double,

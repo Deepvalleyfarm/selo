@@ -1112,6 +1112,13 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             val la = d.getDouble("latitude") ?: return@mapNotNull null; val ln = d.getDouble("longitude") ?: return@mapNotNull null
             StoreLocation(d.id, d.getString("name") ?: "", d.getString("address") ?: "", la, ln) }
     }
+    override suspend fun nearbyPlaces(lat: Double, lng: Double): PlacesResult {
+        val r = call("places_nearby", mapOf("lat" to lat, "lng" to lng))
+        val list = (r["places"] as? List<*>).orEmpty().mapNotNull { x -> (x as? Map<*, *>)?.let { m ->
+            val la = (m["lat"] as? Number)?.toDouble() ?: return@let null; val ln = (m["lng"] as? Number)?.toDouble() ?: return@let null
+            MapPlace(m["id"] as? String ?: return@let null, m["name"] as? String ?: "", m["cat"] as? String ?: "", la, ln) } }
+        return PlacesResult(list, r["attribution"] as? String ?: "© OpenStreetMap contributors", r["stale"] == true, r["unavailable"] == true)
+    }
     override suspend fun routeDistance(from: Place, to: Place): RouteDistance {
         val r = call("geo_distance", mapOf("from" to mapOf("lat" to from.lat, "lng" to from.lng), "to" to mapOf("lat" to to.lat, "lng" to to.lng)))
         return RouteDistance((r["distanceKm"] as Number).toDouble(), (r["durationMin"] as Number).toInt(), r["approximate"] == true, r["sameCity"] != false, r["fromCity"] as? String)

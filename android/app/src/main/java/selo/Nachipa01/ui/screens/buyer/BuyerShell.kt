@@ -91,7 +91,7 @@ private fun BuyerHome(onParcel: () -> Unit, onCategory: (String) -> Unit, onOrde
             }
         }
         WalletCard("Quick actions", "Pay with Airtel Money, MTN MoMo or Zamtel Kwacha at checkout", null,
-            listOf(QuickAction(Icons.Outlined.ShoppingCart, "Cart") { onCategory("cart") }, QuickAction(Icons.Outlined.Map, "Shops map", onShops), QuickAction(Icons.Outlined.Inventory2, "Orders", onOrders)), Modifier.padding(horizontal = 14.dp).offset(y = (-10).dp))
+            listOf(QuickAction(Icons.Outlined.ShoppingCart, "Cart") { onCategory("cart") }, QuickAction(Icons.Outlined.Map, "Map", onShops), QuickAction(Icons.Outlined.Inventory2, "Orders", onOrders)), Modifier.padding(horizontal = 14.dp).offset(y = (-10).dp))
         // Sponsored banners from the back office Banner studio (those set to show on the home screen).
         val ads by app.adverts.collectAsState()
         val homeAds = ads.filter { it.showsOn("home") }

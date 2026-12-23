@@ -290,6 +290,11 @@ interface Backend {
     suspend fun saveMyLocation(p: Place)
     /** Public store markers near a point ("shops near you" map). */
     suspend fun nearbyStores(lat: Double, lng: Double): List<StoreLocation>
+    /** Restaurants, lodges, filling stations, health, banks/ATMs and supermarkets around a point (OpenStreetMap, cached by the server). Demo: sample pins. */
+    suspend fun nearbyPlaces(lat: Double, lng: Double): PlacesResult = PlacesResult(listOf(
+        MapPlace("demo1", "Demo restaurant", "food", lat + .004, lng + .003), MapPlace("demo2", "Demo lodge", "lodging", lat - .005, lng + .006),
+        MapPlace("demo3", "Demo filling station", "fuel", lat + .007, lng - .004), MapPlace("demo4", "Demo pharmacy", "health", lat - .003, lng - .006),
+        MapPlace("demo5", "Demo ATM", "money", lat + .002, lng - .008), MapPlace("demo6", "Demo supermarket", "shopping", lat - .008, lng - .002)))
     /** A shop's public page with its live products. */
     suspend fun shopProfile(sellerUid: String): ShopProfile
     /** Profile picture for any user (camera or gallery); returns the new photo URL. */
