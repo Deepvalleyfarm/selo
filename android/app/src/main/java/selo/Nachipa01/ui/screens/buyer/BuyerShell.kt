@@ -219,24 +219,29 @@ private fun BuyerProfile(onLogout: () -> Unit, onOrders: () -> Unit, onOpen: (Li
                 StatCard(Fees.formatK(myOrders.filter { it.state !in listOf(OrderState.REFUNDED, OrderState.CANCELLED, OrderState.INITIATED) }.sumOf { it.totalNgwee }).removeSuffix(".00"), "Total spent", Modifier.weight(1f))
                 StatCard("${lists.sumOf { it.itemIds.size }}", "Saved", Modifier.weight(1f))
             }
-            selo.Nachipa01.ui.screens.discover.LikedSavedTabs(onOpen)
-            SectionLabel("Parcels")
-            selo.Nachipa01.ui.components.ParcelServicesCard()
-            SectionLabel("Privacy")
-            SeloCard {
-                var consent by rememberSaveable { mutableStateOf(false) }
-                var age by rememberSaveable { mutableStateOf<String?>(null) }
-                SwitchRow("Let sellers contact me", consent, { consent = it; scope.launch { app.backend.setLeadConsent(it, age) } },
-                    sub = "Off by default. When on, sellers of items you like, save or ask about may receive your name and number.")
-                Text("Age range (optional, helps sellers understand their audience)", fontSize = 12.sp, color = Selo.Mute)
-                @OptIn(ExperimentalLayoutApi::class) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    selo.Nachipa01.domain.Taxonomy.AGE_BANDS.forEach { b -> SeloChip(b, age == b) { age = if (age == b) null else b; scope.launch { app.backend.setLeadConsent(consent, age) } } }
+            selo.Nachipa01.ui.screens.account.GroupedHeadings(listOf("Liked & saved", "Parcels", "Privacy", "Account & support")) { group ->
+                when (group) {
+                    "Liked & saved" -> selo.Nachipa01.ui.screens.discover.LikedSavedTabs(onOpen)
+                    "Parcels" -> selo.Nachipa01.ui.components.ParcelServicesCard()
+                    "Privacy" -> {
+                    SeloCard {
+                        var consent by rememberSaveable { mutableStateOf(false) }
+                        var age by rememberSaveable { mutableStateOf<String?>(null) }
+                        SwitchRow("Let sellers contact me", consent, { consent = it; scope.launch { app.backend.setLeadConsent(it, age) } },
+                            sub = "Off by default. When on, sellers of items you like, save or ask about may receive your name and number.")
+                        Text("Age range (optional, helps sellers understand their audience)", fontSize = 12.sp, color = Selo.Mute)
+                        @OptIn(ExperimentalLayoutApi::class) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            selo.Nachipa01.domain.Taxonomy.AGE_BANDS.forEach { b -> SeloChip(b, age == b) { age = if (age == b) null else b; scope.launch { app.backend.setLeadConsent(consent, age) } } }
+                        }
+                    }
+                    }
+                    else -> {
+                        selo.Nachipa01.ui.screens.account.AccountSettingsCard(open = { app.navRequest.value = "account?r=$it" },
+                            extra = listOf(Triple(Icons.Outlined.Inventory2, "My orders", onOrders)))
+                        OutlineButton("Log out") { confirm = true }
+                    }
                 }
             }
-            SectionLabel("Account settings")
-            selo.Nachipa01.ui.screens.account.AccountSettingsCard(open = { app.navRequest.value = "account?r=$it" },
-                extra = listOf(Triple(Icons.Outlined.Inventory2, "My orders", onOrders)))
-            OutlineButton("Log out") { confirm = true }
             Spacer(Modifier.height(32.dp))
         }
     }

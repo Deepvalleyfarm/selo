@@ -52,26 +52,34 @@ fun AgentHomeScreen(onLogout: () -> Unit, onAddListing: () -> Unit) {
                 }
                 Text(if (approved) "Your tools" else "Unlocks after approval", fontWeight = FontWeight.ExtraBold)
             }
-            // Agreements with sellers and My Sales & Transactions (agency/engine.ts). Commission is credited after delivery, never paid by the buyer to the agent.
-            val tools = listOf<Pair<Triple<ImageVector, String, String>, String?>>(
-                Triple(Icons.Outlined.GroupAdd, "Seller agreements", "Propose · accept · end") to "agency", Triple(Icons.Outlined.Add, "List for a seller", "Needs an active agreement") to null,
-                Triple(Icons.Outlined.Link, "Referral links", "selo.zm/a/…") to "growth", Triple(Icons.Outlined.Payments, "My sales & commissions", "Credited after delivery") to "agencySales")
-            tools.chunked(2).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { (tile, route) -> val (i, t, s) = tile
-                        SeloCard(Modifier.weight(1f).alpha(if (approved) 1f else .45f).clickable {
-                            if (!approved) app.info("Unlocks once your agent account is approved.") else if (route != null) app.navRequest.value = route else onAddListing() }) {
-                            Icon(i, null, tint = Selo.Red); Text(t, fontWeight = FontWeight.ExtraBold, color = Selo.Red); Text(s, color = Selo.Mute)
+            selo.Nachipa01.ui.screens.account.GroupedHeadings(listOf("Agent tools", "Verified agent badge", "Parcels", "Account & support")) { group ->
+                when (group) {
+                    "Agent tools" -> {
+                    // Agreements with sellers and My Sales & Transactions (agency/engine.ts). Commission is credited after delivery, never paid by the buyer to the agent.
+                    val tools = listOf<Pair<Triple<ImageVector, String, String>, String?>>(
+                        Triple(Icons.Outlined.GroupAdd, "Seller agreements", "Propose · accept · end") to "agency", Triple(Icons.Outlined.Add, "List for a seller", "Needs an active agreement") to null,
+                        Triple(Icons.Outlined.Link, "Referral links", "selo.zm/a/…") to "growth", Triple(Icons.Outlined.Payments, "My sales & commissions", "Credited after delivery") to "agencySales")
+                    tools.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { (tile, route) -> val (i, t, s) = tile
+                                SeloCard(Modifier.weight(1f).alpha(if (approved) 1f else .45f).clickable {
+                                    if (!approved) app.info("Unlocks once your agent account is approved.") else if (route != null) app.navRequest.value = route else onAddListing() }) {
+                                    Icon(i, null, tint = Selo.Red); Text(t, fontWeight = FontWeight.ExtraBold, color = Selo.Red); Text(s, color = Selo.Mute)
+                                }
+                            }
                         }
+                    }
+                        if (approved) PrimaryButton("Add listing for a seller", onClick = onAddListing)
+                        else LockedNote("You'll get a push notification once approved.")
+                    }
+                    "Verified agent badge" -> selo.Nachipa01.ui.screens.seller.BlueTickEntryCard(agent = true)
+                    "Parcels" -> selo.Nachipa01.ui.components.ParcelServicesCard()
+                    else -> {
+                        selo.Nachipa01.ui.screens.account.AccountSettingsCard(open = { app.navRequest.value = "account?r=$it" })
+                        OutlineButton("Log out") { scope.launch { app.backend.logout(); onLogout() } }
                     }
                 }
             }
-            selo.Nachipa01.ui.screens.seller.BlueTickEntryCard(agent = true)
-            if (approved) PrimaryButton("Add listing for a seller", onClick = onAddListing)
-            else LockedNote("You'll get a push notification once approved.")
-            selo.Nachipa01.ui.components.ParcelServicesCard()
-            selo.Nachipa01.ui.screens.account.AccountSettingsCard(open = { app.navRequest.value = "account?r=$it" })
-            OutlineButton("Log out") { scope.launch { app.backend.logout(); onLogout() } }
             Spacer(Modifier.height(32.dp))
         }
     }

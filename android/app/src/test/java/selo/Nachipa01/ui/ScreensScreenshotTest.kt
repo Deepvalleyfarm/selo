@@ -281,7 +281,7 @@ class ScreensScreenshotTest {
     @Test fun w3_agentCorporate() = shot("K3-agent-corporate", act = { tap("Agency (corporate)") }) { RegistrationWizard(Role.AGENT, {}, {}) }
     @Test fun w4_agentKycNrc() = shot("K4-agent-kyc-nrc") { RegistrationWizard(Role.AGENT, {}, {}, initialPage = 2) }
     @Test fun w5_sellerKycCorporate() = shot("K5-seller-kyc-corporate", act = { }) { RegistrationWizard(Role.SELLER, {}, {}, initialPage = 3) }
-    @Test fun w6_agentHomeBottom() = shot("K6-agent-home", Role.AGENT, act = { rule.onNode(androidx.compose.ui.test.hasText("Log out")).performScrollTo() }) { AgentHomeScreen({}, {}) }
+    @Test fun w6_agentHomeBottom() = shot("K6-agent-home", Role.AGENT, act = { rule.onNode(androidx.compose.ui.test.hasText("Account & support")).performScrollTo().performClick(); rule.waitForIdle(); rule.onNode(androidx.compose.ui.test.hasText("Log out")).performScrollTo() }) { AgentHomeScreen({}, {}) }
 
     // v6.9: growth & safety
     @Test fun g7_marketing() = shot("G7-marketing-centre", Role.SELLER, advance = 1_200) { selo.Nachipa01.ui.screens.seller.MarketingCentreScreen({}) }

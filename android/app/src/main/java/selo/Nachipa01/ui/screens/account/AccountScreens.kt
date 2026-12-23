@@ -2,6 +2,7 @@ package selo.Nachipa01.ui.screens.account
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -89,6 +90,20 @@ fun AccountSettingsCard(open: (String) -> Unit, extra: List<Triple<ImageVector, 
         Triple(Icons.Outlined.Settings, "Settings") { open("menu/settings") },
         Triple(Icons.Outlined.SupportAgent, "Support" + if (replies > 0) " · $replies new" else "") { open("menu/support") },
     ), subs = listOf("Profile, wallets, addresses, parcels, rides, receipts", "PIN, security questions, notifications, safety", "Help centre, your requests, terms and policies"))
+}
+
+/**
+ * Settings grouped under a sideways-scrolling row of headings (seller, buyer and agent). Only the chosen group's
+ * content shows; the first group is open at the start.
+ */
+@Composable
+fun GroupedHeadings(groups: List<String>, onChange: (String) -> Unit = {}, content: @Composable ColumnScope.(String) -> Unit) {
+    var group by rememberSaveable { mutableStateOf(groups.first()) }
+    if (group !in groups) group = groups.first()
+    Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        groups.forEach { g -> SeloChip(g, g == group) { group = g; onChange(g) } }
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) { content(group) }
 }
 
 /** One heading in an [ExpandableMenuCard]: the row shows the title and a one-line summary; the details show only when tapped. */
