@@ -167,7 +167,7 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit, startAt: Plac
                 scope.launch { runCatching { app.backend.rideDemand(pickup?.lat, pickup?.lng) }.onSuccess { thanks = it }.onFailure { err = it.message }; asking = false }
             }); return@Column }
             AddressField(if (forOther) "Their destination" else "Where to?", dropoff, { dropoff = it }, cityId = pickup?.cityId, showSaved = true)
-            if (q != null) Sub("${q.distanceKm} km · about ${q.etaMin} min to the destination" + if (q.approximate) " (estimated)" else "")
+            if (q != null) TripTimeRow(q, choice?.pickupEtaMin)
             if (q == null) {
                 if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Selo.Red); Text("  Getting prices…", color = Selo.Mute) }
                 ErrorText(err)
@@ -227,7 +227,33 @@ fun TripBookScreen(onBack: () -> Unit, onBooked: (String) -> Unit, startAt: Plac
     }
 }
 
-/** The booking map: pickup and destination rings, the road route, free drivers as cars, and the minutes bubble. */
+/** Estimated trip time and arrival: "Trip about 33 min · 6.2 km · arrive about 14:52" (driver's way to you included). */
+@Composable
+private fun TripTimeRow(q: TripQuote, pickupEtaMin: Int?) {
+    val arrive = remember(q.etaMin, pickupEtaMin) {
+        java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(System.currentTimeMillis() + ((pickupEtaMin ?: 0) + q.etaMin) * 60_000L))
+    }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFE8F6EC)).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Schedule, null, tint = RouteGreen, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Trip about ${q.etaMin} min · ${fmtKm(q.distanceKm)}${if (q.approximate) " (estimated)" else ""}", fontWeight = FontWeight.Bold, color = Color(0xFF1E6B35))
+            Text("Arrive about $arrive" + if (pickupEtaMin != null) " · driver $pickupEtaMin min away" else "", color = Selo.Mute, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Middle point along a route (by distance), for the trip-time label. */
+internal fun midpoint(pts: List<GLatLng>): GLatLng {
+    if (pts.size < 2) return pts.first()
+    fun d(a: GLatLng, b: GLatLng) = Math.hypot(a.latitude - b.latitude, (a.longitude - b.longitude) * Math.cos(Math.toRadians(a.latitude)))
+    val total = pts.zipWithNext().sumOf { (a, b) -> d(a, b) }
+    var left = total / 2
+    for ((a, b) in pts.zipWithNext()) { val s = d(a, b); if (s >= left && s > 0) { val f = left / s; return GLatLng(a.latitude + (b.latitude - a.latitude) * f, a.longitude + (b.longitude - a.longitude) * f) }; left -= s }
+    return pts.last()
+}
+
+/** The booking map: pickup and destination rings, the green road route with the trip time, free drivers as cars, and the minutes bubble. */
 @Composable
 private fun BookingMap(pickup: Place?, dropoff: Place?, stops: List<Place>, q: TripQuote?, choice: TripOption?, nearby: RideNearby?, modifier: Modifier) {
     val pick = pickup?.let { GLatLng(it.lat, it.lng) }
@@ -241,12 +267,18 @@ private fun BookingMap(pickup: Place?, dropoff: Place?, stops: List<Place>, q: T
         stops.forEachIndexed { i, s -> add(MapPin("stop$i", GLatLng(s.lat, s.lng), PinKind.RING, title = s.label)) }
         drop?.let { add(MapPin("dropoff", it, PinKind.RING, title = dropoff.label)) }
         if (pick != null && eta != null) add(MapPin("eta", pick, PinKind.ETA, label = "$eta"))
+        // Estimated trip time on the route, half way along it.
+        val route = if (path.size >= 2) path else if (pick != null && drop != null) listOf(pick) + stops.map { GLatLng(it.lat, it.lng) } + drop else emptyList()
+        if (q != null && route.size >= 2) add(MapPin("trip", midpoint(route), PinKind.TRIP, label = "${q.etaMin} min|${fmtKm(q.distanceKm)}", title = "Trip about ${q.etaMin} min"))
     }
-    val lines = when {
-        path.size >= 2 -> listOf(MapLine("route", path, RouteGreen.toArgb(), 7f))
-        pick != null && drop != null -> listOf(MapLine("route", listOf(pick) + stops.map { GLatLng(it.lat, it.lng) } + drop, Selo.Grey.toArgb(), 4f, dashed = true))
+    // A green route from the pickup to the destination (with a white edge so it stands out on any map): the road route
+    // when the server has it, else the straight legs through the stops.
+    val routePts = when {
+        path.size >= 2 -> path
+        pick != null && drop != null -> listOf(pick) + stops.map { GLatLng(it.lat, it.lng) } + drop
         else -> emptyList()
     }
+    val lines = if (routePts.size >= 2) listOf(MapLine("route-edge", routePts, Color.White.toArgb(), 10f), MapLine("route", routePts, RouteGreen.toArgb(), 6f)) else emptyList()
     val camera: MapCamera? = when {
         pick != null && drop != null -> MapCamera.Fit((listOf(pick, drop) + path).distinct(), "route-${pickup.lat},${pickup.lng}-${dropoff.lat},${dropoff.lng}-${path.size > 2}", 70)
         pick != null && drivers.isNotEmpty() -> MapCamera.Fit(listOf(pick) + drivers.take(4).map { GLatLng(it.lat, it.lng) }, "near-${pickup.lat},${pickup.lng}", 90)

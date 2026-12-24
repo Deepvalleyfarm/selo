@@ -77,7 +77,8 @@ object Maps {
 /* ------------------------------------------------------------------ scene model */
 
 /** RING = start/end circle (Yango-style); ETA = red "3 min" bubble (label = minutes); CAR = rider shown as a car. */
-enum class PinKind { PICKUP, DROPOFF, RIDER, STORE, BUYER, DONE, RING, ETA, CAR, PLACE }
+/** TRIP = green "33 min · 6.2 km" label on the route (label = "33 min|6.2 km"). */
+enum class PinKind { PICKUP, DROPOFF, RIDER, STORE, BUYER, DONE, RING, ETA, CAR, PLACE, TRIP }
 
 /** Mapped places (OpenStreetMap): colour and symbol per category, shared by both map engines and the filter chips. */
 object PlaceStyle {
@@ -250,7 +251,7 @@ private class SceneRenderer(private val ctx: Context) {
             if (m == null) {
                 markers[p.id] = gm.addMarker(MarkerOptions().position(p.at).icon(Icons.get(ctx, p.kind, p.label)).title(p.title)
                     .anchor(.5f, if (p.kind in setOf(PinKind.RIDER, PinKind.BUYER, PinKind.RING, PinKind.CAR)) .5f else 1f).flat(p.kind == PinKind.RIDER || p.kind == PinKind.CAR).rotation(p.rotation)
-                    .zIndex(when (p.kind) { PinKind.RIDER, PinKind.CAR -> 10f; PinKind.ETA -> 12f; else -> 1f }))!!.also { it.tag = p.id }
+                    .zIndex(when (p.kind) { PinKind.RIDER, PinKind.CAR -> 10f; PinKind.ETA -> 12f; PinKind.TRIP -> 11f; else -> 1f }))!!.also { it.tag = p.id }
             } else {
                 if (old?.kind != p.kind || old.label != p.label) m.setIcon(Icons.get(ctx, p.kind, p.label))
                 if (old?.at != p.at) animate(m, p.at)
@@ -331,6 +332,7 @@ internal object Icons {
             PinKind.CAR -> car(d)
             PinKind.BUYER -> circle(d, 22, 0xFF2563EB.toInt(), null)
             PinKind.PLACE -> pin(d, PlaceStyle.color(label), PlaceStyle.glyph(label))
+            PinKind.TRIP -> tripBubble(d, label ?: "")
             else -> pin(d, when (kind) { PinKind.PICKUP -> 0xFFC8102E.toInt(); PinKind.DROPOFF -> 0xFF1F2937.toInt(); PinKind.STORE -> 0xFFC8102E.toInt(); else -> 0xFF9CA3AF.toInt() },
                 label ?: when (kind) { PinKind.PICKUP -> "P"; PinKind.DROPOFF -> "D"; PinKind.STORE -> "S"; else -> "✓" })
         }
@@ -369,6 +371,23 @@ internal object Icons {
         p.textAlign = Paint.Align.CENTER; p.typeface = Typeface.DEFAULT_BOLD
         p.textSize = 19 * d; c.drawText(minutes, w / 2f, 24 * d, p)
         p.typeface = Typeface.DEFAULT; p.textSize = 12 * d; c.drawText("min", w / 2f, 40 * d, p)
+        return b
+    }
+    /** Green pill with the trip time (big) and distance (small), pointing at the route: "33 min|6.2 km". */
+    private fun tripBubble(d: Float, label: String): Bitmap {
+        val (top, sub) = label.split('|').let { it[0] to it.getOrNull(1) }
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER }
+        p.textSize = 16 * d; val wTop = p.measureText(top)
+        p.textSize = 11 * d; val wSub = sub?.let { p.measureText(it) } ?: 0f
+        val w = (maxOf(wTop, wSub) + 26 * d).toInt(); val bodyH = (if (sub != null) 42 else 30) * d; val h = (bodyH + 9 * d).toInt()
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+        p.color = 0x33000000; c.drawRoundRect(1.5f * d, 2.5f * d, w - 1.5f * d, bodyH + 1.5f * d, 13 * d, 13 * d, p)
+        p.color = 0xFFFFFFFF.toInt(); c.drawRoundRect(0f, 0f, w.toFloat(), bodyH, 14 * d, 14 * d, p)
+        p.color = 0xFF2E9E4F.toInt(); c.drawRoundRect(2.5f * d, 2.5f * d, w - 2.5f * d, bodyH - 2.5f * d, 12 * d, 12 * d, p)
+        c.drawPath(Path().apply { moveTo(w / 2f - 6 * d, bodyH - 3 * d); lineTo(w / 2f + 6 * d, bodyH - 3 * d); lineTo(w / 2f, h.toFloat() - 1 * d); close() }, p)
+        p.color = 0xFFFFFFFF.toInt(); p.textSize = 16 * d
+        c.drawText(top, w / 2f, (if (sub != null) 20 else 21) * d, p)
+        if (sub != null) { p.typeface = Typeface.DEFAULT; p.textSize = 11 * d; c.drawText(sub, w / 2f, 34 * d, p) }
         return b
     }
     /** Top-down car (white body, dark windows) — rotates with the rider's heading. */

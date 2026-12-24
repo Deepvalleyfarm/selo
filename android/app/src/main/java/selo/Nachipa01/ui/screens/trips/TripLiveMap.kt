@@ -64,9 +64,12 @@ internal fun TripLiveMap(x: TripDetail, nearby: NearbyDrivers?, route: TripRoute
     val lines = buildList {
         val path = route?.path.orEmpty().map { g(it) }
         when {
-            car != null && path.size >= 2 -> add(MapLine("route", path, RouteBlue.toArgb(), 6f))
-            car != null -> add(MapLine("route", listOf(car, if (x.status == "IN_PROGRESS") g(x.dropoff) else g(x.pickup)), RouteBlue.toArgb(), 5f, dashed = true))
-            else -> add(MapLine("trip", listOf(g(x.pickup)) + x.stops.filter { ok(it.lat, it.lng) }.map { g(it) } + listOf(g(x.dropoff)), Selo.Grey.toArgb(), 4f, dashed = true))
+            // On the trip itself (pickup → destination) the route is green; the driver's way to the pickup stays blue.
+            car != null && path.size >= 2 -> { val c = if (x.status == "IN_PROGRESS") TripGreen else RouteBlue
+                if (c == TripGreen) add(MapLine("route-edge", path, androidx.compose.ui.graphics.Color.White.toArgb(), 10f)); add(MapLine("route", path, c.toArgb(), 6f)) }
+            car != null -> add(MapLine("route", listOf(car, if (x.status == "IN_PROGRESS") g(x.dropoff) else g(x.pickup)), (if (x.status == "IN_PROGRESS") TripGreen else RouteBlue).toArgb(), 5f, dashed = true))
+            else -> { val pts = listOf(g(x.pickup)) + x.stops.filter { ok(it.lat, it.lng) }.map { g(it) } + listOf(g(x.dropoff))
+                add(MapLine("trip-edge", pts, androidx.compose.ui.graphics.Color.White.toArgb(), 10f)); add(MapLine("trip", pts, TripGreen.toArgb(), 6f)) }
         }
     }
     val circles = if (searching && nearby != null) listOf(MapCircle("radius", g(x.pickup), nearby.radiusKm * 1000,
@@ -88,6 +91,9 @@ internal fun TripLiveMap(x: TripDetail, nearby: NearbyDrivers?, route: TripRoute
 }
 
 internal val DRIVER_LIVE_STATES = setOf("DRIVER_ASSIGNED", "DRIVER_ARRIVED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "IN_PROGRESS")
+
+/** Green for the passenger's trip, pickup → destination (same as the booking map). */
+private val TripGreen = androidx.compose.ui.graphics.Color(0xFF5CBF6A)
 
 internal fun fmtKm(km: Double) = if (km < 1) "${(km * 1000).toInt()} m" else "${"%.1f".format(km)} km"
 
