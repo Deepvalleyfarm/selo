@@ -59,7 +59,7 @@ fun TripsHome(onBack: () -> Unit, onBook: () -> Unit, onOpen: (String) -> Unit) 
     var carpool by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { carpool = runCatching { app.backend.rideAvailability(null, null).carpool }.getOrDefault(false) }
     Column(Modifier.fillMaxSize().background(Selo.Surface)) {
-        SeloHeader("Ride", "Bike, Ordinary, Comfort or Luxury, for yourself or others", onBack = onBack)
+        SeloHeader("Ride", "Ordinary or Luxury, for yourself or others", onBack = onBack)
         Column(Modifier.verticalScrollable().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (app.guardian.value?.tripsOn != true) NoteBox(TRIPS_OFF_TEXT, Tone.WARN, Icons.Outlined.Info)
             else PrimaryButton("Book a trip", onClick = onBook)

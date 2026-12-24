@@ -16,6 +16,7 @@ process.env.LIPILA_BASE_URL = "https://lipila.test";
 process.env.LIPILA_API_KEY = "test-key";
 process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook";
 process.env.LIPILA_WEBHOOK_SECRET = "whsec-test";
+import { reachOff } from "./reachOff";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import bcrypt from "bcryptjs";
 
@@ -40,7 +41,7 @@ const buyer = `gBuy_${R}`, rider = `gRid_${R}`, driver = `gDrv_${R}`, other = `g
 const BUYER_MSISDN = phone(1), C1 = phone(2), C2 = phone(3), C3 = phone(4);
 const RIDES = [
   { id: "ordinary", baseFee: 20, perKm: 7, minFee: 30, seats: 4, platformPct: 8 },
-  { id: "comfort", baseFee: 30, perKm: 10, minFee: 45, seats: 6, platformPct: 8 },
+  { id: "luxury", baseFee: 30, perKm: 10, minFee: 45, seats: 4, platformPct: 8 },
 ];
 const PICK = { lat: -15.4167, lng: 28.2833, label: "Cairo Road" }, DROP = { lat: -15.4400, lng: 28.3200, label: "Arcades" };
 const lastCode = (to: string) => { const m = [...sink].reverse().find((s) => s.to === to && /code: (\d{6})/.test(s.text)); return m?.text.match(/code: (\d{6})/)?.[1] ?? ""; };
@@ -56,6 +57,7 @@ async function addVerified(uid: string, name: string, p: string) {
 
 beforeAll(async () => {
   db = (await import("../src/config")).db;
+  await reachOff(db);
   G = await import("../src/guardian");
   T = await import("../src/trips");
   S = await import("../src/safety");
@@ -295,10 +297,10 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
     const dq = await call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }));
     expect(dq.options.map((o: any) => o.tier)).toContain("ordinary");
     expect(dq.options.every((o: any) => o.fareNgwee > 0)).toBe(true);
-    // Comfort priced like Ordinary is refused: each dearer ride type must cost more
-    const flat = RIDES.map((r) => r.id === "comfort" ? { ...r, baseFee: 20, perKm: 7, minFee: 30 } : r);
+    // Luxury priced like Ordinary is refused: the dearer ride type must cost more
+    const flat = RIDES.map((r) => r.id === "luxury" ? { ...r, baseFee: 20, perKm: 7, minFee: 30 } : r);
     expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, rides: { ZM: flat } }, confirm: "TURN ON" }))))?.message)
-      .toMatch(/Comfort must cost more than Ordinary/);
+      .toMatch(/Luxury must cost more than/);
     // a car type's price must be 50–300% of the ride type's
     expect((await errOf(call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, rides: { ZM: RIDES }, vehiclePricePct: { ZM: { SUV: 20 } } }, confirm: "TURN ON" }))))?.message)
       .toMatch(/SUV price must be 50–300%/);
@@ -308,12 +310,12 @@ describe("passenger trips (recommendation 1) with Passenger Guardian", () => {
     const q = await call(T.trip_quote, as(buyer, { pickup: PICK, dropoff: DROP }));
     // Bike rides need motorcycles authorised for passengers in the country (Mobility Control Centre); off by default.
     // One option per ride type and passenger vehicle (Car, SUV by default), e.g. "ordinary.Car".
-    expect([...new Set(q.options.map((o: any) => o.tier))]).toEqual(["ordinary", "comfort"]);
-    expect(q.options.map((o: any) => o.categoryId)).toEqual(["ordinary.Car", "ordinary.SUV", "comfort.Car", "comfort.SUV"]);
-    const saloon = q.options.find((o: any) => o.tier === "ordinary").fareNgwee, suv = q.options.find((o: any) => o.tier === "comfort").fareNgwee;
+    expect([...new Set(q.options.map((o: any) => o.tier))]).toEqual(["ordinary", "luxury"]);
+    expect(q.options.map((o: any) => o.categoryId)).toEqual(["ordinary.Car", "ordinary.SUV", "luxury.Car", "luxury.SUV"]);
+    const saloon = q.options.find((o: any) => o.tier === "ordinary").fareNgwee, suv = q.options.find((o: any) => o.tier === "luxury").fareNgwee;
     expect(saloon).toBeLessThan(suv);
     const car = q.options.find((o: any) => o.tier === "ordinary");
-    expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee + 1 }))))?.code).toBe("aborted");
+    expect((await errOf(call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee - 1 }))))?.code).toBe("aborted"); // never more than the price seen
     const r = await call(T.trip_request, as(buyer, { pickup: PICK, dropoff: DROP, categoryId: "ordinary", walletMsisdn: "0971200002", expectedFareNgwee: car.fareNgwee, shareWithContacts: true }));
     tripId = r.tripId;
     expect(r.fareNgwee).toBe(car.fareNgwee);

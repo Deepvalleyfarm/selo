@@ -37,9 +37,9 @@ class TripBookScreenTest {
         override suspend fun rideNearby(pickup: Place) = RideNearby(pickup, 8.0, 2, 3,
             listOf(NearbyDriver(-15.4140, 28.2850, 0.4, 3, "Car", false), NearbyDriver(-15.4200, 28.2790, 0.6, 5, "Car", false)), bookForOther = other)
         override suspend fun tripQuote(pickup: Place, dropoff: Place, seats: Int, stops: List<Place>) = TripQuote(6.2, 33, false, "ZMW",
-            listOf(TripOption("ordinary.Car", "Car · Ordinary", 4, 6500, pickupEtaMin = 3, driversAvailable = 2, vehicleHint = "Saloon or hatchback"),
-                TripOption("ordinary.SUV", "SUV · Ordinary", 4, 8100, pickupEtaMin = 7, vehicleHint = "SUV or crossover, more room"),
-                TripOption("comfort.Van", "Van · Comfort", 6, 12000, vehicleHint = "Minivan, room for luggage")),
+            listOf(TripOption("ordinary.Car", "Car · Ordinary", 4, 6500, pickupEtaMin = 3, driversAvailable = 2, vehicleHint = "Saloon or hatchback", pickupKm = 1.2),
+                TripOption("ordinary.SUV", "SUV · Ordinary", 4, 8100, pickupEtaMin = 7, vehicleHint = "SUV or crossover, more room", pickupKm = 2.0),
+                TripOption("luxury.Car", "Car · Luxury", 4, 14000, pickupEtaMin = 5, vehicleHint = "Premium car, top-rated driver", pickupKm = 1.6)),
             path = listOf(TripPlace("", pickup.lat, pickup.lng), TripPlace("", -15.41, 28.30), TripPlace("", dropoff.lat, dropoff.lng)))
     }
 

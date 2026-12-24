@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -150,6 +151,7 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
     var useRewards by remember { mutableStateOf(false) }
     var smsCoupon by remember { mutableStateOf<String?>(null) }
     var vehicle by rememberSaveable { mutableStateOf<String?>(null) }
+    var body by rememberSaveable { mutableStateOf("OPEN") } // cargo body: normal, container or refrigerated
     LaunchedEffect(weight) { vehicle = null }
     var pricedVehicle by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(step, pickup, dropoff, insured, declared, notifyReceiver, smsCoupon, route, hubCollect, vehicle) {
@@ -247,9 +249,9 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                             val sel = vehicle ?: q.vehicleCategory
                             val repricing = busy && sel != pricedVehicle
                             if (route == null && q.vehicleOptions.size > 1) {
-                                Text("Mode of transport", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(if (q.size == "cargo") "Mode of transport" else "Delivery method: motorbike or bicycle", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 Text(if (q.size == "cargo") "Pick the vehicle for your cargo. The price updates as you choose."
-                                    else "Motorbike is cheapest; vans and trucks cost more. The price updates as you choose.", color = Selo.Mute, fontSize = 12.sp)
+                                    else "Choose how your parcel travels. Only a rider with that vehicle takes it. The price updates as you choose.", color = Selo.Mute, fontSize = 12.sp)
                                 val cheapest = q.vehicleOptions.minOf { it.deliveryNgwee }
                                 q.vehicleOptions.forEach { o ->
                                     val diff = o.deliveryNgwee - cheapest
@@ -257,12 +259,20 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                                         badge = if (o.deliveryNgwee == cheapest) "Cheapest" else null, icon = vehicleIcon(o.id)) { if (o.id != sel) vehicle = o.id }
                                 }
                             } else if (route == null && q.vehicleLabel != null) KvRow("Mode of transport", q.vehicleLabel)
+                            if (route == null && q.size == "cargo") {
+                                Text("Vehicle body", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("OPEN" to "Normal", "CONTAINER" to "Container", "REFRIGERATED" to "Refrigerated").forEach { (k, l) -> SeloChip(l, body == k) { body = k } }
+                                }
+                                Text("Only vans and trucks with this body, and big enough for your load's tonnage, are offered the job.", color = Selo.Mute, fontSize = 12.sp)
+                            }
                             val opt = q.vehicleOptions.firstOrNull { it.id == sel }
                             val deliveryShown = if (repricing && opt != null) opt.deliveryNgwee else q.deliveryNgwee
                             val totalShown = q.totalNgwee - q.deliveryNgwee + deliveryShown
                             Column(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).border(1.dp, Selo.Line, RoundedCornerShape(14.dp)).padding(14.dp)) {
                                 if (route != null) KvRow("Inter-town", "${q.cityName} · about ${(q.etaMin + 59) / 60} h")
                                 else KvRow("Distance", "${if (q.approximate) "≈ " else ""}${"%.1f".format(q.distanceKm)} km · about ${q.etaMin} min")
+                                if (route == null) q.pickupKm?.takeIf { it > 0 }?.let { KvRow("Rider to pickup", "${"%.1f".format(it)} km (included)") }
                                 if (repricing) Text("Updating price…", color = Selo.Mute, fontSize = 12.sp)
                                 KvRow("Delivery Fee" + (opt?.label?.let { " · $it" } ?: q.vehicleLabel?.let { " · $it" } ?: ""), k(deliveryShown))
                                 if (!repricing) {
@@ -312,7 +322,8 @@ fun SendParcelScreen(onBack: () -> Unit, onBooked: (String) -> Unit, initialStep
                         insured, ((declared.toDoubleOrNull() ?: 0.0) * 100).toLong(), choice.msisdn!!, if (schedule) cal.timeInMillis.takeIf { it > System.currentTimeMillis() + 30 * 60_000 } else null,
                         notifyReceiverOnPickup = notifyReceiver || (smsCoupon != null && quote?.smsCouponProblem == null), smsCouponCode = smsCoupon?.takeIf { quote?.smsCouponProblem == null },
                         intertownRouteId = route?.routeId, intertownMode = if (hubCollect) "hub_collect" else "door", useGrowthCredits = useRewards && route == null,
-                        vehicleCategory = quote?.vehicleCategory?.takeIf { route == null }, expectedDeliveryNgwee = quote?.deliveryNgwee?.takeIf { route == null })) }
+                        vehicleCategory = quote?.vehicleCategory?.takeIf { route == null }, expectedDeliveryNgwee = quote?.deliveryNgwee?.takeIf { route == null },
+                        bodyType = body.takeIf { quote?.size == "cargo" })) }
                         .onSuccess(onBooked).onFailure { error = it.message ?: "We couldn't start the payment. Try again." }
                     busy = false
                 }

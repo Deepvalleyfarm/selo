@@ -681,7 +681,7 @@ fun RiderServicesScreen(profile: RiderProfile?, back: () -> Unit) {
     var passenger by remember(profile) { mutableStateOf(profile?.offersPassenger == true) }
     var parcels by remember(profile) { mutableStateOf(profile?.offersParcels != false && canParcels) }
     var cargo by remember(profile) { mutableStateOf(profile?.offersCargo == true) }
-    var cls by remember(profile) { mutableStateOf(profile?.passengerClass ?: if (v == "SUV") "comfort" else "ordinary") }
+    var cls by remember(profile) { mutableStateOf(profile?.passengerClass?.takeIf { it == "luxury" } ?: "ordinary") }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     var op by remember { mutableStateOf<selo.Nachipa01.data.model.OperatorProfile?>(null) }
@@ -698,7 +698,7 @@ fun RiderServicesScreen(profile: RiderProfile?, back: () -> Unit) {
                 sub = if (canPassenger) "Carry people. Needs ID verification." else if (v == "Motorbike") "Motorbikes don't carry passengers. They carry parcels." else "Needs a car, SUV or van.")
             if (passenger && canPassenger) {
                 Text("Passenger class", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                listOf("ordinary" to "Ordinary · everyday saloon car", "comfort" to "Comfort · newer, roomier car or SUV", "luxury" to "Luxury · premium car (car or SUV only)").forEach { (id, l) ->
+                listOf("ordinary" to "Ordinary · everyday saloon car", "luxury" to "Luxury · premium car (car or SUV only)").forEach { (id, l) ->
                     RadioCard(cls == id, l.substringBefore(" ·"), l.substringAfter("· ")) { cls = id } }
                 Text("You can take trips of your class and the classes below it. Moving up a class after verification needs a vehicle check through support.",
                     color = Selo.Mute, fontSize = 12.sp)

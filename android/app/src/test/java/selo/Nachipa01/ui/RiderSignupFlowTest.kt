@@ -37,7 +37,7 @@ class RiderSignupFlowTest {
         listOf("idFront", "idBack", "portrait", "licenceFront", "licenceBack", "vehicle", "blueBook", "insurance").forEach { docs[it] = Uri.parse("content://test/$it") }
         set("licenceClass", mapOf("MOTORCYCLE" to "A", "TRUCK" to "C1").getOrDefault(type, "B"))
         set("licenceExpiry", nextYear); set("licenceNumber", "50524753")
-        set("make", "Toyota"); set("model", "Corolla"); set("plate", "ABC 1234")
+        set("make", "Toyota"); set("model", "Corolla"); set("plate", "ABC 1234"); set("capacityTonnes", "1.5"); set("bodyType", "OPEN")
         set("insuranceExpiry", nextYear)
         set("area", "Kabwata"); set("lat", "-15.4"); set("lng", "28.3")
         SecurityQuestions.BANK.take(3).forEach { questionIds.add(it.id); answers[it.id] = "mango tree" }
@@ -50,6 +50,18 @@ class RiderSignupFlowTest {
 
     @Test fun everyOperatorTypeGetsThroughEveryPage() {
         for (type in listOf("CYCLIST", "MOTORCYCLE", "CAR", "VAN", "TRUCK")) assertNull(type, stuckAt(rider(type)))
+    }
+
+    @Test fun vansAndTrucksGiveTonnageAndBodyType() {
+        for (type in listOf("VAN", "TRUCK")) {
+            assertEquals(type, true, stuckAt(rider(type).apply { set("capacityTonnes", "") })?.contains("tonnes"))
+            assertEquals(type, true, stuckAt(rider(type).apply { set("bodyType", "") })?.contains("body type"))
+        }
+        val s = rider("TRUCK").apply { set("capacityTonnes", "8"); set("bodyType", "REFRIGERATED") }
+        assertNull(stuckAt(s))
+        assertEquals("8", submittedText(s)["capacityTonnes"]); assertEquals("REFRIGERATED", submittedText(s)["bodyType"])
+        // Bicycles, motorbikes and cars aren't asked for tonnage.
+        for (type in listOf("CYCLIST", "MOTORCYCLE", "CAR")) assertNull(type, stuckAt(rider(type).apply { set("capacityTonnes", ""); set("bodyType", "") }))
     }
 
     @Test fun datesTypedAsOnTheLicenceAreAcceptedAndSentAsIsoDates() {

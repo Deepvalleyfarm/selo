@@ -1181,6 +1181,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
                 (o["deliveryNgwee"] as? Number)?.toLong() ?: 0, (o["totalNgwee"] as? Number)?.toLong() ?: 0, (o["maxKg"] as? Number)?.toInt() ?: 0) } },
             size = r["size"] as? String ?: "small", heavyNgwee = l("heavyNgwee"),
             payAtPickup = r["payAtPickup"] == true, payWindowMin = (r["payWindowMin"] as? Number)?.toInt() ?: 10,
+            pickupKm = (r["pickupKm"] as? Number)?.toDouble(), reachKm = ((r["pickupReach"] as? Map<*, *>)?.takeIf { it["on"] != false }?.get("maxKm") as? Number)?.toDouble(),
             surcharges = (r["surcharges"] as? List<Map<*, *>>).orEmpty().map { (it["label"] as? String ?: "Surcharge") to ((it["ngwee"] as? Number)?.toLong() ?: 0) })
     }
     override suspend fun createParcel(r: NewParcel): String = call("parcel_create", mapOf("pickup" to r.pickup.wire(), "dropoff" to r.dropoff.wire(),
@@ -1189,7 +1190,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "insured" to r.insured, "declaredValueNgwee" to r.declaredValueNgwee, "walletMsisdn" to r.walletMsisdn, "scheduledFor" to r.scheduledFor,
         "notifyReceiverOnPickup" to r.notifyReceiverOnPickup, "smsCouponCode" to r.smsCouponCode, "useGrowthCredits" to r.useGrowthCredits,
         "intertown" to r.intertownRouteId?.let { mapOf("routeId" to it, "mode" to r.intertownMode) },
-        "vehicleCategory" to r.vehicleCategory, "expectedDeliveryNgwee" to r.expectedDeliveryNgwee))["parcelId"] as String
+        "vehicleCategory" to r.vehicleCategory, "expectedDeliveryNgwee" to r.expectedDeliveryNgwee, "bodyType" to r.bodyType))["parcelId"] as String
 
     @Suppress("UNCHECKED_CAST")
     override suspend fun intertownRoutes(): List<IntertownRoute> {
@@ -1446,7 +1447,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             (r["options"] as? List<Map<*, *>>).orEmpty().map { TripOption(it["categoryId"] as String, it["label"] as? String ?: "", it.num("seats")?.toInt() ?: 1, it.num("fareNgwee")?.toLong() ?: 0,
                 it["hint"] as? String ?: "", it.num("platformFeeNgwee")?.toLong() ?: 0, it.num("pickupEtaMin")?.toInt(), it.num("driversAvailable")?.toInt(),
                 it["vehicle"] as? String ?: (it["categoryId"] as String).substringAfter('.', ""), it["tier"] as? String ?: (it["categoryId"] as String).substringBefore('.'),
-                it["vehicleHint"] as? String ?: "") }, booking, r["noDriversNote"] as? String,
+                it["vehicleHint"] as? String ?: "", it.num("pickupKm")?.toDouble()) }, booking, r["noDriversNote"] as? String,
             (r["path"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.map { TripPlace("", it.num("lat")?.toDouble() ?: 0.0, it.num("lng")?.toDouble() ?: 0.0) },
             nearbyOf(r["nearbyDrivers"]))
     }

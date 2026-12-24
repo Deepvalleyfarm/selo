@@ -17,6 +17,7 @@ process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook";
 process.env.LIPILA_WEBHOOK_SECRET = "whsec-test";
 process.env.OPEN_API_JWT_SECRET = "it-jwt-secret-0123456789abcdef";
 process.env.OPEN_API_ENC_KEY = "it-enc-key-0123456789";
+import { reachOff } from "./reachOff";
 import { Timestamp } from "firebase-admin/firestore";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -56,6 +57,7 @@ let orgId = "", siteId = "", org2 = "", live = "", sbx = "", liveSecret = "", to
 
 beforeAll(async () => {
   db = (await import("../src/config")).db;
+  await reachOff(db);
   O = await import("../src/logistics/orgs"); AC = await import("../src/logistics/accounts"); API = await import("../src/logistics/api"); IT = await import("../src/logistics/intertown");
   P = await import("../src/parcels"); await import("../src/open"); gw = await import("../src/open/gateway"); OE = await import("../src/open/orgEvents");
   sink = (await import("../src/sms")).smsTestSink!;

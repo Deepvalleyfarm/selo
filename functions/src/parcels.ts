@@ -18,10 +18,11 @@ import { writeLedger } from "./ledger";
 import { lipila } from "./lipila";
 import {
   batchProblem, canMoveParcel, cityById, cityOf, generatePickupPin, INTERCITY_MESSAGE, quoteParcel, receiverLocked, sameCityProblem, suggestCategory,
-  weightOk, PARCEL_CATEGORIES, bandMaxKg, vehicleCanCarry, isCargoBand, heavySurchargeNgwee, type LL, type ParcelStatus,
+  weightOk, PARCEL_CATEGORIES, bandMaxKg, vehicleCanCarry, isCargoBand, heavySurchargeNgwee, haversineKm, type LL, type ParcelStatus,
 } from "./parcel-rules";
 import { logger } from "firebase-functions/v2";
 import { offerInWaves } from "./dispatch";
+import { chargedApproachKm, inReach } from "./mobility/reach";
 import { audit, notify, requireAdmin, requireUser, str } from "./util";
 import { formatMoney } from "./country/commerce";
 import { localContext, msisdnIn, parcelContext, serviceCityAt, type LocalContext } from "./country/local";
@@ -111,20 +112,55 @@ async function quote(pickup: Stop, dropoff: Stop, declaredNgwee: number, cfg0: P
   const Mo = await import("./mobility/model");
   const takes = (c: { vehicles?: string[] }) => Mo.categoryTakes(mob, c.vehicles ?? [], weightBand);
   const choiceBad = !!t && !!choice && t.category.id === choice && !takes(t.category);
-  const vehicleOptions = t ? t.eligible.filter(takes).map((c) => { const q = quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, T.parcelConfigFor(cfg, t.set, c, t.surcharges), weightBand);
-    return { categoryId: c.id, label: c.label, deliveryNgwee: q.deliveryNgwee, totalNgwee: q.totalNgwee, size: T.sizeOf(c), maxKg: c.maxKg }; }) : [];
-  return { ...quoteParcel(r.distanceKm, r.durationMin, declaredNgwee, pcfg, weightBand), approximate: r.approximate,
+  // Pickup reach: the nearest suitable rider's distance to the pickup (up to the cap; the cap when nobody is placed nearby)
+  // is part of the delivery price. Only riders within the reach are offered the job and may accept it.
+  const reach = mob.pickupReach;
+  const cityId = local ? pickup.cityId! : cityOf(pickup)!.id;
+  const offered = t ? t.eligible.filter(takes) : [];
+  // Without a published vehicle tariff (older pricing) any parcel rider counts ("_any").
+  const nearest = reach.on ? await nearestParcelRiderKm(pickup, cityId, t ? [...new Set([t.category.id, ...offered.map((c) => c.id)])] : ["_any"], t?.set ?? null)
+    .catch(() => ({} as Record<string, number | null>)) : {};
+  const approach = (catId: string | null) => chargedApproachKm(nearest[catId ?? "_any"] ?? null, reach);
+  const priced = (c: PlatformConfig | Record<string, any>, catId: string | null) =>
+    ({ ...quoteParcel(r.distanceKm + approach(catId), r.durationMin, declaredNgwee, c as any, weightBand), distanceKm: Math.round(r.distanceKm * 10) / 10 });
+  const vehicleOptions = t ? offered.map((c) => { const q = priced(T.parcelConfigFor(cfg, t.set, c, t.surcharges), c.id);
+    return { categoryId: c.id, label: c.label, deliveryNgwee: q.deliveryNgwee, totalNgwee: q.totalNgwee, size: T.sizeOf(c), maxKg: c.maxKg, pickupKm: approach(c.id) }; }) : [];
+  const chosenId = t?.category.id ?? null;
+  return { ...priced(pcfg, chosenId), approximate: r.approximate,
     vehicleOptions, vehicleCategory: t?.category.id ?? null, vehicleLabel: t?.category.label ?? null, vehicleChoiceInvalid: !!t?.invalidChoice || choiceBad, size,
-    surchargeLines: t?.surcharges ?? [],
-    cityId: local ? pickup.cityId! : cityOf(pickup)!.id, cityName: local ? pickup.cityName! : cityOf(pickup)!.name,
+    surchargeLines: t?.surcharges ?? [], pickupKm: approach(chosenId), tripKm: Math.round(r.distanceKm * 10) / 10, reach,
+    cityId, cityName: local ? pickup.cityName! : cityOf(pickup)!.name,
     pcfg, tariff: t ? T.snapshotOf(t.set, t.category, t.surcharges) : null, countryCode: ctx?.countryCode ?? "ZM", currency: ctx?.currency ?? "ZMW" };
+}
+
+/**
+ * Nearest online rider per parcel category (km to the pickup, straight line), from positions in the last 15 minutes in
+ * the same city, for pricing the approach. Null when nobody suitable is placed.
+ */
+async function nearestParcelRiderKm(pickup: LL, cityId: string, categoryIds: string[], tset: any): Promise<Record<string, number | null>> {
+  const out: Record<string, number | null> = Object.fromEntries(categoryIds.map((c) => [c, null]));
+  if (!categoryIds.length) return out;
+  const { parcelRiderEligible } = await import("./tariffs");
+  const online = await db.collection("riderPresence").where("isOnline", "==", true).limit(300).get();
+  const now = Date.now();
+  const fresh = online.docs.filter((d) => (d.get("activeCount") ?? 0) === 0 && d.get("geo") && isLL(d.get("geo")) && now - Number(d.get("lastPingAt")?.toMillis?.() ?? 0) <= 15 * 60_000);
+  if (!fresh.length) return out;
+  const [users, areas] = await Promise.all([db.getAll(...fresh.map((d) => db.doc(`users/${d.id}`))), db.getAll(...fresh.map((d) => db.doc(`riderAreas/${d.id}`)))]);
+  fresh.forEach((d, i) => {
+    const u = users[i]?.data();
+    if (!u || u.role !== "RIDER" || u.accountStatus !== "ACTIVE" || (areas[i]?.get("cityId") && areas[i]?.get("cityId") !== cityId)) return;
+    const km = haversineKm(pickup, d.get("geo"));
+    for (const c of categoryIds) if (parcelRiderEligible(tset, u.vehicle, c) && (out[c] === null || km < out[c]!)) out[c] = Math.round(km * 10) / 10;
+  });
+  return out;
 }
 
 /** A chosen vehicle must be one that can carry the parcel, at the price the sender saw. */
 function vehicleGuard(q: { vehicleChoiceInvalid?: boolean; vehicleLabel?: string | null; deliveryNgwee: number }, d: { vehicleCategory?: unknown; expectedDeliveryNgwee?: unknown }) {
   if (q.vehicleChoiceInvalid) throw new HttpsError("invalid-argument", "That vehicle can't carry this parcel. Choose one of the options shown.");
   const exp = d.expectedDeliveryNgwee;
-  if (exp != null && exp !== "" && Number.isFinite(Number(exp)) && Number(exp) !== q.deliveryNgwee)
+  // Never more than the price the sender saw (a lower one — e.g. a rider came closer — is kept).
+  if (exp != null && exp !== "" && Number.isFinite(Number(exp)) && q.deliveryNgwee > Number(exp))
     throw new HttpsError("aborted", "The delivery price has changed. Check the new price and confirm again.");
 }
 
@@ -154,6 +190,7 @@ export const parcel_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, 
     pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, pickupSmsAvailableFeeNgwee: smsOn ? smsFee : null, smsCouponProblem: couponIssue,
     totalNgwee: q.totalNgwee + sms.netNgwee, etaMin: q.etaMin, cityName: q.cityName, countryCode: ctx.countryCode, currency: ctx.currency,
     vehicleCategory: q.vehicleCategory, vehicleLabel: q.vehicleLabel, vehicleOptions: q.vehicleOptions, vehicleChoiceInvalid: q.vehicleChoiceInvalid,
+    tripKm: q.tripKm, pickupKm: q.pickupKm, pickupReach: q.reach,
     size: q.size, surcharges: q.surchargeLines.map((x) => ({ label: x.label, ngwee: x.ngwee })), heavyNgwee: heavySurchargeNgwee(band, q.pcfg),
     extras: { pickupSms: smsOn, coupons: couponsOn, growth: ctx.home || ctx.extras.growth },
     payAtPickup: cfg.parcelPayAtPickup !== false, payWindowMin: Math.max(3, Number(cfg.parcelPayWindowMin) || 10) };
@@ -234,8 +271,11 @@ export const parcel_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, 
     tx.create(ref(id), {
       senderUid: uid, senderRole: role, senderName: s.fullName ?? "", senderMsisdn: s.msisdn ?? null, cityId: q.cityId, cityName: q.cityName, countryCode: ctx.countryCode, currency: ctx.currency,
       pickup, dropoff, weightBand: d.weightBand, dims, description, category, handlingNotes: String(d.handlingNotes ?? "").slice(0, 200),
+      // Cargo: the body the load needs (normal, container or refrigerated); only vans/trucks with that body are offered it.
+      bodyType: isCargoBand(d.weightBand) ? (MoM.cleanBodyType(d.bodyType) ?? "OPEN") : null,
       receiver: { name: receiverName, msisdn: receiverMsisdn, uid: receiverIdx.get("uid") ?? null }, deliveryInstructions: String(d.deliveryInstructions ?? "").slice(0, 300),
       distanceKm: q.distanceKm, distanceApproximate: q.approximate, etaMin: q.etaMin, declaredValueNgwee: declared, creditAppliedNgwee: credit, growthCreditNgwee: growthCredit,
+      approachKmCharged: (q as any).pickupKm ?? 0,
       pickupSms: sms.optIn ? { optIn: true, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, couponCode, status: "PENDING" } : { optIn: false, feeNgwee: 0, discountNgwee: 0, couponCode: null, status: null },
       fees: { deliveryNgwee: q.deliveryNgwee, sendingNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee, pickupSmsNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, totalNgwee: pay, grossTotalNgwee: total,
         riderEarningsNgwee: q.riderEarningsNgwee, platformFeeNgwee: q.platformFeeNgwee, socialFundNgwee: q.socialFundNgwee,
@@ -283,6 +323,8 @@ export interface ParcelFor {
   countryCode?: string | null;
   /** Vehicle category the sender chose (car, SUV, van…); default the smallest that carries the weight. */
   vehicleCategory?: unknown; expectedDeliveryNgwee?: unknown;
+  /** Cargo body needed: OPEN (normal), CONTAINER or REFRIGERATED. */
+  bodyType?: unknown;
   /** Inter-town (Logistics Phase 6): sender → origin hub → line-haul → destination hub → receiver (or hub collection). */
   intertown?: { routeId: string; mode: "door" | "hub_collect" } | null;
 }
@@ -326,9 +368,10 @@ export async function createParcelFor(d: ParcelFor): Promise<{ parcelId: string;
     tx.create(ref(id), {
       senderUid: d.sender.uid, senderRole: d.sender.role, senderName: d.sender.name, senderMsisdn: d.sender.msisdn, cityId: q.cityId, cityName: q.cityName,
       countryCode: ctx.countryCode, currency: ctx.currency,
-      pickup, dropoff: itq ? itq.originStop : dropoff, weightBand: d.weightBand, description, category: d.category && (PARCEL_CATEGORIES as readonly string[]).includes(d.category) ? d.category : suggestCategory(description),
+      pickup, dropoff: itq ? itq.originStop : dropoff, weightBand: d.weightBand, bodyType: isCargoBand(d.weightBand) ? ((await import("./mobility/model")).cleanBodyType(d.bodyType) ?? "OPEN") : null, description, category: d.category && (PARCEL_CATEGORIES as readonly string[]).includes(d.category) ? d.category : suggestCategory(description),
       handlingNotes: String(d.handlingNotes ?? "").slice(0, 200), receiver: { name: receiverName, msisdn: receiverMsisdn, uid: receiverIdx.get("uid") ?? null },
       deliveryInstructions: String(d.instructions ?? "").slice(0, 300), distanceKm: q.distanceKm, distanceApproximate: q.approximate, etaMin: q.etaMin, declaredValueNgwee: declared,
+      approachKmCharged: (q as any).pickupKm ?? 0,
       creditAppliedNgwee: 0, pickupSms: { optIn: false, feeNgwee: 0, discountNgwee: 0, couponCode: null, status: null },
       fees: { deliveryNgwee: q.deliveryNgwee, sendingNgwee: q.sendingNgwee, insuranceNgwee: q.insuranceNgwee, pickupSmsNgwee: 0, smsCouponDiscountNgwee: 0, totalNgwee: total,
         riderEarningsNgwee: q.riderEarningsNgwee, platformFeeNgwee: q.platformFeeNgwee, socialFundNgwee: q.socialFundNgwee, courierMarginNgwee: margin, contractSavingNgwee: q.contractSavingNgwee,
@@ -494,9 +537,9 @@ export async function broadcastParcel(id: string) {
     if (String(users[i]?.get("countryCode") ?? "ZM") !== pcc) return false; // riders work in their own country only
     if (!widen && !a.wholeCity && !(a.neighbourhoods ?? []).includes(p.pickup.neighbourhood)) return false;
     if (heavy && !vehicleCanCarry(users[i]?.get("vehicle"), p.weightBand)) return false;
-    if (!parcelRiderEligible(tset, users[i]?.get("vehicle"), p.fees?.tariff?.categoryId)) return false; // motorbike, van or truck, in the tariff the sender paid for
+    if (!parcelRiderEligible(tset, users[i]?.get("vehicle"), p.fees?.tariff?.categoryId)) return false; // the vehicle the sender chose (bicycle or motorbike), or a van/truck for cargo for
     // Mobility rules: the vehicle's load range (no 1 kg parcel to a truck), dimensions, the parcels / cargo service approved, no restriction.
-    if (Mo.parcelJobProblem(users[i]?.data() as any, { weightBand: p.weightBand, dims: p.dims ?? null, cargo: isCargoBand(p.weightBand) }, mob, now)) return false;
+    if (Mo.parcelJobProblem(users[i]?.data() as any, { weightBand: p.weightBand, dims: p.dims ?? null, cargo: isCargoBand(p.weightBand), bodyType: p.bodyType ?? null }, mob, now)) return false;
     if (!fleetAllows(users[i]?.data(), p)) return false;
     if (ids[i] === p.senderUid) return false; // never offer riders their own parcel
     return withinWorkingHours(zones[i]?.get("workingHours"));
@@ -504,7 +547,8 @@ export async function broadcastParcel(id: string) {
   // Smart dispatch: best-scoring riders first (dispatch.ts); the wave grows each round.
   const round = p.broadcastRound ?? 0;
   const { fresh } = await offerInWaves(`parcels/${id}`, riders.filter((u) => !(p.declinedBy ?? []).includes(u)),
-    { pickup: { lat: p.pickup.lat, lng: p.pickup.lng }, dropoff: { lat: p.dropoff.lat, lng: p.dropoff.lng } }, cfg.maxConcurrentDeliveries, round, p.notifiedRiders ?? []);
+    { pickup: { lat: p.pickup.lat, lng: p.pickup.lng }, dropoff: { lat: p.dropoff.lat, lng: p.dropoff.lng } }, cfg.maxConcurrentDeliveries, round, p.notifiedRiders ?? [], {},
+    mob.pickupReach.on ? mob.pickupReach.maxKm : null); // pickup reach: only riders within it (e.g. 2 km) are offered the job
   await ref(id).update({ broadcastAt: FieldValue.serverTimestamp(), broadcastRound: FieldValue.increment(1) });
   const earnings = formatMoney(p.fees.riderEarningsNgwee, p.currency ?? "ZMW");
   await Promise.all(fresh.map((r) => notify(r, "New parcel job", `Your Earnings: ${earnings} · ${p.pickup.neighbourhood} → ${p.dropoff.neighbourhood} · ${p.weightBand}`,
@@ -597,21 +641,30 @@ export const rider_acceptParcel = onCall(async (req) => {
   const mob = await (await import("./mobility")).loadMobility();
   const shown = await import("./riderPhoto");
   const photo = await shown.ensureRiderPhoto(uid);
+  // Pickup reach: the rider's position in the last 15 minutes must be within the limit (e.g. 2 km) of the pickup.
+  const pres = (await db.doc(`riderPresence/${uid}`).get()).data();
+  const posFresh = pres?.geo && isLL(pres.geo) && Date.now() - Number(pres.lastPingAt?.toMillis?.() ?? 0) <= 15 * 60_000;
   const p = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref(id));
     const p = snap.data();
     if (!p || p.status !== "AWAITING_RIDER" || p.riderUid) throw new HttpsError("already-exists", "This job was taken by another rider.");
     if (p.senderUid === uid) throw new HttpsError("failed-precondition", "You can't deliver your own parcel.");
+    if (p.env !== "sandbox" && mob.pickupReach.on) {
+      const km = posFresh ? haversineKm(pres!.geo, p.pickup) : null;
+      if (!inReach(km, mob.pickupReach)) throw new HttpsError("failed-precondition", km == null
+        ? `We can't see your location. Turn on location and go online near the pickup (within ${mob.pickupReach.maxKm} km).`
+        : `You're ${km.toFixed(1)} km from the pickup. Parcel jobs go to riders within ${mob.pickupReach.maxKm} km.`);
+    }
     if (String(p.countryCode ?? "ZM") !== riderCc) throw new HttpsError("failed-precondition", "This job is in another country.");
     if (!fleetAllows(rider, p)) throw new HttpsError("failed-precondition", "This job isn't available to your fleet.");
     if (!vehicleCanCarry(rider.vehicle, p.weightBand ?? "Under 1 kg") && bandMaxKg(p.weightBand ?? "") > 5)
       throw new HttpsError("failed-precondition", `This parcel is ${p.weightBand}; your vehicle (${rider.vehicle ?? "not set"}) can't carry it.`);
-    const job = Mo.parcelJobProblem(rider as any, { weightBand: p.weightBand, dims: p.dims ?? null, cargo: isCargoBand(p.weightBand) }, mob, Date.now());
+    const job = Mo.parcelJobProblem(rider as any, { weightBand: p.weightBand, dims: p.dims ?? null, cargo: isCargoBand(p.weightBand), bodyType: p.bodyType ?? null }, mob, Date.now());
     if (job) throw new HttpsError("failed-precondition", job);
     if (!tariffs.PARCEL_VEHICLES.includes(String(rider.vehicle ?? "") || "Motorbike"))
-      throw new HttpsError("failed-precondition", `Parcels go by motorbike, van or truck; your vehicle (${rider.vehicle ?? "not set"}) carries passengers or marketplace orders only.`);
-    if (!tariffs.riderEligible(riderSet, rider.vehicle, p.fees?.tariff?.categoryId))
-      throw new HttpsError("failed-precondition", `This delivery was booked for a ${p.fees?.tariff?.label ?? "larger vehicle"}; your vehicle (${rider.vehicle ?? "not set"}) isn't in that category.`);
+      throw new HttpsError("failed-precondition", `Parcels go by bicycle, motorbike, van or truck; your vehicle (${rider.vehicle ?? "not set"}) carries passengers or marketplace orders only.`);
+    if (!tariffs.parcelRiderEligible(riderSet, rider.vehicle, p.fees?.tariff?.categoryId))
+      throw new HttpsError("failed-precondition", `The sender chose ${p.fees?.tariff?.label ?? "another vehicle"} delivery; your vehicle (${rider.vehicle ?? "not set"}) can't take it.`);
     if (area?.cityId && area.cityId !== p.cityId) throw new HttpsError("failed-precondition", INTERCITY_MESSAGE);
     const problem = batchProblem(mine.docs.map((m) => m.get("pickup")), p.pickup, cfg);
     if (problem) throw new HttpsError("failed-precondition", problem);

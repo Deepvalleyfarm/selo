@@ -42,6 +42,9 @@ export function operatorSignup(profile: Record<string, any>, vehicle: string | n
   const wanted = (asked.length ? asked : DEFAULT_REQUESTED[type]).filter((s: Service) => TYPE_SERVICES[type].includes(s));
   const o = cleanOperator(profile.operator ?? profile, nowMs);
   if (o.problem) throw new HttpsError("invalid-argument", o.problem);
+  if (type !== "CYCLIST" && !o.out.licenceClass) throw new HttpsError("invalid-argument", "Enter your driving licence class (bicycles don't need one).");
+  if ((type === "VAN" || type === "TRUCK") && !o.out.capacityKg) throw new HttpsError("invalid-argument", "Enter your vehicle's load capacity in tonnes.");
+  if ((type === "VAN" || type === "TRUCK") && !o.out.bodyType) throw new HttpsError("invalid-argument", "Choose the body type: normal, container or refrigerated.");
   const { licenceNumber, ...pub } = o.out;
   return {
     operatorType: type,

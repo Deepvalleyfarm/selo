@@ -27,7 +27,7 @@ private val roleInfo = listOf(
     Triple(Role.BUYER, Icons.Outlined.ShoppingCart, listOf("Browse products", "Watch videos", "Purchase goods", "Save favourites")),
     Triple(Role.SELLER, Icons.Outlined.Storefront, listOf("Create listings", "Sell products", "Manage orders", "Grow business")),
     Triple(Role.AGENT, Icons.Outlined.Groups, listOf("Sell for sellers", "Earn commission", "Manage inventory", "Receive payments")),
-    Triple(Role.RIDER, Icons.Outlined.TwoWheeler, listOf("Accept deliveries", "Track routes", "Complete deliveries", "Get paid per trip")),
+    Triple(Role.RIDER, Icons.Outlined.TwoWheeler, listOf("Bicycle, motorbike, car, van or truck", "Deliver parcels and cargo", "Drive passengers", "Get paid per trip")),
 )
 
 /** A2: one role per mobile number. */
@@ -50,7 +50,7 @@ fun RoleSelectScreen(onBack: () -> Unit, onContinue: (Role) -> Unit) {
                                     Icon(icon, null, tint = if (on) Color.White else Selo.Red)
                                 }
                                 Spacer(Modifier.height(6.dp))
-                                Text(r.label, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                Text(if (r == Role.RIDER) "Rider / Driver" else r.label, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                                 bullets.forEach { Text(it, color = Selo.Mute, fontSize = 12.sp) }
                             }
                             if (on) Box(Modifier.align(Alignment.TopEnd).size(20.dp).background(Selo.Red, CircleShape), contentAlignment = Alignment.Center) {
@@ -61,7 +61,7 @@ fun RoleSelectScreen(onBack: () -> Unit, onContinue: (Role) -> Unit) {
                 }
             }
             NoteBox("Sellers, agents and riders are verified by our team within 24–48 hours before they can trade or deliver.")
-            PrimaryButton("Continue as ${role.label}") { onContinue(role) }
+            PrimaryButton(if (role == Role.RIDER) "Continue as rider / driver" else "Continue as ${role.label}") { onContinue(role) }
         }
     }
 }

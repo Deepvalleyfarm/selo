@@ -49,7 +49,7 @@ fun HomeServiceTiles(modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ServiceTile("Send Parcel", "Small parcels or cargo", Icons.Outlined.LocalShipping, Modifier.weight(1f)) { app.navRequest.value = "parcelSend" }
-        if (rides) ServiceTile("Book a Ride", "Ordinary, Comfort or Luxury", Icons.Outlined.LocalTaxi, Modifier.weight(1f)) { app.navRequest.value = "tripBook" }
+        if (rides) ServiceTile("Book a Ride", "Ordinary or Luxury", Icons.Outlined.LocalTaxi, Modifier.weight(1f)) { app.navRequest.value = "tripBook" }
     }
     Spacer(Modifier.height(10.dp))
     ServiceTile("Cars & Property feed", "Swipe cars, homes, land and rentals picked for you", Icons.Outlined.PlayCircle, Modifier.fillMaxWidth()) { app.navRequest.value = "market" }

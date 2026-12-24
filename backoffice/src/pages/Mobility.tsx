@@ -183,6 +183,17 @@ function Rules() {
             onChange={(e) => set({ vehicleLimits: { ...cfg.vehicleLimits, [r.id]: { ...cfg.vehicleLimits[r.id], [k]: Number(e.target.value) } } })} /> })),
       ]} />
     </Panel>
+    <Panel title="Pickup reach (rides and parcels)">
+      {(() => { const r = cfg.pickupReach ?? { on: true, maxKm: 2, chargeMaxKm: 2 }; return <>
+        <p><label><input type="checkbox" checked={r.on !== false} disabled={!sa} onChange={(e) => set({ pickupReach: { ...r, on: e.target.checked } })} /> On</label>{" "}
+          <N label="Furthest driver/rider from the pickup (km)" v={r.maxKm} on={(n) => set({ pickupReach: { ...r, maxKm: n } })} />
+          <N label="Most of that distance charged (km)" v={r.chargeMaxKm} on={(n) => set({ pickupReach: { ...r, chargeMaxKm: n } })} /></p>
+        <p><small>Rides and parcels are only offered to, and can only be accepted by, drivers and riders whose position in the last 15 minutes is within
+          this distance of the pickup. The price covers their way to the pickup plus the trip, counting the way to the pickup up to the charged limit and nothing beyond it.
+          Rides: quoted with the nearest free driver (or the full charged limit if none is placed yet) and reworked for the driver who accepts, never above the booked price.
+          Parcels: priced with the nearest suitable rider when booked. Default 2 km and 2 km.</small></p>
+      </>; })()}
+    </Panel>
     <Panel title="Driver reliability and passenger payment">
       <p><N label="Window (days)" v={rel.windowDays} on={(n) => set({ reliability: { ...rel, windowDays: n } })} />
         <N label="Warn at cancels" v={rel.warnCancels} on={(n) => set({ reliability: { ...rel, warnCancels: n } })} />

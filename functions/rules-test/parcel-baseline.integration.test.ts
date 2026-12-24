@@ -15,6 +15,7 @@ process.env.LIPILA_BASE_URL = "https://lipila.test";
 process.env.LIPILA_API_KEY = "test-key";
 process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook";
 process.env.LIPILA_WEBHOOK_SECRET = "whsec-test";
+import { reachOff } from "./reachOff";
 import { Timestamp } from "firebase-admin/firestore";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -34,6 +35,7 @@ const booking = (extra: Record<string, unknown> = {}) => ({ pickup: PICKUP, drop
 
 beforeAll(async () => {
   db = (await import("../src/config")).db;
+  await reachOff(db);
   P = await import("../src/parcels"); dc = await import("../src/deliveryConfirmation"); domain = await import("../src/domain-defaults");
   sink = (await import("../src/sms")).smsTestSink!;
   const L = await import("../src/lipila");

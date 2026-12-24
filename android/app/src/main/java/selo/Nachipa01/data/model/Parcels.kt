@@ -112,6 +112,8 @@ data class ParcelQuoteResult(
     val size: String = "small", val surcharges: List<Pair<String, Long>> = emptyList(), val heavyNgwee: Long = 0,
     /** Pay-at-pickup: nothing is charged at booking; the sender pays when the rider collects (after the pickup PIN). */
     val payAtPickup: Boolean = false, val payWindowMin: Int = 10,
+    /** km of the rider's way to the pickup included in the delivery fee (capped), and the reach limit (riders within it only). */
+    val pickupKm: Double? = null, val reachKm: Double? = null,
 )
 
 data class NewParcel(
@@ -126,6 +128,8 @@ data class NewParcel(
     val intertownRouteId: String? = null, val intertownMode: String = "door",
     /** Vehicle category chosen (motorbike, car, SUV, pickup, van…) and the delivery fee the sender saw for it. */
     val vehicleCategory: String? = null, val expectedDeliveryNgwee: Long? = null,
+    /** Cargo: body the load needs — OPEN (normal), CONTAINER or REFRIGERATED. */
+    val bodyType: String? = null,
 )
 
 /** An inter-town line-haul route SeloNaChipa runs between two hubs (empty until the service is switched on). */

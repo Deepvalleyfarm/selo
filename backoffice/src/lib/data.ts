@@ -70,7 +70,6 @@ const mobilityDemoCfg: any = { passengerVehicles: {}, carParcels: {}, carpool: {
 const demoDay = 86_400_000;
 const tripDemoCfg: any = { enabled: false, countries: {}, areas: {}, maxSearchMin: 10, arriveRadiusM: 300, endRadiusM: 400, confirmHours: 2, overdueFactor: 2, overdueExtraMin: 20,
   rides: { ZM: [{ id: "ordinary", label: "Ordinary", seats: 4, baseFee: 20, perKm: 7, minFee: 30, platformPct: 8, active: true },
-    { id: "comfort", label: "Comfort", seats: 6, baseFee: 30, perKm: 10, minFee: 45, platformPct: 8, active: true },
     { id: "luxury", label: "Luxury", seats: 4, baseFee: 50, perKm: 14, minFee: 80, platformPct: 10, active: false }] },
   vehiclePricePct: { ZM: { Car: 100, SUV: 120, Van: 135 } } };
 const mobilityDemoDrivers: any[] = [

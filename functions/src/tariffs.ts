@@ -174,16 +174,25 @@ export function eligibleCategories(s: TariffSet, loadKg = 0): VehicleTariff[] {
 }
 
 /**
- * Parcels go by motorbike, van or truck only. Bicycles, cars, SUVs and pickups don't carry parcels (cars and SUVs carry
- * passengers; marketplace orders keep their usual vehicles).
+ * Parcels go by bicycle or motorbike (small parcels: the sender chooses which), or by van or truck (cargo). Cars, SUVs
+ * and pickups don't carry parcels (cars and SUVs carry passengers; marketplace orders keep their usual vehicles).
  */
-export const PARCEL_CATEGORY_IDS = ["motorbike", "van", "small_truck", "medium_truck", "heavy_truck"];
-export const PARCEL_VEHICLES = ["Motorbike", "Van", "Small truck", "Medium truck", "Heavy truck"];
+export const PARCEL_CATEGORY_IDS = ["bicycle", "motorbike", "van", "small_truck", "medium_truck", "heavy_truck"];
+export const PARCEL_VEHICLES = ["Bicycle", "On foot", "Motorbike", "Van", "Small truck", "Medium truck", "Heavy truck"];
 export const carriesParcels = (c: Pick<VehicleTariff, "id">) => PARCEL_CATEGORY_IDS.includes(c.id);
-/** May this rider take a parcel job: a parcel vehicle (motorbike, van or truck) in a category at least as large as the one paid for. */
+/**
+ * May this rider take a parcel job: a parcel vehicle in a category at least as large as the one paid for. Small parcels
+ * go only by the vehicle the sender chose: a Motorbike parcel to motorbikes, a Bicycle parcel to bicycles.
+ */
 export function parcelRiderEligible(s: TariffSet | null, riderVehicle: string | null | undefined, categoryId: string | null | undefined): boolean {
-  if (!PARCEL_VEHICLES.includes(String(riderVehicle ?? "") || "Motorbike")) return false;
-  return riderEligible(s, riderVehicle, categoryId);
+  const v = String(riderVehicle ?? "") || "Motorbike";
+  if (!PARCEL_VEHICLES.includes(v)) return false;
+  const need = s && categoryId ? s.categories.find((c) => c.id === categoryId) : null;
+  const mine = s ? categoryOfVehicle(s, v) : null;
+  if (need && mine && sizeOf(need) === "small" && sizeOf(mine) === "small") return mine.id === need.id;
+  // Without a chosen category (older parcels, or no published tariff) the sender couldn't pick the bicycle: motorbike and up.
+  if (!need && (v === "Bicycle" || v === "On foot")) return false;
+  return riderEligible(s, v, categoryId);
 }
 
 /** May a rider with this vehicle take a delivery priced for `categoryId`? Their category must be at least as large. */
@@ -286,7 +295,7 @@ export function resolveDelivery(cfg: Record<string, any>, kind: "marketplace" | 
   opts: { vehicleCategory?: string | null; loadKg?: number; dropZoneIds?: string[]; nowMs?: number; size?: ParcelSize | null } = {}) {
   const s = activeSet(cfg, opts.nowMs);
   if (!s || !s.scope?.[kind]) return null;
-  // Parcels: motorbike, van and trucks only. Marketplace orders keep their usual vehicles (never the opt-in bicycle).
+  // Parcels: bicycle, motorbike, van and trucks. Marketplace orders keep their usual vehicles (never the opt-in bicycle).
   const all = eligibleCategories(s, opts.loadKg ?? 0).filter((c) => (kind === "parcels" ? carriesParcels(c) : !isOptIn(c)));
   // Parcels: small parcels → motorbike, cargo → vans and trucks (a small parcel too heavy for a motorbike goes by van).
   const bySize = opts.size ? all.filter((c) => sizeOf(c) === opts.size) : all;

@@ -13,6 +13,7 @@ process.env.LIPILA_BASE_URL = "https://lipila.test";
 process.env.LIPILA_API_KEY = "test-key";
 process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook";
 process.env.LIPILA_WEBHOOK_SECRET = "whsec-test";
+import { reachOff } from "./reachOff";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("firebase-admin/database", () => ({ getDatabase: () => ({ ref: () => ({ set: async () => undefined, remove: async () => undefined, update: async () => undefined }) }) }));
@@ -33,7 +34,7 @@ const phone = (k: number) => `+26096${n7(k)}`;
 const YEAR = 365 * 86_400_000;
 const RIDES = [
   { id: "ordinary", baseFee: 20, perKm: 7, minFee: 30, seats: 4, platformPct: 8 },
-  { id: "comfort", baseFee: 30, perKm: 10, minFee: 45, seats: 6, platformPct: 8 },
+  { id: "luxury", baseFee: 30, perKm: 10, minFee: 45, seats: 4, platformPct: 8 },
 ];
 const PICK = { lat: -15.4167, lng: 28.2833, label: "Cairo Road" }, DROP = { lat: -15.4400, lng: 28.3200, label: "Arcades" };
 const pax = `mPax_${R}`, pax2 = `mPax2_${R}`, outsider = `mOut_${R}`, car = `mCar_${R}`, suv = `mSuv_${R}`;
@@ -55,6 +56,7 @@ const online = async (...uids: string[]) => { for (const u of uids) await db.doc
 
 beforeAll(async () => {
   db = (await import("../src/config")).db;
+  await reachOff(db);
   T = await import("../src/trips");
   M = await import("../src/mobility");
   G = await import("../src/guardian");
@@ -65,7 +67,7 @@ beforeAll(async () => {
   // Other suites leave online drivers behind: take everyone offline so the counts here are ours.
   for (const d of (await db.collection("riderPresence").where("isOnline", "==", true).get()).docs) await d.ref.set({ isOnline: false }, { merge: true });
   await db.doc("config/trips").delete().catch(() => undefined);
-  await db.doc("config/mobility").delete().catch(() => undefined);
+  await db.doc("config/mobility").delete().catch(() => undefined); await reachOff(db);
   T._clearTripsCache(); M._clearMobilityCache();
   await call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, rides: { ZM: RIDES } }, confirm: "TURN ON" }));
   for (const u of [pax, pax2, outsider]) await db.doc(`users/${u}`).set({ role: "BUYER", fullName: `Passenger ${u.slice(0, 5)}`, msisdn: phone(u.length * 5), accountStatus: "ACTIVE", countryCode: "ZM" });
@@ -76,14 +78,14 @@ beforeAll(async () => {
 afterAll(async () => {
   await offline(car, suv);
   await db.doc("config/trips").delete().catch(() => undefined);
-  await db.doc("config/mobility").delete().catch(() => undefined);
+  await db.doc("config/mobility").delete().catch(() => undefined); await reachOff(db);
 });
 
 describe("choose the car type", () => {
   it("offers each ride type per vehicle switched on for passengers, with how many drivers are free", async () => {
     const q = await call(T.trip_quote, as(pax, { pickup: PICK, dropoff: DROP }));
     const ids = q.options.map((o: any) => o.categoryId);
-    expect(ids).toEqual(expect.arrayContaining(["ordinary.Car", "ordinary.SUV", "comfort.Car", "comfort.SUV"]));
+    expect(ids).toEqual(expect.arrayContaining(["ordinary.Car", "ordinary.SUV", "luxury.Car", "luxury.SUV"]));
     expect(ids.some((x: string) => x.includes("Motorbike"))).toBe(false); // not switched on for passengers
     const o = (id: string) => q.options.find((x: any) => x.categoryId === id);
     expect(o("ordinary.Car").label).toMatch(/^Car · /);

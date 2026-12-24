@@ -15,6 +15,7 @@ process.env.LIPILA_BASE_URL = "https://lipila.test";
 process.env.LIPILA_API_KEY = "test-key";
 process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook";
 process.env.LIPILA_WEBHOOK_SECRET = "whsec-test";
+import { reachOff } from "./reachOff";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("firebase-admin/database", () => ({ getDatabase: () => ({ ref: () => ({ set: async () => undefined, remove: async () => undefined, update: async () => undefined }) }) }));
@@ -36,7 +37,7 @@ const YEAR = 365 * 86_400_000;
 
 const RIDES = [
   { id: "ordinary", baseFee: 20, perKm: 7, minFee: 30, seats: 4, platformPct: 8 },
-  { id: "comfort", baseFee: 30, perKm: 10, minFee: 45, seats: 6, platformPct: 8 },
+  { id: "luxury", baseFee: 30, perKm: 10, minFee: 45, seats: 4, platformPct: 8 },
 ];
 const PICK = { lat: -15.4167, lng: 28.2833, label: "Cairo Road" }, DROP = { lat: -15.4400, lng: 28.3200, label: "Arcades" };
 const STOP = { lat: -15.4000, lng: 28.3150, label: "Kabulonga shops" };
@@ -71,6 +72,7 @@ async function arriveAndPin(id: string, driver: string) {
 
 beforeAll(async () => {
   db = (await import("../src/config")).db;
+  await reachOff(db);
   T = await import("../src/trips");
   M = await import("../src/mobility");
   sink = (await import("../src/sms")).smsTestSink!;
@@ -79,7 +81,7 @@ beforeAll(async () => {
     return new Response(JSON.stringify({ status: "Pending", identifier: "LIP-1" }), { status: 200 }); }) as typeof fetch, async () => undefined);
   cityId = (await import("../src/parcel-rules")).cityOf(PICK)!.id;
   await db.doc("config/trips").delete().catch(() => undefined);
-  await db.doc("config/mobility").delete().catch(() => undefined);
+  await db.doc("config/mobility").delete().catch(() => undefined); await reachOff(db);
   T._clearTripsCache(); M._clearMobilityCache();
   await call(T.admin_trip_config, admin("super_admin", { set: { enabled: true, countries: { ZM: true }, rides: { ZM: RIDES } }, confirm: "TURN ON" }));
   for (const u of [pax, pax2, pax3, booker, outsider]) await db.doc(`users/${u}`).set({ role: "BUYER", fullName: `Passenger ${u.slice(0, 5)}`, msisdn: phone(u.length * 3), accountStatus: "ACTIVE", countryCode: "ZM" });
@@ -91,7 +93,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db.doc("config/trips").delete().catch(() => undefined);
-  await db.doc("config/mobility").delete().catch(() => undefined);
+  await db.doc("config/mobility").delete().catch(() => undefined); await reachOff(db);
 });
 
 describe("book for someone else (§5.3)", () => {

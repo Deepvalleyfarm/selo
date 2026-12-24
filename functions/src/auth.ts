@@ -1,4 +1,4 @@
-import { cleanServices, PASSENGER_CLASSES } from "./trips/model";
+import { cleanServices } from "./trips/model";
 import { operatorSignup } from "./mobility";
 import { logger } from "firebase-functions/v2";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -201,8 +201,9 @@ async function createAccount(p: Prepared, extra: Record<string, unknown> = {}): 
 function riderServices(profile: Record<string, any>) {
   const vehicle = profile.vehicleType ?? null;
   const services = cleanServices(profile.services ?? { parcels: true }, vehicle);
-  const cls = (PASSENGER_CLASSES as readonly string[]).includes(profile.passengerClass) ? profile.passengerClass : null;
-  return { services, passengerClass: services.passenger && vehicle !== "Motorbike" ? (cls ?? (vehicle === "SUV" ? "comfort" : "ordinary")) : null };
+  // Car drivers choose Ordinary or Luxury (Luxury is checked with the vehicle before passenger rides are approved).
+  const cls = profile.passengerClass === "luxury" ? "luxury" : "ordinary";
+  return { services, passengerClass: services.passenger && vehicle !== "Motorbike" ? cls : null };
 }
 
 /**

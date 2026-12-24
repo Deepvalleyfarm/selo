@@ -218,21 +218,19 @@ function Settings() {
 
 const RIDE_TIERS = [
   { id: "ordinary", label: "Ordinary", seats: 4, vehicle: "Car, SUV or van · Ordinary class or above" },
-  { id: "comfort", label: "Comfort", seats: 6, vehicle: "Car, SUV or van · Comfort class or above" },
   { id: "luxury", label: "Luxury", seats: 4, vehicle: "Car or SUV · Luxury class" },
 ];
-/** Example Zambia starting prices (kwacha) to edit before switching on: Ordinary < Comfort < Luxury. */
+/** Example Zambia starting prices (kwacha) to edit before switching on: Ordinary < Luxury. Comfort is no longer offered. */
 const SUGGESTED_ZM = [
   { id: "ordinary", label: "Ordinary", seats: 4, baseFee: 20, perKm: 7, minFee: 30, platformPct: 8, active: true },
-  { id: "comfort", label: "Comfort", seats: 6, baseFee: 30, perKm: 10, minFee: 45, platformPct: 8, active: true },
   { id: "luxury", label: "Luxury", seats: 4, baseFee: 50, perKm: 14, minFee: 80, platformPct: 10, active: true },
 ];
 const LEGACY: Record<string, string> = { saloon: "ordinary", suv: "comfort" };
 /** Car types the passenger chooses on the booking screen (motorbikes never carry passengers), and which ride types each can serve. */
 const CAR_TYPES = [
-  { id: "Car", label: "Car", hint: "Saloon or hatchback", tiers: ["ordinary", "comfort", "luxury"] },
-  { id: "SUV", label: "SUV", hint: "SUV or crossover, more room", tiers: ["ordinary", "comfort", "luxury"] },
-  { id: "Van", label: "Minivan", hint: "Room for luggage", tiers: ["ordinary", "comfort"] },
+  { id: "Car", label: "Car", hint: "Saloon or hatchback", tiers: ["ordinary", "luxury"] },
+  { id: "SUV", label: "SUV", hint: "SUV or crossover, more room", tiers: ["ordinary", "luxury"] },
+  { id: "Van", label: "Minivan", hint: "Room for luggage", tiers: ["ordinary"] },
 ];
 /** Example car type prices (% of the ride type's price) to review before saving: not live until saved. */
 const EXAMPLE_PCT = { Car: 100, SUV: 120, Van: 135 };
@@ -268,8 +266,8 @@ function TripSettings({ cfg: initial, defaults = {}, sa, onSaved }: { cfg: any; 
       {sa && <> <button className="btn ghost" onClick={() => setList(dflt.map((r) => ({ ...r })))}>Copy them into the form to edit</button></>}</p>}
     <Msg />
     <p><small>Rides carry people, never goods (goods go by Parcels, priced from the vehicle tariff). Each ride type has its own price,
-      paid by the passenger for the transport they choose. Motorbikes never carry passengers. Ordinary &lt; Comfort &lt; Luxury at every distance;
-      the server refuses prices that break this. Drivers serve their approved class and the classes below it. Turning rides on is a production change and a financial feature: type TURN ON.</small></p>
+      paid by the passenger for the transport they choose. Motorbikes never carry passengers. Passengers choose Ordinary or Luxury; Luxury must cost more than Ordinary at every distance;
+      the server refuses prices that break this. Car drivers sign up as Ordinary or Luxury; a Luxury driver can also take Ordinary rides. Turning rides on is a production change and a financial feature: type TURN ON.</small></p>
     <label><input type="checkbox" checked={cfg.enabled} disabled={!sa} onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })} /> Rides on (master switch)</label>
     <p><small>Countries below are the default for the whole country. Switch individual provinces, cities and zones (territories) on or off under <b>Ride locations</b>; the most specific switch wins.</small></p>
     <div>{COUNTRIES.map((c) => <label key={c} style={{ marginRight: 12 }}><input type="checkbox" checked={cfg.countries?.[c] === true} disabled={!sa}

@@ -212,13 +212,16 @@ describe("comparison with production", () => {
 describe("bicycle and cargo (v7.23)", () => {
   const NOW2 = Date.now();
   const pub = (cats = proposedSet().categories) => ({ vehicleTariffs: { ...proposedSet(), categories: cats, version: 1, effectiveFromMs: 0 } });
-  it("parcels go by motorbike, van or truck only (v7.40): no bicycle, car, SUV or pickup", () => {
+  it("parcels go by bicycle or motorbike (sender's choice), van or truck: no car, SUV or pickup", () => {
     const r = resolveDelivery(pub() as any, "parcels", 5, { loadKg: 2, nowMs: NOW2, size: "small" })!;
-    expect(r.category.id).toBe("motorbike");
-    expect(r.eligible.map((c) => c.id)).toEqual(["motorbike"]);
+    expect(r.category.id).toBe("motorbike"); // motorbike unless the sender picks the bicycle
+    expect(r.eligible.map((c) => c.id)).toEqual(["bicycle", "motorbike"]);
+    expect(resolveDelivery(pub() as any, "parcels", 5, { loadKg: 2, nowMs: NOW2, size: "small", vehicleCategory: "bicycle" })!.category.id).toBe("bicycle");
+    // Too heavy for a bicycle (5 kg): only the motorbike.
+    expect(resolveDelivery(pub() as any, "parcels", 5, { loadKg: 10, nowMs: NOW2, size: "small" })!.eligible.map((c) => c.id)).toEqual(["motorbike"]);
     const any = resolveDelivery(pub() as any, "parcels", 5, { loadKg: 2, nowMs: NOW2 })!;
-    expect(any.eligible.map((c) => c.id)).toEqual(["motorbike", "van", "small_truck", "medium_truck", "heavy_truck"]);
-    for (const id of ["bicycle", "car", "suv", "pickup"]) {
+    expect(any.eligible.map((c) => c.id)).toEqual(["bicycle", "motorbike", "van", "small_truck", "medium_truck", "heavy_truck"]);
+    for (const id of ["car", "suv", "pickup"]) {
       const x = resolveDelivery(pub() as any, "parcels", 5, { loadKg: 2, nowMs: NOW2, vehicleCategory: id })!;
       expect(x.invalidChoice).toBe(true);
       expect(x.category.id).toBe("motorbike");
@@ -229,15 +232,20 @@ describe("bicycle and cargo (v7.23)", () => {
     expect(resolveDelivery(pub() as any, "marketplace", 5, { nowMs: NOW2 })!.category.id).toBe("motorbike");
     expect(resolveDelivery(pub() as any, "marketplace", 5, { nowMs: NOW2 })!.eligible.map((c) => c.id)).toContain("car");
   });
-  it("parcel jobs go only to motorbike, van and truck riders", () => {
+  it("parcel jobs go to the vehicle the sender chose: bicycle jobs to bicycles, motorbike jobs to motorbikes; cargo to vans and trucks", () => {
     const s2 = activeSet(pub() as any, NOW2)!;
     expect(parcelRiderEligible(s2, "Motorbike", "motorbike")).toBe(true);
+    expect(parcelRiderEligible(s2, "Bicycle", "bicycle")).toBe(true);
+    expect(parcelRiderEligible(s2, "On foot", "bicycle")).toBe(true);
+    expect(parcelRiderEligible(s2, "Bicycle", "motorbike")).toBe(false);
+    expect(parcelRiderEligible(s2, "Motorbike", "bicycle")).toBe(false);
     expect(parcelRiderEligible(s2, "Van", "motorbike")).toBe(true);
     expect(parcelRiderEligible(s2, "Small truck", "van")).toBe(true);
-    for (const v of ["Bicycle", "On foot", "Car", "SUV", "Pickup"]) expect(parcelRiderEligible(s2, v, "motorbike")).toBe(false);
+    for (const v of ["Car", "SUV", "Pickup"]) expect(parcelRiderEligible(s2, v, "motorbike")).toBe(false);
     expect(parcelRiderEligible(null, "Car", null)).toBe(false);
     expect(parcelRiderEligible(null, null, null)).toBe(true); // no vehicle recorded: treated as a motorbike, as before
-    expect(PARCEL_CATEGORY_IDS).toEqual(["motorbike", "van", "small_truck", "medium_truck", "heavy_truck"]);
+    expect(parcelRiderEligible(null, "Bicycle", null)).toBe(false); // no choice made: bicycles only get parcels the sender chose them for
+    expect(PARCEL_CATEGORY_IDS).toEqual(["bicycle", "motorbike", "van", "small_truck", "medium_truck", "heavy_truck"]);
   });
   it("cargo offers light van and trucks only, smallest that fits first", () => {
     const r = resolveDelivery(pub() as any, "parcels", 5, { loadKg: 500, nowMs: NOW2, size: "cargo" })!;
@@ -247,12 +255,12 @@ describe("bicycle and cargo (v7.23)", () => {
     expect(big.eligible[0].id).toBe("small_truck");
     expect(validateSet(proposedSet())).toEqual([]);
   });
-  it("a set published before bicycles gets a derived bicycle price below the motorbike (kept for the tariff table; parcels don't use it)", () => {
+  it("a set published before bicycles gets a derived bicycle price below the motorbike, which senders can choose", () => {
     const old = proposedSet().categories.filter((c) => c.id !== "bicycle").map((c) => c.id === "motorbike" ? { ...c, vehicles: ["Motorbike", "Bicycle", "On foot"] } : c);
     const set = activeSet(pub(old) as any, NOW2)!;
     const bike = set.categories.find((c) => c.id === "bicycle")!, mb = set.categories.find((c) => c.id === "motorbike")!;
     expect(bike.baseFee).toBeLessThan(mb.baseFee);
     expect(mb.vehicles).toEqual(["Motorbike"]);
-    expect(resolveDelivery(pub(old) as any, "parcels", 3, { loadKg: 1, nowMs: NOW2, vehicleCategory: "bicycle" })!.category.id).toBe("motorbike");
+    expect(resolveDelivery(pub(old) as any, "parcels", 3, { loadKg: 1, nowMs: NOW2, vehicleCategory: "bicycle" })!.category.id).toBe("bicycle");
   });
 });

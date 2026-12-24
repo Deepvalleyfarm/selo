@@ -13,6 +13,7 @@ process.env.LIPILA_BASE_URL = "https://lipila.test";
 process.env.LIPILA_API_KEY = "test-key";
 process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook";
 process.env.LIPILA_WEBHOOK_SECRET = "whsec-test";
+import { reachOff } from "./reachOff";
 import { beforeAll, describe, expect, it } from "vitest";
 
 let db: FirebaseFirestore.Firestore;
@@ -36,6 +37,7 @@ let orgId = "", siteId = "", site2 = "", courierId = "", courier2 = "";
 
 beforeAll(async () => {
   db = (await import("../src/config")).db;
+  await reachOff(db);
   O = await import("../src/logistics/orgs"); A = await import("../src/logistics/accounts"); S = await import("../src/logistics/shipments"); C = await import("../src/logistics/courier");
   P = await import("../src/parcels"); E = await import("../src/escrow");
   const L = await import("../src/lipila");

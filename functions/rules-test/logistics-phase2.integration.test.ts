@@ -11,6 +11,7 @@ process.env.LIPILA_BASE_URL = "https://lipila.test";
 process.env.LIPILA_API_KEY = "test-key";
 process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook";
 process.env.LIPILA_WEBHOOK_SECRET = "whsec-test";
+import { reachOff } from "./reachOff";
 import { beforeAll, describe, expect, it } from "vitest";
 
 let db: FirebaseFirestore.Firestore;
@@ -24,6 +25,7 @@ const book = (weightBand = "1–2 kg", wallet = "0971400001") => ({ pickup: PICK
 
 beforeAll(async () => {
   db = (await import("../src/config")).db; P = await import("../src/parcels"); R = await import("../src/parcel-rules");
+  await reachOff(db);
   const L = await import("../src/lipila");
   L._setLipilaTransport((async () => new Response(JSON.stringify({ status: "Pending", identifier: "LIP-1" }), { status: 200 })) as typeof fetch, async () => undefined);
   await db.doc(`users/${u.receiver}`).set({ role: "BUYER", fullName: "Bupe Receiver", msisdn: "+260955400002", accountStatus: "ACTIVE" });
@@ -72,7 +74,7 @@ describe("every registered user can send; vehicles decide who carries heavy parc
     const p = (await db.doc(`parcels/${id}`).get()).data()!;
     expect(p.notifiedRiders).toContain(u.moto);
     for (const r of [u.bike, u.car]) expect(p.notifiedRiders).not.toContain(r);
-    await expect(call(P.rider_acceptParcel, u.bike, "RIDER", { parcelId: id })).rejects.toThrow(/motorbike, van or truck/);
+    await expect(call(P.rider_acceptParcel, u.bike, "RIDER", { parcelId: id })).rejects.toThrow(/can't take it/);
   });
   it("a motorbike may take 10–15 kg; a weight that is not a listed band is refused", async () => {
     const { id } = await paid(u.receiver, "BUYER", "10–15 kg");

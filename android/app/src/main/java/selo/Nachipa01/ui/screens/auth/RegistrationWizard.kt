@@ -236,7 +236,7 @@ internal fun pagesFor(role: Role, bank: List<SecurityQuestion>): List<Page> {
             // Cyclists are never asked for a driving licence: only a profile photo.
             Page("Licence & photo", 3, 4, { s -> if (isCyclist(s) || licenceIsId(s)) docs(s, "portrait") else docs(s, "licenceFront", "licenceBack", "portrait")
                 ?: req(s, "licenceClass" to "licence class") ?: dateProblem(s, "licenceExpiry", "licence expiry date", required = true) }) { RiderLicence(it) },
-            Page("Your vehicle", 5, 5, { s -> noService(s) ?: if (isCyclist(s)) null else req(s, "make" to "make", "model" to "model", "plate" to "number plate") ?: docs(s, "vehicle", "blueBook")
+            Page("Your vehicle", 5, 5, { s -> noService(s) ?: if (isCyclist(s)) null else req(s, "make" to "make", "model" to "model", "plate" to "number plate") ?: cargoVehicleProblem(s) ?: docs(s, "vehicle", "blueBook")
                 ?: (if (wantsPassengers(s)) docs(s, "insurance") else null) ?: dateProblem(s, "insuranceExpiry", "insurance expiry date", required = wantsPassengers(s))
                 ?: dateProblem(s, "roadworthyExpiry", "roadworthiness expiry date", required = false) }) { RiderVehicle(it) },
             Page("Area & hours", 6, 7, { s -> req(s, "area" to "home area") ?: if (s.hours.none { it.value }) "Choose at least one working day." else null }) { RiderArea(it) },
@@ -752,20 +752,20 @@ private fun RiderPersonal(s: RegState) {
 }
 
 /** Operator types (functions/src/mobility/model.ts): what each can drive and which services it may ask for. */
-internal val OPERATOR_TYPES = listOf("CYCLIST" to "Cyclist", "MOTORCYCLE" to "Motorcycle", "CAR" to "Car", "VAN" to "Van", "TRUCK" to "Truck")
+internal val OPERATOR_TYPES = listOf("CYCLIST" to "Bicycle", "MOTORCYCLE" to "Motorbike", "CAR" to "Car", "VAN" to "Van", "TRUCK" to "Truck")
 internal val OPERATOR_VEHICLES = mapOf("CYCLIST" to listOf("Bicycle", "On foot"), "MOTORCYCLE" to listOf("Motorbike"), "CAR" to listOf("Car", "SUV"),
     "VAN" to listOf("Van", "Pickup"), "TRUCK" to listOf("Small truck", "Medium truck", "Heavy truck"))
 internal val OPERATOR_SERVICES = mapOf("CYCLIST" to listOf("parcels"), "MOTORCYCLE" to listOf("parcels"), "CAR" to listOf("passenger", "parcels"),
     "VAN" to listOf("parcels", "cargo", "passenger"), "TRUCK" to listOf("cargo", "passenger"))
-private val OPERATOR_HINT = mapOf("CYCLIST" to "Bicycle or on foot · light parcels · no licence needed", "MOTORCYCLE" to "Parcels up to 15 kg · no passengers",
-    "CAR" to "Passenger rides and parcels", "VAN" to "Parcels from 5 kg and cargo", "TRUCK" to "Cargo from 100 kg")
+private val OPERATOR_HINT = mapOf("CYCLIST" to "Light parcels up to 5 kg · no licence needed", "MOTORCYCLE" to "Parcels up to 15 kg · licence needed",
+    "CAR" to "Passenger rides (Ordinary or Luxury) and parcels", "VAN" to "Parcels from 5 kg and cargo · tonnage", "TRUCK" to "Cargo · tonnage, open, container or refrigerated")
 private val OPERATOR_ICON = mapOf("CYCLIST" to Icons.Outlined.PedalBike, "MOTORCYCLE" to Icons.Outlined.TwoWheeler, "CAR" to Icons.Outlined.DirectionsCar,
     "VAN" to Icons.Outlined.AirportShuttle, "TRUCK" to Icons.Outlined.LocalShipping)
 
 /** The first question for a rider: what type of service they'll provide. Everything after adapts to it. */
 @Composable
 private fun OperatorTypePicker(s: RegState) {
-    H("What type of service do you want to provide?", 14)
+    H("Are you riding or driving? Choose your vehicle type", 14)
     OPERATOR_TYPES.chunked(2).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         row.forEach { (k, label) ->
             val on = s["operatorType"] == k
@@ -793,6 +793,9 @@ private fun RiderLicence(s: RegState) {
             F(s, "licenceClass", "Licence class *", m = Modifier.weight(1f), ph = when (s["operatorType"]) { "MOTORCYCLE" -> "A"; "TRUCK" -> "C"; else -> "B" })
             DateField(s, "licenceExpiry", "Expiry date *", Modifier.weight(1f))
         }
+        // The classes that cover this vehicle type (functions/src/mobility/model.ts DEFAULT_LICENCE_CLASSES); any other can be typed.
+        LICENCE_CLASSES[s["operatorType"]]?.let { list -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            list.forEach { (c, hint) -> SeloChip("$c · $hint", s["licenceClass"].equals(c, true)) { s.set("licenceClass", c) } } } }
         if (licenceIsId(s)) LaunchedEffect(Unit) { if (s["licenceNumber"].isBlank()) s.set("licenceNumber", s["idNumber"]) }
         F(s, "licenceNumber", "Licence number", ph = "As printed on the licence")
         Sub("We remind you before it expires. Requests that need it stop when it has expired.")
@@ -810,6 +813,19 @@ private fun RiderLicence(s: RegState) {
     NoteBox("Photos are compressed to under 1 MB before upload. Our team checks the face matches your NRC.")
 }
 
+/** Licence classes asked for each vehicle type (none for bicycles). */
+/** Van and truck bodies (functions/src/mobility/model.ts BODY_TYPES). */
+internal val BODY_TYPES = listOf("OPEN" to "Normal (open / flatbed)", "CONTAINER" to "Container", "REFRIGERATED" to "Refrigerated")
+/** Problem with the tonnage / body type of a van or truck (null = fine or not needed). */
+internal fun cargoVehicleProblem(s: RegState): String? {
+    if (s["operatorType"] != "VAN" && s["operatorType"] != "TRUCK") return null
+    val t = s["capacityTonnes"].replace(',', '.').toDoubleOrNull()
+    if (t == null || t <= 0 || t > 40) return "Enter the load capacity in tonnes (for example 1.5)."
+    return if (s["bodyType"] !in BODY_TYPES.map { it.first }) "Choose the body type: normal, container or refrigerated." else null
+}
+internal val LICENCE_CLASSES = mapOf("MOTORCYCLE" to listOf("A" to "motorcycle", "A1" to "light motorcycle"), "CAR" to listOf("B" to "car"),
+    "VAN" to listOf("B" to "light van", "C1" to "medium goods"), "TRUCK" to listOf("C1" to "medium truck", "C" to "heavy truck", "CE" to "truck with trailer"))
+
 /** Vehicles beyond motorbike/bicycle, matching the server's rider vehicle list (functions/src/tariffs.ts RIDER_VEHICLES). */
 val RIDER_LARGE_VEHICLES = listOf("Car", "SUV", "Pickup", "Van", "Small truck", "Medium truck", "Heavy truck")
 
@@ -825,7 +841,15 @@ private fun RiderVehicle(s: RegState) {
         if (type != "CYCLIST") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { F(s, "make", "Make *", m = Modifier.weight(1f), ph = "Toyota"); F(s, "model", "Model *", m = Modifier.weight(1f), ph = "Corolla") }
             F(s, "plate", "Number plate *", ph = "ABC 1234 ZM")
-            if (type == "VAN" || type == "TRUCK") F(s, "capacityKg", "Load capacity (kg)", ph = "e.g. 1500")
+            if (type == "VAN" || type == "TRUCK") {
+                // Tonnage and body type: cargo bookings for that weight and body only go to vehicles that match.
+                F(s, "capacityTonnes", "Load capacity (tonnes) *", kb = KeyboardType.Decimal, ph = if (type == "VAN") "e.g. 1.5" else "e.g. 8")
+                Text("Body type *", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    BODY_TYPES.forEach { (k, label) -> SeloChip(label, s["bodyType"] == k) { s.set("bodyType", k) } }
+                }
+                Sub("Container and refrigerated loads only go to vehicles with that body. Normal loads can go on any body.")
+            }
             DocGrid(s, listOf("vehicle" to "Vehicle photo *", "blueBook" to "Registration (blue book) *", "insurance" to "Insurance certificate", "roadworthy" to "Roadworthiness"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DateField(s, "insuranceExpiry", if (wantsPassengers(s)) "Insurance expiry *" else "Insurance expiry", Modifier.weight(1f))
@@ -872,7 +896,7 @@ internal fun riderServicesOf(s: RegState): Map<String, Any?> {
     val allowed = OPERATOR_SERVICES[s["operatorType"]]
     val services = mapOf("passenger" to (p && "passenger" in on), "parcels" to (d && "parcels" in on), "cargo" to (c && "cargo" in on))
         .mapValues { (k, x) -> x && (allowed == null || k in allowed) }
-    val cls = s["passengerClass"].ifBlank { if (v == "SUV") "comfort" else "ordinary" }
+    val cls = s["passengerClass"].takeIf { it == "luxury" } ?: "ordinary"
     // requestedServices: each one is reviewed and approved on its own (PENDING until then).
     return mapOf("services" to services, "requestedServices" to services.filterValues { it }.keys.toList(),
         "passengerClass" to if (services["passenger"] == true && v != "Motorbike") cls else null)
@@ -895,10 +919,10 @@ private fun RiderServicesPicker(s: RegState) {
         if (c) SwitchRow("Larger cargo", "cargo" in on, { s.chips["services"] = if (it) on + "cargo" else on - "cargo" }, sub = "Loads from 30 kg, priced by vehicle size")
     }
     if (p && v != "Motorbike" && "passenger" in on) {
-        H("Passenger class", 14)
-        val cur = s["passengerClass"].ifBlank { if (v == "SUV") "comfort" else "ordinary" }
+        H("Type of car: Ordinary or Luxury", 14)
+        val cur = s["passengerClass"].takeIf { it == "luxury" } ?: "ordinary"
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("ordinary" to "Ordinary", "comfort" to "Comfort", "luxury" to "Luxury").forEach { (id, label) ->
+            listOf("ordinary" to "Ordinary", "luxury" to "Luxury").forEach { (id, label) ->
                 SeloChip(label, cur == id) { s.set("passengerClass", id) }
             }
         }

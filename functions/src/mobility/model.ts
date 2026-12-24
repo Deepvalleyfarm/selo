@@ -16,6 +16,8 @@
 /* ------------------------------------------------------------------ operator types */
 
 import { DEFAULT_BOOKING, DEFAULT_CARPOOL, mergeBooking, mergeCarpool, type BookingRules, type CarpoolRules } from "../trips/modes";
+import { DEFAULT_REACH, mergeReach, type PickupReach } from "./reach";
+export { chargedApproachKm, inReach, type PickupReach } from "./reach";
 export const OPERATOR_TYPES = ["CYCLIST", "MOTORCYCLE", "CAR", "VAN", "TRUCK"] as const;
 export type OperatorType = (typeof OPERATOR_TYPES)[number];
 export const OPERATOR_LABEL: Record<OperatorType, string> = {
@@ -162,6 +164,26 @@ export const BAND_RANGE: Record<string, [number, number]> = {
   "20–30 kg": [20, 30], "30–100 kg": [30, 100], "100–500 kg": [100, 500], "500 kg–1 t": [500, 1000], "1–3 t": [1000, 3000], "3–8 t": [3000, 8000],
 };
 export interface Dims { lengthCm?: number | null; widthCm?: number | null; heightCm?: number | null }
+
+/**
+ * Van and truck body types. A booking asks for one: OPEN (normal) goods go on any body; CONTAINER (closed box) needs a
+ * container or refrigerated body; REFRIGERATED needs a refrigerated body.
+ */
+export const BODY_TYPES = ["OPEN", "CONTAINER", "REFRIGERATED"] as const;
+export type BodyType = (typeof BODY_TYPES)[number];
+export const BODY_LABEL: Record<BodyType, string> = { OPEN: "Normal (open / flatbed)", CONTAINER: "Container (closed box)", REFRIGERATED: "Refrigerated" };
+export function cleanBodyType(v: unknown): BodyType | null {
+  const x = String(v ?? "").trim().toUpperCase();
+  if (x === "NORMAL" || x === "OPEN" || x === "FLATBED") return "OPEN";
+  return (BODY_TYPES as readonly string[]).includes(x) ? (x as BodyType) : null;
+}
+export const bodyServes = (have: BodyType | null | undefined, need: BodyType | null | undefined) =>
+  !need || need === "OPEN" || (need === "CONTAINER" ? have === "CONTAINER" || have === "REFRIGERATED" : have === "REFRIGERATED");
+/** Tonnage the vehicle declared (operator details), in kg; null if not recorded. */
+export const capacityKgOf = (r: { operator?: any; operatorPending?: any } | undefined): number | null => {
+  const k = Number(r?.operator?.capacityKg ?? r?.operatorPending?.capacityKg);
+  return Number.isFinite(k) && k > 0 ? k : null;
+};
 /** Clean optional parcel dimensions (cm, 1–2,000). Missing or invalid values are null. */
 export function cleanDims(v: any): Dims | null {
   const n = (x: unknown) => { const k = Math.round(Number(x)); return Number.isFinite(k) && k >= 1 && k <= 2000 ? k : null; };
@@ -251,6 +273,8 @@ export interface MobilityConfig {
   booking: BookingRules;
   /** Carpool matching and pricing rules (carpooling itself is switched on per country in `carpool`). */
   carpoolRules: CarpoolRules;
+  /** Rides and parcels: only drivers/riders within maxKm of the pickup, and the approach (up to chargeMaxKm) is in the price. */
+  pickupReach: PickupReach;
 }
 export const DEFAULT_PASSENGER_VEHICLES = ["Car", "SUV"];
 /** Vehicles that can ever be authorised to carry passengers (bicycles and on-foot couriers never). */
@@ -258,7 +282,7 @@ export const DEFAULT_PASSENGER_VEHICLES = ["Car", "SUV"];
 export const AUTHORISABLE_PASSENGER_VEHICLES = ["Car", "SUV", "Van", "Pickup", "Small truck", "Medium truck", "Heavy truck"];
 export const DEFAULT_MOBILITY: MobilityConfig = {
   passengerVehicles: {}, carParcels: {}, carpool: {}, vehicleLimits: DEFAULT_VEHICLE_LIMITS, requirements: {}, licenceClasses: {},
-  reliability: DEFAULT_RELIABILITY, paymentTimeoutMin: 10, booking: DEFAULT_BOOKING, carpoolRules: DEFAULT_CARPOOL,
+  reliability: DEFAULT_RELIABILITY, paymentTimeoutMin: 10, booking: DEFAULT_BOOKING, carpoolRules: DEFAULT_CARPOOL, pickupReach: DEFAULT_REACH,
 };
 
 const num = (x: unknown, lo: number, hi: number, d: number) => { const n = Number(x); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -299,7 +323,7 @@ export function mergeMobility(raw: any): MobilityConfig {
       restrictCancels: num(rel.restrictCancels, 1, 50, DEFAULT_RELIABILITY.restrictCancels), restrictHours: num(rel.restrictHours, 1, 720, DEFAULT_RELIABILITY.restrictHours),
       reviewCancels: num(rel.reviewCancels, 1, 100, DEFAULT_RELIABILITY.reviewCancels), fakeArrivalLimit: num(rel.fakeArrivalLimit, 1, 20, DEFAULT_RELIABILITY.fakeArrivalLimit) },
     paymentTimeoutMin: num(r.paymentTimeoutMin, 3, 30, DEFAULT_MOBILITY.paymentTimeoutMin),
-    booking: mergeBooking(r.booking), carpoolRules: mergeCarpool(r.carpoolRules),
+    booking: mergeBooking(r.booking), carpoolRules: mergeCarpool(r.carpoolRules), pickupReach: mergeReach(r.pickupReach),
   };
 }
 export const passengerVehiclesFor = (c: MobilityConfig, cc: string) =>
@@ -387,7 +411,10 @@ export function cleanOperator(v: any, nowMs: number) {
     licenceClass: v?.licenceClass ? String(v.licenceClass).trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6) || null : null,
     licenceExpiryMs: date(v?.licenceExpiry ?? v?.licenceExpiryMs), insuranceExpiryMs: date(v?.insuranceExpiry ?? v?.insuranceExpiryMs),
     roadworthyExpiryMs: date(v?.roadworthyExpiry ?? v?.roadworthyExpiryMs),
-    capacityKg: Number.isFinite(Number(v?.capacityKg)) && Number(v.capacityKg) > 0 ? Math.min(40000, Math.round(Number(v.capacityKg))) : null,
+    // Tonnage (vans and trucks): tonnes or kg; stored in kg.
+    capacityKg: Number.isFinite(Number(v?.capacityTonnes)) && Number(v.capacityTonnes) > 0 ? Math.min(40000, Math.round(Number(v.capacityTonnes) * 1000))
+      : Number.isFinite(Number(v?.capacityKg)) && Number(v.capacityKg) > 0 ? Math.min(40000, Math.round(Number(v.capacityKg))) : null,
+    bodyType: cleanBodyType(v?.bodyType),
     seats: Number.isFinite(Number(v?.seats)) && Number(v.seats) >= 1 ? Math.min(14, Math.round(Number(v.seats))) : null,
   };
   const bad = (["licenceExpiryMs", "insuranceExpiryMs", "roadworthyExpiryMs"] as const).find((k) => Number.isNaN(out[k]));
@@ -407,11 +434,19 @@ export function approvalsOf(r: RiderLike | undefined): Partial<Record<Service, A
  * service (parcels or cargo) approved for the rider (accounts from before per-service approvals keep the jobs they
  * had), car parcels on in the country, no reliability restriction and no expired licence / insurance.
  */
-export function parcelJobProblem(r: RiderLike | undefined, job: { weightBand?: string | null; dims?: Dims | null; cargo: boolean }, c: MobilityConfig, nowMs: number): string | null {
+export function parcelJobProblem(r: RiderLike | undefined, job: { weightBand?: string | null; dims?: Dims | null; cargo: boolean; bodyType?: string | null }, c: MobilityConfig, nowMs: number): string | null {
   if (!r) return "Your account isn't active.";
   const vehicle = String(r.vehicle ?? "") || "Motorbike"; // riders with no recorded vehicle were two-wheelers
   const load = loadProblem(c, vehicle, job.weightBand, job.dims);
   if (load) return load;
+  if (job.cargo) {
+    // Tonnage: the van/truck's declared load capacity must take the heaviest weight in the booked band (e.g. 3 t for "1–3 t").
+    const cap = capacityKgOf(r as any), band = BAND_RANGE[String(job.weightBand ?? "")];
+    if (cap != null && band && cap < band[1]) return `This load is ${job.weightBand}; your vehicle takes up to ${cap >= 1000 ? `${cap / 1000} t` : `${cap} kg`}.`;
+    // Body type: container and refrigerated loads need the right body.
+    const need = cleanBodyType(job.bodyType), have = cleanBodyType((r as any).operator?.bodyType ?? (r as any).operatorPending?.bodyType) ?? "OPEN";
+    if (!bodyServes(have, need)) return `This load needs a ${BODY_LABEL[need!].toLowerCase()} vehicle; yours is ${BODY_LABEL[have].toLowerCase()}.`;
+  }
   const s: Service = job.cargo ? "cargo" : "parcels";
   const type = operatorTypeOf(vehicle) ?? "MOTORCYCLE";
   const cc = String(r.countryCode ?? "ZM");

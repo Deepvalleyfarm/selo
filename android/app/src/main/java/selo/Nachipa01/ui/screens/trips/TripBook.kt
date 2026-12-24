@@ -320,6 +320,7 @@ private fun CarTypeCard(o: TripOption, currency: String, selected: Boolean, offe
         Text("${o.seats} seat${if (o.seats == 1) "" else "s"}" + (o.vehicleHint.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
             color = Selo.Mute, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         o.driversAvailable?.takeIf { it > 0 }?.let { Text("$it nearby", color = Selo.GreenDark, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+        o.pickupKm?.takeIf { it > 0 }?.let { Text("Includes the driver's ${"%.1f".format(it)} km to you", color = Selo.Mute, fontSize = 11.sp, maxLines = 2) }
     }
 }
 

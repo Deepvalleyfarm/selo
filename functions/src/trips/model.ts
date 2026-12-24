@@ -85,6 +85,12 @@ export const RIDE_TIER_HINT: Record<RideTier, string> = { ordinary: "Everyday sa
 /** Rider vehicles that may carry each ride type. Motorbikes, bicycles and goods vehicles (pickups, trucks) never carry passengers. */
 export const RIDE_TIER_VEHICLES: Record<RideTier, string[]> = { ordinary: ["Car", "SUV", "Van"], comfort: ["Car", "SUV", "Van"], luxury: ["Car", "SUV"] };
 export const RIDE_TIER_MAX_SEATS: Record<RideTier, number> = { ordinary: 4, comfort: 6, luxury: 4 };
+/**
+ * What passengers choose from and drivers sign up as: Ordinary or Luxury. Comfort stays in the data (older saved prices
+ * and drivers) but is no longer offered; a Comfort driver serves Ordinary rides.
+ */
+export const PASSENGER_TIERS: RideTier[] = ["ordinary", "luxury"];
+export const DRIVER_CLASSES = ["ordinary", "luxury"] as const;
 /** Car types a passenger can choose, and what the app shows for each. */
 export const RIDE_VEHICLES = ["Car", "SUV", "Van"] as const;
 export const RIDE_VEHICLE_HINT: Record<string, string> = { Car: "Saloon or hatchback", SUV: "SUV or crossover, more room", Van: "Minivan, room for luggage" };
@@ -95,11 +101,11 @@ export const PASSENGER_CLASSES = ["ordinary", "comfort", "luxury"] as const;
 export type PassengerClass = (typeof PASSENGER_CLASSES)[number];
 /** Older ride ids (before Ordinary/Comfort/Luxury) map onto the new ones. */
 const LEGACY_TIER: Record<string, RideTier> = { saloon: "ordinary", suv: "comfort" };
-/** A driver's passenger class: the approved one, else what the vehicle implies (car → Ordinary, SUV → Comfort). */
+/** A driver's passenger class: the approved one, else Ordinary for a car, SUV or van (Luxury is never implied). */
 export function driverClass(r: { vehicle?: string | null; passengerClass?: string | null }): PassengerClass | null {
   if ((PASSENGER_CLASSES as readonly string[]).includes(String(r.passengerClass ?? ""))) return r.passengerClass as PassengerClass;
   const v = String(r.vehicle ?? "");
-  return v === "SUV" ? "comfort" : v === "Car" || v === "Van" ? "ordinary" : null;
+  return v === "Car" || v === "SUV" || v === "Van" ? "ordinary" : null;
 }
 /** Can this driver carry this ride type? */
 export function driverServesTier(r: { vehicle?: string | null; passengerClass?: string | null }, tier: string): boolean {
@@ -107,7 +113,9 @@ export function driverServesTier(r: { vehicle?: string | null; passengerClass?: 
   if (!(RIDE_TIERS as readonly string[]).includes(t)) return false;
   if (!RIDE_TIER_VEHICLES[t].includes(String(r.vehicle ?? ""))) return false;
   const c = driverClass(r);
-  return !!c && PASSENGER_CLASSES.indexOf(c) >= PASSENGER_CLASSES.indexOf(t as PassengerClass);
+  // Comfort is no longer offered: a ride booked as Comfort earlier can be taken by any Ordinary (or Luxury) driver.
+  const need: PassengerClass = t === "comfort" ? "ordinary" : (t as PassengerClass);
+  return !!c && PASSENGER_CLASSES.indexOf(c) >= PASSENGER_CLASSES.indexOf(need);
 }
 
 /** Fare fields, in the country's major unit (e.g. kwacha). */
@@ -224,8 +232,8 @@ export function ridePriceProblems(list: RideType[]): string[] {
 }
 /**
  * Default ride prices: when a Super Admin hasn't saved ride prices for Zambia, rides are priced from the platform's
- * published vehicle tariff (the same Car and SUV prices deliveries use): Ordinary = the Car category, Comfort = the
- * SUV category (only if it is dearer at every distance). Luxury has no tariff, so it stays off until priced.
+ * published vehicle tariff (the same Car and SUV prices deliveries use): Ordinary = the Car category, Luxury = the
+ * SUV category (only if it is dearer at every distance). Comfort is no longer offered.
  * Saved ride prices always win. Other countries have no ZMW tariff to borrow, so they need their own prices.
  */
 type TariffCat = { id: string; baseFee: number; perKm: number; minFee: number; platformPct: number; active: boolean };
@@ -235,7 +243,7 @@ export function defaultRides(set: { categories: TariffCat[] } | null | undefined
     baseFee: c.baseFee, perKm: c.perKm, minFee: c.minFee, platformPct: c.platformPct, active: true });
   const car = of("car"), suv = of("suv");
   const out: RideType[] = car ? [make("ordinary", car)] : [];
-  if (suv) { const comfort = make("comfort", suv); if (!out.length || ridePriceProblems([...out, comfort]).length === 0) out.push(comfort); }
+  if (suv) { const lux = make("luxury", suv); if (!out.length || ridePriceProblems([...out, lux]).length === 0) out.push(lux); }
   return out;
 }
 /** The ride prices in force for a country: saved ones, else (Zambia) the defaults from the published vehicle tariff. */
@@ -273,7 +281,7 @@ export const vehicleRide = <T extends FareCategory>(r: T, pct: number): T =>
 
 /** Ride types the passenger can choose for this many seats, cheapest first (each priced by its own rates). */
 export function passengerOptions(rides: RideType[], km: number, socialFundPct: number, seats = 1) {
-  return rides.filter((r) => r.active && r.seats >= seats)
+  return rides.filter((r) => r.active && r.seats >= seats && PASSENGER_TIERS.includes(r.id))
     .map((r) => ({ categoryId: r.id, label: r.label, hint: RIDE_TIER_HINT[r.id], seats: r.seats, ...tripFare(r, km, socialFundPct) }));
 }
 
@@ -347,7 +355,7 @@ export function cleanServices(v: any, vehicle: string | null | undefined): Rider
  * confirms it); after that only the same or a lower class (an upgrade needs a new vehicle check through support).
  */
 export function classChangeProblem(cur: string | null | undefined, next: string, verified: boolean): string | null {
-  if (!(PASSENGER_CLASSES as readonly string[]).includes(next)) return "Choose Ordinary, Comfort or Luxury.";
+  if (!(DRIVER_CLASSES as readonly string[]).includes(next)) return "Choose Ordinary or Luxury.";
   if (!verified || !cur) return null;
   const i = PASSENGER_CLASSES.indexOf(cur as PassengerClass), j = PASSENGER_CLASSES.indexOf(next as PassengerClass);
   return j > i ? "Moving up a class needs a vehicle check. Contact support to arrange it." : null;

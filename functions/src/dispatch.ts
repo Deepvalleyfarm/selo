@@ -76,6 +76,12 @@ export function pickWave(ranked: DispatchScore[], round: number, sizes?: number[
 }
 
 /** Loads what the score needs for each eligible rider: position, capacity, history and the drop-offs on board. */
+/** Is this candidate's recent position (last 15 minutes) within km of the pickup? */
+export function withinReach(c: RiderCandidate, pickup: LL | null, km: number): boolean {
+  if (!c.geo || !pickup || c.pingAgeMin == null || c.pingAgeMin > 15) return false;
+  return haversineKm(c.geo, pickup) <= km + 1e-9;
+}
+
 export async function loadCandidates(uids: string[], maxConcurrent: number): Promise<RiderCandidate[]> {
   if (!uids.length) return [];
   const [presence, wallets] = await Promise.all([db.getAll(...uids.map((u) => db.doc(`riderPresence/${u}`))), db.getAll(...uids.map((u) => db.doc(`riderWallets/${u}`)))]);
@@ -103,9 +109,13 @@ export async function loadCandidates(uids: string[], maxConcurrent: number): Pro
  * Ranks the eligible riders, offers the job to the next wave and records why (top 10 scores) for the back office.
  * Riders from earlier waves keep the offer. Returns the riders newly notified.
  */
-export async function offerInWaves(docPath: string, eligible: string[], job: DispatchJob, maxConcurrent: number, round: number, already: string[] = [], bonus: Record<string, number> = {}) {
+export async function offerInWaves(docPath: string, eligible: string[], job: DispatchJob, maxConcurrent: number, round: number, already: string[] = [], bonus: Record<string, number> = {},
+  reachKm: number | null = null) {
+  // Pickup reach (rides and parcels): only riders whose recent position (last 15 min) is within reachKm of the pickup.
+  const all = await loadCandidates(eligible, maxConcurrent);
+  const near = reachKm == null ? all : all.filter((c) => withinReach(c, job.pickup, reachKm));
   // Optional per-rider bonus (passenger trips: driver reliability), added to the score before ranking.
-  const ranked = rankCandidates(await loadCandidates(eligible, maxConcurrent), job)
+  const ranked = rankCandidates(near, job)
     .map((s) => (bonus[s.uid] ? { ...s, score: Math.round((s.score + bonus[s.uid]) * 10) / 10 } : s))
     .sort((a, b) => b.score - a.score || (a.etaPickupMin ?? 999) - (b.etaPickupMin ?? 999));
   const wave = pickWave(ranked, round);

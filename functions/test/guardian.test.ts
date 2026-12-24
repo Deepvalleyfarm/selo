@@ -160,8 +160,10 @@ describe("Passenger trips (recommendation 1)", () => {
     expect(ridePriceProblems(crossing).join()).toMatch(/Comfort must cost more than Ordinary/);
   });
   it("options: active types with enough seats, cheapest first; a country needs prices before switching on", () => {
-    expect(passengerOptions(RIDES, 5, 5).map((o) => o.categoryId)).toEqual(["ordinary", "comfort"]);
-    expect(passengerOptions(RIDES, 5, 5, 5).map((o) => o.categoryId)).toEqual(["comfort"]);
+    // Passengers choose Ordinary or Luxury; a saved Comfort price is no longer offered.
+    expect(passengerOptions(RIDES, 5, 5).map((o) => o.categoryId)).toEqual(["ordinary"]); // Luxury is off in this set
+    expect(passengerOptions(RIDES.map((r) => ({ ...r, active: true })), 5, 5).map((o) => o.categoryId)).toEqual(["ordinary", "luxury"]);
+    expect(passengerOptions(RIDES, 5, 5, 5)).toEqual([]);
     expect(passengerOptions(RIDES, 5, 5, 7)).toEqual([]);
     expect(tripsProblems(mergeTrips(null), "ZM").join()).toMatch(/at least one ride type/);
     expect(tripsProblems(mergeTrips({ rides: { ZM: RIDES } } as any), "ZM")).toEqual([]);
@@ -181,10 +183,11 @@ describe("Passenger trips (recommendation 1)", () => {
   });
   it("drivers: a class serves itself and below; motorbikes never carry passengers; drivers who opted out get none", () => {
     expect(driverClass({ vehicle: "Car" })).toBe("ordinary");
-    expect(driverClass({ vehicle: "SUV" })).toBe("comfort");
+    expect(driverClass({ vehicle: "SUV" })).toBe("ordinary"); // Luxury is chosen, never implied
     expect(driverClass({ vehicle: "Car", passengerClass: "luxury" })).toBe("luxury");
     expect(driverServesTier({ vehicle: "Car", passengerClass: "luxury" }, "ordinary")).toBe(true);
-    expect(driverServesTier({ vehicle: "Car" }, "comfort")).toBe(false);
+    expect(driverServesTier({ vehicle: "Car" }, "comfort")).toBe(true); // earlier Comfort bookings: any Ordinary driver
+    expect(driverServesTier({ vehicle: "Car" }, "luxury")).toBe(false);
     expect(driverServesTier({ vehicle: "Motorbike" }, "bike")).toBe(false);
     expect(driverServesTier({ vehicle: "Motorbike", passengerClass: "luxury" }, "ordinary")).toBe(false);
     expect(driverProblem({ accountStatus: "ACTIVE", kycStatus: "VERIFIED", vehicle: "Motorbike", countryCode: "ZM" },
@@ -193,7 +196,8 @@ describe("Passenger trips (recommendation 1)", () => {
     expect(driverServesTier({ vehicle: "SUV" }, "suv")).toBe(true); // legacy trip id
     const ok = { accountStatus: "ACTIVE", kycStatus: "VERIFIED", vehicle: "Car", countryCode: "ZM" };
     const trip = { countryCode: "ZM", passengerUid: "p1", categoryVehicles: [], categoryId: "comfort" };
-    expect(driverProblem(ok, trip, "d1", 0)).toMatch(/Comfort/);
+    expect(driverProblem(ok, trip, "d1", 0)).toBeNull();
+    expect(driverProblem(ok, { ...trip, categoryId: "luxury" }, "d1", 0)).toMatch(/Luxury/);
     expect(driverProblem({ ...ok, passengerClass: "comfort" }, trip, "d1", 0)).toBeNull();
     expect(driverProblem({ ...ok, passengerClass: "comfort", services: { passenger: false } }, trip, "d1", 0)).toMatch(/carry passengers/);
   });
