@@ -18,7 +18,7 @@ import { lipila } from "../lipila";
 import { postJournal, writeLedger } from "../ledger";
 import { notify, requireUser } from "../util";
 import { BOOKING_LABEL, PROTECTED, buildQuote, canMove, daysBetween, requestProblem, bookableProblem, unitsFor, type BookingState, type QuoteInput, type RentalUnit } from "./model";
-import { H, hireConfig, idOf, localOf, money, newId, now, policyFor, publicUrl, rentalView, text, timeline } from "./store";
+import { H, actingOperator, hireConfig, idOf, localOf, money, newId, now, policyFor, publicUrl, rentalView, text, timeline } from "./store";
 
 const PAY = { secrets: [...SMS_SECRETS, LIPILA_API_KEY] };
 const MAX_OPEN_REQUESTS = 3;
@@ -96,7 +96,8 @@ async function operatorRental(uid: string, id: string, tx?: Transaction) {
   const ref = H.rental(id);
   const s = tx ? await tx.get(ref) : await ref.get();
   const r = s.data();
-  if (!r || r.operatorUid !== uid) throw new HttpsError("not-found", "Booking not found.");
+  if (!r) throw new HttpsError("not-found", "Booking not found.");
+  if (r.operatorUid !== uid) await actingOperator(uid, "requests", r.operatorUid); // staff with the requests permission
   return { ref, r };
 }
 
@@ -273,7 +274,9 @@ export const hire_cancel = onCall(async (req) => {
 export const hire_bookings = onCall(async (req) => {
   const { uid } = requireUser(req);
   const as = req.data?.as === "operator" ? "operator" : "customer";
-  const s = await H.rentals().where(as === "operator" ? "operatorUid" : "customerUid", "==", uid).orderBy("createdAtMs", "desc").limit(100).get();
+  const staff = as === "operator" ? (await db.doc(`hireStaff/${uid}`).get()).data() : null;
+  const who = staff?.active === true ? staff.operatorUid : uid;
+  const s = await H.rentals().where(as === "operator" ? "operatorUid" : "customerUid", "==", who).orderBy("createdAtMs", "desc").limit(100).get();
   return { bookings: s.docs.map((d) => rentalView(d.id, d.data(), as)) };
 });
 export const hire_booking = onCall(async (req) => {
@@ -281,9 +284,11 @@ export const hire_booking = onCall(async (req) => {
   const id = idOf(req.data?.id, "booking");
   const s = await H.rental(id).get();
   const r = s.data();
-  if (!r || (r.customerUid !== uid && r.operatorUid !== uid)) throw new HttpsError("not-found", "Booking not found.");
+  if (!r) throw new HttpsError("not-found", "Booking not found.");
+  let operatorSide = r.operatorUid === uid;
+  if (r.customerUid !== uid && !operatorSide) { const st = (await db.doc(`hireStaff/${uid}`).get()).data(); if (st?.active === true && st.operatorUid === r.operatorUid) operatorSide = true; else throw new HttpsError("not-found", "Booking not found."); }
   const tl = await s.ref.collection("timeline").orderBy("atMs").limit(100).get();
-  return { booking: rentalView(id, r, r.operatorUid === uid ? "operator" : "customer"), timeline: tl.docs.map((d) => ({ event: d.get("event"), atMs: d.get("atMs"), reason: d.get("reason") ?? null })) };
+  return { booking: { ...rentalView(id, r, operatorSide ? "operator" : "customer"), viewerIsOperator: operatorSide }, timeline: tl.docs.map((d) => ({ event: d.get("event"), atMs: d.get("atMs"), reason: d.get("reason") ?? null })) };
 });
 
 /* ------------------------------------------------------------------ expiry */
@@ -336,6 +341,10 @@ export async function sweepSubscriptions(nowMs = now()) {
   for (const d of grace.docs) { await d.ref.update({ "sub.status": "EXPIRED", updatedAtMs: nowMs }); n++; }
   return n;
 }
+
+export const scheduled_hireDaily = onSchedule({ schedule: "every day 06:10", timeZone: "Africa/Lusaka", timeoutSeconds: 540 }, async () => {
+  await (await import("./fleet")).complianceSweep();
+});
 
 export const scheduled_hire = onSchedule({ schedule: "every 15 minutes", timeoutSeconds: 300, secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async () => {
   await expireHire();

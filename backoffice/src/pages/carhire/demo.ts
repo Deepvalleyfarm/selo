@@ -21,4 +21,6 @@ export const carHireDemoFns: Record<string, (d: any) => unknown> = {
   admin_hire_exceptions: () => ({ exceptions: [] }),
   admin_hire_disputes: () => ({ cases: [] }),
   admin_hire_clauses: () => ({ clauses: [] }),
+  admin_hire_compliance: () => ({ vehicles: [] }),
+  admin_hire_mgmt: () => ({ agreements: [] }),
 };

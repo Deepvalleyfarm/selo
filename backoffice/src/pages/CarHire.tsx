@@ -10,7 +10,7 @@ import { Kpi, Panel, Pill, Table, useAction } from "../lib/ui";
  * approves), operator and vehicle review with 10-minute document links, bookings and payment exceptions. Every
  * button calls an admin_hire_* callable that checks the role and writes the audit log.
  */
-const SUB = ["Overview", "Operators", "Vehicles", "Bookings", "Disputes", "Terms", "Pricing", "Categories", "Exceptions", "Settings"] as const;
+const SUB = ["Overview", "Operators", "Vehicles", "Bookings", "Disputes", "Terms", "Fleet", "Pricing", "Categories", "Exceptions", "Settings"] as const;
 type Sub = (typeof SUB)[number];
 const words = (s: unknown) => String(s ?? "—").replace(/_/g, " ").toLowerCase();
 const tone = (s: string) => (["VERIFIED", "APPROVED", "ACTIVE", "PAYMENT_CONFIRMED", "COMPLETED", "RESOLVED"].includes(s) ? "ok"
@@ -45,6 +45,7 @@ export default function CarHire() {
     {sub === "Categories" && <Categories />}
     {sub === "Disputes" && <Disputes />}
     {sub === "Terms" && <Terms />}
+    {sub === "Fleet" && <Fleet />}
     {sub === "Exceptions" && <Exceptions />}
     {sub === "Settings" && <Settings />}
   </>;
@@ -427,5 +428,21 @@ function Terms() {
       { h: "Status", r: (r) => <S s={r.status} /> },
       { h: "", r: (r) => r.status === "PENDING" ? <div className="row"><button className="btn sm" disabled={busy} onClick={() => decide(r, true)}>Approve</button>
         <button className="btn sm out danger" disabled={busy} onClick={() => decide(r, false)}>Reject</button></div> : null }]} />}</Panel>
+  </>;
+}
+
+function Fleet() {
+  const holds = useLoad<any>("admin_hire_compliance");
+  const ags = useLoad<any>("admin_hire_mgmt");
+  return <>
+    <div className="banner"><div>Vehicles whose insurance, fitness or road tax expired are held from new bookings automatically until the operator updates the date. Dates are the operator's declaration with their uploaded documents.</div></div>
+    <Panel title="Compliance holds">{!holds.d ? <Loading err={holds.err} /> : <Table<any> rows={holds.d.vehicles} empty="No vehicles on hold." cols={[
+      { h: "Vehicle", r: (r) => <>{r.title}<div className="mute">{r.registration}</div></> },
+      { h: "Expired", r: (r) => r.expired.map((k: string) => DOCS[k] ?? k).join(", ") },
+      { h: "Dates", r: (r) => Object.entries(r.compliance).map(([k, v]) => `${k}: ${day(v as number)}`).join(" · ") }]} />}</Panel>
+    <Panel title="Owner/operator management agreements">{!ags.d ? <Loading err={ags.err} /> : <Table<any> rows={ags.d.agreements} empty="No agreements." cols={[
+      { h: "Vehicle", r: (r) => <>{r.vehicleTitle}<div className="mute">{r.registration}</div></> },
+      { h: "Owner share", r: (r) => `${r.ownerPct}%` }, { h: "Created", r: (r) => when(r.createdAtMs) },
+      { h: "Status", r: (r) => <S s={r.status} /> }]} />}</Panel>
   </>;
 }

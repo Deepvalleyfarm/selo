@@ -189,3 +189,24 @@ describe("phase 3: tracking", () => {
     expect(outside(null, { lat: 0, lng: 0 })).toBe(false);
   });
 });
+
+import { complianceState, reminderDue, can, profitRow, ownerSplit } from "../src/hire/model";
+describe("phase 4: fleet management", () => {
+  const N = 1_800_000_000_000, D = 86_400_000;
+  it("expired compliance puts the vehicle on hold; reminders at 30, 7 and 1 days", () => {
+    expect(complianceState({ insurance: N - 1, fitness: N + 10 * D }, N)).toEqual({ hold: true, expired: ["insurance"], dueSoon: [{ key: "fitness", days: 10 }] });
+    expect(complianceState({}, N).hold).toBe(false);
+    expect(reminderDue(N + 30 * D, N)).toBe(30); expect(reminderDue(N + 7 * D, N)).toBe(7); expect(reminderDue(N + 1 * D, N)).toBe(1);
+    expect(reminderDue(N + 20 * D, N)).toBe(30); expect(reminderDue(N + 3 * D, N)).toBe(7); expect(reminderDue(N + 40 * D, N)).toBeNull(); expect(reminderDue(N - D, N)).toBeNull();
+  });
+  it("staff roles: agents handle requests only, inspectors inspections only, finance sees money only", () => {
+    expect(can("agent", "requests")).toBe(true); expect(can("agent", "inspections")).toBe(false);
+    expect(can("inspector", "inspections")).toBe(true); expect(can("inspector", "sign")).toBe(false);
+    expect(can("finance", "finance")).toBe(true); expect(can("manager", "staff")).toBe(false); expect(can("owner", "staff")).toBe(true);
+  });
+  it("profit and utilisation; owner share", () => {
+    expect(profitRow({ earnedMinor: 500_000, maintenanceMinor: 120_000, subscriptionMinor: 30_000, bookedDays: 45 }, 90)).toMatchObject({ profitMinor: 350_000, utilisationPct: 50 });
+    expect(ownerSplit(310_000, 60)).toEqual({ ownerMinor: 186_000, operatorMinor: 124_000 });
+    expect(ownerSplit(310_000, null)).toEqual({ ownerMinor: 0, operatorMinor: 310_000 });
+  });
+});

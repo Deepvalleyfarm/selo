@@ -201,3 +201,67 @@ describe("car hire phase 3: tracking on the renter's phone", () => {
     expect((await db.collection(`rentals/${id}/track`).get()).size).toBe(0);
   });
 });
+
+describe("car hire phase 4: fleet management", () => {
+  let F: typeof import("../src/hire/fleet");
+  let B: typeof import("../src/hire/bookings");
+  const agent = `oAg_${run}`, insp = `oIn_${run}`, owner = `oOw_${run}`;
+  beforeAll(async () => {
+    F = await import("../src/hire/fleet"); B = await import("../src/hire/bookings");
+    for (const [u, m] of [[agent, "+260971600011"], [insp, "+260971600012"], [owner, "+260971600013"]] as const) await db.doc(`users/${u}`).set({ fullName: u, msisdn: m, countryCode: "ZM", role: "BUYER" });
+  });
+  it("owner adds staff by phone number; roles limit what each can do", async () => {
+    await call(F.hire_staffSave, op, { msisdn: "0971600011", role: "agent" });
+    await call(F.hire_staffSave, op, { msisdn: "0971600012", role: "inspector" });
+    await expect(call(F.hire_staffSave, agent, { msisdn: "0971600013", role: "agent" })).rejects.toThrow(/staff role/);
+    const t = await call(F.hire_team, op, {});
+    expect(t.staff.map((s: any) => s.role).sort()).toEqual(["agent", "inspector"]);
+    const id = await paidBooking("S", 6 * 3_600_000);
+    await db.doc(`rentals/${id}`).update({ state: "PENDING_OPERATOR", confirmByMs: Date.now() + 3_600_000 });
+    expect((await call(B.hire_respond, agent, { id, action: "confirm" })).state).toBe("AVAILABILITY_CONFIRMED");     // agent: requests ✓
+    await expect(call(B.hire_respond, insp, { id, action: "confirm" })).rejects.toThrow(/staff role|not found|AVAILABILITY|available/i);
+    const list = await call(B.hire_bookings, agent, { as: "operator" });
+    expect(list.bookings.map((b: any) => b.id)).toContain(id);
+    await db.doc(`rentals/${id}`).update({ state: "READY_FOR_COLLECTION", agreement: { version: 1, hash: "h", signatures: {} } });
+    await expect(call(O.hire_inspect, agent, { id, stage: "pre", inspection: { odometerKm: 1, fuel: 8, photos: photos(agent) } })).rejects.toThrow(/can't record inspections/);
+    await expect(call(O.hire_operatorDashboard, insp, {})).rejects.toThrow(/staff role/);
+    await db.doc(`rentals/${id}`).update({ state: "CANCELLED" });
+  });
+  it("maintenance in progress takes the car off; done brings it back; compliance expiry holds new bookings", async () => {
+    const vid = `veh_${run}`;
+    const { id: mid } = await call(F.hire_maintenanceSave, op, { vehicleId: vid, kind: "service", status: "IN_PROGRESS", costMinor: 120_000 });
+    expect((await db.doc(`fleetVehicles/${vid}`).get()).get("status")).toBe("MAINTENANCE");
+    await call(F.hire_maintenanceSave, op, { vehicleId: vid, id: mid, kind: "service", status: "DONE", costMinor: 120_000, odometerKm: 52_000 });
+    expect((await db.doc(`fleetVehicles/${vid}`).get()).data()).toMatchObject({ status: "APPROVED", mileageKm: 52_000 });
+    const r = await call(F.hire_complianceSave, op, { vehicleId: vid, insurance: Date.now() - 1000, fitness: Date.now() + 200 * DAY });
+    expect(r).toMatchObject({ hold: true, expired: ["insurance"] });
+    const { isListed } = await import("../src/hire/store");
+    const { bookableProblem } = await import("../src/hire/model");
+    const v = (await db.doc(`fleetVehicles/${vid}`).get()).data()!;
+    expect(isListed({ ...v, operatorVerified: true, sub: { status: "ACTIVE", untilMs: Date.now() + DAY } })).toBe(false);
+    expect(bookableProblem(v, { status: "VERIFIED" }, { status: "ACTIVE", untilMs: Date.now() + DAY }, true, Date.now())).toMatch(/expired/);
+    await call(F.hire_complianceSave, op, { vehicleId: vid, insurance: Date.now() + 365 * DAY });
+    expect((await db.doc(`fleetVehicles/${vid}`).get()).get("complianceHold")).toBe(false);
+  });
+  it("owner/operator agreement: owner accepts; the owner's share is credited at settlement; journal balances", async () => {
+    const vid = `veh_${run}`;
+    const { id: ag } = await call(F.hire_mgmtPropose, op, { vehicleId: vid, ownerMsisdn: "0971600013", ownerPct: 60 });
+    await expect(call(F.hire_mgmtRespond, op, { id: ag, action: "accept" })).rejects.toThrow(/Only the owner/);
+    expect((await call(F.hire_mgmtRespond, owner, { id: ag, action: "accept" })).status).toBe("ACTIVE");
+    const id = await paidBooking("W", 6 * 3_600_000, true);
+    await db.doc(`rentals/${id}`).update({ state: "RETURN_INSPECTION", deductionsMinor: 0 });
+    const ownBefore = Number((await db.doc(`sellerStats/${owner}`).get()).get("earningsNgwee") ?? 0);
+    const s = await O.settleHire(id, 0, "test", "test");
+    expect(s?.operatorMinor).toBe(270_000);
+    expect(Number((await db.doc(`sellerStats/${owner}`).get()).get("earningsNgwee"))).toBe(ownBefore + 162_000);
+    expect((await db.doc(`rentals/${id}`).get()).get("settlement")).toMatchObject({ ownerMinor: 162_000, operatorNetMinor: 108_000 });
+    const j = (await db.doc(`ledger_journal/hst_${id}`).get()).data()!;
+    expect(j.lines.reduce((a: number, l: any) => a + l.debitMinor, 0)).toBe(j.lines.reduce((a: number, l: any) => a + l.creditMinor, 0));
+    const prof = await call(F.hire_profitability, op, { days: 90 });
+    const row = prof.vehicles.find((x: any) => x.vehicleId === vid);
+    expect(row.maintenanceMinor).toBe(120_000);
+    expect(row.earnedMinor).toBeGreaterThanOrEqual(108_000);
+    await call(F.hire_mgmtRespond, owner, { id: ag, action: "end" });
+    expect((await db.doc(`fleetVehicles/${vid}`).get()).get("managementAgreementId")).toBeNull();
+  });
+});

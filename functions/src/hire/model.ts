@@ -150,6 +150,7 @@ export const regKey = (cc: string, reg: string) => `${cc}_${String(reg).toUpperC
 export function bookableProblem(v: { status?: string } | undefined, op: { status?: string } | undefined, sub: { status?: string; untilMs?: number | null } | undefined, countryOn: boolean, nowMs: number): string | null {
   if (!countryOn) return "Car hire isn't available in this country yet.";
   if (!v || v.status !== "APPROVED") return v?.status === "MAINTENANCE" ? "This vehicle is under maintenance." : "This vehicle isn't available for hire.";
+  if ((v as any).complianceHold === true) return "This vehicle's insurance, fitness or road tax has expired.";
   if (!op || op.status !== "VERIFIED") return "This operator isn't verified.";
   if (!sub || sub.status !== "ACTIVE" || !sub.untilMs || sub.untilMs <= nowMs) return "This vehicle's listing subscription isn't active.";
   return null;
@@ -502,3 +503,45 @@ export function cleanGeofence(v: any): Geofence | null | string {
   return { lat, lng, radiusKm: Math.round(radiusKm) };
 }
 export const outside = (g: Geofence | null | undefined, p: { lat: number; lng: number }) => !!g && distanceKm(g, p) > g.radiusKm;
+
+/* ------------------------------------------------------------------ Phase 4: fleet management */
+
+export const COMPLIANCE_KEYS = ["insurance", "fitness", "roadTax"] as const;
+export const COMPLIANCE_LABEL: Record<string, string> = { insurance: "Insurance", fitness: "Fitness certificate", roadTax: "Road tax" };
+/** Expired insurance, fitness or road tax puts the vehicle on hold for new bookings; reminders 30, 7 and 1 days before. */
+export function complianceState(c: Partial<Record<(typeof COMPLIANCE_KEYS)[number], number | null>> | undefined, nowMs: number) {
+  const expired: string[] = [], dueSoon: { key: string; days: number }[] = [];
+  for (const k of COMPLIANCE_KEYS) {
+    const t = c?.[k]; if (!t) continue;
+    if (t <= nowMs) expired.push(k);
+    else { const days = Math.ceil((t - nowMs) / 86_400_000); if (days <= 30) dueSoon.push({ key: k, days }); }
+  }
+  return { hold: expired.length > 0, expired, dueSoon };
+}
+export const REMINDER_DAYS = [30, 7, 1];
+/** The reminder level (30, 7 or 1 days) an expiry date is within, or null once expired. Each level is sent once (deduplicated by the caller). */
+export const reminderDue = (expiryMs: number, nowMs: number) => { const d = Math.ceil((expiryMs - nowMs) / 86_400_000); return d <= 0 ? null : [1, 7, 30].find((x) => d <= x) ?? null; };
+
+export const MAINTENANCE_KINDS = ["service", "repair", "tyres", "brakes", "battery", "bodywork", "inspection", "cleaning", "ev_battery_check", "other"] as const;
+export const MAINTENANCE_STATUSES = ["SCHEDULED", "IN_PROGRESS", "DONE", "CANCELLED"] as const;
+
+/** Staff roles in an operator's business and what each may do. */
+export const STAFF_ROLES = ["manager", "agent", "inspector", "finance"] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number] | "owner";
+export type StaffPerm = "requests" | "inspections" | "fleet" | "finance" | "sign" | "staff";
+const ROLE_PERMS: Record<StaffRole, StaffPerm[]> = { owner: ["requests", "inspections", "fleet", "finance", "sign", "staff"], manager: ["requests", "inspections", "fleet", "finance", "sign"],
+  agent: ["requests"], inspector: ["inspections"], finance: ["finance"] };
+export const can = (role: StaffRole, p: StaffPerm) => ROLE_PERMS[role]?.includes(p) ?? false;
+
+/** Per-vehicle profitability over a window: what the operator earned, what the car cost, and how much it was booked. */
+export function profitRow(v: { earnedMinor: number; maintenanceMinor: number; subscriptionMinor: number; bookedDays: number }, windowDays: number) {
+  const profitMinor = v.earnedMinor - v.maintenanceMinor - v.subscriptionMinor;
+  return { ...v, profitMinor, utilisationPct: Math.round(Math.min(100, (v.bookedDays / Math.max(1, windowDays)) * 100)) };
+}
+
+/** Owner/operator management agreement: the owner's share of what the operator earns from a hire. */
+export function ownerSplit(operatorMinor: number, ownerPct: number | null | undefined) {
+  if (!ownerPct || ownerPct <= 0) return { ownerMinor: 0, operatorMinor };
+  const ownerMinor = Math.round((operatorMinor * Math.min(95, ownerPct)) / 100);
+  return { ownerMinor, operatorMinor: operatorMinor - ownerMinor };
+}

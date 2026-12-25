@@ -25,10 +25,10 @@ import { decrypt, encrypt } from "../open/crypto";
 import { audit, notify, requireAdmin, requireUser } from "../util";
 import {
   BOOKING_LABEL, agreementSections, cancellationRefund, canMove, cleanDeductions, cleanInspection, newDamages, settlement, suggestedCharges,
-  type BookingState, type Inspection, type Quote,
+  can, ownerSplit, type BookingState, type Inspection, type Quote, type StaffPerm, type StaffRole,
 } from "./model";
 import { textPdf } from "./pdf";
-import { H, hireConfig, idOf, money, now, ownsKyc, policyFor, text, timeline } from "./store";
+import { H, actingOperator, hireConfig, idOf, money, now, ownsKyc, policyFor, text, timeline } from "./store";
 
 const PAY = { secrets: [...SMS_SECRETS, LIPILA_API_KEY] };
 const PII = { secrets: [DELIVERY_CODE_SECRET] };
@@ -37,11 +37,17 @@ const piiKey = () => `${codeSecret()}|hire-driver-pii`;
 const priv = (id: string, doc: string) => db.doc(`rentals/${id}/private/${doc}`);
 const guard = (id: string) => db.doc(`escrow_releases/hire_${id}`);
 
-async function party(uid: string, id: string, tx?: Transaction) {
+/** The customer, the operator, or one of the operator's staff (role checked by the caller with `need`). */
+async function party(uid: string, id: string, tx?: Transaction, need?: StaffPerm) {
   const ref = H.rental(id);
   const r = (tx ? await tx.get(ref) : await ref.get()).data();
-  if (!r || (r.customerUid !== uid && r.operatorUid !== uid)) throw new HttpsError("not-found", "Booking not found.");
-  return { ref, r, isOperator: r.operatorUid === uid };
+  if (!r) throw new HttpsError("not-found", "Booking not found.");
+  if (r.customerUid === uid) return { ref, r, isOperator: false, role: null as StaffRole | null };
+  if (r.operatorUid === uid) return { ref, r, isOperator: true, role: "owner" as StaffRole };
+  const st = (await db.doc(`hireStaff/${uid}`).get()).data();
+  if (st?.active !== true || st.operatorUid !== r.operatorUid) throw new HttpsError("not-found", "Booking not found.");
+  if (need && !can(st.role, need)) throw new HttpsError("permission-denied", "Your staff role can't do this.");
+  return { ref, r, isOperator: true, role: st.role as StaffRole };
 }
 function move(tx: Transaction, ref: FirebaseFirestore.DocumentReference, r: any, to: BookingState, by: string, extra: Record<string, unknown> = {}, reason?: string) {
   if (r.state !== to && !canMove(r.state, to)) throw new HttpsError("failed-precondition", `This booking is ${BOOKING_LABEL[r.state as BookingState]?.toLowerCase() ?? r.state}.`);
@@ -142,7 +148,8 @@ export const hire_sign = onCall(async (req) => {
   const name = text(req.data?.name, 80);
   if (req.data?.accept !== true || name.length < 3) throw new HttpsError("invalid-argument", "Type your full name and accept the agreement.");
   const out = await db.runTransaction(async (tx) => {
-    const { ref, r, isOperator } = await party(uid, id, tx);
+    const { ref, r, isOperator, role: staffRole } = await party(uid, id, tx);
+    if (isOperator && staffRole && !can(staffRole, "sign")) throw new HttpsError("permission-denied", "Only the owner or a manager signs agreements.");
     if (r.state !== "AGREEMENT_PENDING" || !r.agreement) throw new HttpsError("failed-precondition", "There's no agreement to sign yet.");
     if (Number(req.data?.version) !== r.agreement.version || String(req.data?.hash ?? "") !== r.agreement.hash) throw new HttpsError("failed-precondition", "The agreement changed. Review the new version.");
     const role = isOperator ? "operator" : "customer";
@@ -166,8 +173,9 @@ export const hire_inspect = onCall(async (req) => {
   const stage = req.data?.stage === "post" ? "post" : "pre";
   const c = await hireConfig();
   const out = await db.runTransaction(async (tx) => {
-    const { ref, r, isOperator } = await party(uid, id, tx);
+    const { ref, r, isOperator, role } = await party(uid, id, tx);
     if (!isOperator) throw new HttpsError("permission-denied", "The operator records inspections; you confirm them.");
+    if (role && !can(role, "inspections")) throw new HttpsError("permission-denied", "Your staff role can't record inspections.");
     const ins = cleanInspection(req.data?.inspection, (p) => ownsKyc(uid, p));
     if (typeof ins === "string") throw new HttpsError("invalid-argument", ins);
     if (stage === "pre") {
@@ -229,6 +237,10 @@ export const hire_inspections = onCall(async (req) => {
 
 /* ------------------------------------------------------------------ return: accept, dispute, settle */
 
+function walletLines(operatorUid: string, ag: any, operatorMinor: number) {
+  const sp = ownerSplit(operatorMinor, ag?.ownerPct);
+  return [{ account: `liability:wallet:${operatorUid}`, creditMinor: sp.operatorMinor }, ...(sp.ownerMinor > 0 ? [{ account: `liability:wallet:${ag.ownerUid}`, creditMinor: sp.ownerMinor }] : [])];
+}
 /** Settle once: revenue, operator credit, deposit refund. Called on acceptance, automatic acceptance or a dispute decision. */
 export async function settleHire(id: string, deductionsMinor: number, by: string, note: string) {
   const out = await db.runTransaction(async (tx) => {
@@ -240,6 +252,9 @@ export async function settleHire(id: string, deductionsMinor: number, by: string
     const q = r.quote as Quote;
     const s = settlement(q, deductionsMinor);
     if (!s.check) throw new Error(`hire ${id}: settlement does not balance`);
+    const vs = await tx.get(H.vehicle(r.vehicleId));
+    const agId: string | null = vs.get("managementAgreementId") ?? null;
+    const ag = agId ? (await tx.get(db.doc(`managementAgreements/${agId}`))).data() : undefined;
     tx.create(guard(id), { kind: "hire", rentalId: id, ...s, by, atMs: now() });
     const L = (type: "RELEASED" | "REFUNDED", leg: any, party: any, amount: number, partyUid: string | null) => amount > 0 && writeLedger(tx, { kind: "hire", orderId: id, type, leg, amountNgwee: amount, party, partyUid, by, note });
     L("RELEASED", "commission", "platform", s.commissionMinor, null);
@@ -250,14 +265,21 @@ export async function settleHire(id: string, deductionsMinor: number, by: string
     postJournal(tx, { key: `hst_${id}`, category: "rental_settlement", currency: r.currency, ref: id, meta: { operatorUid: r.operatorUid, customerUid: r.customerUid, by },
       lines: [{ account: "liability:escrow:hire", debitMinor: q.rentalTotalMinor + q.bookingFeeMinor }, { account: "liability:deposits_held", debitMinor: q.depositMinor },
         { account: "revenue:rental_commission", creditMinor: s.commissionMinor }, { account: "revenue:booking_fee", creditMinor: s.bookingFeeMinor },
-        { account: `liability:wallet:${r.operatorUid}`, creditMinor: s.operatorMinor }, { account: "liability:refunds_payable", creditMinor: s.refundMinor }] });
+        ...walletLines(r.operatorUid, ag?.status === "ACTIVE" ? ag : null, s.operatorMinor), { account: "liability:refunds_payable", creditMinor: s.refundMinor }] });
     for (const [k, amt] of [["rental_commission", s.commissionMinor], ["booking_fee", s.bookingFeeMinor]] as const) if (amt > 0)
       tx.set(db.doc(`platformRevenue/rev_hire${k}_${id}`), { source: k, kind: k, rentalId: id, operatorUid: r.operatorUid, currency: r.currency, amountNgwee: amt,
         policy: k === "rental_commission" ? q.commissionPolicy : q.bookingFeePolicy, at: FieldValue.serverTimestamp() });
-    tx.set(db.doc(`sellerStats/${r.operatorUid}`), { earningsNgwee: FieldValue.increment(s.operatorMinor), monthNgwee: FieldValue.increment(s.operatorMinor), lastCreditAt: FieldValue.serverTimestamp() }, { merge: true });
+    const split = ownerSplit(s.operatorMinor, ag?.status === "ACTIVE" ? ag.ownerPct : null);
+    tx.set(db.doc(`sellerStats/${r.operatorUid}`), { earningsNgwee: FieldValue.increment(split.operatorMinor), monthNgwee: FieldValue.increment(split.operatorMinor), lastCreditAt: FieldValue.serverTimestamp() }, { merge: true });
     tx.set(db.doc(`ledgers/${r.operatorUid}/entries/hire_${id}`), { type: "hire_credit", kind: "hire", rentalId: id, gross: q.rentalTotalMinor, platformFee: s.commissionMinor,
-      deductions: s.deductionsMinor, net: s.operatorMinor, balanceDelta: s.operatorMinor, currency: r.currency, item: r.vehicleTitle, status: "CREDITED", note, at: FieldValue.serverTimestamp() });
-    move(tx, ref, r, "COMPLETED", by, { settlement: { ...s, atMs: now(), by, note }, deadlineMs: null });
+      deductions: s.deductionsMinor, ownerShare: split.ownerMinor, net: split.operatorMinor, balanceDelta: split.operatorMinor, currency: r.currency, item: r.vehicleTitle, status: "CREDITED", note, at: FieldValue.serverTimestamp() });
+    if (split.ownerMinor > 0 && ag) {
+      tx.set(db.doc(`sellerStats/${ag.ownerUid}`), { earningsNgwee: FieldValue.increment(split.ownerMinor), monthNgwee: FieldValue.increment(split.ownerMinor), lastCreditAt: FieldValue.serverTimestamp() }, { merge: true });
+      tx.set(db.doc(`ledgers/${ag.ownerUid}/entries/hireown_${id}`), { type: "hire_owner_share", kind: "hire", rentalId: id, agreementId: agId, ownerPct: ag.ownerPct, net: split.ownerMinor,
+        balanceDelta: split.ownerMinor, currency: r.currency, item: r.vehicleTitle, status: "CREDITED", at: FieldValue.serverTimestamp() });
+      writeLedger(tx, { kind: "hire", orderId: id, type: "RELEASED", leg: "operator_payout", amountNgwee: split.ownerMinor, party: "seller", partyUid: ag.ownerUid, by, note: `owner share ${ag.ownerPct}%` });
+    }
+    move(tx, ref, r, "COMPLETED", by, { settlement: { ...s, ...(split.ownerMinor > 0 ? { ownerMinor: split.ownerMinor, ownerUid: ag!.ownerUid, operatorNetMinor: split.operatorMinor } : {}), atMs: now(), by, note }, deadlineMs: null });
     return { r, s };
   });
   if (!out) return null;
@@ -359,7 +381,8 @@ async function cancelPaid(id: string, by: "customer" | "operator" | "platform", 
 export const hire_cancelPaid = onCall(PAY, async (req) => {
   const { uid } = requireUser(req);
   const id = idOf(req.data?.id, "booking");
-  const { isOperator } = await party(uid, id);
+  const { isOperator, role } = await party(uid, id);
+  if (isOperator && role && !can(role, "sign")) throw new HttpsError("permission-denied", "Only the owner or a manager cancels paid bookings.");
   if (req.data?.confirm !== true) throw new HttpsError("invalid-argument", "Confirm the cancellation.");
   return cancelPaid(id, isOperator ? "operator" : "customer", uid, text(req.data?.reason ?? (isOperator ? "Cancelled by the operator" : "Cancelled by the customer"), 200));
 });
@@ -390,7 +413,8 @@ export const hire_clauseSubmit = onCall(async (req) => {
 });
 
 export const hire_operatorDashboard = onCall(async (req) => {
-  const { uid } = requireUser(req);
+  const { uid: me } = requireUser(req);
+  const { opUid: uid } = await actingOperator(me, "finance");
   const s = await H.rentals().where("operatorUid", "==", uid).orderBy("createdAtMs", "desc").limit(500).get();
   const t = now();
   const rows = s.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));

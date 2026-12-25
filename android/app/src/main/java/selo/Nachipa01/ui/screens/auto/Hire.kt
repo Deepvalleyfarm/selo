@@ -379,6 +379,8 @@ fun HireFleetScreen(onBack: () -> Unit, go: (String) -> Unit) {
     var subFor by remember { mutableStateOf<String?>(null) }
     AutoPage("My hire fleet", null, onBack, trailing = { TextButton({ go("hireBookings/operator") }) { Text("Requests", color = Selo.Red) } }) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { OutlineButton("Dashboard", Modifier.weight(1f)) { go("hireDashboard") }; PrimaryButton("Add a vehicle", Modifier.weight(1f)) { go("hireVehicleEdit/new") } }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SeloChip("Team", false) { go("hireTeam") }; SeloChip("Profitability", false) { go("hireProfit") }; SeloChip("Owner agreements", false) { go("hireAgreements") } }
         if (d == null) Loading(err, retry)
         else if (d["vehicles"].l().isEmpty()) NoteBox("No vehicles yet. Add one, submit it for review, then choose a listing subscription.")
         else d["vehicles"].l().forEach { v ->
@@ -399,6 +401,7 @@ fun HireFleetScreen(onBack: () -> Unit, go: (String) -> Unit) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val id = v["id"].s()
                     TextButton({ go("hireVehicleEdit/$id") }) { Text("Edit", color = Selo.Red) }
+                    TextButton({ go("hireVehicleManage/$id") }) { Text("Manage", color = Selo.Red) }
                     if (st in listOf("DRAFT", "REJECTED")) TextButton({ act.run("hire_vehicleSubmit", mapOf("id" to id), "Submitted for review.") { retry() } }) { Text("Submit for review", color = Selo.Red) }
                     if (st in listOf("APPROVED", "PAUSED", "MAINTENANCE")) TextButton({ subFor = id }) { Text(if (v["listed"] == true) "Renew listing" else "Choose subscription", color = Selo.Red) }
                     if (st == "APPROVED") TextButton({ act.run("hire_vehicleStatus", mapOf("id" to id, "status" to "PAUSED"), "Paused. No new bookings.") { retry() } }) { Text("Pause", color = Selo.Red) }

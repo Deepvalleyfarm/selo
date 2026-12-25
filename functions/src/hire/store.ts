@@ -116,7 +116,27 @@ export function vehiclePublic(id: string, v: any, nowMs = Date.now()) {
 }
 const dayStamp = (ms: number) => new Date(ms - 86_400_000).toISOString().slice(0, 10).replace(/-/g, "");
 /** Shown in search: approved, operator verified, subscription paid up. */
-export const isListed = (v: any, nowMs = Date.now()) => v?.status === "APPROVED" && v?.operatorVerified === true && Number(v?.sub?.untilMs ?? 0) > nowMs && v?.sub?.status !== "SUSPENDED";
+export const isListed = (v: any, nowMs = Date.now()) => v?.status === "APPROVED" && v?.operatorVerified === true && Number(v?.sub?.untilMs ?? 0) > nowMs && v?.sub?.status !== "SUSPENDED" && v?.complianceHold !== true;
+
+/**
+ * Who is acting for an operator: the owner themself, or a staff member (hireStaff/{uid}) with a role. Staff act on the
+ * owner's bookings and vehicles within their role's permissions.
+ */
+export async function actingOperator(uid: string, perm: import("./model").StaffPerm, forOperator?: string): Promise<{ opUid: string; role: import("./model").StaffRole }> {
+  const { can } = await import("./model");
+  if (!forOperator || forOperator === uid) {
+    const s = (await db.doc(`hireStaff/${uid}`).get()).data();
+    if (s?.active === true && (!forOperator || s.operatorUid === forOperator)) {
+      if (!can(s.role, perm)) throw new HttpsError("permission-denied", "Your staff role can't do this.");
+      return { opUid: s.operatorUid, role: s.role };
+    }
+    return { opUid: uid, role: "owner" };
+  }
+  const s = (await db.doc(`hireStaff/${uid}`).get()).data();
+  if (s?.active !== true || s.operatorUid !== forOperator) throw new HttpsError("not-found", "Booking not found.");
+  if (!can(s.role, perm)) throw new HttpsError("permission-denied", "Your staff role can't do this.");
+  return { opUid: forOperator, role: s.role };
+}
 
 export function rentalView(id: string, r: any, as: "customer" | "operator" | "admin") {
   const base: any = { id, state: r.state, vehicleId: r.vehicleId, vehicleTitle: r.vehicleTitle, coverUrl: r.coverUrl ?? null, categoryName: r.categoryName ?? null,

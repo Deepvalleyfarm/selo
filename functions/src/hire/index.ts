@@ -4,3 +4,4 @@ export * from "./bookings";
 export * from "./admin";
 export * from "./ops";
 export * from "./tracking";
+export * from "./fleet";
