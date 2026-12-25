@@ -210,6 +210,7 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("hireBooking/{id}") { e -> selo.Nachipa01.ui.screens.auto.HireBookingScreen(e.arguments?.getString("id") ?: "", back, go) }
         composable("hireOperator") { selo.Nachipa01.ui.screens.auto.HireOperatorScreen(back, go) }
         composable("hireFleet") { selo.Nachipa01.ui.screens.auto.HireFleetScreen(back, go) }
+        composable("hireDashboard") { selo.Nachipa01.ui.screens.auto.HireDashboardScreen(back, go) }
         composable("hireVehicleEdit/{id}") { e -> selo.Nachipa01.ui.screens.auto.HireVehicleEditScreen(e.arguments?.getString("id") ?: "new", back) { nav.popBackStack() } }
         composable("car/{id}") { e -> selo.Nachipa01.ui.screens.auto.CarDetailScreen(e.arguments?.getString("id") ?: "", back, go) }
         composable("carThread/{key}") { e -> selo.Nachipa01.ui.screens.auto.CarThreadScreen(e.arguments?.getString("key") ?: "", back, go) }

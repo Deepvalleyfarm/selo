@@ -337,7 +337,8 @@ export async function sweepSubscriptions(nowMs = now()) {
   return n;
 }
 
-export const scheduled_hire = onSchedule({ schedule: "every 15 minutes", timeoutSeconds: 300 }, async () => {
+export const scheduled_hire = onSchedule({ schedule: "every 15 minutes", timeoutSeconds: 300, secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async () => {
   await expireHire();
   await sweepSubscriptions();
+  await (await import("./ops")).hireOpsTick();
 });

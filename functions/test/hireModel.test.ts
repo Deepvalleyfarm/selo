@@ -90,7 +90,8 @@ describe("bookings and quotations", () => {
   it("states move forward only; paid states can't be cancelled from the waiting stages' paths", () => {
     expect(canMove("PENDING_OPERATOR", "QUOTED")).toBe(true);
     expect(canMove("AWAITING_PAYMENT", "PAYMENT_CONFIRMED")).toBe(true);
-    expect(canMove("PAYMENT_CONFIRMED", "CANCELLED")).toBe(false);
+    expect(canMove("PAYMENT_CONFIRMED", "CANCELLED")).toBe(true); // paid cancellation with refund (Phase 2)
+    expect(canMove("ACTIVE", "CANCELLED")).toBe(false);
     expect(canMove("COMPLETED", "ACTIVE")).toBe(false);
   });
   it("builds the quote on the server: rate × units + extras − discount + tax; booking fee and deposit apart; commission previewed", () => {
@@ -115,5 +116,50 @@ describe("bookings and quotations", () => {
     expect(bare).toMatchObject({ bookingFeeMinor: 0, commissionPreviewMinor: 0, payableMinor: 240_000 });
     expect(buildQuote({ startMs: start, endMs: end, unit: "DAY" }, { DAY: 80_000 }, { discountMinor: 999_999 }, null, null)).toMatch(/discount/);
     expect(buildQuote({ startMs: start, endMs: end, unit: "DAY" }, { DAY: 80_000 }, { chauffeurMinor: -1 }, null, null)).toMatch(/chauffeur/);
+  });
+});
+
+import { cancellationRefund, cleanDeductions, cleanInspection, newDamages, settlement, suggestedCharges, agreementSections } from "../src/hire/model";
+import { textPdf } from "../src/hire/pdf";
+
+describe("phase 2: inspections, deductions, settlement, cancellation", () => {
+  const own = (p: string) => p.startsWith("kyc/u/");
+  const photos = ["kyc/u/1", "kyc/u/2", "kyc/u/3", "kyc/u/4"];
+  it("inspections need odometer, fuel, 4+ own photos and valid marks; new damage is what wasn't there before", () => {
+    expect(cleanInspection({ odometerKm: 1000, fuel: 8, photos: photos.slice(0, 3) }, own)).toMatch(/at least 4 photos/);
+    expect(cleanInspection({ odometerKm: 1000, fuel: 8, photos: ["kyc/x/1", ...photos] }, own)).toMatch(/Invalid photo/);
+    expect(cleanInspection({ odometerKm: 1000, fuel: 9, photos }, own)).toMatch(/fuel/);
+    const pre = cleanInspection({ odometerKm: 1000, fuel: 8, photos, marks: [{ zone: "rear_bumper", type: "scratch" }] }, own) as any;
+    const post = cleanInspection({ odometerKm: 1900, fuel: 6, photos, marks: [{ zone: "rear_bumper", type: "scratch" }, { zone: "bonnet", type: "dent" }] }, own) as any;
+    expect(newDamages(pre, post)).toEqual([expect.objectContaining({ zone: "bonnet", type: "dent" })]);
+    const sug = suggestedCharges({ startMs: 0, endMs: 3 * 86_400_000, terms: { mileageKmPerDay: 200, excessPerKmMinor: 500, lateReturnPerHourMinor: 10_000 } }, pre, post, 3 * 86_400_000 + 3 * 3_600_000, 60);
+    expect(sug).toEqual([{ kind: "late", label: "Late return (2 h)", amountMinor: 20_000 }, { kind: "excess_km", label: "Extra distance (300 km)", amountMinor: 150_000 }]);
+  });
+  it("deductions are capped at the deposit", () => {
+    expect(cleanDeductions([{ kind: "damage", amountMinor: 60_000 }, { kind: "fuel", amountMinor: 50_000 }], 100_000)).toMatch(/more than the deposit/);
+    expect(cleanDeductions([{ kind: "teleport", amountMinor: 1 }], 100_000)).toMatch(/Check the deductions/);
+    expect(cleanDeductions([{ kind: "fuel", amountMinor: 20_000 }], 100_000)).toHaveLength(1);
+  });
+  it("settlement balances: operator gets charges − commission + deductions; customer gets the rest of the deposit", () => {
+    const q = { rentalTotalMinor: 300_000, bookingFeeMinor: 1500, depositMinor: 100_000, commissionPreviewMinor: 30_000 };
+    expect(settlement(q, 20_000)).toEqual({ commissionMinor: 30_000, bookingFeeMinor: 1500, deductionsMinor: 20_000, operatorMinor: 290_000, refundMinor: 80_000, check: true });
+    expect(settlement(q, 999_999).deductionsMinor).toBe(100_000);
+  });
+  it("paid cancellation: customer pays the cancellation fee (and the booking fee unless refundable); operator cancels → full refund", () => {
+    const q = { rentalTotalMinor: 300_000, bookingFeeMinor: 1500, depositMinor: 100_000, payableMinor: 401_500 };
+    const fee = { fixedMinor: 0, pct: 20, minMinor: null, maxMinor: null };
+    expect(cancellationRefund(q, "customer", fee, false)).toEqual({ refundMinor: 401_500 - 60_000 - 1500, operatorFeeMinor: 60_000, platformKeepsMinor: 1500 });
+    expect(cancellationRefund(q, "customer", null, true).refundMinor).toBe(401_500);
+    expect(cancellationRefund(q, "operator", fee, false).refundMinor).toBe(401_500);
+  });
+  it("agreement sections include charges, terms and the legal-review notice; the PDF is a valid document", () => {
+    const quote: any = { rentalTotalMinor: 300_000, taxMinor: 0, bookingFeeMinor: 1500, depositMinor: 100_000, payableMinor: 401_500, terms: { mileageKmPerDay: 200, excessPerKmMinor: 500, lateReturnPerHourMinor: null } };
+    const s = agreementSections({ rentalId: "HR1", operatorName: "Op", customerName: "Cu", driverName: "Cu", licenceNo: "L1", vehicle: "Toyota", registration: "ABC 1", startText: "a", endText: "b",
+      chauffeur: false, currency: "ZMW", quote, clauses: ["No smoking in the car."], money: (m) => `K${m / 100}` });
+    const all = JSON.stringify(s);
+    expect(all).toMatch(/K4015/); expect(all).toMatch(/200 km per day/); expect(all).toMatch(/DRAFT FOR LEGAL REVIEW/); expect(all).toMatch(/No smoking/);
+    const pdf = textPdf("Agreement", s, "HR1");
+    expect(pdf.subarray(0, 8).toString()).toBe("%PDF-1.4");
+    expect(pdf.subarray(-6).toString()).toMatch(/%%EOF/);
   });
 });

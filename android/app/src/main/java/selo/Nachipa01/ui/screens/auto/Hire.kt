@@ -262,7 +262,6 @@ fun HireBookingScreen(id: String, onBack: () -> Unit, go: (String) -> Unit) {
                     PrimaryButton("Pay ${money(q["payableMinor"], cur)}", loading = act.busy) { act.run("hire_pay", buildMap { put("id", id); if (msisdn.isNotBlank()) put("msisdn", msisdn) }, null, reload) }
                     Sub("SeloNaChipa holds your payment until the hire is complete. The deposit is kept apart and is refundable.")
                 }
-                "PAYMENT_CONFIRMED" -> NoteBox("Paid. SeloNaChipa holds the money until the hire is complete. To change or cancel a paid booking, contact support.", Tone.OK)
             }
             if (state in listOf("PENDING_OPERATOR", "AVAILABILITY_CONFIRMED", "QUOTED", "AWAITING_PAYMENT"))
                 OutlineButton("Cancel request") { act.run("hire_cancel", mapOf("id" to id), "Cancelled. Nothing was charged.", reload) }
@@ -274,8 +273,8 @@ fun HireBookingScreen(id: String, onBack: () -> Unit, go: (String) -> Unit) {
                 }
             }
             if (state in listOf("PENDING_OPERATOR", "AVAILABILITY_CONFIRMED", "QUOTED")) QuoteForm(b, act) { retry() }
-            if (state == "PAYMENT_CONFIRMED") NoteBox("Paid. The money is held until the hire is complete. Handover, return inspection and payout arrive in the next update.", Tone.OK)
         }
+        HireOpsSection(b, isOperator, act) { retry() }
         SeloCard { H("Timeline"); d["timeline"].l().forEach { t -> KvRow(HIRE_STATE[t["event"].s()] ?: t["event"].s().lowercase().replaceFirstChar { it.uppercase() }, whenText(t["atMs"])) } }
     }
 }
@@ -340,6 +339,13 @@ fun HireOperatorScreen(onBack: () -> Unit, go: (String) -> Unit) {
             o["reviewNote"]?.s()?.takeIf { it.isNotBlank() }?.let { Sub(it) }
             if (status == "VERIFIED") { Spacer(Modifier.height(8.dp)); PrimaryButton("My hire fleet") { go("hireFleet") } }
         }
+        if (status == "VERIFIED") SeloCard {
+            H("Your agreement terms"); Sub("Added to new rental agreements once SeloNaChipa approves them.")
+            o["clauses"].l().forEach { c -> KvRow(c["text"].s().take(60), STATUS_WORDS[c["status"].s()] ?: c["status"].s().lowercase()) }
+            var clause by remember { mutableStateOf("") }
+            SeloField("New term", clause, { clause = it }, singleLine = false)
+            OutlineButton("Send for approval") { act.run("hire_clauseSubmit", mapOf("text" to clause)) { clause = ""; retry() } }
+        }
         SeloCard {
             H("Who rents out the cars?")
             ChipLine(listOf("INDIVIDUAL" to "Individual", "COMPANY" to "Company"), kind) { kind = it }
@@ -372,7 +378,7 @@ fun HireFleetScreen(onBack: () -> Unit, go: (String) -> Unit) {
     val (d, err, retry) = rememberAuto("hire_myVehicles")
     var subFor by remember { mutableStateOf<String?>(null) }
     AutoPage("My hire fleet", null, onBack, trailing = { TextButton({ go("hireBookings/operator") }) { Text("Requests", color = Selo.Red) } }) {
-        PrimaryButton("Add a vehicle") { go("hireVehicleEdit/new") }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { OutlineButton("Dashboard", Modifier.weight(1f)) { go("hireDashboard") }; PrimaryButton("Add a vehicle", Modifier.weight(1f)) { go("hireVehicleEdit/new") } }
         if (d == null) Loading(err, retry)
         else if (d["vehicles"].l().isEmpty()) NoteBox("No vehicles yet. Add one, submit it for review, then choose a listing subscription.")
         else d["vehicles"].l().forEach { v ->

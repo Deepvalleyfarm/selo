@@ -285,6 +285,7 @@ service cloud.firestore {
     match /rentals/{id=**} { allow read, write: if false; }
     match /hirePayExceptions/{id=**} { allow read, write: if false; }
     match /ledger_journal/{id=**} { allow read, write: if false; }
+    match /autoCases/{id=**} { allow read, write: if false; }
     match /vehicleDisputes/{id} { allow read, write: if false; }
     match /vehicleReviews/{id} { allow read, write: if false; }
     match /vehicleInspections/{id} { allow read, write: if false; }

@@ -211,7 +211,7 @@ const NEXT: Record<BookingState, BookingState[]> = {
   AVAILABILITY_CONFIRMED: ["QUOTED", "CANCELLED"],
   QUOTED: ["QUOTED", "AWAITING_PAYMENT", "CANCELLED"],
   AWAITING_PAYMENT: ["PAYMENT_CONFIRMED", "CANCELLED"],
-  PAYMENT_CONFIRMED: ["AGREEMENT_PENDING", "DISPUTED"],
+  PAYMENT_CONFIRMED: ["AGREEMENT_PENDING", "DISPUTED", "CANCELLED"],
   AGREEMENT_PENDING: ["READY_FOR_COLLECTION", "DISPUTED", "CANCELLED"],
   READY_FOR_COLLECTION: ["ACTIVE", "DISPUTED", "CANCELLED"],
   ACTIVE: ["RETURN_OVERDUE", "RETURN_INSPECTION", "DISPUTED"],
@@ -242,15 +242,22 @@ export interface HireConfig {
   minLeadMin: number; maxAheadDays: number;
   /** Two admins for activating a commercial policy. */
   makerChecker: boolean;
+  /** Hours the customer has to accept or dispute the return deductions before they're accepted automatically. */
+  acceptHours: number;
+  /** Minutes after the agreed return time before a hire counts as overdue and late charges apply. */
+  returnGraceMin: number;
+  /** Whether the platform booking fee is refunded when a paid booking is cancelled by the customer. */
+  bookingFeeRefundable: boolean;
 }
-export const DEFAULT_HIRE: HireConfig = { countries: {}, confirmHours: 24, quoteHours: 48, payHours: 24, graceDays: 3, maxDays: 120, minLeadMin: 60, maxAheadDays: 180, makerChecker: true };
+export const DEFAULT_HIRE: HireConfig = { countries: {}, confirmHours: 24, quoteHours: 48, payHours: 24, graceDays: 3, maxDays: 120, minLeadMin: 60, maxAheadDays: 180, makerChecker: true,
+  acceptHours: 48, returnGraceMin: 60, bookingFeeRefundable: false };
 export function mergeHire(raw: any): HireConfig {
   const r = raw ?? {};
   const n = (x: unknown, lo: number, hi: number, d: number) => { const v = Number(x); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
   const countries = Object.fromEntries(Object.entries(r.countries ?? {}).filter(([cc, v]) => /^[A-Z]{2}$/.test(cc) && typeof v === "boolean")) as Record<string, boolean>;
   return { countries, confirmHours: n(r.confirmHours, 1, 168, 24), quoteHours: n(r.quoteHours, 1, 336, 48), payHours: n(r.payHours, 1, 168, 24),
     graceDays: n(r.graceDays, 0, 60, 3), maxDays: n(r.maxDays, 1, 365, 120), minLeadMin: n(r.minLeadMin, 0, 10_080, 60), maxAheadDays: n(r.maxAheadDays, 1, 730, 180),
-    makerChecker: r.makerChecker !== false };
+    makerChecker: r.makerChecker !== false, acceptHours: n(r.acceptHours, 1, 336, 48), returnGraceMin: n(r.returnGraceMin, 0, 1440, 60), bookingFeeRefundable: r.bookingFeeRefundable === true };
 }
 
 /** Validate a booking request's dates and choice. */
@@ -325,4 +332,122 @@ export function buildQuote(b: { startMs: number; endMs: number; unit: RentalUnit
     terms: { mileageKmPerDay: opt(input.mileageKmPerDay, 10_000), excessPerKmMinor: opt(input.excessPerKmMinor, 1e8), lateReturnPerHourMinor: opt(input.lateReturnPerHourMinor, 1e9) },
     bookingFeePolicy: bookingFee ? { id: bookingFee.id, version: bookingFee.version } : null, commissionPolicy: commission ? { id: commission.id, version: commission.version } : null,
     note: input.note ? String(input.note).slice(0, 500) : null };
+}
+
+/* ------------------------------------------------------------------ Phase 2: rental operations */
+
+/** Damage diagram: zones of the car and kinds of damage an inspection can mark. */
+export const DAMAGE_ZONES = ["front_bumper", "bonnet", "windscreen", "roof", "rear_bumper", "boot", "rear_window", "left_front_door", "left_rear_door", "left_wing",
+  "right_front_door", "right_rear_door", "right_wing", "left_mirror", "right_mirror", "wheels_tyres", "lights", "interior_seats", "dashboard", "boot_interior"] as const;
+export const DAMAGE_TYPES = ["scratch", "dent", "crack", "chip", "missing", "stain", "tear", "other"] as const;
+export const FUEL_LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8] as const; // eighths of a tank (or of charge for an EV)
+export const CHECKLIST = ["spare_wheel", "jack", "warning_triangles", "fire_extinguisher", "first_aid", "documents_in_car", "keys_count", "clean_interior", "lights_working", "ac_working"] as const;
+export interface DamageMark { zone: string; type: string; note?: string | null; photo?: string | null }
+export interface Inspection { odometerKm: number; fuel: number; marks: DamageMark[]; checklist: Record<string, boolean>; photos: string[]; note?: string | null }
+
+export function cleanInspection(v: any, ownsPhoto: (p: string) => boolean): Inspection | string {
+  const odometerKm = Math.round(Number(v?.odometerKm));
+  if (!Number.isFinite(odometerKm) || odometerKm < 0 || odometerKm > 3_000_000) return "Enter the odometer reading.";
+  const fuel = Math.round(Number(v?.fuel));
+  if (!(FUEL_LEVELS as readonly number[]).includes(fuel)) return "Choose the fuel or charge level.";
+  const photos = (Array.isArray(v?.photos) ? v.photos : []).slice(0, 16).map(String);
+  if (photos.length < 4) return "Add at least 4 photos (front, back and both sides).";
+  if (photos.some((p: string) => !ownsPhoto(p))) return "Invalid photo.";
+  const marks: DamageMark[] = [];
+  for (const m of (Array.isArray(v?.marks) ? v.marks : []).slice(0, 40)) {
+    if (!(DAMAGE_ZONES as readonly string[]).includes(m?.zone) || !(DAMAGE_TYPES as readonly string[]).includes(m?.type)) return "Check the damage marks.";
+    if (m.photo && !ownsPhoto(String(m.photo))) return "Invalid photo.";
+    marks.push({ zone: m.zone, type: m.type, note: m.note ? String(m.note).slice(0, 200) : null, photo: m.photo ? String(m.photo) : null });
+  }
+  const checklist: Record<string, boolean> = {};
+  for (const k of CHECKLIST) if (typeof v?.checklist?.[k] === "boolean") checklist[k] = v.checklist[k];
+  return { odometerKm, fuel, marks, checklist, photos, note: v?.note ? String(v.note).slice(0, 500) : null };
+}
+/** Damage marked at return that wasn't there at pick-up (same zone and kind). */
+export function newDamages(pre: Inspection, post: Inspection): DamageMark[] {
+  const had = new Set(pre.marks.map((m) => `${m.zone}|${m.type}`));
+  return post.marks.filter((m) => !had.has(`${m.zone}|${m.type}`));
+}
+
+/** Charges the return suggests from the agreed terms (the operator can lower them, never raise them above these plus damage). */
+export function suggestedCharges(b: { startMs: number; endMs: number; terms: Quote["terms"] }, pre: Inspection, post: Inspection, returnedMs: number, graceMin: number) {
+  const out: { kind: string; label: string; amountMinor: number }[] = [];
+  const lateMs = returnedMs - b.endMs - graceMin * 60_000;
+  if (lateMs > 0 && b.terms.lateReturnPerHourMinor) out.push({ kind: "late", label: `Late return (${Math.ceil(lateMs / 3_600_000)} h)`, amountMinor: Math.ceil(lateMs / 3_600_000) * b.terms.lateReturnPerHourMinor });
+  if (b.terms.mileageKmPerDay && b.terms.excessPerKmMinor) {
+    const days = Math.max(1, Math.ceil((b.endMs - b.startMs) / 86_400_000));
+    const over = post.odometerKm - pre.odometerKm - days * b.terms.mileageKmPerDay;
+    if (over > 0) out.push({ kind: "excess_km", label: `Extra distance (${over} km)`, amountMinor: over * b.terms.excessPerKmMinor });
+  }
+  return out;
+}
+
+export const DEDUCTION_KINDS = ["damage", "fuel", "late", "excess_km", "cleaning", "traffic_fine", "other"] as const;
+export interface Deduction { kind: string; label: string; amountMinor: number; evidence?: string[] }
+export function cleanDeductions(v: any, depositMinor: number): Deduction[] | string {
+  const out: Deduction[] = [];
+  for (const d of (Array.isArray(v) ? v : []).slice(0, 20)) {
+    if (!(DEDUCTION_KINDS as readonly string[]).includes(d?.kind)) return "Check the deductions.";
+    const amountMinor = Math.round(Number(d?.amountMinor));
+    if (!Number.isFinite(amountMinor) || amountMinor <= 0) return "Each deduction needs an amount.";
+    out.push({ kind: d.kind, label: String(d.label ?? d.kind).slice(0, 80), amountMinor, evidence: (d.evidence ?? []).slice(0, 6).map(String) });
+  }
+  if (out.reduce((s, d) => s + d.amountMinor, 0) > depositMinor) return "Deductions can't be more than the deposit. Anything above it is handled as a claim with support.";
+  return out;
+}
+
+/**
+ * Final settlement of a completed hire. Hire charges go to the operator less the commission; the booking fee and
+ * commission are platform revenue; deductions (≤ deposit) go to the operator; the rest of the deposit is refunded.
+ */
+export function settlement(q: Pick<Quote, "rentalTotalMinor" | "bookingFeeMinor" | "depositMinor" | "commissionPreviewMinor">, deductionsMinor: number) {
+  const ded = Math.max(0, Math.min(deductionsMinor, q.depositMinor));
+  const commissionMinor = Math.min(q.commissionPreviewMinor, q.rentalTotalMinor);
+  const operatorMinor = q.rentalTotalMinor - commissionMinor + ded;
+  const refundMinor = q.depositMinor - ded;
+  return { commissionMinor, bookingFeeMinor: q.bookingFeeMinor, deductionsMinor: ded, operatorMinor, refundMinor,
+    check: operatorMinor + refundMinor + commissionMinor + q.bookingFeeMinor === q.rentalTotalMinor + q.bookingFeeMinor + q.depositMinor };
+}
+
+/**
+ * Refund when a paid booking is cancelled before pick-up. By the customer: everything except the cancellation fee
+ * (policy, on the hire charges) and, unless configured refundable, the booking fee; the operator keeps the fee. By
+ * the operator (or SeloNaChipa): everything.
+ */
+export function cancellationRefund(q: Pick<Quote, "rentalTotalMinor" | "bookingFeeMinor" | "depositMinor" | "payableMinor">, by: "customer" | "operator" | "platform",
+  cancellationFee: Pick<Policy, "fixedMinor" | "pct" | "minMinor" | "maxMinor"> | null, bookingFeeRefundable: boolean) {
+  if (by !== "customer") return { refundMinor: q.payableMinor, operatorFeeMinor: 0, platformKeepsMinor: 0 };
+  const fee = cancellationFee ? Math.min(q.rentalTotalMinor, applyPolicy(cancellationFee, q.rentalTotalMinor)) : 0;
+  const keep = bookingFeeRefundable ? 0 : q.bookingFeeMinor;
+  return { refundMinor: q.payableMinor - fee - keep, operatorFeeMinor: fee, platformKeepsMinor: keep };
+}
+
+/** The standard rental agreement (draft for legal review). Returns plain-text sections used for the PDF and the app. */
+export function agreementSections(a: {
+  rentalId: string; operatorName: string; customerName: string; driverName: string | null; licenceNo: string | null; vehicle: string; registration: string;
+  startText: string; endText: string; chauffeur: boolean; currency: string; quote: Quote; clauses: string[]; money: (m: number) => string;
+}): { title: string; body: string[] }[] {
+  const q = a.quote, t = q.terms, m = a.money;
+  return [
+    { title: "Parties", body: [`Owner/operator: ${a.operatorName}`, `Hirer: ${a.customerName}`, a.chauffeur ? "Driven by the operator's driver (chauffeur hire)." : `Authorised driver: ${a.driverName ?? "—"} (licence ${a.licenceNo ?? "—"})`] },
+    { title: "Vehicle and period", body: [`Vehicle: ${a.vehicle} (${a.registration})`, `From: ${a.startText}`, `To: ${a.endText}`, `Booking reference: ${a.rentalId}`] },
+    { title: "Charges", body: [`Hire charges: ${m(q.rentalTotalMinor)} (incl. tax ${m(q.taxMinor)})`, `SeloNaChipa booking fee: ${m(q.bookingFeeMinor)}`,
+      `Refundable security deposit: ${m(q.depositMinor)}`, `Total paid through SeloNaChipa: ${m(q.payableMinor)}`] },
+    { title: "Use of the vehicle", body: [
+      t.mileageKmPerDay ? `Included distance: ${t.mileageKmPerDay} km per day${t.excessPerKmMinor ? `; extra distance ${m(t.excessPerKmMinor)} per km` : ""}.` : "No distance limit agreed.",
+      t.lateReturnPerHourMinor ? `Late return: ${m(t.lateReturnPerHourMinor)} per hour after the grace period.` : "Late return charges: none agreed.",
+      "The vehicle must be returned with the same fuel or charge level as at pick-up, unless agreed otherwise.",
+      "Only the authorised driver may drive. No sub-letting, racing, towing, off-road use or carrying goods for hire unless agreed in writing.",
+      "The hirer must obey traffic laws and is responsible for fines incurred during the hire period."] },
+    { title: "Condition, damage and deposit", body: [
+      "The vehicle's condition is recorded at pick-up and return in the SeloNaChipa inspection reports, which both parties confirm in the app.",
+      "Deductions from the deposit are limited to new damage, fuel, late return, extra distance, cleaning and fines, each shown with evidence. The hirer may dispute them in the app; SeloNaChipa reviews disputes.",
+      "The balance of the deposit is refunded to the hirer's mobile money wallet after the hire is complete."] },
+    { title: "Accidents, breakdown and theft", body: ["Report any accident, breakdown or theft to the operator and SeloNaChipa immediately and to the police where required.",
+      "Insurance cover is the operator's insurance as stated on the vehicle documents; any excess or exclusions are as stated by the insurer."] },
+    { title: "Cancellation", body: ["Cancellations before pick-up follow the cancellation terms shown in the app at the time of booking."] },
+    ...(a.clauses.length ? [{ title: "Operator's additional terms (approved by SeloNaChipa)", body: a.clauses }] : []),
+    { title: "Signatures", body: ["Both parties sign electronically in the SeloNaChipa app. Each signature records the signer's name, account, time and the fingerprint of this document.",
+      "DRAFT FOR LEGAL REVIEW: this standard agreement has not yet been reviewed by a lawyer."] },
+  ];
 }

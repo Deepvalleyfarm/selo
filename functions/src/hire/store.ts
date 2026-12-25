@@ -124,7 +124,12 @@ export function rentalView(id: string, r: any, as: "customer" | "operator" | "ad
     startMs: r.startMs, endMs: r.endMs, unit: r.unit, chauffeur: !!r.chauffeur, delivery: r.delivery ?? null, note: r.note ?? null,
     estimateMinor: r.estimateMinor, quote: r.quote ?? null, quoteVersion: r.quoteVersion ?? 0, deadlineMs: r.deadlineMs ?? null,
     payment: r.payment ? { status: r.payment.status, paidMinor: r.payment.paidMinor ?? null, paidAtMs: r.payment.paidAtMs ?? null } : null,
-    cancel: r.cancel ?? null, createdAtMs: r.createdAtMs, updatedAtMs: r.updatedAtMs };
+    cancel: r.cancel ?? null, createdAtMs: r.createdAtMs, updatedAtMs: r.updatedAtMs,
+    driverSubmitted: r.driverSubmitted === true, driverName: r.driverName ?? null,
+    agreement: r.agreement ? { version: r.agreement.version, hash: r.agreement.hash, signedBy: Object.keys(r.agreement.signatures ?? {}) } : null,
+    preInspection: r.preInspection ?? null, returnedAtMs: r.returnedAtMs ?? null, deductions: r.deductions ?? [], deductionsMinor: r.deductionsMinor ?? 0,
+    acceptByMs: r.acceptByMs ?? null, settlement: r.settlement ? (as === "customer" ? { refundMinor: r.settlement.refundMinor, deductionsMinor: r.settlement.deductionsMinor } : r.settlement) : null,
+    disputeOpen: r.disputeOpen === true };
   if (as !== "customer") base.customerPhone = r.state === "PENDING_OPERATOR" && as === "operator" ? null : r.customerPhone ?? null;
   if (as !== "operator") base.operatorPhone = ["PAYMENT_CONFIRMED", "AGREEMENT_PENDING", "READY_FOR_COLLECTION", "ACTIVE", "RETURN_OVERDUE", "RETURN_INSPECTION", "COMPLETED", "DISPUTED"].includes(r.state) || as === "admin" ? r.operatorPhone ?? null : null;
   if (as === "customer" && base.quote) { delete base.quote.commissionPreviewMinor; delete base.quote.operatorNetPreviewMinor; delete base.quote.commissionPolicy; }

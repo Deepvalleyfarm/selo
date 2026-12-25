@@ -1,0 +1,158 @@
+/**
+ * Car Hire Phase 2 on the emulator: paid booking → driver details (encrypted) → agreement PDF → both sign (version
+ * check) → pick-up inspection → customer confirms → ACTIVE → overdue flag → return inspection with deductions capped at
+ * the deposit → customer accepts → settlement once (operator Selo Ledger credit, revenue, deposit refund payout,
+ * balanced journal). Also: dispute decided by SeloNaChipa, paid cancellation by customer (policy fee) and by operator
+ * (full refund), automatic acceptance after the window.
+ */
+process.env.SELO_SMS_SINK = "1";
+process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || "demo-selo";
+process.env.FIREBASE_CONFIG = process.env.FIREBASE_CONFIG || JSON.stringify({ projectId: "demo-selo", storageBucket: "demo-selo.appspot.com" });
+process.env.LIPILA_BASE_URL = "https://lipila.test";
+process.env.LIPILA_API_KEY = "test-key";
+process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook";
+process.env.LIPILA_WEBHOOK_SECRET = "whsec-test";
+process.env.DELIVERY_CODE_SECRET = process.env.DELIVERY_CODE_SECRET || "test-delivery-secret-0123456789";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+let db: FirebaseFirestore.Firestore;
+let O: typeof import("../src/hire/ops");
+let St: typeof import("../src/hire/store");
+let calls: { url: string; body: any }[] = [];
+const run = Date.now().toString(36);
+const op = `oOp_${run}`, cust = `oC_${run}`;
+const call = <T = any>(fn: any, uid: string, data: unknown, token: Record<string, unknown> = { role: "BUYER" }): Promise<T> => fn.run({ data, auth: { uid, token }, rawRequest: { ip: "1.1.1.1" } });
+const OPS = { admin: "operations", email: "ops@test" };
+const DAY = 86_400_000;
+const kyc = (uid: string, n: string) => `kyc/${uid}/${n}-${run}.jpg`;
+const photos = (uid: string) => [1, 2, 3, 4].map((i) => kyc(uid, `p${i}`));
+const quote = { unit: "DAY", units: 3, rateMinor: 100_000, baseMinor: 300_000, lines: [], discountMinor: 0, subtotalMinor: 300_000, taxPct: 0, taxMinor: 0, rentalTotalMinor: 300_000,
+  bookingFeeMinor: 1500, depositMinor: 100_000, payableMinor: 401_500, commissionPreviewMinor: 30_000, operatorNetPreviewMinor: 270_000,
+  terms: { mileageKmPerDay: 200, excessPerKmMinor: 500, lateReturnPerHourMinor: 10_000 }, bookingFeePolicy: null, commissionPolicy: { id: "p", version: 1 }, note: null, version: 1 };
+const balanced = (j: any) => j.lines.reduce((s: number, l: any) => s + l.debitMinor, 0) === j.lines.reduce((s: number, l: any) => s + l.creditMinor, 0);
+let before: any = null;
+
+async function paidBooking(n: string, startInMs = DAY, chauffeur = false) {
+  const id = `HRT${run.toUpperCase().slice(-5)}${n}`.slice(0, 12).padEnd(12, "X");
+  const startMs = Date.now() + startInMs;
+  await db.doc(`rentals/${id}`).set({ state: "PAYMENT_CONFIRMED", vehicleId: `veh_${run}`, vehicleTitle: "2021 Toyota Fortuner", operatorUid: op, operatorName: "Chanda Hire", operatorPhone: "+260971600001",
+    customerUid: cust, customerName: "Mutale Banda", customerPhone: "+260971600002", countryCode: "ZM", currency: "ZMW", timeZone: "Africa/Lusaka", categoryId: "suv",
+    startMs, endMs: startMs + 3 * DAY, unit: "DAY", days: [], chauffeur, quote, quoteVersion: 1, payment: { status: "PAID", paidMinor: 401_500, msisdn: "+260971600002", paidRef: `SELO-HRP-${id}-1` },
+    createdAtMs: Date.now(), updatedAtMs: Date.now() });
+  return id;
+}
+
+beforeAll(async () => {
+  db = (await import("../src/config")).db;
+  O = await import("../src/hire/ops"); St = await import("../src/hire/store");
+  const L = await import("../src/lipila");
+  L._setLipilaTransport((async (url: any, init: any) => { calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null }); return new Response(JSON.stringify({ status: "Pending", identifier: "LIP-1" }), { status: 200 }); }) as any, async () => undefined);
+  before = (await db.doc("hireConfig/main").get()).data() ?? null;
+  await db.doc("hireConfig/main").set({ countries: { ZM: true }, acceptHours: 48, returnGraceMin: 60 }); St.clearHireCache();
+  await db.doc(`hireOperators/${op}`).set({ status: "VERIFIED", businessName: "Chanda Hire", phone: "+260971600001", clauses: [{ id: "c1", text: "No smoking inside the vehicle.", status: "APPROVED" }, { id: "c2", text: "Pending clause text here", status: "PENDING" }] });
+  await db.doc(`fleetVehicles/veh_${run}`).set({ ownerUid: op, registration: "ABZ 1234", minDriverAge: 21, status: "APPROVED" });
+  const { getStorage } = await import("firebase-admin/storage");
+  for (const p of [...photos(op), ...photos(cust), kyc(cust, "lf"), kyc(cust, "lb")]) await getStorage().bucket().file(p).save(Buffer.from("jpeg"), { contentType: "image/jpeg" });
+});
+afterAll(async () => { if (before) await db.doc("hireConfig/main").set(before); else await db.doc("hireConfig/main").delete(); St.clearHireCache(); });
+
+describe("car hire phase 2: from payment to settlement", () => {
+  let id = "";
+  it("driver details are encrypted; the licence must cover the hire; the agreement PDF is generated with approved clauses only", async () => {
+    id = await paidBooking("A", 6 * 3_600_000);
+    const base = { id, fullName: "Mutale Banda", licenceNo: "ZM123456", licenceClass: "B", dobMs: Date.UTC(1990, 0, 1), licenceFront: kyc(cust, "lf"), licenceBack: kyc(cust, "lb"),
+      nextOfKin: { name: "Bwalya Banda", phone: "0977000000", relation: "Sister" } };
+    await expect(call(O.hire_driverSave, cust, { ...base, licenceExpiryMs: Date.now() + DAY })).rejects.toThrow(/valid until the end/);
+    await expect(call(O.hire_driverSave, op, { ...base, licenceExpiryMs: Date.now() + 400 * DAY })).rejects.toThrow(/Only the customer/);
+    expect((await call(O.hire_driverSave, cust, { ...base, licenceExpiryMs: Date.now() + 400 * DAY })).state).toBe("AGREEMENT_PENDING");
+    const stored = (await db.doc(`rentals/${id}/private/driver`).get()).data()!;
+    expect(JSON.stringify(stored)).not.toMatch(/ZM123456|0977000000/);
+    const g = await call(O.hire_driverGet, op, { id });
+    expect(g.details.driver.licenceNo).toBe("ZM123456");
+    const a = (await call(O.hire_agreement, cust, { id })).agreement;
+    expect(a.version).toBe(1);
+    const all = JSON.stringify(a.sections);
+    expect(all).toMatch(/No smoking/); expect(all).not.toMatch(/Pending clause/); expect(all).toMatch(/ABZ 1234/);
+  });
+  it("both sign the current version; then pick-up inspection, customer confirms → ACTIVE", async () => {
+    const a = (await call(O.hire_agreement, cust, { id })).agreement;
+    await expect(call(O.hire_sign, cust, { id, name: "Mutale Banda", accept: true, version: a.version, hash: "wrong" })).rejects.toThrow(/changed/);
+    expect((await call(O.hire_sign, cust, { id, name: "Mutale Banda", accept: true, version: a.version, hash: a.hash })).state).toBe("AGREEMENT_PENDING");
+    expect((await call(O.hire_sign, op, { id, name: "Chanda Mwila", accept: true, version: a.version, hash: a.hash })).state).toBe("READY_FOR_COLLECTION");
+    await expect(call(O.hire_handover, cust, { id })).rejects.toThrow(/inspection first/);
+    await expect(call(O.hire_inspect, cust, { id, stage: "pre", inspection: { odometerKm: 1000, fuel: 8, photos: photos(cust) } })).rejects.toThrow(/operator records/);
+    await call(O.hire_inspect, op, { id, stage: "pre", inspection: { odometerKm: 1000, fuel: 8, photos: photos(op), marks: [{ zone: "rear_bumper", type: "scratch" }] } });
+    expect((await call(O.hire_handover, cust, { id })).state).toBe("ACTIVE");
+  });
+  it("an unreturned car becomes overdue", async () => {
+    await db.doc(`rentals/${id}`).update({ endMs: Date.now() - 2 * 3_600_000 });
+    await O.hireOpsTick();
+    expect((await db.doc(`rentals/${id}`).get()).get("state")).toBe("RETURN_OVERDUE");
+  });
+  it("return: damage deduction needs new damage; deductions can't exceed the deposit; acceptance settles once", async () => {
+    const ins = { odometerKm: 1500, fuel: 6, photos: photos(op), marks: [{ zone: "rear_bumper", type: "scratch" }] };
+    await expect(call(O.hire_inspect, op, { id, stage: "post", inspection: ins, deductions: [{ kind: "damage", amountMinor: 10_000 }] })).rejects.toThrow(/new damage/);
+    await expect(call(O.hire_inspect, op, { id, stage: "post", inspection: ins, deductions: [{ kind: "fuel", amountMinor: 200_000 }] })).rejects.toThrow(/more than the deposit/);
+    await call(O.hire_inspect, op, { id, stage: "post", inspection: { ...ins, marks: [...ins.marks, { zone: "bonnet", type: "dent" }] },
+      deductions: [{ kind: "fuel", label: "Fuel (2/8)", amountMinor: 15_000 }, { kind: "damage", label: "Bonnet dent", amountMinor: 25_000 }] });
+    const ii = await call(O.hire_inspections, cust, { id });
+    expect(ii.post.newDamages).toEqual([expect.objectContaining({ zone: "bonnet" })]);
+    expect(ii.post.suggested.map((s: any) => s.kind)).toContain("late");
+    const earnBefore = Number((await db.doc(`sellerStats/${op}`).get()).get("earningsNgwee") ?? 0);
+    calls = [];
+    const r = await call(O.hire_returnAccept, cust, { id });
+    expect(r.settlement).toMatchObject({ commissionMinor: 30_000, deductionsMinor: 40_000, operatorMinor: 310_000, refundMinor: 60_000 });
+    await expect(call(O.hire_returnAccept, cust, { id })).rejects.toThrow(/nothing to accept/);
+    expect(Number((await db.doc(`sellerStats/${op}`).get()).get("earningsNgwee"))).toBe(earnBefore + 310_000);
+    expect((await db.doc(`payouts/SELO-REF-HIRE-${id}`).get()).get("amountNgwee")).toBe(60_000);
+    expect(calls.filter((c) => c.url.includes("disburse")).length).toBeGreaterThanOrEqual(1);
+    const j = (await db.doc(`ledger_journal/hst_${id}`).get()).data()!;
+    expect(balanced(j)).toBe(true);
+    expect((await db.doc(`platformRevenue/rev_hirerental_commission_${id}`).get()).get("amountNgwee")).toBe(30_000);
+    expect((await db.doc(`rentals/${id}`).get()).get("state")).toBe("COMPLETED");
+  });
+});
+
+describe("car hire phase 2: disputes, cancellations, automatic acceptance", () => {
+  async function toReturn(n: string) {
+    const id = await paidBooking(n, 6 * 3_600_000, true);
+    await call(O.hire_driverSave, cust, { id, nextOfKin: { name: "Bwalya Banda", phone: "0977000000", relation: "Sister" } });
+    const a = (await call(O.hire_agreement, cust, { id })).agreement;
+    await call(O.hire_sign, cust, { id, name: "Mutale Banda", accept: true, version: a.version, hash: a.hash });
+    await call(O.hire_sign, op, { id, name: "Chanda Mwila", accept: true, version: a.version, hash: a.hash });
+    await call(O.hire_inspect, op, { id, stage: "pre", inspection: { odometerKm: 1000, fuel: 8, photos: photos(op) } });
+    await call(O.hire_handover, cust, { id });
+    await call(O.hire_inspect, op, { id, stage: "post", inspection: { odometerKm: 1100, fuel: 8, photos: photos(op), marks: [{ zone: "windscreen", type: "crack" }] }, deductions: [{ kind: "damage", label: "Windscreen", amountMinor: 90_000 }] });
+    return id;
+  }
+  it("a disputed deduction is decided by SeloNaChipa and settled with the decided amount", async () => {
+    const id = await toReturn("B");
+    expect((await call(O.hire_dispute, cust, { id, reason: "The crack was there before, see my photo." })).state).toBe("DISPUTED");
+    await expect(call(O.admin_hire_disputeDecide, "a", { rentalId: id, deductionMinor: 999_999, note: "Photos reviewed by ops." }, OPS)).rejects.toThrow(/between zero and the deposit/);
+    await call(O.admin_hire_disputeDecide, "a", { rentalId: id, deductionMinor: 30_000, note: "Partial: chip existed, crack spread." }, OPS);
+    const r = (await db.doc(`rentals/${id}`).get()).data()!;
+    expect(r).toMatchObject({ state: "COMPLETED", settlement: expect.objectContaining({ deductionsMinor: 30_000, refundMinor: 70_000 }) });
+    expect((await db.doc(`autoCases/hire_${id}`).get()).get("status")).toBe("DECIDED");
+  });
+  it("no answer within the window: deductions are accepted automatically", async () => {
+    const id = await toReturn("C");
+    await db.doc(`rentals/${id}`).update({ deadlineMs: Date.now() - 1000 });
+    await O.hireOpsTick();
+    expect((await db.doc(`rentals/${id}`).get()).get("state")).toBe("COMPLETED");
+  });
+  it("paid cancellation: customer pays the cancellation fee; operator cancellation refunds everything; both once", async () => {
+    await db.doc(`commercialPolicies/cx_${run}`).set({ stream: "cancellation_fee", countryCode: "ZM", currency: "ZMW", categoryId: null, period: null, fixedMinor: 0, pct: 10, minMinor: null, maxMinor: null,
+      effectiveFromMs: 0, effectiveToMs: null, status: "ACTIVE", version: 1 });
+    St.clearHireCache();
+    const a = await paidBooking("D", 5 * DAY);
+    const q = await call(O.hire_cancelQuote, cust, { id: a });
+    expect(q).toMatchObject({ refundMinor: 401_500 - 30_000 - 1500, operatorFeeMinor: 30_000, platformKeepsMinor: 1500 });
+    await expect(call(O.hire_cancelPaid, cust, { id: a })).rejects.toThrow(/Confirm/);
+    expect((await call(O.hire_cancelPaid, cust, { id: a, confirm: true })).refundMinor).toBe(370_000);
+    await expect(call(O.hire_cancelPaid, cust, { id: a, confirm: true })).rejects.toThrow(/already settled/);
+    expect(balanced((await db.doc(`ledger_journal/hcx_${a}`).get()).data())).toBe(true);
+    const b = await paidBooking("E", 5 * DAY);
+    expect((await call(O.hire_cancelPaid, op, { id: b, confirm: true })).refundMinor).toBe(401_500);
+    await db.doc(`commercialPolicies/cx_${run}`).update({ status: "RETIRED" });
+  });
+});

@@ -10,7 +10,7 @@ import { Kpi, Panel, Pill, Table, useAction } from "../lib/ui";
  * approves), operator and vehicle review with 10-minute document links, bookings and payment exceptions. Every
  * button calls an admin_hire_* callable that checks the role and writes the audit log.
  */
-const SUB = ["Overview", "Operators", "Vehicles", "Bookings", "Pricing", "Categories", "Exceptions", "Settings"] as const;
+const SUB = ["Overview", "Operators", "Vehicles", "Bookings", "Disputes", "Terms", "Pricing", "Categories", "Exceptions", "Settings"] as const;
 type Sub = (typeof SUB)[number];
 const words = (s: unknown) => String(s ?? "—").replace(/_/g, " ").toLowerCase();
 const tone = (s: string) => (["VERIFIED", "APPROVED", "ACTIVE", "PAYMENT_CONFIRMED", "COMPLETED", "RESOLVED"].includes(s) ? "ok"
@@ -34,8 +34,8 @@ export default function CarHire() {
   const [sub, setSub] = useState<Sub>("Overview");
   return <>
     <div className="banner"><div>Car hire stays <b>off</b> in every country until a Super Admin turns it on (Settings), and online booking payments have a separate switch.
-      Prices, commissions and fees are never built in: finance sets them under <b>Pricing</b>, and a second finance admin approves each one. Paid money is <b>held</b>;
-      handover, return inspection, settlement to operators and deposit refunds arrive in Phase 2.</div></div>
+      Prices, commissions and fees are never built in: finance sets them under <b>Pricing</b>, and a second finance admin approves each one. Paid money is <b>held</b> until the return is accepted;
+      then the operator's share goes to their Selo Ledger balance and the rest of the deposit back to the customer.</div></div>
     <div className="tabs" role="tablist">{SUB.map((t) => <button key={t} role="tab" aria-selected={sub === t} className={sub === t ? "on" : ""} onClick={() => setSub(t)}>{t}</button>)}</div>
     {sub === "Overview" && <Overview go={setSub} />}
     {sub === "Operators" && <Operators />}
@@ -43,6 +43,8 @@ export default function CarHire() {
     {sub === "Bookings" && <Bookings />}
     {sub === "Pricing" && <Pricing />}
     {sub === "Categories" && <Categories />}
+    {sub === "Disputes" && <Disputes />}
+    {sub === "Terms" && <Terms />}
     {sub === "Exceptions" && <Exceptions />}
     {sub === "Settings" && <Settings />}
   </>;
@@ -210,6 +212,8 @@ function Bookings() {
             <tr><td>Deposit (refundable)</td><td>{km(b.quote.depositMinor, b.currency)}</td></tr>
             <tr><td>Customer pays</td><td><b>{km(b.quote.payableMinor, b.currency)}</b></td></tr>
             <tr><td>Commission (preview)</td><td>{km(b.quote.commissionPreviewMinor, b.currency)} → operator {km(b.quote.operatorNetPreviewMinor, b.currency)}</td></tr></>}
+          {b.settlement && <tr><td>Settlement</td><td>operator {km(b.settlement.operatorMinor, b.currency)} · commission {km(b.settlement.commissionMinor, b.currency)} · deposit refund {km(b.settlement.refundMinor, b.currency)} (deductions {km(b.settlement.deductionsMinor, b.currency)})</td></tr>}
+          {b.deductions?.length > 0 && <tr><td>Return deductions</td><td>{b.deductions.map((x: any) => `${x.label} ${km(x.amountMinor, b.currency)}`).join(" · ")}</td></tr>}
           <tr><td>Payment</td><td>{b.payment ? `${words(b.payment.status)} ${b.payment.paidRef ?? b.payment.pendingRef ?? ""}` : "—"}</td></tr>
           <tr><td>State</td><td><S s={b.state} /> {b.cancel ? <span className="mute">· {b.cancel.reason}</span> : null}</td></tr>
         </tbody></table></div>
@@ -369,5 +373,54 @@ function Settings() {
       </div>
       <button className="btn" disabled={!isSuper || busy} onClick={() => save()}>Save</button>
     </Panel>
+  </>;
+}
+
+function Disputes() {
+  const { d, err, load } = useLoad<any>("admin_hire_disputes");
+  const { busy, run, Msg } = useAction();
+  const decide = async (c: any) => {
+    const note = prompt("Decision (both sides see this; at least 10 characters):"); if (!note || note.trim().length < 10) return;
+    if (c.stateBefore === "RETURN_INSPECTION") {
+      const v = prompt(`Deduction from the deposit (max ${km(c.depositMinor, c.currency)}). The operator proposed ${km(c.deductionsMinor, c.currency)}. Amount in ${c.currency}:`, String((c.deductionsMinor ?? 0) / 100));
+      if (v === null) return;
+      const ded = Math.round(Number(v) * 100);
+      if (await run("admin_hire_disputeDecide", { rentalId: c.rentalId, deductionMinor: ded, note: note.trim() }, "Decided and settled.")) load();
+    } else if (["ACTIVE", "RETURN_OVERDUE"].includes(c.stateBefore)) {
+      alert("The car is still out. Ask the operator to record the return inspection, then decide.");
+    } else {
+      const v = prompt("Refund to the customer (blank = full refund). Amount in " + c.currency + ":", "");
+      if (v === null) return;
+      if (await run("admin_hire_disputeDecide", { rentalId: c.rentalId, note: note.trim(), ...(v.trim() ? { refundMinor: Math.round(Number(v) * 100) } : {}) }, "Decided: booking cancelled and refund sent.")) load();
+    }
+  };
+  return <>
+    <Msg />
+    <div className="banner"><div>Money stays held while a dispute is open. Return disputes are settled with the deduction you decide (never more than the deposit); disputes before pick-up cancel the booking with the refund you decide.</div></div>
+    <Panel title="Car hire disputes">{!d ? <Loading err={err} /> : <Table<any> rows={d.cases} empty="No disputes." cols={[
+      { h: "Booking", r: (r) => <>{r.rentalId}<div className="mute">{when(r.atMs)} · raised by {r.raisedBy}</div></> },
+      { h: "Stage", r: (r) => words(r.stateBefore) },
+      { h: "Reason", r: (r) => <>{r.reason}{r.evidenceUrls?.length ? <div>{r.evidenceUrls.map((u: string | null, i: number) => u ? <a key={i} href={u} target="_blank" rel="noreferrer">photo {i + 1} </a> : null)}</div> : null}</> },
+      { h: "Deposit / proposed", r: (r) => `${km(r.depositMinor, r.currency)} / ${km(r.deductionsMinor, r.currency)}` },
+      { h: "Status", r: (r) => <><S s={r.status} />{r.decision?.note ? <div className="mute">{r.decision.note}</div> : null}</> },
+      { h: "", r: (r) => r.status === "OPEN" ? <button className="btn sm" disabled={busy} onClick={() => decide(r)}>Decide</button> : null }]} />}</Panel>
+  </>;
+}
+
+function Terms() {
+  const { d, err, load } = useLoad<any>("admin_hire_clauses");
+  const { busy, run, Msg } = useAction();
+  const decide = async (c: any, approve: boolean) => {
+    const note = approve ? "" : prompt("Why not? (the operator sees this)") ?? ""; if (!approve && !note) return;
+    if (await run("admin_hire_clauseDecide", { operatorUid: c.operatorUid, clauseId: c.id, approve, note }, approve ? "Approved: added to new agreements." : "Rejected.")) load();
+  };
+  return <>
+    <Msg />
+    <div className="banner"><div>Operators can add up to 10 terms to their rental agreement. Only approved terms appear in new agreements, under the standard terms (which are a draft for legal review).</div></div>
+    <Panel title="Operators' additional terms">{!d ? <Loading err={err} /> : <Table<any> rows={d.clauses} empty="No terms submitted." cols={[
+      { h: "Operator", r: (r) => r.operatorName }, { h: "Term", r: (r) => r.text }, { h: "Submitted", r: (r) => when(r.atMs) },
+      { h: "Status", r: (r) => <S s={r.status} /> },
+      { h: "", r: (r) => r.status === "PENDING" ? <div className="row"><button className="btn sm" disabled={busy} onClick={() => decide(r, true)}>Approve</button>
+        <button className="btn sm out danger" disabled={busy} onClick={() => decide(r, false)}>Reject</button></div> : null }]} />}</Panel>
   </>;
 }

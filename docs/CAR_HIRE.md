@@ -1,4 +1,4 @@
-# Car Hire & Fleet — Phase 1 (Foundation and marketplace)
+# Car Hire & Fleet — Phases 1–2 (marketplace and rental operations)
 
 Part of the Automotive Ecosystem plan (`docs/AUTOMOTIVE_PLAN.md`). Server: `functions/src/hire/*`. Back office:
 **Car Hire & Fleet** (`backoffice/src/pages/CarHire.tsx`). App: `ui/screens/auto/Hire.kt` (Home → *Car hire*;
@@ -30,15 +30,26 @@ server-only in Firestore rules; clients use callables (`hire_*`, `admin_hire_*`)
 Journal accounts used: `asset:payments_clearing`, `revenue:vehicle_subscription`, `liability:escrow:hire`,
 `liability:deposits_held`. Debits always equal credits or nothing is written.
 
-## Not in Phase 1 (honest limits)
+## Phase 2: rental operations
 
-- **No money is released to operators yet.** Handover, rental agreement and e-signature, pre/post inspection,
-  settlement (commission recorded and operator paid), deposit refunds and deductions, and refunds of paid
-  cancellations are **Phase 2**. Until then, keep **online booking payments off** in production; subscriptions can be
-  taken (they're complete and non-refundable).
-- Tracking (Phase 3), maintenance/compliance and branches (Phase 4), services marketplace (5), EV charging (6),
-  corporate and AI (7).
-- Documents are checked by staff by eye; no government verification API is connected.
+| Step | Behaviour |
+|---|---|
+| Driver details | Customer adds the driver (name, licence number/class/expiry, date of birth, both licence photos) and next of kin; chauffeur hires need next of kin only. The licence must be valid until the hire ends; the vehicle's minimum age is checked. Stored **encrypted** (AES-GCM, key derived from the delivery-code secret) in `rentals/{id}/private/driver`; the operator and staff see it through `hire_driverGet` with 10-minute licence photo links. |
+| Agreement | Generated as a PDF (`hire-agreements/{id}/v{n}.pdf`, private) with a SHA-256 fingerprint: parties, vehicle, period, charges, deposit, distance/late terms, damage and deposit rules, accidents, cancellation, the operator's **approved** extra terms, and a "draft for legal review" notice. Changing the driver regenerates it. |
+| E-signature | Each side types their full name and accepts; the signature records account, time, IP, version and fingerprint. A changed agreement must be re-read. Both signatures → ready for pick-up. |
+| Pick-up inspection | Operator records odometer, fuel/charge (eighths), ≥4 photos, damage diagram marks (20 zones × 8 kinds) and a checklist. The customer reviews and confirms to collect (from 12 h before start) → **on hire**. |
+| Overdue | Not returned within the grace period after the end time → **return overdue**, both notified. |
+| Return inspection | Same form; the server lists new damage since pick-up and suggests late and extra-distance charges from the agreed terms. Deductions (damage, fuel, late, extra distance, cleaning, fines, other) can't exceed the deposit, and a damage deduction needs new damage marked. |
+| Acceptance | Customer accepts (or it's accepted automatically after 48 h, configurable) → **settlement once**: commission and booking fee to platform revenue; hire charges − commission + deductions credited to the operator's **Selo Ledger balance** (withdrawable as usual); the rest of the deposit paid back to the customer's wallet. Escrow ledger entries + balanced journal. |
+| Disputes | Either side can report a problem; the customer can dispute deductions. Money stays held. Staff decide in **Disputes**: a deduction (settles) or, before pick-up, a refund (cancels). Audited. |
+| Paid cancellation | Before pick-up. Customer: refund minus the cancellation fee (policy, to the operator) and the booking fee unless configured refundable; shown before confirming. Operator: full refund. Days released. |
+| Operator dashboard | Counts by stage, earned, held, deposits held, commission, upcoming pick-ups and returns. |
+
+## Honest limits
+
+- Excess beyond the deposit isn't collected automatically; it's a claim through support.
+- Documents and licences are checked by people; no government verification API is connected.
+- The agreement is a standard draft; it needs legal review before production use.
 - Android only (there's no iOS app).
 
 ## Tests
@@ -57,5 +68,5 @@ Journal accounts used: `asset:payments_clearing`, `revenue:vehicle_subscription`
 2. Back office → Car Hire & Fleet → **Categories**: add the categories you'll use.
 3. **Pricing**: a finance admin drafts the subscription prices per category/period (and, if wanted, booking fee and
    commission); a second finance admin approves them.
-4. **Settings**: a Super Admin opens car hire for Zambia. Leave online booking payments off until Phase 2.
+4. **Settings**: a Super Admin opens car hire for Zambia, then switches on online booking payments when ready.
 5. Operators sign up in the app, add vehicles; compliance reviews them; operators pay the subscription.
