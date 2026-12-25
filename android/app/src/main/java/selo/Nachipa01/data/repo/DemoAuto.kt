@@ -8,6 +8,9 @@ object DemoAuto {
         "id" to id, "title" to title, "priceMinor" to price, "originalMinor" to original, "discountPct" to (original?.let { ((it - price) * 100 / it).toInt() } ?: 0),
         "currency" to "ZMW", "town" to town, "mileageKm" to km, "transmission" to "Automatic", "fuel" to "Diesel", "year" to 2017, "body" to "SUV",
         "negotiable" to true, "dealerName" to "Kabwe Motors", "dealerVerified" to true, "status" to status, "priceLabel" to label, "coverUrl" to null, "enhanced" to false)
+    private val hireCar = mapOf("id" to "demoHire1", "title" to "2021 Toyota Fortuner", "categoryName" to "SUV", "seats" to 7, "fuel" to "Diesel", "transmission" to "Automatic",
+        "town" to "Lusaka", "currency" to "ZMW", "rates" to mapOf("DAY" to 80_000L, "WEEK" to 500_000L), "depositMinor" to 100_000L, "selfDrive" to true, "chauffeur" to true,
+        "delivery" to false, "photos" to emptyList<String>(), "coverUrl" to null)
     private val cars = listOf(
         car("demo1", "2017 Toyota Fortuner 2.8 GD-6", 27_500_000, 29_500_000, "Lusaka", 98_000, "FAIR"),
         car("demo2", "2018 Toyota Hilux 2.4 GD", 32_000_000, null, "Lusaka", 120_000, "BELOW_MARKET"),
@@ -89,6 +92,16 @@ object DemoAuto {
             "offer" to mapOf("amountMinor" to 27_000_000, "by" to "DEALER", "status" to "OPEN", "expiresAtMs" to now + 20 * H, "round" to 2, "note" to "Best price, valid 24 h")),
             "as" to "BUYER", "messages" to listOf(mapOf("by" to "BUYER", "text" to "Is the Fortuner still available?", "atMs" to now - 5 * H), mapOf("by" to "DEALER", "text" to "Yes, viewing any day 8–17 h.", "atMs" to now - 4 * H)),
             "suggestion" to null)
+        // Car hire (demo shapes only; no real operators or prices)
+        "hire_categories" -> mapOf("categories" to listOf(mapOf("id" to "suv", "name" to "SUV"), mapOf("id" to "sedan", "name" to "Sedan"), mapOf("id" to "van", "name" to "Van / minibus")))
+        "hire_search" -> mapOf("open" to true, "vehicles" to listOf(hireCar))
+        "hire_vehicle" -> mapOf("vehicle" to hireCar + mapOf("busyDays" to emptyList<String>(), "description" to "Demo vehicle."), "operator" to mapOf("uid" to "demoOp", "name" to "Demo Car Hire", "verified" to true,
+            "note" to "Identity and business documents checked by SeloNaChipa staff."), "bookingFee" to null, "confirmHours" to 24)
+        "hire_bookings" -> mapOf("bookings" to emptyList<Any>())
+        "hire_operatorGet" -> mapOf("operator" to null, "countryCode" to "ZM", "open" to true, "requiredDocs" to mapOf("INDIVIDUAL" to listOf("idFront", "idBack", "proofOfAddress"),
+            "COMPANY" to listOf("idFront", "idBack", "registration", "proofOfAddress")))
+        "hire_myVehicles" -> mapOf("vehicles" to emptyList<Any>())
+        "hire_subscriptionQuote" -> mapOf("currency" to "ZMW", "options" to emptyList<Any>(), "message" to "Demo mode: subscription prices are set by SeloNaChipa in the back office.")
         else -> mapOf("ok" to true, "message" to "Demo mode — nothing was sent.", "id" to "demo1", "threadId" to "demo1_b", "status" to "AVAILABLE")
     }
 }

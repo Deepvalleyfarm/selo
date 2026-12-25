@@ -176,6 +176,8 @@ private fun MenuScreen(which: String, onBack: () -> Unit, open: (String) -> Unit
             Triple(Icons.Outlined.DirectionsCar, "My cars · purchases, offers & saved", go("carGarage")),
             Triple(Icons.Outlined.PlayCircle, "Cars & Property feed", go("market")),
             Triple(Icons.Outlined.Search, "Cars for sale", go("cars")),
+            Triple(Icons.Outlined.DirectionsCar, "Car hire · find a car, my hires", go("hire")),
+            Triple(Icons.Outlined.Key, "Rent out your cars · car hire operator", go("hireOperator")),
             Triple(Icons.Outlined.HomeWork, "Property · buy or rent", go("property")),
             Triple(Icons.Outlined.Bookmarks, "My property · deals, offers, viewings", go("propertyMine")),
         ) + listOfNotNull(if (app.session.value?.role == selo.Nachipa01.data.model.Role.SELLER) Triple(Icons.Outlined.Sell, "Sell cars · car dealer or private seller", go("sellerType")) else null) + listOfNotNull(if (app.session.value?.role == selo.Nachipa01.data.model.Role.SELLER) Triple(Icons.Outlined.HomeWork, "Sell or rent property · real estate", go("propertySeller/home")) else null) + listOf(

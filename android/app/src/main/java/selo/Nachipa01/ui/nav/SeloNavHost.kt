@@ -204,6 +204,13 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         val go: (String) -> Unit = { r -> nav.navigate(r) }
         val back: () -> Unit = { nav.popBackStack() }
         composable("cars") { selo.Nachipa01.ui.screens.auto.CarsScreen(back, go) }
+        composable("hire") { selo.Nachipa01.ui.screens.auto.HireSearchScreen(back, go) }
+        composable("hireVehicle/{id}") { e -> selo.Nachipa01.ui.screens.auto.HireVehicleScreen(e.arguments?.getString("id") ?: "", back) { r -> nav.navigate(r) { popUpTo("hireVehicle/{id}") { inclusive = true } } } }
+        composable("hireBookings/{as}") { e -> selo.Nachipa01.ui.screens.auto.HireBookingsScreen(e.arguments?.getString("as") ?: "customer", back, go) }
+        composable("hireBooking/{id}") { e -> selo.Nachipa01.ui.screens.auto.HireBookingScreen(e.arguments?.getString("id") ?: "", back, go) }
+        composable("hireOperator") { selo.Nachipa01.ui.screens.auto.HireOperatorScreen(back, go) }
+        composable("hireFleet") { selo.Nachipa01.ui.screens.auto.HireFleetScreen(back, go) }
+        composable("hireVehicleEdit/{id}") { e -> selo.Nachipa01.ui.screens.auto.HireVehicleEditScreen(e.arguments?.getString("id") ?: "new", back) { nav.popBackStack() } }
         composable("car/{id}") { e -> selo.Nachipa01.ui.screens.auto.CarDetailScreen(e.arguments?.getString("id") ?: "", back, go) }
         composable("carThread/{key}") { e -> selo.Nachipa01.ui.screens.auto.CarThreadScreen(e.arguments?.getString("key") ?: "", back, go) }
         composable("carQuote/{id}") { e -> selo.Nachipa01.ui.screens.auto.CarQuoteScreen(e.arguments?.getString("id") ?: "", back) { r -> nav.navigate(r) { popUpTo("carQuote/{id}") { inclusive = true } } } }
