@@ -6,6 +6,7 @@ import { demo, demoAudit, demoChanged, demoPatch, demoSubscribe } from "./demo";
 import { liveMapDemoFns } from "../pages/livemap/demo";
 import { tariffDemoFns } from "../pages/tariffs/demo";
 import { franchiseDemoFns } from "../pages/franchise/demo";
+import { carHireDemoFns } from "../pages/carhire/demo";
 import { dashboardDemoFns } from "../pages/dashboardDemo";
 import { partnerDemoFns } from "../pages/franchise/partnerDemo";
 import { successionDemoFns } from "../pages/franchise/successionDemo";
@@ -134,6 +135,7 @@ const demoFns: Record<string, (d: any) => unknown> = {
   ...dashboardDemoFns,
   ...tariffDemoFns,
   ...franchiseDemoFns,
+  ...carHireDemoFns,
   ...partnerDemoFns,
   ...successionDemoFns,
   ...countryDemoFns,

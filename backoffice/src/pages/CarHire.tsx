@@ -33,9 +33,9 @@ function Docs({ links }: { links?: Record<string, string | null> }) {
 export default function CarHire() {
   const [sub, setSub] = useState<Sub>("Overview");
   return <>
-    <div className="banner">Car hire stays <b>off</b> in every country until a Super Admin turns it on (Settings), and online booking payments have a separate switch.
+    <div className="banner"><div>Car hire stays <b>off</b> in every country until a Super Admin turns it on (Settings), and online booking payments have a separate switch.
       Prices, commissions and fees are never built in: finance sets them under <b>Pricing</b>, and a second finance admin approves each one. Paid money is <b>held</b>;
-      handover, return inspection, settlement to operators and deposit refunds arrive in Phase 2.</div>
+      handover, return inspection, settlement to operators and deposit refunds arrive in Phase 2.</div></div>
     <div className="tabs" role="tablist">{SUB.map((t) => <button key={t} role="tab" aria-selected={sub === t} className={sub === t ? "on" : ""} onClick={() => setSub(t)}>{t}</button>)}</div>
     {sub === "Overview" && <Overview go={setSub} />}
     {sub === "Operators" && <Operators />}
@@ -246,8 +246,8 @@ function Pricing() {
   const rows = (d?.policies ?? []).map((p: any) => ({ ...p }));
   return <>
     <Msg />
-    <div className="banner">Each price is a <b>draft</b> until another finance admin approves it{cfg.d?.config?.makerChecker === false ? " (maker-checker is off)" : ""}.
-      A new version keeps the old one running until it's approved, then retires it. Bookings keep the version they were quoted with.</div>
+    <div className="banner"><div>Each price is a <b>draft</b> until another finance admin approves it{cfg.d?.config?.makerChecker === false ? " (maker-checker is off)" : ""}.
+      A new version keeps the old one running until it's approved, then retires it. Bookings keep the version they were quoted with.</div></div>
     <Panel title="New price or new version">
       <div className="grid3">
         <Field label="For"><select value={f.stream} onChange={(e) => setF({ ...f, stream: e.target.value, period: e.target.value === "vehicle_subscription" ? "MONTHLY" : "" })}>{streams.map((s: any) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></Field>
@@ -319,7 +319,7 @@ function Exceptions() {
   };
   return <>
     <Msg />
-    <div className="banner">Payments that arrived for a booking that was already cancelled or paid. The customer's money was received: refund or apply it, then record what you did.</div>
+    <div className="banner"><div>Payments that arrived for a booking that was already cancelled or paid. The customer's money was received: refund or apply it, then record what you did.</div></div>
     <Panel title="Payment exceptions">{!d ? <Loading err={err} /> : <Table<any> rows={d.exceptions.map((e: any) => ({ id: e.ref, ...e }))} empty="No exceptions." cols={[
       { h: "Payment", r: (r) => <>{r.ref}<div className="mute">{when(r.atMs)}</div></> }, { h: "Booking", r: (r) => r.rentalId },
       { h: "Amount", r: (r) => km(r.amountMinor, r.currency) }, { h: "Reason", r: (r) => r.reason },
@@ -344,13 +344,13 @@ function Settings() {
   const countries = [...new Set([...Object.keys(f.countries ?? {}), ...Object.keys(f.bookingPayments ?? {}), "ZM"])].sort();
   return <>
     <Msg />
-    {!isSuper && <div className="banner">Only a Super Admin can change these settings.</div>}
+    {!isSuper && <div className="banner"><div>Only a Super Admin can change these settings.</div></div>}
     <Panel title="Countries">
       <Table<any> rows={countries.map((c) => ({ id: c }))} cols={[
         { h: "Country", r: (r) => r.id },
-        { h: "Car hire", r: (r) => <label><input type="checkbox" disabled={!isSuper || busy} checked={f.countries?.[r.id] === true}
+        { h: "Car hire", r: (r) => <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><input type="checkbox" disabled={!isSuper || busy} checked={f.countries?.[r.id] === true}
           onChange={(e) => confirm(`${e.target.checked ? "Open" : "Close"} car hire in ${r.id}?`) && save({ countries: { [r.id]: e.target.checked } })} /> {f.countries?.[r.id] ? "open" : "off"}</label> },
-        { h: "Online booking payments", r: (r) => <label><input type="checkbox" disabled={!isSuper || busy} checked={f.bookingPayments?.[r.id] === true}
+        { h: "Online booking payments", r: (r) => <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><input type="checkbox" disabled={!isSuper || busy} checked={f.bookingPayments?.[r.id] === true}
           onChange={(e) => confirm(e.target.checked ? `Take car hire payments online in ${r.id}? Money is held until Phase 2 settlement is live; paid cancellations go through support.` : `Stop online car hire payments in ${r.id}?`)
             && save({ bookingPayments: { [r.id]: e.target.checked } })} /> {f.bookingPayments?.[r.id] ? "on" : "off"}</label> }]} />
       <div className="row"><input placeholder="Add country (e.g. MW)" value={f.cc} maxLength={2} onChange={(e) => setF({ ...f, cc: e.target.value.toUpperCase() })} />
@@ -365,7 +365,7 @@ function Settings() {
         <Field label="Longest booking (days)"><input type="number" value={f.maxDays} onChange={num("maxDays")} /></Field>
         <Field label="Earliest start (minutes from now)"><input type="number" value={f.minLeadMin} onChange={num("minLeadMin")} /></Field>
         <Field label="Book up to (days ahead)"><input type="number" value={f.maxAheadDays} onChange={num("maxAheadDays")} /></Field>
-        <Field label="Maker-checker for prices"><label><input type="checkbox" checked={f.makerChecker} onChange={(e) => setF({ ...f, makerChecker: e.target.checked })} /> a second admin approves</label></Field>
+        <Field label="Maker-checker for prices"><label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={f.makerChecker} onChange={(e) => setF({ ...f, makerChecker: e.target.checked })} /> a second admin approves</label></Field>
       </div>
       <button className="btn" disabled={!isSuper || busy} onClick={() => save()}>Save</button>
     </Panel>
