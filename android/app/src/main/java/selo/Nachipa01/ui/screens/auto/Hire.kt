@@ -274,6 +274,15 @@ fun HireBookingScreen(id: String, onBack: () -> Unit, go: (String) -> Unit) {
             }
             if (state in listOf("PENDING_OPERATOR", "AVAILABILITY_CONFIRMED", "QUOTED")) QuoteForm(b, act) { retry() }
         }
+        if (isOperator && b["walkIn"] == true && state == "AWAITING_PAYMENT") {
+            var wm by remember { mutableStateOf("") }
+            SeloCard {
+                H("Walk-in customer"); Sub("Send the mobile money request to ${b["customerPhone"].s()} (or another number they give you). They approve it on their phone.")
+                SeloField("Other number (optional)", wm, { wm = it }, keyboard = KeyboardType.Phone)
+                PrimaryButton("Send payment request · ${money(q["payableMinor"], cur)}", loading = act.busy) { act.run("hire_pay", buildMap { put("id", id); if (wm.isNotBlank()) put("msisdn", wm) }, null, reload) }
+            }
+        }
+        if (q.isNotEmpty()) DocumentsCard(id, state, b["payment"].m()["status"] == "PAID" || b["payment"].m()["paidMinor"] != null)
         HireOpsSection(b, isOperator, act) { retry() }
         SeloCard { H("Timeline"); d["timeline"].l().forEach { t -> KvRow(HIRE_STATE[t["event"].s()] ?: t["event"].s().lowercase().replaceFirstChar { it.uppercase() }, whenText(t["atMs"])) } }
     }
@@ -421,10 +430,16 @@ private fun SubscriptionPicker(vehicleId: String, act: Act, done: () -> Unit) {
     val opts = q["options"].l()
     if (opts.isEmpty()) { NoteBox(q["message"].s().ifBlank { "Subscription prices aren't set yet." }); return }
     var period by remember { mutableStateOf(opts.first()["period"].s()) }
+    var count by remember { mutableIntStateOf(1) }
     var msisdn by remember { mutableStateOf("") }
     opts.forEach { o -> RadioCard(period == o["period"].s(), "${o["period"].s().lowercase().replaceFirstChar { it.uppercase() }} · ${money(o["priceMinor"], q["currency"])}", "Per vehicle. Not refundable.") { period = o["period"].s() } }
+    val sel = opts.firstOrNull { it["period"] == period }
+    val max = (sel?.get("maxCount") as? Number)?.toInt() ?: 1
+    Text("How many ${period.lowercase()} periods?", fontSize = 12.sp, color = Selo.Mute)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) { (1..max).forEach { n -> SeloChip("$n", count == n) { count = n } } }
+    Sub("Total ${money((sel?.get("priceMinor")).n() * count, q["currency"])}. Renewing early adds the time after the current expiry.")
     SeloField("Mobile money number (blank = your number)", msisdn, { msisdn = it }, keyboard = KeyboardType.Phone)
-    PrimaryButton("Pay and list", loading = act.busy) { act.run("hire_subscriptionPay", buildMap { put("id", vehicleId); put("period", period); if (msisdn.isNotBlank()) put("msisdn", msisdn) }, null) { done() } }
+    PrimaryButton("Pay and list", loading = act.busy) { act.run("hire_subscriptionPay", buildMap { put("id", vehicleId); put("period", period); put("count", count.coerceAtMost(max)); if (msisdn.isNotBlank()) put("msisdn", msisdn) }, null) { done() } }
 }
 
 @Composable
@@ -503,6 +518,66 @@ fun HireVehicleEditScreen(idArg: String, onBack: () -> Unit, done: () -> Unit) {
                 }
                 act.run("hire_vehicleSave", data, "Saved. Submit it for review from My hire fleet.") { done() }
             }
+        }
+    }
+}
+
+@Composable
+private fun DocumentsCard(id: String, state: String, paid: Boolean) {
+    val app = LocalAppState.current
+    val scope = rememberCoroutineScope()
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    var busy by remember { mutableStateOf(false) }
+    fun open(kind: String) { if (busy) return; busy = true
+        scope.launch { runCatching { app.backend.auto("hire_document", mapOf("id" to id, "kind" to kind)) }.onSuccess { r -> r["url"]?.s()?.let { uri.openUri(it) } ?: app.fail("The document couldn't be opened.") }.onFailure { app.fail(it.message) }; busy = false } }
+    SeloCard {
+        H("Documents")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SeloChip("Quotation", false) { open("quotation") }
+            if (state !in listOf("PENDING_OPERATOR", "AVAILABILITY_CONFIRMED", "QUOTED")) SeloChip("Invoice", false) { open("invoice") }
+            if (paid) SeloChip("Receipt", false) { open("receipt") }
+        }
+        Sub("PDFs open in your browser; share them with the customer from there.")
+    }
+}
+
+@Composable
+fun HireWalkInScreen(onBack: () -> Unit, go: (String) -> Unit) {
+    val app = LocalAppState.current
+    val scope = rememberCoroutineScope()
+    val act = remember { Act(app, scope) }
+    val (mine, err, retry) = rememberAuto("hire_myVehicles")
+    var vid by remember { mutableStateOf("") }; var name by remember { mutableStateOf("") }; var phone by remember { mutableStateOf("") }
+    var unit by remember { mutableStateOf("DAY") }; var count by remember { mutableStateOf("1") }; var start by remember { mutableStateOf<LocalDate?>(null) }; var hour by remember { mutableIntStateOf(java.time.LocalTime.now(LUSAKA).hour) }
+    var chauffeur by remember { mutableStateOf(false) }; var driverFee by remember { mutableStateOf("") }; var discount by remember { mutableStateOf("") }; var tax by remember { mutableStateOf("") }; var deposit by remember { mutableStateOf("") }
+    AutoPage("New walk-in hire", "Book a customer at your counter", onBack) {
+        if (mine == null) { Loading(err, retry); return@AutoPage }
+        val cars = mine["vehicles"].l().filter { it["listed"] == true }
+        if (cars.isEmpty()) { NoteBox("No car can be hired right now. A car needs approval and a paid listing subscription."); return@AutoPage }
+        SeloCard { H("Vehicle"); cars.forEach { v -> RadioCard(vid == v["id"], v["title"].s(), "${v["registration"].s()} · " + v["rates"].m().entries.joinToString { "${it.key.lowercase()} ${moneyShort(it.value, v["currency"])}" }) { vid = v["id"].s() } } }
+        val car = cars.firstOrNull { it["id"] == vid }
+        SeloCard {
+            H("Customer"); SeloField("Full name", name, { name = it }); SeloField("Mobile money number", phone, { phone = it }, keyboard = KeyboardType.Phone)
+            Sub("If they have a SeloNaChipa account with this number, the booking also appears in their app.")
+        }
+        SeloCard {
+            H("Period")
+            val units = car?.get("rates").m().keys.toList().ifEmpty { listOf("DAY") }
+            ChipLine(units.map { it to (UNIT_LABEL[it] ?: it) }, unit) { unit = it }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                DateField("Start (blank = today)", start?.let { atHour(it, hour) }, Modifier.weight(1f)) { start = it }
+                SeloField("Hour", hour.toString(), { hour = it.toIntOrNull()?.coerceIn(0, 23) ?: hour }, Modifier.width(90.dp), keyboard = KeyboardType.Number) }
+            SeloField("Number of ${UNIT_PER[unit]}s", count, { count = it.filter(Char::isDigit).take(3) }, keyboard = KeyboardType.Number)
+            if (car?.get("chauffeur") == true) { CheckRow(chauffeur, { chauffeur = it }, "With a driver"); if (chauffeur) SeloField("Driver charge", driverFee, { driverFee = it }, keyboard = KeyboardType.Decimal) }
+            SeloField("Discount (optional)", discount, { discount = it }, keyboard = KeyboardType.Decimal); SeloField("Tax % (optional)", tax, { tax = it }, keyboard = KeyboardType.Decimal)
+            SeloField("Deposit (blank = vehicle default)", deposit, { deposit = it }, keyboard = KeyboardType.Decimal)
+        }
+        PrimaryButton("Create booking and quotation", enabled = car != null && name.isNotBlank() && phone.isNotBlank(), loading = act.busy, whyDisabled = "Choose a car and enter the customer's name and number.") {
+            val startMs = start?.let { atHour(it, hour) } ?: System.currentTimeMillis()
+            val n = count.toIntOrNull()?.coerceAtLeast(1) ?: 1
+            act.run("hire_walkIn", mapOf("vehicleId" to vid, "customerName" to name, "customerPhone" to phone, "unit" to unit, "startMs" to startMs, "endMs" to startMs + n * (UNIT_MS[unit] ?: 86_400_000L), "chauffeur" to chauffeur,
+                "quote" to buildMap { toMinor(driverFee)?.let { put("chauffeurMinor", it) }; toMinor(discount)?.let { put("discountMinor", it) }; tax.toDoubleOrNull()?.let { put("taxPct", it) }; toMinor(deposit)?.let { put("depositMinor", it) } })) { r ->
+                go("hireBooking/${r["id"].s()}") }
         }
     }
 }

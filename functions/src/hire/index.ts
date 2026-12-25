@@ -5,3 +5,4 @@ export * from "./admin";
 export * from "./ops";
 export * from "./tracking";
 export * from "./fleet";
+export * from "./walkin";

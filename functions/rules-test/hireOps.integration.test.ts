@@ -265,3 +265,66 @@ describe("car hire phase 4: fleet management", () => {
     expect((await db.doc(`fleetVehicles/${vid}`).get()).get("managementAgreementId")).toBeNull();
   });
 });
+
+describe("car hire: walk-in customers, documents, multi-period renewal", () => {
+  let W: typeof import("../src/hire/walkin");
+  let B: typeof import("../src/hire/bookings");
+  let M: typeof import("../src/hire/market");
+  const vid = `vehW${run}`;
+  beforeAll(async () => {
+    W = await import("../src/hire/walkin"); B = await import("../src/hire/bookings"); M = await import("../src/hire/market");
+    await db.doc(`users/${op}`).set({ fullName: "Chanda Mwila", msisdn: "+260971600001", countryCode: "ZM", role: "BUYER" }, { merge: true });
+    await db.doc(`fleetVehicles/${vid}`).set({ ownerUid: op, registration: "WLK 1", status: "APPROVED", countryCode: "ZM", currency: "ZMW", categoryId: "suv", categoryName: "SUV",
+      year: 2020, make: "Toyota", model: "Prado", rates: { DAY: 90_000 }, depositMinor: 50_000, sub: { status: "ACTIVE", untilMs: Date.now() + 5 * DAY }, busyDays: [] });
+  });
+  it("a car without a valid subscription can't be hired at the counter either", async () => {
+    await db.doc(`fleetVehicles/${vid}`).update({ "sub.untilMs": Date.now() - 1 });
+    await expect(call(W.hire_walkIn, op, { vehicleId: vid, customerName: "Walk In", customerPhone: "0977123456", startMs: Date.now(), endMs: Date.now() + 2 * DAY, unit: "DAY" })).rejects.toThrow(/subscription isn't active/);
+    await db.doc(`fleetVehicles/${vid}`).update({ "sub.untilMs": Date.now() + 5 * DAY });
+  });
+  it("operator books a walk-in, sends the payment request to the customer's phone, and issues quotation, invoice and receipt", async () => {
+    await expect(call(W.hire_walkIn, cust, { vehicleId: vid, customerName: "X", customerPhone: "0977123456", startMs: Date.now(), endMs: Date.now() + DAY, unit: "DAY" })).rejects.toThrow(/not found/);
+    const r = await call(W.hire_walkIn, op, { vehicleId: vid, customerName: "Walk In Customer", customerPhone: "0977123456", startMs: Date.now(), endMs: Date.now() + 2 * DAY, unit: "DAY", quote: { taxPct: 16 } });
+    expect(r).toMatchObject({ state: "AWAITING_PAYMENT", quote: expect.objectContaining({ baseMinor: 180_000, depositMinor: 50_000 }) });
+    const id = r.id;
+    expect((await db.doc(`rentals/${id}`).get()).get("customerUid")).toMatch(/^walkin_/);
+    await expect(call(W.hire_walkIn, op, { vehicleId: vid, customerName: "Other", customerPhone: "0977000111", startMs: Date.now() + DAY, endMs: Date.now() + 3 * DAY, unit: "DAY" })).rejects.toThrow(/already booked/);
+    const qt = await call(W.hire_document, op, { id, kind: "quotation" });
+    expect(qt.number).toMatch(/^QT-/);
+    expect((await call(W.hire_document, op, { id, kind: "invoice" })).number).toBe(`INV-${id}`);
+    await expect(call(W.hire_document, op, { id, kind: "receipt" })).rejects.toThrow(/once the payment/);
+    await db.doc("hireConfig/main").set({ bookingPayments: { ZM: true } }, { merge: true }); St.clearHireCache();
+    calls = [];
+    await call(B.hire_pay, op, { id });
+    const c = calls.find((x) => x.url.includes("collect"))!;
+    expect(JSON.stringify(c.body)).toMatch(/977123456/);
+    const ref = (await db.doc(`rentals/${id}`).get()).get("payment.pendingRef");
+    await (await import("../src/escrow")).processLipilaEvent(ref, "Successful", undefined, {});
+    expect((await db.doc(`rentals/${id}`).get()).get("state")).toBe("PAYMENT_CONFIRMED");
+    expect((await call(W.hire_document, op, { id, kind: "receipt" })).number).toBe(`RCT-${id}`);
+    await expect(call(W.hire_document, "stranger", { id, kind: "receipt" })).rejects.toThrow(/not found/);
+    // the operator completes the customer's steps in person
+    await call(O.hire_driverSave, op, { id, forCustomer: true, fullName: "Walk In Customer", licenceNo: "ZM998877", licenceClass: "B", licenceExpiryMs: Date.now() + 400 * DAY,
+      licenceFront: kyc(op, "p1"), licenceBack: kyc(op, "p2"), nextOfKin: { name: "Kin", phone: "0977000222", relation: "Brother" } });
+    const a = (await call(O.hire_agreement, op, { id })).agreement;
+    await call(O.hire_sign, op, { id, forCustomer: true, name: "Walk In Customer", accept: true, version: a.version, hash: a.hash });
+    expect((await call(O.hire_sign, op, { id, name: "Chanda Mwila", accept: true, version: a.version, hash: a.hash })).state).toBe("READY_FOR_COLLECTION");
+    expect((await db.doc(`rentals/${id}`).get()).get("agreement.signatures.customer.inPersonOnOperatorDevice")).toBe(true);
+  });
+  it("several subscription periods can be paid at once and stack onto the current expiry", async () => {
+    await db.doc(`commercialPolicies/sub_${run}`).set({ stream: "vehicle_subscription", countryCode: "ZM", currency: "ZMW", categoryId: null, period: "MONTHLY", fixedMinor: 20_000, pct: 0,
+      minMinor: null, maxMinor: null, effectiveFromMs: 0, effectiveToMs: null, status: "ACTIVE", version: 1 });
+    St.clearHireCache();
+    await expect(call(M.hire_subscriptionPay, op, { id: vid, period: "MONTHLY", count: 13 })).rejects.toThrow(/between 1 and 12/);
+    calls = [];
+    await call(M.hire_subscriptionPay, op, { id: vid, period: "MONTHLY", count: 3 });
+    expect(calls.find((x) => x.url.includes("collect"))!.body.amount).toBe(600);
+    const before = (await db.doc(`fleetVehicles/${vid}`).get()).get("sub.untilMs");
+    const ref = (await db.doc(`hireSubPayments/S${vid}M`).get()).get("pendingRef");
+    await (await import("../src/escrow")).processLipilaEvent(ref, "Successful", undefined, {});
+    const after = (await db.doc(`fleetVehicles/${vid}`).get()).get("sub");
+    expect(after.periods).toBe(3);
+    expect(after.untilMs - before).toBeGreaterThan(88 * DAY);
+    await db.doc(`commercialPolicies/sub_${run}`).update({ status: "RETIRED" });
+  });
+});

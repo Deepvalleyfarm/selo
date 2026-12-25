@@ -38,11 +38,15 @@ const priv = (id: string, doc: string) => db.doc(`rentals/${id}/private/${doc}`)
 const guard = (id: string) => db.doc(`escrow_releases/hire_${id}`);
 
 /** The customer, the operator, or one of the operator's staff (role checked by the caller with `need`). */
-async function party(uid: string, id: string, tx?: Transaction, need?: StaffPerm) {
+async function party(uid: string, id: string, tx?: Transaction, need?: StaffPerm, forCustomer = false) {
   const ref = H.rental(id);
   const r = (tx ? await tx.get(ref) : await ref.get()).data();
   if (!r) throw new HttpsError("not-found", "Booking not found.");
   if (r.customerUid === uid) return { ref, r, isOperator: false, role: null as StaffRole | null };
+  if (forCustomer && r.walkIn) { // operator side completing a walk-in customer's step in person
+    if (r.operatorUid !== uid) { const st = (await db.doc(`hireStaff/${uid}`).get()).data(); if (st?.active !== true || st.operatorUid !== r.operatorUid) throw new HttpsError("not-found", "Booking not found."); }
+    return { ref, r, isOperator: false, role: null as StaffRole | null, inPerson: true };
+  }
   if (r.operatorUid === uid) return { ref, r, isOperator: true, role: "owner" as StaffRole };
   const st = (await db.doc(`hireStaff/${uid}`).get()).data();
   if (st?.active !== true || st.operatorUid !== r.operatorUid) throw new HttpsError("not-found", "Booking not found.");
@@ -66,8 +70,8 @@ export const hire_driverSave = onCall(PII, async (req) => {
   const d = req.data ?? {};
   const t = text;
   const out = await db.runTransaction(async (tx) => {
-    const { ref, r } = await party(uid, id, tx);
-    if (r.customerUid !== uid) throw new HttpsError("permission-denied", "Only the customer adds the driver details.");
+    const { ref, r, isOperator } = await party(uid, id, tx, undefined, req.data?.forCustomer === true);
+    if (isOperator) throw new HttpsError("permission-denied", "Only the customer adds the driver details.");
     if (!["PAYMENT_CONFIRMED", "AGREEMENT_PENDING"].includes(r.state)) throw new HttpsError("failed-precondition", "Driver details are added after payment and before pick-up.");
     const nok = { name: t(d.nextOfKin?.name, 80), phone: t(d.nextOfKin?.phone, 20), relation: t(d.nextOfKin?.relation, 30) };
     if (!nok.name || nok.phone.replace(/\D/g, "").length < 9) throw new HttpsError("invalid-argument", "Add a next of kin with a phone number.");
@@ -148,12 +152,13 @@ export const hire_sign = onCall(async (req) => {
   const name = text(req.data?.name, 80);
   if (req.data?.accept !== true || name.length < 3) throw new HttpsError("invalid-argument", "Type your full name and accept the agreement.");
   const out = await db.runTransaction(async (tx) => {
-    const { ref, r, isOperator, role: staffRole } = await party(uid, id, tx);
+    const { ref, r, isOperator, role: staffRole } = await party(uid, id, tx, undefined, req.data?.forCustomer === true);
     if (isOperator && staffRole && !can(staffRole, "sign")) throw new HttpsError("permission-denied", "Only the owner or a manager signs agreements.");
     if (r.state !== "AGREEMENT_PENDING" || !r.agreement) throw new HttpsError("failed-precondition", "There's no agreement to sign yet.");
     if (Number(req.data?.version) !== r.agreement.version || String(req.data?.hash ?? "") !== r.agreement.hash) throw new HttpsError("failed-precondition", "The agreement changed. Review the new version.");
     const role = isOperator ? "operator" : "customer";
-    const sigs = { ...(r.agreement.signatures ?? {}), [role]: { uid, name, atMs: now(), ip: req.rawRequest?.ip ?? null, hash: r.agreement.hash, version: r.agreement.version } };
+    const sigs = { ...(r.agreement.signatures ?? {}), [role]: { uid, name, atMs: now(), ip: req.rawRequest?.ip ?? null, hash: r.agreement.hash, version: r.agreement.version,
+      ...(role === "customer" && r.customerUid !== uid ? { inPersonOnOperatorDevice: true } : {}) } };
     tx.update(ref, { "agreement.signatures": sigs, updatedAtMs: now() });
     timeline(tx, id, `SIGNED_BY_${role.toUpperCase()}`, uid);
     if (sigs.customer && sigs.operator) move(tx, ref, r, "READY_FOR_COLLECTION", uid, { signedAtMs: now() });
@@ -210,7 +215,7 @@ export const hire_handover = onCall(async (req) => {
   const { uid } = requireUser(req);
   const id = idOf(req.data?.id, "booking");
   const out = await db.runTransaction(async (tx) => {
-    const { ref, r, isOperator } = await party(uid, id, tx);
+    const { ref, r, isOperator } = await party(uid, id, tx, undefined, req.data?.forCustomer === true);
     if (r.state !== "READY_FOR_COLLECTION") throw new HttpsError("failed-precondition", "This booking isn't ready for pick-up.");
     const pre = (await tx.get(priv(id, "pre"))).data();
     if (!pre) throw new HttpsError("failed-precondition", "The operator must record the pick-up inspection first.");
@@ -298,8 +303,8 @@ export async function settleHire(id: string, deductionsMinor: number, by: string
 export const hire_returnAccept = onCall(PAY, async (req) => {
   const { uid } = requireUser(req);
   const id = idOf(req.data?.id, "booking");
-  const { r } = await party(uid, id);
-  if (r.customerUid !== uid) throw new HttpsError("permission-denied", "The customer accepts the return.");
+  const { r, isOperator } = await party(uid, id, undefined, undefined, req.data?.forCustomer === true);
+  if (isOperator) throw new HttpsError("permission-denied", "The customer accepts the return.");
   if (r.state !== "RETURN_INSPECTION") throw new HttpsError("failed-precondition", "There's nothing to accept.");
   const s = await settleHire(id, r.deductionsMinor ?? 0, uid, "Accepted by the customer");
   return { state: "COMPLETED", settlement: s };

@@ -149,10 +149,15 @@ export const hire_quote = onCall(async (req) => {
 
 /* ------------------------------------------------------------------ customer: accept, pay, cancel */
 
-async function customerRental(uid: string, id: string, tx: Transaction) {
+async function customerRental(uid: string, id: string, tx: Transaction, walkInOperatorOk = false) {
   const ref = H.rental(id);
   const r = (await tx.get(ref)).data();
-  if (!r || r.customerUid !== uid) throw new HttpsError("not-found", "Booking not found.");
+  if (!r) throw new HttpsError("not-found", "Booking not found.");
+  if (r.customerUid !== uid) {
+    // walk-in: the operator (or their staff) completes the customer's steps at the counter
+    if (!walkInOperatorOk || !r.walkIn) throw new HttpsError("not-found", "Booking not found.");
+    if (r.operatorUid !== uid) await actingOperator(uid, "requests", r.operatorUid);
+  }
   return { ref, r };
 }
 
@@ -181,7 +186,7 @@ export const hire_pay = onCall(PAY, async (req) => {
   const id = idOf(req.data?.id, "booking");
   const c = await hireConfig(true);
   const res = await db.runTransaction(async (tx) => {
-    const { ref, r } = await customerRental(uid, id, tx);
+    const { ref, r } = await customerRental(uid, id, tx, true);
     if (r.state === "PAYMENT_CONFIRMED" || PROTECTED.includes(r.state)) return { state: "PAID" as const, r };
     if (r.state !== "AWAITING_PAYMENT") throw new HttpsError("failed-precondition", "Accept the quotation first.");
     if (c.bookingPayments[r.countryCode] !== true) throw new HttpsError("failed-precondition", "Online payment for car hire isn't open in this country yet. Your booking stays reserved until the payment deadline.");
@@ -256,7 +261,7 @@ export const hire_cancel = onCall(async (req) => {
   const { uid } = requireUser(req);
   const id = idOf(req.data?.id, "booking");
   const out = await db.runTransaction(async (tx) => {
-    const { ref, r } = await customerRental(uid, id, tx);
+    const { ref, r } = await customerRental(uid, id, tx, true);
     if (r.state === "CANCELLED") return r;
     if (!["PENDING_OPERATOR", "AVAILABILITY_CONFIRMED", "QUOTED", "AWAITING_PAYMENT"].includes(r.state)) throw new HttpsError("failed-precondition", "This booking is paid. Contact support to change or cancel it.");
     if (r.payment?.status === "PENDING" && now() - (r.payment.startedAtMs ?? 0) < 10 * 60_000) throw new HttpsError("failed-precondition", "A payment is in progress. Wait a few minutes, then try again.");

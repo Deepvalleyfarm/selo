@@ -12,7 +12,7 @@ import { lipila } from "../lipila";
 import { postJournal } from "../ledger";
 import { notify, requireUser } from "../util";
 import {
-  FUELS, OPERATOR_DOCS, OPERATOR_KINDS, OWNERSHIP, SUB_PERIODS, TRANSMISSIONS, cleanRates, daysBetween, regKey, subscriptionWindow,
+  FUELS, MAX_PERIODS, OPERATOR_DOCS, OPERATOR_KINDS, OWNERSHIP, SUB_PERIODS, TRANSMISSIONS, cleanRates, daysBetween, regKey, subscriptionWindow,
   type OperatorKind, type RentalUnit, type SubPeriod,
 } from "./model";
 import { H, hireConfig, idOf, isListed, localOf, money, newId, now, operatorPublic, ownsKyc, ownsUpload, policyFor, publicUrl, text, vehiclePublic } from "./store";
@@ -243,7 +243,7 @@ export const hire_subscriptionQuote = onCall(async (req) => {
   const out = [] as { period: SubPeriod; priceMinor: number; policyId: string; version: number }[];
   for (const p of SUB_PERIODS) {
     const pol = await policyFor("vehicle_subscription", v.countryCode, v.currency, v.categoryId, p);
-    if (pol) out.push({ period: p, priceMinor: pol.fixedMinor, policyId: pol.id, version: pol.version });
+    if (pol) out.push({ period: p, priceMinor: pol.fixedMinor, policyId: pol.id, version: pol.version, maxCount: MAX_PERIODS[p] } as any);
   }
   return { currency: v.currency, options: out, sub: v.sub ?? null, canPay: v.status === "APPROVED" || v.status === "PAUSED" || v.status === "MAINTENANCE",
     message: out.length ? null : "Subscription prices for this category aren't set yet. SeloNaChipa will publish them soon." };
@@ -263,21 +263,24 @@ export const hire_subscriptionPay = onCall(PAY, async (req) => {
   if (!["APPROVED", "PAUSED", "MAINTENANCE"].includes(v0.status)) throw new HttpsError("failed-precondition", "The vehicle must be approved before you subscribe.");
   const pol = await policyFor("vehicle_subscription", v0.countryCode, v0.currency, v0.categoryId, period, now(), true);
   if (!pol) throw new HttpsError("failed-precondition", "Subscription prices for this category aren't set yet.");
+  const count = Math.round(Number(req.data?.count ?? 1));
+  if (!Number.isFinite(count) || count < 1 || count > MAX_PERIODS[period]) throw new HttpsError("invalid-argument", `Pay between 1 and ${MAX_PERIODS[period]} ${period.toLowerCase()} periods at once.`);
+  const amount = pol.fixedMinor * count;
   const key = `S${id}${period[0]}`;
   const res = await db.runTransaction(async (tx) => {
     const ps = await tx.get(H.subPay(key));
     const p = ps.data();
-    if (p?.status === "PENDING" && now() - (p.startedAtMs ?? 0) < 10 * 60_000) return { state: "PENDING" as const, amount: p.amountMinor };
+    if (p?.status === "PENDING" && now() - (p.startedAtMs ?? 0) < 10 * 60_000) return { state: "PENDING" as const, amount: p.amountMinor as number };
     const attempt = (p?.attempts ?? 0) + 1;
     if (attempt > 50) throw new HttpsError("resource-exhausted", "Too many payment attempts. Contact support.");
     const ref = `SELO-HSB-${key}-${attempt}`;
-    tx.set(H.subPay(key), { vehicleId: id, ownerUid: uid, period, amountMinor: pol.fixedMinor, currency: v0.currency, countryCode: v0.countryCode, msisdn,
+    tx.set(H.subPay(key), { vehicleId: id, ownerUid: uid, period, count, unitMinor: pol.fixedMinor, amountMinor: amount, currency: v0.currency, countryCode: v0.countryCode, msisdn,
       policy: { id: pol.id, version: pol.version }, attempts: attempt, pendingRef: ref, status: "PENDING", startedAtMs: now(), refs: FieldValue.arrayUnion(ref), updatedAtMs: now() }, { merge: true });
     tx.update(H.vehicle(id), { "sub.pendingRef": ref, "sub.pendingPeriod": period, updatedAtMs: now() });
-    return { state: "START" as const, ref, amount: pol.fixedMinor };
+    return { state: "START" as const, ref, amount };
   });
   if (res.state === "PENDING") return { status: "PAYMENT_PENDING", message: `Approve ${money(res.amount, v0.currency)} on your phone.` };
-  const r = await lipila.collect(res.ref, res.amount, msisdn, `SeloNaChipa car hire listing (${period.toLowerCase()})`, v0.currency).catch(() => ({ ok: false, status: 0 }));
+  const r = await lipila.collect(res.ref, res.amount, msisdn, `SeloNaChipa car hire listing (${count} × ${period.toLowerCase()})`, v0.currency).catch(() => ({ ok: false, status: 0 }));
   if (!r.ok) {
     await H.subPay(key).update({ status: "FAILED", pendingRef: null, updatedAtMs: now() });
     await H.vehicle(id).update({ "sub.pendingRef": null, updatedAtMs: now() });
@@ -308,11 +311,11 @@ export async function onHireSubscriptionPayment(reference: string, ok: boolean, 
     const paid: string[] = p.paidRefs ?? [];
     if (paid.includes(reference)) return null; // duplicate callback
     if (!v) return null;
-    const w = subscriptionWindow(v.sub, p.period, now());
+    const w = subscriptionWindow(v.sub, p.period, now(), Number(p.count ?? 1));
     tx.update(ps.ref, { status: "PAID", pendingRef: null, paidRefs: FieldValue.arrayUnion(reference), lastPaidAtMs: now(), providerStatus: String(status).slice(0, 40), updatedAtMs: now() });
-    tx.update(vs.ref, { sub: { status: "ACTIVE", period: p.period, startMs: w.startMs, untilMs: w.untilMs, lastRef: reference, pendingRef: null, remindedFor: null }, updatedAtMs: now() });
+    tx.update(vs.ref, { sub: { status: "ACTIVE", period: p.period, periods: Number(p.count ?? 1), startMs: w.startMs, untilMs: w.untilMs, lastRef: reference, pendingRef: null, remindedFor: null }, updatedAtMs: now() });
     tx.set(db.doc(`platformRevenue/rev_hiresub_${reference}`), { source: "vehicle_subscription", kind: "vehicle_subscription", vehicleId: p.vehicleId, ownerUid: p.ownerUid,
-      period: p.period, countryCode: p.countryCode, currency: p.currency, amountNgwee: p.amountMinor, policy: p.policy, refundable: false, reference, at: FieldValue.serverTimestamp() });
+      period: p.period, periods: Number(p.count ?? 1), countryCode: p.countryCode, currency: p.currency, amountNgwee: p.amountMinor, policy: p.policy, refundable: false, reference, at: FieldValue.serverTimestamp() });
     postJournal(tx, { key: `hsb_${reference}`, category: "vehicle_subscription", currency: p.currency, ref: reference, meta: { vehicleId: p.vehicleId, ownerUid: p.ownerUid, period: p.period },
       lines: [{ account: "asset:payments_clearing", debitMinor: p.amountMinor }, { account: "revenue:vehicle_subscription", creditMinor: p.amountMinor }] });
     return { kind: "paid" as const, p, untilMs: w.untilMs, dup: p.status === "PAID" && p.lastPaidAtMs && now() - p.lastPaidAtMs < 60_000 };

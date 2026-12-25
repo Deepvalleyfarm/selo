@@ -170,10 +170,12 @@ export function addMonths(ms: number, months: number): number {
   return t.getTime();
 }
 /** A paid period starts now, or at the current expiry when renewing early. */
-export function subscriptionWindow(current: { untilMs?: number | null } | undefined, period: SubPeriod, nowMs: number) {
+export function subscriptionWindow(current: { untilMs?: number | null } | undefined, period: SubPeriod, nowMs: number, count = 1) {
   const startMs = current?.untilMs && current.untilMs > nowMs ? current.untilMs : nowMs;
-  return { startMs, untilMs: addMonths(startMs, PERIOD_MONTHS[period]) };
+  return { startMs, untilMs: addMonths(startMs, PERIOD_MONTHS[period] * Math.max(1, count)) };
 }
+/** How many periods can be paid at once (up to 3 years ahead). */
+export const MAX_PERIODS: Record<SubPeriod, number> = { MONTHLY: 12, QUARTERLY: 12, ANNUAL: 3 };
 /** Lifecycle at a point in time: ACTIVE → GRACE (graceDays after expiry, still no new bookings) → EXPIRED. */
 export function subscriptionStatusAt(s: { status?: string; untilMs?: number | null }, graceDays: number, nowMs: number): SubStatus {
   if (s.status === "SUSPENDED" || s.status === "PAYMENT_PENDING" || s.status === "NONE") return s.status as SubStatus;

@@ -32,16 +32,19 @@ private fun minorOf(s: String): Long? = s.trim().replace(",", "").toDoubleOrNull
 @Composable
 internal fun HireOpsSection(b: Map<String, Any?>, isOperator: Boolean, act: Act, reload: () -> Unit) {
     val state = b["state"].s(); val id = b["id"].s(); val cur = b["currency"]
+    val walkIn = isOperator && b["walkIn"] == true   // the operator completes the customer's steps in person
+    val fc: Map<String, Any?> = if (walkIn) mapOf("forCustomer" to true) else emptyMap()
     val done: (Map<String, Any?>) -> Unit = { reload() }
     when (state) {
         "PAYMENT_CONFIRMED", "AGREEMENT_PENDING" -> {
-            if (!isOperator && (state == "PAYMENT_CONFIRMED" || b["driverSubmitted"] != true)) DriverForm(id, b["chauffeur"] == true, act, done)
-            else if (isOperator && state == "PAYMENT_CONFIRMED") NoteBox("Paid. Waiting for the customer's driver details; the rental agreement is created from them.", Tone.OK)
-            if (state == "AGREEMENT_PENDING") { if (isOperator && b["chauffeur"] != true) DriverDetails(id); AgreementCard(id, act, done) }
+            if ((!isOperator || walkIn) && (state == "PAYMENT_CONFIRMED" || b["driverSubmitted"] != true)) DriverForm(id, b["chauffeur"] == true, act, done, fc)
+            else if (isOperator && !walkIn && state == "PAYMENT_CONFIRMED") NoteBox("Paid. Waiting for the customer's driver details; the rental agreement is created from them.", Tone.OK)
+            if (state == "AGREEMENT_PENDING") { if (isOperator && b["chauffeur"] != true) DriverDetails(id); if (walkIn) AgreementCard(id, act, done, fc, "Customer signs here (in person)"); AgreementCard(id, act, done) }
         }
         "READY_FOR_COLLECTION" -> {
             if (!isOperator) TrackingCard(id, false)
             if (isOperator) InspectionForm(id, "pre", null, act, done)
+            if (walkIn) { InspectionView(id); PrimaryButton("Customer confirmed the inspection · hand over", loading = act.busy) { act.run("hire_handover", mapOf("id" to id) + fc, "The hire has started.", done) } }
             else { InspectionView(id); PrimaryButton("Confirm inspection and collect the car", loading = act.busy) { act.run("hire_handover", mapOf("id" to id), "The hire has started. Drive safely.", done) } }
         }
         "ACTIVE", "RETURN_OVERDUE" -> {
@@ -58,8 +61,8 @@ internal fun HireOpsSection(b: Map<String, Any?>, isOperator: Boolean, act: Act,
                 KvRow("Deposit refund", money(b["quote"].m()["depositMinor"].n() - b["deductionsMinor"].n(), cur), strong = true)
                 Sub("Accepted automatically ${hoursLeft(b["acceptByMs"]).let { if (it == "expired") "soon" else "in $it" }} if you don't respond.")
             }
-            if (!isOperator) {
-                PrimaryButton("Accept and finish", loading = act.busy) { act.run("hire_returnAccept", mapOf("id" to id), "Done. Your deposit refund is on its way.", done) }
+            if (!isOperator || walkIn) {
+                PrimaryButton(if (walkIn) "Customer accepts · finish" else "Accept and finish", loading = act.busy) { act.run("hire_returnAccept", mapOf("id" to id) + fc, "Done. The deposit refund is on its way.", done) }
                 DisputeBox(id, act, done)
             } else NoteBox("Waiting for the customer to accept. Your share is credited to your Selo Ledger balance as soon as they do.", Tone.INFO)
         }
@@ -87,7 +90,7 @@ private fun DatePick(label: String, ms: Long?, onPick: (Long) -> Unit) {
 }
 
 @Composable
-private fun DriverForm(id: String, chauffeur: Boolean, act: Act, done: (Map<String, Any?>) -> Unit) {
+private fun DriverForm(id: String, chauffeur: Boolean, act: Act, done: (Map<String, Any?>) -> Unit, extra: Map<String, Any?> = emptyMap()) {
     val app = LocalAppState.current
     val scope = rememberCoroutineScope()
     val f = remember { mutableStateMapOf<String, String>() }
@@ -108,7 +111,7 @@ private fun DriverForm(id: String, chauffeur: Boolean, act: Act, done: (Map<Stri
         SeloField("Relationship", f["nr"] ?: "", { f["nr"] = it })
         PrimaryButton("Save details", loading = act.busy || uploading) {
             act.run("hire_driverSave", buildMap {
-                put("id", id); put("nextOfKin", mapOf("name" to f["nk"], "phone" to f["np"], "relation" to f["nr"]))
+                putAll(extra); put("id", id); put("nextOfKin", mapOf("name" to f["nk"], "phone" to f["np"], "relation" to f["nr"]))
                 if (!chauffeur) { put("fullName", f["name"]); put("licenceNo", f["lic"]); put("licenceClass", f["cls"]); put("licenceExpiryMs", expiry); put("dobMs", dob); put("licenceFront", photos["f"]); put("licenceBack", photos["b"]) }
             }, "Saved. The rental agreement is ready to sign.", done)
         }
@@ -130,13 +133,13 @@ private fun DriverDetails(id: String) {
 }
 
 @Composable
-private fun AgreementCard(id: String, act: Act, done: (Map<String, Any?>) -> Unit) {
+private fun AgreementCard(id: String, act: Act, done: (Map<String, Any?>) -> Unit, extra: Map<String, Any?> = emptyMap(), title: String = "Rental agreement") {
     val (d, err, retry) = rememberAuto("hire_agreement", mapOf("id" to id), key = id)
     val a = d?.get("agreement").m()
     var name by remember { mutableStateOf("") }; var ok by remember { mutableStateOf(false) }
     val uri = LocalUriHandler.current
     SeloCard {
-        H("Rental agreement")
+        H(title)
         if (d == null) { Loading(err, retry); return@SeloCard }
         if (a.isEmpty()) { Sub("Being prepared…"); TextButton({ retry() }) { Text("Refresh", color = Selo.Red) }; return@SeloCard }
         a["sections"].l().forEach { s -> Text(s["title"].s(), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp)); s["body"].sl().forEach { Text(it, fontSize = 12.5.sp) } }
@@ -146,7 +149,7 @@ private fun AgreementCard(id: String, act: Act, done: (Map<String, Any?>) -> Uni
         SeloField("Type your full name to sign", name, { name = it })
         CheckRow(ok, { ok = it }, "I have read and accept this agreement")
         PrimaryButton("Sign agreement", enabled = ok && name.trim().length >= 3, loading = act.busy, whyDisabled = "Type your name and tick the box.") {
-            act.run("hire_sign", mapOf("id" to id, "name" to name.trim(), "accept" to true, "version" to a["version"], "hash" to a["hash"]), "Signed.") { retry(); done(it) }
+            act.run("hire_sign", mapOf("id" to id, "name" to name.trim(), "accept" to true, "version" to a["version"], "hash" to a["hash"]) + extra, "Signed.") { retry(); done(it) }
         }
     }
 }
@@ -254,6 +257,7 @@ fun HireDashboardScreen(onBack: () -> Unit, go: (String) -> Unit) {
         SeloCard { H("Due back"); d["returns"].l().ifEmpty { listOf(emptyMap()) }.forEach { r -> if (r.isEmpty()) Sub("None.") else
             Text("${whenText(r["endMs"])} · ${r["vehicleTitle"].s()} · ${HIRE_STATE[r["state"].s()]}", fontSize = 13.sp, color = if (r["state"] == "RETURN_OVERDUE") Selo.Red else Selo.Ink,
                 modifier = Modifier.clickable { go("hireBooking/${r["id"].s()}") }.padding(vertical = 4.dp)) } }
+        PrimaryButton("New walk-in hire", sub = "Book a customer at your counter · payment request · invoice and receipt") { go("hireWalkIn") }
         OutlineButton("Agreement terms", sub = "Add your own terms for SeloNaChipa to approve") { go("hireOperator") }
     }
 }

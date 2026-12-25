@@ -149,7 +149,7 @@ export function rentalView(id: string, r: any, as: "customer" | "operator" | "ad
     agreement: r.agreement ? { version: r.agreement.version, hash: r.agreement.hash, signedBy: Object.keys(r.agreement.signatures ?? {}) } : null,
     preInspection: r.preInspection ?? null, returnedAtMs: r.returnedAtMs ?? null, deductions: r.deductions ?? [], deductionsMinor: r.deductionsMinor ?? 0,
     acceptByMs: r.acceptByMs ?? null, settlement: r.settlement ? (as === "customer" ? { refundMinor: r.settlement.refundMinor, deductionsMinor: r.settlement.deductionsMinor } : r.settlement) : null,
-    disputeOpen: r.disputeOpen === true };
+    disputeOpen: r.disputeOpen === true, walkIn: !!r.walkIn };
   if (as !== "customer") base.customerPhone = r.state === "PENDING_OPERATOR" && as === "operator" ? null : r.customerPhone ?? null;
   if (as !== "operator") base.operatorPhone = ["PAYMENT_CONFIRMED", "AGREEMENT_PENDING", "READY_FOR_COLLECTION", "ACTIVE", "RETURN_OVERDUE", "RETURN_INSPECTION", "COMPLETED", "DISPUTED"].includes(r.state) || as === "admin" ? r.operatorPhone ?? null : null;
   if (as === "customer" && base.quote) { delete base.quote.commissionPreviewMinor; delete base.quote.operatorNetPreviewMinor; delete base.quote.commissionPolicy; }

@@ -211,6 +211,7 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("hireOperator") { selo.Nachipa01.ui.screens.auto.HireOperatorScreen(back, go) }
         composable("hireFleet") { selo.Nachipa01.ui.screens.auto.HireFleetScreen(back, go) }
         composable("hireDashboard") { selo.Nachipa01.ui.screens.auto.HireDashboardScreen(back, go) }
+        composable("hireWalkIn") { selo.Nachipa01.ui.screens.auto.HireWalkInScreen(back) { r -> nav.navigate(r) { popUpTo("hireWalkIn") { inclusive = true } } } }
         composable("hireVehicleManage/{id}") { e -> selo.Nachipa01.ui.screens.auto.HireVehicleManageScreen(e.arguments?.getString("id") ?: "", back) }
         composable("hireTeam") { selo.Nachipa01.ui.screens.auto.HireTeamScreen(back) }
         composable("hireProfit") { selo.Nachipa01.ui.screens.auto.HireProfitScreen(back) }

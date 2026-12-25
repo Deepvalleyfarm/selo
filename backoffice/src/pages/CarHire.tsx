@@ -196,7 +196,7 @@ function Bookings() {
       {!d ? <Loading err={err} /> : <Table<any> rows={d.bookings} onRow={(r) => view(r.id)} empty="No bookings." cols={[
         { h: "Booking", r: (r) => <>{r.id}<div className="mute">{when(r.createdAtMs)}</div></> },
         { h: "Vehicle", r: (r) => <>{r.vehicleTitle}<div className="mute">{r.operatorName}</div></> },
-        { h: "Customer", r: (r) => r.customerName },
+        { h: "Customer", r: (r) => <>{r.customerName}{r.walkIn ? <div className="mute">walk-in · {r.customerPhone}</div> : null}</> },
         { h: "Dates", r: (r) => `${day(r.startMs)} → ${day(r.endMs)}` },
         { h: "Amount", r: (r) => r.quote ? km(r.quote.payableMinor, r.currency) : <span className="mute">est. {km(r.estimateMinor, r.currency)}</span> },
         { h: "Deadline", r: (r) => r.deadlineMs ? when(r.deadlineMs) : "—" },
