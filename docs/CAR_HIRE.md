@@ -1,4 +1,4 @@
-# Car Hire & Fleet — Phases 1–4 (marketplace, rental operations, tracking, fleet management)
+# Car Hire & Fleet — Automotive Phases 1–8
 
 Part of the Automotive Ecosystem plan (`docs/AUTOMOTIVE_PLAN.md`). Server: `functions/src/hire/*`. Back office:
 **Car Hire & Fleet** (`backoffice/src/pages/CarHire.tsx`). App: `ui/screens/auto/Hire.kt` (Home → *Car hire*;
@@ -58,6 +58,28 @@ Limits: a phone can be switched off, left behind, or have location disabled; tra
 - **Branches and staff**: the owner adds staff by their SeloNaChipa number with a role — manager (everything except staff), agent (requests and quotes), inspector (inspections), finance (dashboard and profitability). Staff act on the owner's bookings within their role; one business per staff account.
 - **Profitability** per vehicle over 30/90/365 days: earned (after commission and any owner share), maintenance and subscription costs, profit, booked days and utilisation.
 - **Owner/operator network**: an operator proposes a management agreement for a car (owner's share 1–95% of the operator's earnings); the owner accepts in their app. At settlement the owner's share is credited to the owner's Selo Ledger balance (escrow ledger + balanced journal). Either side can end it; later hires aren't shared.
+
+## Walk-in hires, documents, renewals
+
+- **Walk-in hires** (operator dashboard → *New walk-in hire*): pick a car that is bookable (approved, operator verified, **subscription paid**, no compliance hold), enter the customer's name and mobile money number, period and extras. The quotation is priced on the server and accepted in person; the dates are locked exactly like online bookings. *Send payment request* prompts the customer's phone (or another number they give). From there the normal flow applies; the operator completes the customer's steps on their own phone (driver details, the customer's signature — recorded as signed in person on the operator's device —, confirming the inspection, accepting the return). If the number belongs to a SeloNaChipa account, the booking also appears in that customer's app.
+- **Quotation, invoice and receipt PDFs** for any booking (online or walk-in), numbered `QT-<id>-v<n>`, `INV-<id>`, `RCT-<id>`; invoice once the quotation is accepted, receipt once the payment is confirmed. Links last an hour.
+- **Subscriptions**: a car without a paid, unexpired subscription is never listed and can't be booked online or at the counter. Operators can pay several periods at once (up to 12 months/quarters or 3 years), stacked onto the current expiry.
+
+## Phase 5: automotive services marketplace
+
+Providers (mechanics, workshops, roadside) register with documents and are verified by compliance; 21 core categories plus 2 EV categories (hideable by Super Admin). Customers book workshop or mobile jobs from a provider, or ask for **roadside help**: the request goes to verified roadside providers within reach, nearest first, and the first to accept takes it. Providers quote (server-priced; commission from the *Automotive service commission* policy); the customer pays into escrow (`SELO-SVP-…`); the provider keeps a **job card** (notes, parts, photos); extra work needs the customer's approval and payment; the customer confirms (or it's accepted automatically after 48 h) → commission to platform, rest to the provider's Selo Ledger. Disputes: staff refund part or all (commission reduced proportionally). Cancel before work: full refund. Optional provider listing subscription (*Provider subscription* policy). Back office: **Automotive Services**.
+
+## Phase 6: electrification
+
+Charging station directory: owners add stations (connectors, power, access, hours, their own pricing); compliance verifies; drivers report working / not working (rate-limited). Status shows who reported it and when; older than 7 days shows as unknown — nothing is presented as live. EV charger installation and EV maintenance only with providers verified for high-voltage work. EV hire: minimum return charge and a per-percent charge, added to the agreement and suggested at return. Not built: live charger availability and charging payments (need a charging provider's OCPP/API feed).
+
+## Phase 7: company accounts and the Fleet assistant
+
+Company accounts with members (admin, approver, booker) and monthly limits; bookings above the company's threshold or a member's limit wait for an approver before payment; corporate booking fee policy; spend report by member and month. Payment stays mobile money (no credit). The **Fleet assistant** answers from the operator's own records (vehicles, bookings, maintenance, compliance, earnings), lists highlights that need attention, cites the records it used, and never changes anything.
+
+## Phase 8: hardening
+
+Firestore rules deny direct client access to every new collection (tested). Reconciliation (`admin_auto_reconcileAll`): every journal posting balances; every paid hire has its payment journal; every settled hire/job has its release guard and settlement journal. Full unit and emulator regression run.
 
 ## Honest limits
 

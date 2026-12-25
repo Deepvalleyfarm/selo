@@ -365,3 +365,15 @@ describe("car hire phase 7: corporate accounts and the fleet assistant", () => {
     await expect(call(K.hire_fleetAssistant, "stranger", {})).resolves.toMatchObject({ highlights: [] });
   });
 });
+
+describe("automotive phase 8: reconciliation", () => {
+  it("every journal balances and every paid/settled hire has its records", async () => {
+    const { reconcileAutomotive } = await import("../src/hire/reconcile");
+    const out = await reconcileAutomotive();
+    expect(out.checked.journals).toBeGreaterThan(0);
+    // bookings seeded straight into a paid/completed state by these tests (ids HRT…) skip the payment and settlement
+    // code by design; the checker correctly flags them. Everything that went through the real flow must be clean.
+    const real = out.problems.filter((p) => !p.id.startsWith("HRT"));
+    expect(real).toEqual([]);
+  });
+});

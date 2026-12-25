@@ -256,7 +256,8 @@ describe("car hire: security rules", () => {
     const env = await initializeTestEnvironment({ projectId: `rules-hire-${run}`, firestore: { rules: readFileSync("../firebase/firestore.rules", "utf8"), host: "127.0.0.1", port: 8080 } });
     const me = env.authenticatedContext(cust).firestore();
     for (const p of ["rentals/r1", "fleetVehicles/v1", "fleetVehicles/v1/calendar/20270101", "hireOperators/" + cust, "commercialPolicies/p1", "hireConfig/main",
-      "autoCategories/c1", "hireSubPayments/k1", "hirePayExceptions/e1", "ledger_journal/j1", "hireRegs/ZM_AB1"]) {
+      "autoCategories/c1", "hireSubPayments/k1", "hirePayExceptions/e1", "ledger_journal/j1", "hireRegs/ZM_AB1", "rentals/r1/private/driver", "rentals/r1/track/1",
+      "autoCases/c1", "hireStaff/" + cust, "managementAgreements/m1", "hireCorporates/c1", "svcConfig/main", "svcProviders/" + cust, "svcJobs/j1", "svcSubPayments/s1", "evStations/e1"]) {
       await assertFails(getDoc(doc(me, p)));
       await assertFails(setDoc(doc(me, p), { x: 1 }));
     }
