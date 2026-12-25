@@ -27,6 +27,14 @@ describe("behaviourEvents (append-only)", () => {
   });
 });
 
+describe("shared address store (security audit M10)", () => {
+  it("is not readable by clients: it records who saved each place", async () => {
+    await env.withSecurityRulesDisabled(async (c) => { await setDoc(doc(c.firestore(), "addresses", "a1"), { label: "Home", createdBy: "u2", usedBy: ["u2"] }); });
+    await assertFails(getDoc(doc(as("u1"), "addresses", "a1")));
+    await assertFails(setDoc(doc(as("u1"), "addresses", "a2"), { label: "x" }));
+  });
+});
+
 describe("personal collections", () => {
   it("wishlists are private to their owner", async () => {
     await assertSucceeds(setDoc(doc(as("u1"), "wishlists/u1/lists/christmas"), { name: "Christmas gifts", itemIds: ["l1"] }));
