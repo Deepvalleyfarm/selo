@@ -12,7 +12,11 @@ export const SERVICE_CATEGORIES = [
   ["brakes", "Brakes"], ["suspension", "Suspension & steering"], ["exhaust", "Exhaust"], ["aircon", "Air conditioning"], ["battery", "Batteries"],
   ["glass", "Windscreen & glass"], ["upholstery", "Upholstery & trim"], ["car_wash", "Car wash"], ["detailing", "Detailing & valet"], ["locksmith", "Car locksmith & keys"],
   ["towing", "Towing & recovery"], ["roadside", "Roadside assistance"], ["inspection", "Pre-purchase inspection"],
+  // Electrification (Phase 6): high-voltage work is only for providers verified as EV-qualified
+  ["ev_charger_install", "EV charger installation"], ["ev_maintenance", "EV & hybrid maintenance"],
 ] as const;
+/** Categories that need a verified high-voltage (EV) qualification. */
+export const EV_ONLY = ["ev_charger_install", "ev_maintenance"];
 export const CATEGORY_IDS = SERVICE_CATEGORIES.map(([id]) => id) as string[];
 export const MODES = ["WORKSHOP", "MOBILE", "ROADSIDE"] as const;
 export type Mode = (typeof MODES)[number];

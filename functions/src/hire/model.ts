@@ -376,8 +376,13 @@ export function newDamages(pre: Inspection, post: Inspection): DamageMark[] {
 }
 
 /** Charges the return suggests from the agreed terms (the operator can lower them, never raise them above these plus damage). */
-export function suggestedCharges(b: { startMs: number; endMs: number; terms: Quote["terms"] }, pre: Inspection, post: Inspection, returnedMs: number, graceMin: number) {
+export function suggestedCharges(b: { startMs: number; endMs: number; terms: Quote["terms"]; ev?: { minReturnPct?: number | null; chargePerPctMinor?: number | null } | null }, pre: Inspection, post: Inspection, returnedMs: number, graceMin: number) {
   const out: { kind: string; label: string; amountMinor: number }[] = [];
+  if (b.ev?.chargePerPctMinor) {
+    const target = b.ev.minReturnPct != null ? b.ev.minReturnPct : Math.round((pre.fuel / 8) * 100);
+    const short = target - Math.round((post.fuel / 8) * 100);
+    if (short > 0) out.push({ kind: "fuel", label: `Battery below the agreed level (${short}%)`, amountMinor: short * b.ev.chargePerPctMinor });
+  }
   const lateMs = returnedMs - b.endMs - graceMin * 60_000;
   if (lateMs > 0 && b.terms.lateReturnPerHourMinor) out.push({ kind: "late", label: `Late return (${Math.ceil(lateMs / 3_600_000)} h)`, amountMinor: Math.ceil(lateMs / 3_600_000) * b.terms.lateReturnPerHourMinor });
   if (b.terms.mileageKmPerDay && b.terms.excessPerKmMinor) {

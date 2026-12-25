@@ -32,6 +32,7 @@ export * from "./mobility";
 export * from "./auto";
 export * from "./hire";
 export * from "./svc";
+export * from "./ev";
 export * from "./realestate";
 export { admin_bannerSave, admin_bannerRemove, admin_bannerTargets } from "./banners";
 export { market_feed, market_event, market_profile, admin_market_config } from "./discover/market";

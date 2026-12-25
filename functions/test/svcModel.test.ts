@@ -3,7 +3,7 @@ import { SERVICE_CATEGORIES, buildSvcQuote, canMoveJob, nearestProviders, settle
 import { applyPolicy, distanceKm } from "../src/hire/model";
 
 describe("services marketplace rules", () => {
-  it("21 categories, unique", () => { expect(SERVICE_CATEGORIES).toHaveLength(21); expect(new Set(SERVICE_CATEGORIES.map(([id]) => id)).size).toBe(21); });
+  it("21 core categories + 2 EV categories, unique", () => { expect(SERVICE_CATEGORIES).toHaveLength(23); expect(new Set(SERVICE_CATEGORIES.map(([id]) => id)).size).toBe(23); });
   it("quotes are built on the server; commission from policy; nothing invented without a policy", () => {
     const q = buildSvcQuote({ lines: [{ kind: "labour", label: "Brake pads fit", amountMinor: 30_000 }, { kind: "parts", label: "Pads", amountMinor: 45_000 }], taxPct: 16, warrantyDays: 90 },
       null, { fixedMinor: 0, pct: 10, minMinor: null, maxMinor: null }, applyPolicy);

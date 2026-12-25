@@ -31,7 +31,7 @@ import { textPdf } from "./pdf";
 import { H, actingOperator, hireConfig, idOf, money, now, ownsKyc, policyFor, text, timeline } from "./store";
 
 const PAY = { secrets: [...SMS_SECRETS, LIPILA_API_KEY] };
-const PII = { secrets: [DELIVERY_CODE_SECRET] };
+const PII = { secrets: [...SMS_SECRETS, DELIVERY_CODE_SECRET] };
 const link = (id: string) => `selo://hire/booking/${id}`;
 const piiKey = () => `${codeSecret()}|hire-driver-pii`;
 const priv = (id: string, doc: string) => db.doc(`rentals/${id}/private/${doc}`);
@@ -124,6 +124,8 @@ async function generateAgreement(id: string) {
   let driverName: string | null = null, licenceNo: string | null = null;
   if (drv.exists) { const x = JSON.parse(decrypt(drv.get("blob"), piiKey())); driverName = x.driver?.fullName ?? null; licenceNo = x.driver?.licenceNo ?? null; }
   const clauses = ((op.get("clauses") ?? []) as any[]).filter((c) => c.status === "APPROVED").map((c) => String(c.text));
+  const evp = v.get("evPolicy");
+  if (evp && (evp.minReturnPct != null || evp.chargePerPctMinor)) clauses.unshift(`Electric vehicle: return with at least ${evp.minReturnPct ?? "the same"}${evp.minReturnPct != null ? "%" : ""} battery charge${evp.chargePerPctMinor ? `; below that, ${money(evp.chargePerPctMinor, r.currency)} per missing percent` : ""}. Charge only with compatible connectors (${v.get("ev")?.connector ?? "as stated"}).`);
   const fmt = (ms: number) => new Date(ms).toLocaleString("en-GB", { timeZone: r.timeZone ?? "Africa/Lusaka", dateStyle: "medium", timeStyle: "short" });
   const sections = agreementSections({ rentalId: id, operatorName: r.operatorName, customerName: r.customerName, driverName, licenceNo, vehicle: r.vehicleTitle,
     registration: v.get("registration") ?? "", startText: fmt(r.startMs), endText: fmt(r.endMs), chauffeur: !!r.chauffeur, currency: r.currency, quote: r.quote as Quote,
@@ -198,7 +200,8 @@ export const hire_inspect = onCall(async (req) => {
     if (typeof ded === "string") throw new HttpsError("invalid-argument", ded);
     const returnedMs = now();
     const fresh = newDamages(pre, ins);
-    const suggested = suggestedCharges({ startMs: r.startMs, endMs: r.endMs, terms: q.terms }, pre, ins, returnedMs, c.returnGraceMin);
+    const veh = (await tx.get(H.vehicle(r.vehicleId))).data();
+    const suggested = suggestedCharges({ startMs: r.startMs, endMs: r.endMs, terms: q.terms, ev: veh?.evPolicy ?? null }, pre, ins, returnedMs, c.returnGraceMin);
     if (ded.some((d) => d.kind === "damage") && !fresh.length) throw new HttpsError("failed-precondition", "A damage deduction needs new damage marked on the return inspection.");
     tx.set(priv(id, "post"), { ...ins, by: uid, atMs: returnedMs, newDamages: fresh, suggested });
     const deadlineMs = returnedMs + c.acceptHours * 3_600_000;

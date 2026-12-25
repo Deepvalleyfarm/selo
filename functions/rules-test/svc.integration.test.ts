@@ -126,3 +126,24 @@ describe("services: roadside, EV guard, disputes, cancellation, expiry", () => {
     expect((await db.doc(`svcJobs/${e}`).get()).get("state")).toBe("CANCELLED");
   });
 });
+
+describe("electrification: charging stations and EV-only services", () => {
+  let EV: typeof import("../src/ev");
+  beforeAll(async () => { EV = await import("../src/ev"); });
+  it("owner adds a station; hidden until verified; drivers find it by connector and distance and report status (rate-limited)", async () => {
+    const { id } = await call(EV.ev_stationSave, prov, { name: "Arcades Charge", town: "Lusaka", lat: -15.40, lng: 28.32, connectors: [{ type: "CCS2", powerKw: 60, count: 2 }], access: "PUBLIC", pricing: "Set by the station" });
+    expect((await call(EV.ev_stations, cust, { countryCode: "ZM" })).stations.map((s: any) => s.id)).not.toContain(id);
+    await call(EV.admin_ev_stationDecide, "c", { id, verified: true }, COMP);
+    const s = await call(EV.ev_stations, cust, { countryCode: "ZM", connector: "CCS2", lat: lusaka.lat, lng: lusaka.lng, km: 20 });
+    const st = s.stations.find((x: any) => x.id === id);
+    expect(st).toMatchObject({ speed: "Rapid DC", status: "OPERATIONAL", stale: false });
+    expect((await call(EV.ev_stations, cust, { countryCode: "ZM", connector: "CHAdeMO" })).stations.map((x: any) => x.id)).not.toContain(id);
+    await call(EV.ev_report, cust, { id, status: "OUT_OF_ORDER" });
+    await expect(call(EV.ev_report, cust, { id, status: "OPERATIONAL" })).rejects.toThrow(/recently/);
+    expect((await call(EV.ev_stations, cust, { countryCode: "ZM" })).stations.find((x: any) => x.id === id)).toMatchObject({ status: "OUT_OF_ORDER", reportedBy: "driver" });
+  });
+  it("EV charger installation and EV maintenance only with an EV-qualified provider", async () => {
+    await call(V.svc_providerSave, prov, { categories: ["brakes", "mechanical", "roadside", "ev_charger_install"] });
+    await expect(call(V.svc_request, cust, { providerUid: prov, category: "ev_charger_install", mode: "WORKSHOP", description: "Install a 7 kW wallbox" })).rejects.toThrow(/high-voltage/);
+  });
+});

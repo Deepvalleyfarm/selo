@@ -179,6 +179,7 @@ export const hire_vehicleSave = onCall(async (req) => {
     chauffeur: (d.chauffeur ?? cur?.chauffeur) === true, delivery: (d.delivery ?? cur?.delivery) === true, description: text(d.description ?? cur?.description ?? "", 1000),
     features: (Array.isArray(d.features) ? d.features : cur?.features ?? []).slice(0, 20).map((f: unknown) => text(f, 30)).filter(Boolean),
     ev: fuel === "Electric" || fuel === "Plug-in hybrid" ? { rangeKm: int(d.ev?.rangeKm ?? cur?.ev?.rangeKm, 1, 2000, "range"), connector: text(d.ev?.connector ?? cur?.ev?.connector ?? "", 30) || null } : null,
+    evPolicy: fuel === "Electric" || fuel === "Plug-in hybrid" ? { minReturnPct: int(d.evPolicy?.minReturnPct ?? cur?.evPolicy?.minReturnPct, 0, 100, "minimum return charge"), chargePerPctMinor: int(d.evPolicy?.chargePerPctMinor ?? cur?.evPolicy?.chargePerPctMinor, 0, 1e8, "charge per percent") } : null,
     docs, photos, operatorVerified: op.status === "VERIFIED", updatedAtMs: now(),
   };
   if (!v.make || !v.model) throw new HttpsError("invalid-argument", "Enter the make and model.");

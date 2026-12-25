@@ -479,7 +479,8 @@ fun HireVehicleEditScreen(idArg: String, onBack: () -> Unit, done: () -> Unit) {
             F("seats", "Seats", KeyboardType.Number)
             ChipLine(listOf("Petrol", "Diesel", "Hybrid", "Plug-in hybrid", "Electric", "Gas").map { it to it }, fuel) { fuel = it }
             ChipLine(listOf("Automatic", "Manual").map { it to it }, trans) { trans = it }
-            if (fuel == "Electric" || fuel == "Plug-in hybrid") { F("range", "Range on a full charge (km)", KeyboardType.Number); F("connector", "Charging connector (e.g. Type 2, CCS2)") }
+            if (fuel == "Electric" || fuel == "Plug-in hybrid") { F("range", "Range on a full charge (km)", KeyboardType.Number); F("connector", "Charging connector (e.g. Type 2, CCS2)")
+                F("minPct", "Return with at least (% charge, optional)", KeyboardType.Number); F("perPct", "Charge per missing % (optional)", KeyboardType.Decimal) }
             F("town", "Town / branch")
         }
         SeloCard {
@@ -514,7 +515,8 @@ fun HireVehicleEditScreen(idArg: String, onBack: () -> Unit, done: () -> Unit) {
                     put("depositMinor", toMinor(f["deposit"] ?: "") ?: 0); put("mileageKmPerDay", f["km"]?.toIntOrNull()); put("minDriverAge", f["age"]?.toIntOrNull())
                     put("selfDrive", selfDrive); put("chauffeur", chauffeur); put("delivery", delivery); put("description", f["desc"]); put("ownership", ownership)
                     put("photos", photos.toList() + uploaded); put("docs", docs.toMap())
-                    if (fuel == "Electric" || fuel == "Plug-in hybrid") put("ev", mapOf("rangeKm" to f["range"]?.toIntOrNull(), "connector" to f["connector"]))
+                    if (fuel == "Electric" || fuel == "Plug-in hybrid") { put("ev", mapOf("rangeKm" to f["range"]?.toIntOrNull(), "connector" to f["connector"]))
+                        put("evPolicy", mapOf("minReturnPct" to f["minPct"]?.toIntOrNull(), "chargePerPctMinor" to toMinor(f["perPct"] ?: ""))) }
                 }
                 act.run("hire_vehicleSave", data, "Saved. Submit it for review from My hire fleet.") { done() }
             }

@@ -9,7 +9,7 @@ import { Kpi, Panel, Pill, Table, useAction } from "../lib/ui";
  * high-voltage EV qualification), jobs, disputes (partial or full refund), settings and country switches. Commission
  * is set under Car Hire & Fleet → Pricing (stream "Automotive service commission").
  */
-const SUB = ["Providers", "Jobs", "Disputes", "Settings"] as const;
+const SUB = ["Providers", "Jobs", "Disputes", "EV stations", "Settings"] as const;
 type Sub = (typeof SUB)[number];
 const words = (s: unknown) => String(s ?? "—").replace(/_/g, " ").toLowerCase();
 const tone = (s: string) => (["VERIFIED", "SETTLED", "PAID", "IN_PROGRESS"].includes(s) ? "ok" : ["PENDING", "REQUESTED", "OPEN_ROADSIDE", "QUOTED", "AWAITING_PAYMENT", "AWAITING_APPROVAL", "COMPLETED_BY_PROVIDER"].includes(s) ? "warn" : ["REJECTED", "SUSPENDED", "DISPUTED"].includes(s) ? "red" : "grey") as "ok" | "warn" | "red" | "grey";
@@ -25,6 +25,7 @@ export default function Services() {
     {sub === "Providers" && <Providers />}
     {sub === "Jobs" && <Jobs disputes={false} />}
     {sub === "Disputes" && <Jobs disputes />}
+    {sub === "EV stations" && <Stations />}
     {sub === "Settings" && <Settings />}
   </>;
 }
@@ -113,6 +114,25 @@ function Settings() {
     <Panel title="Categories shown to customers">
       <div className="row" style={{ flexWrap: "wrap" }}>{d.categories.map((x: any) => <label key={x.id} style={{ display: "inline-flex", gap: 4, marginRight: 12 }}>
         <input type="checkbox" disabled={!isSuper || busy} checked={!(c.hidden ?? []).includes(x.id)} onChange={(e) => save({ hidden: e.target.checked ? (c.hidden ?? []).filter((h: string) => h !== x.id) : [...(c.hidden ?? []), x.id] })} />{x.name}</label>)}</div>
+    </Panel>
+  </>;
+}
+
+function Stations() {
+  const [v, setV] = useState("false"), [d, setD] = useState<any>(null);
+  const { busy, run, Msg } = useAction();
+  const load = () => callAdmin("admin_ev_stations", { verified: v === "" ? undefined : v === "true" }).then(setD).catch((e) => setD({ stations: [], error: (e as Error).message }));
+  useEffect(() => { setD(null); load(); }, [v]);
+  const decide = async (id: string, verified: boolean) => { if (await run("admin_ev_stationDecide", { id, verified }, verified ? "Verified: shown to drivers." : "Hidden from drivers.")) load(); };
+  return <>
+    <Msg />
+    <div className="banner"><div>Charging stations added by their owners. Verify location and connectors before they're shown. Status comes from owners and driver reports with their time; there's no live charger feed (that needs a charging provider).</div></div>
+    <Panel title="Charging stations" right={<select value={v} onChange={(e) => setV(e.target.value)}><option value="false">to verify</option><option value="true">verified</option><option value="">all</option></select>}>
+      {!d ? <div className="empty">Loading…</div> : <Table<any> rows={d.stations} empty={d.error ?? "No stations."} cols={[
+        { h: "Station", r: (r) => <>{r.name}<div className="mute">{r.town} · <a href={`https://www.openstreetmap.org/?mlat=${r.lat}&mlon=${r.lng}#map=17/${r.lat}/${r.lng}`} target="_blank" rel="noreferrer">map</a></div></> },
+        { h: "Connectors", r: (r) => r.connectors.map((c: any) => `${c.count}× ${c.type} ${c.powerKw} kW`).join(", ") },
+        { h: "Access", r: (r) => words(r.access) }, { h: "Status", r: (r) => <>{words(r.status)}<div className="mute">{r.reportedBy ?? ""} {r.reportedAtMs ? when(r.reportedAtMs) : ""}</div></> },
+        { h: "", r: (r) => r.verified ? <button className="btn sm out" disabled={busy} onClick={() => decide(r.id, false)}>Hide</button> : <button className="btn sm" disabled={busy} onClick={() => decide(r.id, true)}>Verify</button> }]} />}
     </Panel>
   </>;
 }

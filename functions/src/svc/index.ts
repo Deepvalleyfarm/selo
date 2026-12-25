@@ -20,7 +20,7 @@ import { lipila } from "../lipila";
 import { audit, notify, requireAdmin, requireUser } from "../util";
 import { applyPolicy, distanceKm, subscriptionWindow, SUB_PERIODS, type SubPeriod } from "../hire/model";
 import { activePolicies, idOf, localOf, money, newId, now, ownsKyc, ownsUpload, policyFor, publicUrl, text } from "../hire/store";
-import { CATEGORY_IDS, JOB_LABEL, MODES, SERVICE_CATEGORIES, buildSvcQuote, canMoveJob, nearestProviders, settleSvc, type JobState, type Mode } from "./model";
+import { CATEGORY_IDS, EV_ONLY, JOB_LABEL, MODES, SERVICE_CATEGORIES, buildSvcQuote, canMoveJob, nearestProviders, settleSvc, type JobState, type Mode } from "./model";
 
 const PAY = { secrets: [...SMS_SECRETS, LIPILA_API_KEY] };
 const S = {
@@ -71,7 +71,7 @@ export const svc_providerSave = onCall(async (req) => {
   if (c.countries[cc] !== true) throw new HttpsError("failed-precondition", "Automotive services aren't open in your country yet.");
   const d = req.data ?? {};
   const cur = (await S.provider(uid).get()).data();
-  const cats = (Array.isArray(d.categories) ? d.categories : cur?.categories ?? []).map(String).filter((x: string) => CATEGORY_IDS.includes(x)).slice(0, 21);
+  const cats = (Array.isArray(d.categories) ? d.categories : cur?.categories ?? []).map(String).filter((x: string) => CATEGORY_IDS.includes(x)).slice(0, 23);
   if (!cats.length) throw new HttpsError("invalid-argument", "Choose at least one service category.");
   const docs: Record<string, string> = { ...(cur?.docs ?? {}) };
   for (const [k, p] of Object.entries(d.docs ?? {})) { if (!["idFront", "idBack", "registration", "tradeCertificate", "premises", "hvQualification"].includes(k)) continue; if (p === null) { delete docs[k]; continue; }
@@ -245,7 +245,7 @@ export const svc_request = onCall(async (req) => {
   if (!p!.categories.includes(category)) throw new HttpsError("failed-precondition", "This provider doesn't offer that service.");
   if (mode === "MOBILE" && !p!.mobile) throw new HttpsError("failed-precondition", "This provider doesn't come to you.");
   if (mode === "ROADSIDE" && !p!.roadside) throw new HttpsError("failed-precondition", "This provider doesn't do roadside help.");
-  if (base.vehicle.ev && ["mechanical", "auto_electrical", "battery", "diagnostics"].includes(category) && p!.evQualified !== true) throw new HttpsError("failed-precondition", "This provider isn't verified for high-voltage (EV) work.");
+  if (((base.vehicle.ev && ["mechanical", "auto_electrical", "battery", "diagnostics"].includes(category)) || EV_ONLY.includes(category)) && p!.evQualified !== true) throw new HttpsError("failed-precondition", "This provider isn't verified for high-voltage (EV) work.");
   await S.job(id).set({ ...base, state: "REQUESTED", providerUid, providerName: p!.businessName, providerPhone: p!.phone ?? null, deadlineMs: now() + c.respondHours * 3_600_000 });
   await notify(providerUid, "New service request", `${SERVICE_CATEGORIES.find(([k]) => k === category)?.[1]}: reply with a quotation within ${c.respondHours} hours.`, "SERVICES", link(id)).catch(() => undefined);
   return { id, state: "REQUESTED" };

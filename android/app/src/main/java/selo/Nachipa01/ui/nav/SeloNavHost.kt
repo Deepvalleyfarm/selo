@@ -217,6 +217,8 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("hireProfit") { selo.Nachipa01.ui.screens.auto.HireProfitScreen(back) }
         composable("hireAgreements") { selo.Nachipa01.ui.screens.auto.HireAgreementsScreen(back) }
         composable("services") { selo.Nachipa01.ui.screens.auto.ServicesHomeScreen(back, go) }
+        composable("evStations") { selo.Nachipa01.ui.screens.auto.EvStationsScreen(back, go) }
+        composable("evStationAdd") { selo.Nachipa01.ui.screens.auto.EvStationAddScreen(back) }
         composable("svcRoadside") { selo.Nachipa01.ui.screens.auto.ServiceRoadsideScreen(back) { r -> nav.navigate(r) { popUpTo("svcRoadside") { inclusive = true } } } }
         composable("svcProvider/{uid}") { e -> selo.Nachipa01.ui.screens.auto.ServiceProviderScreen(e.arguments?.getString("uid") ?: "", back, go) }
         composable("svcJobs/{as}") { e -> selo.Nachipa01.ui.screens.auto.ServiceJobsScreen(e.arguments?.getString("as") ?: "customer", back, go) }

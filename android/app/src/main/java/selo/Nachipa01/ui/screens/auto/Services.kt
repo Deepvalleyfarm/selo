@@ -34,6 +34,7 @@ fun ServicesHomeScreen(onBack: () -> Unit, go: (String) -> Unit) {
     val (res, err, retry) = rememberAuto("svc_search", buildMap { put("countryCode", "ZM"); if (cat.isNotBlank()) put("category", cat); if (town.isNotBlank()) put("town", town) }, key = cat to tick)
     AutoPage("Car services", "Mechanics, tyres, panel beaters, roadside help", onBack, trailing = { TextButton({ go("svcJobs/customer") }) { Text("My jobs", color = Selo.Red) } }) {
         PrimaryButton("Roadside help now", sub = "Breakdown, flat battery, flat tyre, towing") { go("svcRoadside") }
+        OutlineButton("EV charging stations", sub = "Find a charger by connector · report if it's working") { go("evStations") }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SeloChip("All", cat == "") { cat = "" }; cats?.get("categories").l().forEach { c -> SeloChip(c["name"].s(), cat == c["id"]) { cat = c["id"].s() } } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { SeloField("Town", town, { town = it }, Modifier.weight(1f)); OutlineButton("Search", Modifier.width(110.dp)) { tick++ } }
@@ -260,6 +261,64 @@ fun ServiceProviderSetupScreen(onBack: () -> Unit, go: (String) -> Unit) {
             val (sq, _, _) = rememberAuto("svc_subscriptionQuote", key = tick)
             if (sq?.get("required") == true) SeloCard { H("Listing subscription"); sq["sub"].m()["untilMs"]?.let { KvRow("Listed until", whenText(it)) }
                 sq["options"].l().forEach { o -> OutlineButton("${wd(o["period"].s())} · ${money(o["priceMinor"], sq["currency"])}") { act.run("svc_subscriptionPay", mapOf("period" to o["period"]), null) { tick++ } } } }
+        }
+    }
+}
+
+private val CONN = listOf("Type 2", "CCS2", "CHAdeMO", "GB/T AC", "GB/T DC", "Type 1", "Tesla", "Wall socket")
+
+@Composable
+fun EvStationsScreen(onBack: () -> Unit, go: (String) -> Unit) {
+    val app = LocalAppState.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val act = remember { Act(app, scope) }
+    val uri = LocalUriHandler.current
+    var at by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var conn by remember { mutableStateOf("") }; var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { at = selo.Nachipa01.ui.components.currentLocation(ctx) }
+    val (d, err, retry) = rememberAuto("ev_stations", buildMap { put("countryCode", "ZM"); at?.let { put("lat", it.first); put("lng", it.second) }; if (conn.isNotBlank()) put("connector", conn) }, key = Triple(at, conn, tick))
+    AutoPage("EV charging", "Stations near you", onBack, trailing = { TextButton({ go("evStationAdd") }) { Text("Add station", color = Selo.Red) } }) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) { SeloChip("Any connector", conn == "") { conn = "" }; CONN.forEach { c -> SeloChip(c, conn == c) { conn = c } } }
+        if (d == null) { Loading(err, retry); return@AutoPage }
+        if (d["stations"].l().isEmpty()) NoteBox("No verified stations found yet.")
+        d["stations"].l().forEach { s -> SeloCard {
+            Row { Column(Modifier.weight(1f)) { Text(s["name"].s(), fontWeight = FontWeight.Bold); Sub(listOfNotNull(s["town"].s(), s["km"]?.let { "$it km" }, s["speed"].s(), wd(s["access"].s())).joinToString(" · ")) }
+                StatusChip(if (s["stale"] == true) "Status unknown" else wd(s["status"].s()), if (s["status"] == "OPERATIONAL" && s["stale"] != true) Tone.OK else Tone.WARN) }
+            Sub(s["connectors"].l().joinToString { "${it["count"].n()}× ${it["type"].s()} ${it["powerKw"]} kW" })
+            s["reportedAtMs"]?.let { Sub("Last report by ${s["reportedBy"].s()} · ${whenText(it)}") }
+            if (s["pricing"].s().isNotBlank()) Sub("Price (set by the station): ${s["pricing"].s()}")
+            Row { TextButton({ uri.openUri("https://www.openstreetmap.org/?mlat=${s["lat"]}&mlon=${s["lng"]}#map=17/${s["lat"]}/${s["lng"]}") }) { Text("Map", color = Selo.Red) }
+                TextButton({ act.run("ev_report", mapOf("id" to s["id"], "status" to "OPERATIONAL"), "Thanks for reporting.") { tick++ } }) { Text("Working", color = Selo.Red) }
+                TextButton({ act.run("ev_report", mapOf("id" to s["id"], "status" to "OUT_OF_ORDER"), "Thanks for reporting.") { tick++ } }) { Text("Not working", color = Selo.Red) } }
+        } }
+        Sub("Status comes from station owners and drivers, with its time. It isn't live.")
+    }
+}
+
+@Composable
+fun EvStationAddScreen(onBack: () -> Unit) {
+    val app = LocalAppState.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val act = remember { Act(app, scope) }
+    var name by remember { mutableStateOf("") }; var town by remember { mutableStateOf("") }; var hours by remember { mutableStateOf("") }; var pricing by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf("Type 2") }; var kw by remember { mutableStateOf("22") }; var count by remember { mutableStateOf("1") }; var access by remember { mutableStateOf("PUBLIC") }
+    val conns = remember { mutableStateListOf<Map<String, Any?>>() }
+    AutoPage("Add a charging station", "Shown to drivers after SeloNaChipa checks it", onBack) {
+        SeloCard {
+            SeloField("Station name", name, { name = it }); SeloField("Town", town, { town = it }); SeloField("Opening hours", hours, { hours = it }); SeloField("Your pricing (shown as you write it)", pricing, { pricing = it })
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { listOf("PUBLIC", "CUSTOMERS", "PRIVATE").forEach { a -> SeloChip(wd(a), access == a) { access = a } } }
+            H("Connectors", 13)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) { CONN.forEach { c -> SeloChip(c, type == c) { type = c } } }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { SeloField("kW", kw, { kw = it }, Modifier.weight(1f), keyboard = KeyboardType.Decimal); SeloField("How many", count, { count = it }, Modifier.weight(1f), keyboard = KeyboardType.Number) }
+            TextButton({ conns.add(mapOf("type" to type, "powerKw" to kw.toDoubleOrNull(), "count" to count.toIntOrNull())) }) { Text("Add connector", color = Selo.Red) }
+            conns.forEach { c -> Sub("• ${c["count"]}× ${c["type"]} ${c["powerKw"]} kW") }
+            Sub("Stand at the station when you save: its location is taken from this phone.")
+        }
+        PrimaryButton("Save station", enabled = conns.isNotEmpty() && name.isNotBlank(), loading = act.busy, whyDisabled = "Add a name and at least one connector.") {
+            scope.launch { val at = selo.Nachipa01.ui.components.currentLocation(ctx) ?: run { app.fail("Turn on location to set the station's position."); return@launch }
+                act.run("ev_stationSave", mapOf("name" to name, "town" to town, "hours" to hours, "pricing" to pricing, "access" to access, "connectors" to conns.toList(), "lat" to at.first, "lng" to at.second), "Saved. We'll check it and show it to drivers.") { onBack() } }
         }
     }
 }
