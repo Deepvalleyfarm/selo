@@ -64,13 +64,14 @@ export function cleanPolicy(v: any, nowMs: number): Omit<Policy, "id" | "status"
   const currency = String(v?.currency ?? "").toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) return "Choose the currency.";
   const period = v?.period ? String(v.period).toUpperCase() : null;
-  if (stream === "vehicle_subscription" && !(SUB_PERIODS as readonly string[]).includes(period ?? "")) return "Choose monthly, quarterly or annual.";
+  const isSub = stream === "vehicle_subscription" || stream === "provider_subscription";
+  if (isSub && !(SUB_PERIODS as readonly string[]).includes(period ?? "")) return "Choose monthly, quarterly or annual.";
   if (stream === "rental_commission" && period && !(RENTAL_UNITS as readonly string[]).includes(period)) return "Choose hourly, daily, weekly or monthly rentals (or all).";
   const int = (x: unknown) => (x === null || x === undefined || x === "" ? null : Math.round(Number(x)));
   const fixedMinor = int(v?.fixedMinor) ?? 0, pct = Number(v?.pct ?? 0);
   if (!Number.isFinite(fixedMinor) || fixedMinor < 0 || fixedMinor > 1e10) return "The fixed amount must be zero or more.";
   if (!Number.isFinite(pct) || pct < 0 || pct > 100) return "The percentage must be between 0 and 100.";
-  if (stream === "vehicle_subscription" && (pct > 0 || fixedMinor <= 0)) return "A subscription is a fixed price above zero.";
+  if (isSub && (pct > 0 || fixedMinor <= 0)) return "A subscription is a fixed price above zero.";
   if (fixedMinor === 0 && pct === 0) return "Enter a fixed amount, a percentage, or both.";
   const minMinor = int(v?.minMinor), maxMinor = int(v?.maxMinor);
   if (minMinor !== null && (!Number.isFinite(minMinor) || minMinor < 0)) return "The minimum must be zero or more.";

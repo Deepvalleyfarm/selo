@@ -539,6 +539,8 @@ export async function processLipilaEvent(referenceId: string, status: string, me
     else if (referenceId.startsWith("SELO-VBG-")) { const { onBadgePayment } = await import("./sellerBadge"); await onBadgePayment(referenceId, ok, status, message); }
     else if (referenceId.startsWith("SELO-PRF-")) { const { onChargePayment } = await import("./realestate/seller"); await onChargePayment(referenceId, ok, status); }
     else if (referenceId.startsWith("SELO-RE-")) { const { onPropertyPayment } = await import("./realestate/deals"); await onPropertyPayment(referenceId, ok, status, message); }
+    else if (referenceId.startsWith("SELO-PSB-")) { const { onSvcSubPayment } = await import("./svc"); await onSvcSubPayment(referenceId, ok); }
+    else if (referenceId.startsWith("SELO-SVP-")) { const { onSvcPayment } = await import("./svc"); await onSvcPayment(referenceId, ok, status); }
     else if (referenceId.startsWith("SELO-HSB-")) { const { onHireSubscriptionPayment } = await import("./hire/market"); await onHireSubscriptionPayment(referenceId, ok, status); }
     else if (referenceId.startsWith("SELO-HRP-")) { const { onHireBookingPayment } = await import("./hire/bookings"); await onHireBookingPayment(referenceId, ok, status, message); }
     else if (referenceId.startsWith("SELO-VEH-")) { const { onVehiclePayment } = await import("./auto/commerce"); await onVehiclePayment(referenceId, ok, status, message); }

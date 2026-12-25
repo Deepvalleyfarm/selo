@@ -19,7 +19,9 @@ const EXCLUSIVE = ["rules-test/guardian.integration.test.ts", "rules-test/mobili
   // both switch Fashion on and off and set its size systems and AI limit (platformConfig/fashion)
   "rules-test/fashionVariants.integration.test.ts", "rules-test/fashionAi.integration.test.ts", "rules-test/fashionAdmin.integration.test.ts",
   // both rewrite the car hire settings (hireConfig/main) and the active commercial policies
-  "rules-test/hire.integration.test.ts", "rules-test/hireOps.integration.test.ts"];
+  "rules-test/hire.integration.test.ts", "rules-test/hireOps.integration.test.ts",
+  // switches automotive services on (svcConfig/main) and adds a commission policy
+  "rules-test/svc.integration.test.ts"];
 export default defineConfig({
   test: {
     testTimeout: 20000,

@@ -55,6 +55,7 @@ fun HomeServiceTiles(modifier: Modifier = Modifier) {
     ServiceTile("Cars & Property feed", "Swipe cars, homes, land and rentals picked for you", Icons.Outlined.PlayCircle, Modifier.fillMaxWidth()) { app.navRequest.value = "market" }
     ServiceTile("Cars for sale", "Verified dealers · negotiate · pay in installments into escrow", Icons.Outlined.DirectionsCar, Modifier.fillMaxWidth()) { app.navRequest.value = "cars" }
     ServiceTile("Car hire", "Self-drive or with a driver · verified operators · pay by mobile money", Icons.Outlined.DirectionsCar, Modifier.fillMaxWidth()) { app.navRequest.value = "hire" }
+    ServiceTile("Car services & roadside help", "Mechanics, tyres, panel beaters · pay held until the job is done", Icons.Outlined.DirectionsCar, Modifier.fillMaxWidth()) { app.navRequest.value = "services" }
     Spacer(Modifier.height(10.dp))
     ServiceTile("Property · buy or rent", "Swipe homes, plots and offices · offers · instalments into escrow", Icons.Outlined.HomeWork, Modifier.fillMaxWidth()) { app.navRequest.value = "property" }
     }

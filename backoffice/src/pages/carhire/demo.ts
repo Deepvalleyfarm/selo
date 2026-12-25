@@ -23,4 +23,8 @@ export const carHireDemoFns: Record<string, (d: any) => unknown> = {
   admin_hire_clauses: () => ({ clauses: [] }),
   admin_hire_compliance: () => ({ vehicles: [] }),
   admin_hire_mgmt: () => ({ agreements: [] }),
+  admin_svc_providers: () => ({ providers: [], docLinks: {} }),
+  admin_svc_jobs: () => ({ jobs: [] }),
+  admin_svc_config: () => ({ config: { countries: { ZM: false }, payments: {}, hidden: [], respondHours: 24, roadsideMinutes: 30, roadsideKm: 30, acceptHours: 48 },
+    categories: [["mechanical", "Mechanical repairs"], ["tyres", "Tyres & puncture repair"], ["roadside", "Roadside assistance"]].map(([id, name]) => ({ id, name })) }),
 };
