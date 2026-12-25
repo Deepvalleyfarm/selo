@@ -14,7 +14,7 @@ const productExample = { checkoutUrl: "https://www.mabala.cloud/shop/p/MBL-SKU-0
   location: { lat: -15.36, lng: 28.45, address: "Chongwe Farm Block 3", district: "Chongwe", province: "Lusaka" }, deliveryOptions: { selonachipaDelivery: true, pickup: false },
   sharing: { selonachipaMarketplace: true, partners: [] } };
 
-export function openApiSpec(server = "https://mabala-f2d65.web.app/api/v1") {
+export function openApiSpec(server = "https://selonachipa.com/api/v1") {
   return {
     openapi: "3.1.0",
     info: { title: "SeloNachipa Open Network API", version: "1.0.0",

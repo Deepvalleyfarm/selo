@@ -19,7 +19,7 @@ import { lgAudit, orgCurrency, requireLogistics } from "./orgs";
 const SECRETS = [...SMS_SECRETS, LIPILA_API_KEY, MAPS_API_KEY];
 const DAY = 86_400_000;
 const ms = (t: any): number | null => (t?.toMillis ? t.toMillis() : null);
-const trackBase = () => { try { return TRACKING_BASE_URL.value(); } catch { return "https://mabala-f2d65.web.app/t/"; } };
+const trackBase = () => { try { return TRACKING_BASE_URL.value(); } catch { return "https://selonachipa.com/t/"; } };
 /** Deterministic tracking number (PCL- + 7 characters) from an idempotency source. */
 export const pclFrom = (src: string) => `PCL-${BigInt(`0x${createHash("sha256").update(src).digest("hex").slice(0, 15)}`).toString(36).toUpperCase().padStart(7, "0").slice(-7)}`;
 

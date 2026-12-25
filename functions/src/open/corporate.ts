@@ -20,7 +20,7 @@ import { riderForPartner } from "./model";
 
 const ACTIVE = ["RIDER_ASSIGNED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"];
 const iso = (t: unknown) => (t as Timestamp | undefined)?.toDate?.().toISOString() ?? null;
-const trackBase = () => { try { return TRACKING_BASE_URL.value(); } catch { return "https://mabala-f2d65.web.app/t/"; } };
+const trackBase = () => { try { return TRACKING_BASE_URL.value(); } catch { return "https://selonachipa.com/t/"; } };
 const API_MEMBER = { role: "account_owner", status: "active" } as unknown as LgMember; // the integration acts for the whole organisation
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 

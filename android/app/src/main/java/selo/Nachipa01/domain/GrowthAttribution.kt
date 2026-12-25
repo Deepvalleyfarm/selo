@@ -26,7 +26,7 @@ object GrowthAttribution {
     }
     fun clear() { code = null; token = null; persist(null, null) }
 
-    /** https://mabala-f2d65.web.app/g/SNABC234 → SNABC234; a partner link /p/PZM7KQ3XD → PZM7KQ3XD (the server tells them apart). */
+    /** https://selonachipa.com/g/SNABC234 → SNABC234; a partner link /p/PZM7KQ3XD → PZM7KQ3XD (the server tells them apart). */
     fun codeFromUrl(url: String?): String? {
         val u = runCatching { URI(url ?: return null) }.getOrNull() ?: return null
         val segs = (u.rawPath ?: "").split("/").filter { it.isNotEmpty() }

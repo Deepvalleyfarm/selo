@@ -36,7 +36,7 @@ import {
 } from "./modules";
 
 const DAY = 86_400_000;
-const HOST = "mabala-f2d65.web.app";
+const HOST = "selonachipa.com";
 const PLAY = "https://play.google.com/store/apps/details?id=selo.Nachipa01";
 const str = (v: unknown, max = 200) => String(v ?? "").trim().slice(0, max);
 const ip = (r: CallableRequest) => r.rawRequest?.ip;

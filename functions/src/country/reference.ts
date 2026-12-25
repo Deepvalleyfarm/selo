@@ -26,7 +26,7 @@ export function suggestedKyc(cc: string): string[] {
   return [id, "Representative's ID (companies)", biz, tax, "Proof of address", "Driving licence and vehicle documents (riders and drivers)"];
 }
 
-export const POLICY_BASE = "https://mabala-f2d65.web.app/legal";
+export const POLICY_BASE = "https://selonachipa.com/legal";
 export const STANDARD_POLICIES = {
   termsUrl: `${POLICY_BASE}/terms.html`,
   privacyUrl: `${POLICY_BASE}/privacy.html`,

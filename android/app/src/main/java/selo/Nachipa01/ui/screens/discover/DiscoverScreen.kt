@@ -38,7 +38,7 @@ import selo.Nachipa01.ui.theme.Selo
 import kotlin.math.abs
 
 /** Public web preview for shared links; opens the app when installed, else offers the Play Store. */
-fun shareUrl(id: String) = "https://mabala-f2d65.web.app/l/$id"
+fun shareUrl(id: String) = "https://selonachipa.com/l/$id"
 
 /**
  * TikTok-style discovery feed (PRD v6.1 §5.1). Each card is full screen; swipe up/down to move,

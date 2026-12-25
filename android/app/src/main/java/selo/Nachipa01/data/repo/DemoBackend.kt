@@ -544,7 +544,7 @@ class DemoBackend : Backend {
 
     override suspend fun createShareLink(listingId: String, channel: String): Pair<String, String> {
         delay(150); val l = all().firstOrNull { it.id == listingId }
-        val url = "https://mabala-f2d65.web.app/l/$listingId?buy=1&s=demoShare01"
+        val url = "https://selonachipa.com/l/$listingId?buy=1&s=demoShare01"
         return url to "${l?.title ?: "Listing"} — K${"%.2f".format((l?.priceNgwee ?: 0) / 100.0)} on SeloNaChipa\n🛡️ Pay safely with Selo Escrow: your money is held until a rider collects your order. No app needed.\n🛒 Buy now: $url"
     }
     override suspend fun parcelQuote(pickup: Place, dropoff: Place, insured: Boolean, declaredNgwee: Long, pickupSms: Boolean, smsCouponCode: String?, weightBand: String?, vehicleCategory: String?): ParcelQuoteResult {
@@ -744,12 +744,12 @@ class DemoBackend : Backend {
         safety = safety.copy(insurance = on); return safety }
     override suspend fun completeLesson(id: String): SafetyStatus { delay(150); safety = safety.copy(lessons = safety.lessons + id); return safety }
     override suspend fun sendSos(lat: Double, lng: Double, accuracy: Float?, kind: String, note: String): SosResult {
-        delay(600); safety = safety.copy(openAlertId = "sos1", openAlertUrl = "https://mabala-f2d65.web.app/s/demo")
-        return SosResult("sos1", "https://mabala-f2d65.web.app/s/demo", "https://maps.google.com/?q=%.6f,%.6f".format(lat, lng), kind == "SOS", true, safety.emergencyName)
+        delay(600); safety = safety.copy(openAlertId = "sos1", openAlertUrl = "https://selonachipa.com/s/demo")
+        return SosResult("sos1", "https://selonachipa.com/s/demo", "https://maps.google.com/?q=%.6f,%.6f".format(lat, lng), kind == "SOS", true, safety.emergencyName)
     }
     override suspend fun closeSos(alertId: String, safe: Boolean) { delay(200); safety = safety.copy(openAlertId = null, openAlertUrl = null) }
     override suspend fun riderIdCard(): RiderIdCard { delay(200)
-        return RiderIdCard("SNR-4F2A9C", "https://mabala-f2d65.web.app/v/SNR-4F2A9C", session?.fullName?.ifBlank { null } ?: "Chanda Mulenga", null, "ALB 4521", "Motorbike Honda CG125", true, "ACTIVE", "Mar 2026") }
+        return RiderIdCard("SNR-4F2A9C", "https://selonachipa.com/v/SNR-4F2A9C", session?.fullName?.ifBlank { null } ?: "Chanda Mulenga", null, "ALB 4521", "Motorbike Honda CG125", true, "ACTIVE", "Mar 2026") }
     override suspend fun addDeliveryEvidence(kind: String, id: String, photo: android.net.Uri, stage: String, lat: Double?, lng: Double?): Int {
         delay(500); safety = safety.copy(evidenceCount = safety.evidenceCount + 1); return 1 }
 }

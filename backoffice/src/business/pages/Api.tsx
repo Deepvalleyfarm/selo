@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { call, when, type Ws } from "../api";
 import { Msg, useMsg } from "../components";
 
-const API_BASE = "https://mabala-f2d65.web.app/api/v1";
+const API_BASE = "https://selonachipa.com/api/v1";
 const EVENT_HELP: Record<string, string> = {
   "shipment.booked": "Booked (portal, bulk or API)", "shipment.assigned": "A rider accepted", "shipment.collected": "Collected from your site", "shipment.in_transit": "On the line-haul between towns",
   "shipment.hub_arrival": "Arrived at a hub", "shipment.out_for_delivery": "Out for delivery", "shipment.delivered": "Delivered (receiver code)", "shipment.failed": "Delivery failed",

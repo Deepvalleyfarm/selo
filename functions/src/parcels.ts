@@ -1054,7 +1054,7 @@ export const parcel_history = onCall(async (req) => {
 
 /* ------------------------------------------------------------------ Open Logistics Network (partner deliveries) */
 
-const trackBase = () => { try { return TRACKING_BASE_URL.value(); } catch { return "https://mabala-f2d65.web.app/t/"; } };
+const trackBase = () => { try { return TRACKING_BASE_URL.value(); } catch { return "https://selonachipa.com/t/"; } };
 
 export interface PartnerDeliveryInput {
   partnerId: string; partnerName: string; env: "sandbox" | "production"; externalOrderRef: string; pickup: any; dropoff: any; weightBand: string;

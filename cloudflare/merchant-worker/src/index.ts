@@ -44,6 +44,8 @@ export default {
     const host = url.hostname.toLowerCase();
     if (url.protocol !== "https:") return Response.redirect(`https://${host}${url.pathname}${url.search}`, 301);
     if (host !== env.BASE_DOMAIN && !host.endsWith(`.${env.BASE_DOMAIN}`)) return notFound();
+    // www.selonachipa.com → selonachipa.com (the main site on Firebase Hosting), keeping the path.
+    if (host === `www.${env.BASE_DOMAIN}`) return Response.redirect(`https://${env.BASE_DOMAIN}${url.pathname}${url.search}`, 301);
     const edge = await resolve(host, env, ctx);
     if (edge.kind === "redirect") return Response.redirect(`${edge.location}${url.pathname}${url.search}`, 301);
     if (edge.kind !== "hq" && edge.kind !== "portal" && edge.kind !== "business") return notFound();

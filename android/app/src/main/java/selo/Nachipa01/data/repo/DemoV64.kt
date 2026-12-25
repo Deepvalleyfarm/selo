@@ -139,7 +139,7 @@ class DemoV64(private val scope: CoroutineScope, private val session: () -> Sess
         parcels.value = listOf(Parcel(id, ParcelStatus.PENDING_PAYMENT, true, u.fullName, r.pickup, r.dropoff, r.weightBand, r.description, r.category,
             r.receiverName, Validation.normaliseMsisdn(r.receiverMsisdn)!!, r.deliveryInstructions, q.distanceKm, q.approximate, q.etaMin, q.deliveryNgwee,
             q.serviceNgwee, q.insuranceNgwee, q.totalNgwee, walletMsisdn = r.walletMsisdn, createdAt = now, scheduledFor = r.scheduledFor,
-            trackingUrl = "https://mabala-f2d65.web.app/t/demo${id.takeLast(5)}", timeline = listOf(TimelineEvent("PENDING_PAYMENT", now)))) + parcels.value
+            trackingUrl = "https://selonachipa.com/t/demo${id.takeLast(5)}", timeline = listOf(TimelineEvent("PENDING_PAYMENT", now)))) + parcels.value
         simulate(id)
         return id
     }

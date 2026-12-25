@@ -25,7 +25,7 @@ export const countryDemoFns: Record<string, (d: any) => unknown> = {
       health: { sms: { ok: 1273, fail: 11 }, payments: { ok: 402, fail: 2 }, byProvider: {} },
       reference: { profile: { currency: "ZMW", callingCode: "+260", timezone: "Africa/Lusaka", language: "en" },
         kyc: ["National Registration Card (NRC) or passport", "Representative's ID (companies)", "Certificate of incorporation or business registration (PACRA)", "TPIN certificate (ZRA)", "Proof of address", "Driving licence and vehicle documents (riders and drivers)"],
-        policies: { termsUrl: "https://mabala-f2d65.web.app/legal/terms.html", privacyUrl: "https://mabala-f2d65.web.app/legal/privacy.html", refundPolicyUrl: "https://mabala-f2d65.web.app/legal/refunds.html" } } };
+        policies: { termsUrl: "https://selonachipa.com/legal/terms.html", privacyUrl: "https://selonachipa.com/legal/privacy.html", refundPolicyUrl: "https://selonachipa.com/legal/refunds.html" } } };
   },
   admin_fxRates: () => ({ rates: [] }),
   admin_consolidatedReport: () => ({ id: "demo", reportingCurrency: "ZMW", totalConvertedMinor: 412_000, eventsWithoutRate: 0, truncated: false,

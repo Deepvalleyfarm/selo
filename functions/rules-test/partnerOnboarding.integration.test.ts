@@ -311,7 +311,7 @@ describe("17–20. partner dashboard isolation", () => {
     expect(fin.total).toBeGreaterThanOrEqual(6);
     const kit = await call(PO.partner_referralKit, user(U.agent, { orgId: S.orgA }));
     expect(kit.mine.code.startsWith(S.codeA)).toBe(true);
-    expect(kit.link).toBe(`https://mabala-f2d65.web.app/p/${S.codeA}`);
+    expect(kit.link).toBe(`https://selonachipa.com/p/${S.codeA}`);
     await customer(`ag1_${T}`);
     await PO.attachPartner(`ag1_${T}`, { code: kit.mine.code });
     const mine = await call(PO.partner_customers, user(U.agent, { orgId: S.orgA }));

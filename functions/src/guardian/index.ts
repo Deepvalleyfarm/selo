@@ -31,7 +31,7 @@ import {
 
 export const CONFIG_REF = "config/guardian";
 const SECRETS = { secrets: [...SMS_SECRETS, SMS_API_KEY] };
-const base = () => { try { return TRACKING_BASE_URL.value().replace(/\/t\/?$/, ""); } catch { return "https://mabala-f2d65.web.app"; } };
+const base = () => { try { return TRACKING_BASE_URL.value().replace(/\/t\/?$/, ""); } catch { return "https://selonachipa.com"; } };
 const isLL = (v: any) => v && Number.isFinite(Number(v.lat)) && Number.isFinite(Number(v.lng)) && Math.abs(Number(v.lat)) <= 90 && Math.abs(Number(v.lng)) <= 180;
 const dayKey = (ms = Date.now()) => new Date(ms).toISOString().slice(0, 10).replace(/-/g, "");
 const codeHash = (id: string, code: string) => createHash("sha256").update(`selo-guardian:${id}:${code}`).digest("hex");

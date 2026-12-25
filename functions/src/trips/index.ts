@@ -42,7 +42,7 @@ export { ride_availability, ride_demand, admin_ride_demand, admin_ride_areas } f
 export const TRIPS_REF = "config/trips";
 const tref = (id: string) => db.doc(`trips/${id}`);
 const isLL = (v: any) => !!v && Number.isFinite(Number(v.lat)) && Number.isFinite(Number(v.lng)) && Math.abs(Number(v.lat)) <= 90 && Math.abs(Number(v.lng)) <= 180;
-const base = () => { try { return TRACKING_BASE_URL.value().replace(/\/t\/?$/, ""); } catch { return "https://mabala-f2d65.web.app"; } };
+const base = () => { try { return TRACKING_BASE_URL.value().replace(/\/t\/?$/, ""); } catch { return "https://selonachipa.com"; } };
 const shortId = () => `TRP-${randomBytes(4).readUInt32BE(0).toString(36).toUpperCase().padStart(7, "0").slice(0, 7)}`;
 const PAY = { secrets: [...SMS_SECRETS, SMS_API_KEY, LIPILA_API_KEY, MAPS_API_KEY] };
 

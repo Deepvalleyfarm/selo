@@ -289,7 +289,7 @@ export const portal_customerShipments = onCall(async (req) => {
   const { orgId, cid } = await requireCustomer(req);
   const snap = await db.collection("parcels").where("orgId", "==", orgId).where("courier.customerId", "==", cid).orderBy("createdAt", "desc").limit(300).get();
   const { TRACKING_BASE_URL } = await import("../config");
-  const base = (() => { try { return TRACKING_BASE_URL.value(); } catch { return "https://mabala-f2d65.web.app/t/"; } })();
+  const base = (() => { try { return TRACKING_BASE_URL.value(); } catch { return "https://selonachipa.com/t/"; } })();
   return { shipments: snap.docs.map((d) => { const p = d.data(); return { parcelId: d.id, status: p.status, createdAt: ms(p.createdAt), to: p.dropoff?.label || p.dropoff?.neighbourhood,
     receiver: p.receiver?.name, priceNgwee: p.courier?.customerPriceNgwee ?? null, paymentStatus: p.paymentStatus, trackingUrl: p.trackingToken ? `${base}${p.trackingToken}` : null,
     receiptRef: p.paidRef ?? null }; }) };

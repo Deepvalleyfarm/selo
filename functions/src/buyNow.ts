@@ -22,7 +22,7 @@ export const PACKAGE = "selo.Nachipa01";
 const ANDROID_CERT_SHA256 = defineString("ANDROID_CERT_SHA256", { default: "" });
 
 const read = (p: { value(): string }, env: string) => { try { return p.value() || process.env[env] || ""; } catch { return process.env[env] || ""; } };
-export const publicBase = () => { let t = ""; try { t = TRACKING_BASE_URL.value(); } catch { t = process.env.TRACKING_BASE_URL ?? ""; } return (t || "https://mabala-f2d65.web.app/t/").replace(/\/t\/?$/, ""); };
+export const publicBase = () => { let t = ""; try { t = TRACKING_BASE_URL.value(); } catch { t = process.env.TRACKING_BASE_URL ?? ""; } return (t || "https://selonachipa.com/t/").replace(/\/t\/?$/, ""); };
 
 export const buyLink = (base: string, listingId: string, shareId: string) => `${base}/l/${encodeURIComponent(listingId)}?buy=1&s=${encodeURIComponent(shareId)}`;
 export const shareText = (title: string, priceNgwee: number, url: string) =>

@@ -16,7 +16,7 @@ import { notify, requireUser } from "../util";
 import { normaliseCode } from "./core";
 import { C, ensureProfile, growthConfig, growthRoleOf, riskEvent, uidForCode } from "./store";
 
-export const BASE_URL = "https://mabala-f2d65.web.app";
+export const BASE_URL = "https://selonachipa.com";
 export const linkFor = (code: string) => `${BASE_URL}/g/${code}`;
 const PLAY = "https://play.google.com/store/apps/details?id=selo.Nachipa01";
 const hash = (v: string) => createHash("sha256").update(`selo-growth:${v}`).digest("hex").slice(0, 32);

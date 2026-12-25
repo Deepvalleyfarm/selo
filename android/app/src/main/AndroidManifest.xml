@@ -60,7 +60,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Shared listings: selonachipa://listing/{id} and the web preview https://mabala-f2d65.web.app/l/{id} -->
+            <!-- Shared listings: selonachipa://listing/{id} and the web preview https://selonachipa.com/l/{id} (and the older mabala-f2d65.web.app) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -76,6 +76,10 @@
                 <data android:scheme="https" android:host="mabala-f2d65.web.app" android:pathPrefix="/g/" />
                 <!-- Partner referral links: https://mabala-f2d65.web.app/p/{code} -->
                 <data android:scheme="https" android:host="mabala-f2d65.web.app" android:pathPrefix="/p/" />
+                <!-- The same links on the brand domain (selonachipa.com, www redirects to it); the old host above keeps working. -->
+                <data android:scheme="https" android:host="selonachipa.com" android:pathPrefix="/l/" />
+                <data android:scheme="https" android:host="selonachipa.com" android:pathPrefix="/g/" />
+                <data android:scheme="https" android:host="selonachipa.com" android:pathPrefix="/p/" />
             </intent-filter>
             <!-- Seller shares media from WhatsApp into a new listing -->
             <intent-filter>

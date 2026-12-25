@@ -36,7 +36,13 @@ export const SMS_PROVIDER = defineString("SMS_PROVIDER", { default: "beem" }); /
 export const SMS_USERNAME = defineString("SMS_USERNAME", { default: "" });
 export const SMS_SENDER_ID = defineString("SMS_SENDER_ID", { default: "SeloNaChipa" });
 export const SMS_HTTP_URL = defineString("SMS_HTTP_URL", { default: "" });
-export const TRACKING_BASE_URL = defineString("TRACKING_BASE_URL", { default: "https://mabala-f2d65.web.app/t/" });
+/**
+ * The platform's public web address: share links, tracking, receipts, legal pages, partner and Growth links, the open
+ * API. selonachipa.com is the brand domain; the original Firebase address keeps working for links already sent.
+ */
+export const PUBLIC_BASE = "https://selonachipa.com";
+export const LEGACY_HOSTS = ["mabala-f2d65.web.app", "mabala-f2d65.firebaseapp.com"];
+export const TRACKING_BASE_URL = defineString("TRACKING_BASE_URL", { default: `${PUBLIC_BASE}/t/` });
 
 // Non-secret parameters (set in functions/.env.<project>)
 // Production host must be set explicitly in functions/.env.<project> (no default: never fall back to the sandbox).

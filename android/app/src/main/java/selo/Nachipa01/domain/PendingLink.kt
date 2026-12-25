@@ -6,7 +6,7 @@ import java.net.URLDecoder
 /**
  * A shared listing link waiting to be acted on — kept on the phone so it survives log in, sign-up (OTP, wizard) and the
  * app being closed. buy = the link was a WhatsApp "Buy now" link: open checkout for this listing, not just the listing.
- *  - https://mabala-f2d65.web.app/l/{id}?buy=1&s={shareId}  (App Link)
+ *  - https://selonachipa.com/l/{id}?buy=1&s={shareId}  (App Link)
  *  - selonachipa://listing/{id}?buy=1&s={shareId}           (intent link from the web page)
  *  - Play install referrer "listing={id}&s={shareId}&buy=1" (installed from the web page)
  */

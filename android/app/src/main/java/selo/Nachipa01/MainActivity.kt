@@ -134,7 +134,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onStop() { selo.Nachipa01.push.JobAlert.appVisible = false; state.tracker.sessionEnd(); super.onStop() }
 
-    /** selonachipa://listing/{id} or https://mabala-f2d65.web.app/l/{id} */
+    /** selonachipa://listing/{id} or https://selonachipa.com/l/{id} */
 
     private fun sharedMedia(i: Intent?): Uri? {
         if (i?.action != Intent.ACTION_SEND) return null

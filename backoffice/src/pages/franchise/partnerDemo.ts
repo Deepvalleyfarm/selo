@@ -54,7 +54,7 @@ export const partnerDemoFns: Record<string, (d: any) => unknown> = {
     return { ok: true, applicationId: id, status: row.status, flags: [] };
   },
   admin_partnerOnboarding: (d) => ({ org: { id: d.orgId, name: "Copperbelt Territory Partners Ltd", tradingName: "Copperbelt Partners", status: "active", countryCode: "ZM", modules: onb.modules, suspendedModules: onb.suspendedModules,
-      referral: { code: onb.code, display: `${onb.code.slice(0, 3)}-${onb.code.slice(3)}`, link: `https://mabala-f2d65.web.app/p/${onb.code}` } },
+      referral: { code: onb.code, display: `${onb.code.slice(0, 3)}-${onb.code.slice(3)}`, link: `https://selonachipa.com/p/${onb.code}` } },
     moduleHistory: [{ fromMs: now - 8 * DAY, modules: ["restaurants", "logistics"], reason: "Activation", by: "superadmin@selonachipa.zm" }],
     codes: [{ code: onb.code, display: `${onb.code.slice(0, 3)}-${onb.code.slice(3)}`, staffUid: null, status: "active" }, { code: `${onb.code}A4`, display: `${onb.code.slice(0, 3)}-${onb.code.slice(3)}-A4`, staffUid: "agent1", status: "active" }],
     customers: 148, review: [{ uid: "u_rev1", name: "Joseph Tembo", phone: "•••••••••512", role: "RIDER", reason: "shared_device_with_partner_team", createdAtMs: now - DAY }] }),
