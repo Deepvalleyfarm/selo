@@ -276,7 +276,9 @@ const demoMarketWeights: Record<string, number> = {};
 
 export async function callAdmin<T = any>(name: string, data: Record<string, unknown>): Promise<T> {
   if (isDemo) { await new Promise((r) => setTimeout(r, 350)); return (demoFns[name]?.(data) ?? { ok: true }) as T; } // demo stand-ins may throw like the real API
-  const res = await httpsCallable(fns!, name)(data);
+  // Automotive admin calls go through one deployed function (admin_auto_api) on the server.
+  const routed = /^admin_(hire|svc|ev)_|^admin_auto_reconcileAll$/.test(name);
+  const res = routed ? await httpsCallable(fns!, "admin_auto_api")({ fn: name, data }) : await httpsCallable(fns!, name)(data);
   return res.data as T;
 }
 

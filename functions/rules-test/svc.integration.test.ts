@@ -147,3 +147,14 @@ describe("electrification: charging stations and EV-only services", () => {
     await expect(call(V.svc_request, cust, { providerUid: prov, category: "ev_charger_install", mode: "WORKSHOP", description: "Install a 7 kW wallbox" })).rejects.toThrow(/high-voltage/);
   });
 });
+
+describe("automotive router end to end", () => {
+  it("app and back office calls reach the real handlers through auto_api / admin_auto_api", async () => {
+    const R = await import("../src/autoApi");
+    const cats = await (R.auto_api as any).run({ data: { fn: "svc_categories", data: {} }, auth: { uid: cust, token: { role: "BUYER" } }, rawRequest: { ip: "1.1.1.1" } });
+    expect(cats.categories.length).toBeGreaterThan(20);
+    const cfg = await (R.admin_auto_api as any).run({ data: { fn: "admin_svc_config", data: {} }, auth: { uid: "o", token: OPS }, rawRequest: { ip: "1.1.1.1" } });
+    expect(cfg.config.countries.ZM).toBe(true);
+    await expect((R.auto_api as any).run({ data: { fn: "svc_jobs", data: { as: "customer" } } })).rejects.toThrow(/log in/i);
+  });
+});

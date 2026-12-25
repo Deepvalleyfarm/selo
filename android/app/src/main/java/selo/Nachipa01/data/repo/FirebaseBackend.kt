@@ -38,6 +38,8 @@ import com.google.firebase.firestore.SetOptions
  * [BuildConfig.FIRESTORE_DB_ID]. Money, roles, PINs and config are only ever written by
  * Cloud Functions (see /functions); the app reads them through live listeners.
  */
+private val AUTO_ROUTED = Regex("^(hire|svc|ev)_.*")
+
 class FirebaseBackend(app: FirebaseApp) : Backend {
     override val isDemo = false
 
@@ -395,7 +397,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         return call(name, data)
     }
     override suspend fun motion(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
-    override suspend fun auto(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
+    // Car hire, services and EV calls go through one deployed function (auto_api) on the server.
+    override suspend fun auto(name: String, data: Map<String, Any?>): Map<*, *> =
+        if (AUTO_ROUTED.matches(name)) call("auto_api", mapOf("fn" to name, "data" to data)) else call(name, data)
     override suspend fun property(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
     override suspend fun market(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
     override suspend fun uploadPrivate(folder: String, uri: Uri): String {
