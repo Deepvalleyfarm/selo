@@ -134,7 +134,9 @@ service cloud.firestore {
     match /riderAreas/{uid} { allow read: if me(uid) || admin(); allow write: if false; }
     match /cities/{id} { allow read: if true; allow write: if false; match /neighbourhoods/{n} { allow read: if true; allow write: if false; } }
     // shared platform address store: anyone signed in can search and reuse; only the server creates/dedupes
-    match /addresses/{id} { allow read: if signedIn(); allow write: if false; }
+    // Shared address store: holds createdBy / usedBy (who saved which place), so clients never read it;
+    // Cloud Functions (geo.ts, nav/selonav.ts) serve searches through the Admin SDK (security audit M10).
+    match /addresses/{id} { allow read, write: if false; }
     match /geocodeCache/{id} { allow read, write: if false; }
     // ---- Google Maps (v6.5): public store markers, rider positions, server-only caches and metering
     match /stores/{sellerUid} { allow read: if true; allow write: if false; }
