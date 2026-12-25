@@ -4,6 +4,7 @@
  * review, bookings, payment exceptions and an overview. Every change is audited.
  */
 import { FieldValue } from "firebase-admin/firestore";
+import { getStorage } from "firebase-admin/storage";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
 import { db } from "../config";
@@ -13,6 +14,13 @@ import { H, clearHireCache, hireConfig, idOf, isListed, now, operatorPublic, ren
 import { markFleet } from "./market";
 
 const ip = (req: any) => req.rawRequest?.ip;
+/** Short-lived (10 minute) links to uploaded documents for reviewers; documents are never public. */
+async function signDocs(docs: Record<string, string> | undefined) {
+  const bucket = getStorage().bucket();
+  const out: Record<string, string | null> = {};
+  for (const [k, p] of Object.entries(docs ?? {})) out[k] = (await bucket.file(p).getSignedUrl({ action: "read", expires: now() + 10 * 60_000 }).catch(() => [null]))[0];
+  return out;
+}
 
 /* ------------------------------------------------------------------ config */
 
@@ -154,7 +162,7 @@ export const admin_hire_operator = onCall(async (req) => {
   const o = (await H.operator(uid).get()).data();
   if (!o) throw new HttpsError("not-found", "Operator not found.");
   const vs = await H.vehicles().where("ownerUid", "==", uid).limit(200).get();
-  return { operator: { ...o, public: operatorPublic(uid, o) }, vehicles: vs.docs.map((d) => ({ id: d.id, title: `${d.get("year")} ${d.get("make")} ${d.get("model")}`, status: d.get("status"), registration: d.get("registration"), sub: d.get("sub") ?? null })) };
+  return { operator: { ...o, public: operatorPublic(uid, o) }, docLinks: await signDocs(o.docs), vehicles: vs.docs.map((d) => ({ id: d.id, title: `${d.get("year")} ${d.get("make")} ${d.get("model")}`, status: d.get("status"), registration: d.get("registration"), sub: d.get("sub") ?? null })) };
 });
 
 export const admin_hire_operatorDecide = onCall(async (req) => {
@@ -187,6 +195,17 @@ export const admin_hire_vehicles = onCall(async (req) => {
   const t = now();
   return { vehicles: s.docs.map((d) => { const v = d.data(); return { ...vehiclePublic(d.id, v, t), registration: v.registration, status: v.status, sub: v.sub ?? null, listed: isListed(v, t),
     operatorVerified: v.operatorVerified === true, submittedAtMs: v.submittedAtMs ?? null, docs: v.docs ?? {}, vin: v.vin ?? null, ownership: v.ownership }; }) };
+});
+
+export const admin_hire_vehicle = onCall(async (req) => {
+  requireAdmin(req, "compliance", "operations", "support");
+  const id = idOf(req.data?.id, "vehicle");
+  const v = (await H.vehicle(id).get()).data();
+  if (!v) throw new HttpsError("not-found", "Vehicle not found.");
+  const o = (await H.operator(v.ownerUid).get()).data();
+  return { vehicle: { ...vehiclePublic(id, v), registration: v.registration, vin: v.vin ?? null, engineNo: v.engineNo ?? null, ownership: v.ownership, status: v.status,
+    reviewNote: v.reviewNote ?? null, sub: v.sub ?? null, listed: isListed(v), history: v.history ?? [] }, docLinks: await signDocs(v.docs),
+    operator: o ? { uid: v.ownerUid, name: o.businessName || o.contactName, status: o.status, phone: o.phone } : null };
 });
 
 export const admin_hire_vehicleDecide = onCall(async (req) => {
