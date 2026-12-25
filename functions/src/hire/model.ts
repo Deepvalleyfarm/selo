@@ -248,16 +248,18 @@ export interface HireConfig {
   returnGraceMin: number;
   /** Whether the platform booking fee is refunded when a paid booking is cancelled by the customer. */
   bookingFeeRefundable: boolean;
+  /** Days location history is kept after a hire ends. */
+  trackRetentionDays: number;
 }
 export const DEFAULT_HIRE: HireConfig = { countries: {}, confirmHours: 24, quoteHours: 48, payHours: 24, graceDays: 3, maxDays: 120, minLeadMin: 60, maxAheadDays: 180, makerChecker: true,
-  acceptHours: 48, returnGraceMin: 60, bookingFeeRefundable: false };
+  acceptHours: 48, returnGraceMin: 60, bookingFeeRefundable: false, trackRetentionDays: 30 };
 export function mergeHire(raw: any): HireConfig {
   const r = raw ?? {};
   const n = (x: unknown, lo: number, hi: number, d: number) => { const v = Number(x); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
   const countries = Object.fromEntries(Object.entries(r.countries ?? {}).filter(([cc, v]) => /^[A-Z]{2}$/.test(cc) && typeof v === "boolean")) as Record<string, boolean>;
   return { countries, confirmHours: n(r.confirmHours, 1, 168, 24), quoteHours: n(r.quoteHours, 1, 336, 48), payHours: n(r.payHours, 1, 168, 24),
     graceDays: n(r.graceDays, 0, 60, 3), maxDays: n(r.maxDays, 1, 365, 120), minLeadMin: n(r.minLeadMin, 0, 10_080, 60), maxAheadDays: n(r.maxAheadDays, 1, 730, 180),
-    makerChecker: r.makerChecker !== false, acceptHours: n(r.acceptHours, 1, 336, 48), returnGraceMin: n(r.returnGraceMin, 0, 1440, 60), bookingFeeRefundable: r.bookingFeeRefundable === true };
+    makerChecker: r.makerChecker !== false, acceptHours: n(r.acceptHours, 1, 336, 48), returnGraceMin: n(r.returnGraceMin, 0, 1440, 60), bookingFeeRefundable: r.bookingFeeRefundable === true, trackRetentionDays: n(r.trackRetentionDays, 1, 365, 30) };
 }
 
 /** Validate a booking request's dates and choice. */
@@ -451,3 +453,52 @@ export function agreementSections(a: {
       "DRAFT FOR LEGAL REVIEW: this standard agreement has not yet been reviewed by a lawyer."] },
   ];
 }
+
+/* ------------------------------------------------------------------ Phase 3: renter-phone tracking */
+
+export const TRACK_CONSENT_VERSION = "2027-01-v1";
+export type TrackStatus = "NOT_CONSENTED" | "LIVE" | "DELAYED" | "OFFLINE" | "PERMISSION_REVOKED" | "STOPPED";
+export const TRACK_LABEL: Record<TrackStatus, string> = { NOT_CONSENTED: "Tracking not agreed", LIVE: "Live", DELAYED: "Delayed", OFFLINE: "Phone offline",
+  PERMISSION_REVOKED: "Location permission revoked", STOPPED: "Tracking stopped (hire not active)" };
+/**
+ * Honest status from the last point the phone sent: live under 5 minutes, delayed under 30, then offline. A phone can
+ * stop sending for many reasons (switched off, no data, battery saver, permission), so "offline" is never presented
+ * as the car's location being known.
+ */
+export function trackStatus(t: { consent?: boolean; revoked?: boolean; lastTs?: number | null }, active: boolean, nowMs: number): TrackStatus {
+  if (!active) return "STOPPED";
+  if (t.revoked) return "PERMISSION_REVOKED";
+  if (!t.consent) return "NOT_CONSENTED";
+  if (!t.lastTs) return "OFFLINE";
+  const age = nowMs - t.lastTs;
+  return age < 5 * 60_000 ? "LIVE" : age < 30 * 60_000 ? "DELAYED" : "OFFLINE";
+}
+export interface TrackPoint { lat: number; lng: number; ts: number; acc: number | null; speed: number | null; battery: number | null }
+/** Validate an uploaded batch (offline buffer): real coordinates, timestamps within the hire and not in the future, sorted, de-duplicated. */
+export function cleanPoints(raw: unknown, startMs: number, nowMs: number, max = 500): TrackPoint[] {
+  const seen = new Set<number>();
+  const out: TrackPoint[] = [];
+  for (const p of (Array.isArray(raw) ? raw : []).slice(0, max) as any[]) {
+    const lat = Number(p?.lat), lng = Number(p?.lng), ts = Math.round(Number(p?.ts));
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) continue;
+    if (!Number.isFinite(ts) || ts > nowMs + 120_000 || ts < startMs - 12 * 3_600_000 || seen.has(ts)) continue;
+    seen.add(ts);
+    const num = (x: unknown, lo: number, hi: number) => { const n = Number(x); return Number.isFinite(n) && n >= lo && n <= hi ? Math.round(n * 10) / 10 : null; };
+    out.push({ lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, ts, acc: num(p.acc, 0, 10_000), speed: num(p.speed, 0, 120), battery: num(p.battery, 0, 100) });
+  }
+  return out.sort((a, b) => a.ts - b.ts);
+}
+export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
+  const R = 6371, dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+export interface Geofence { lat: number; lng: number; radiusKm: number }
+export function cleanGeofence(v: any): Geofence | null | string {
+  if (v === null || v === undefined || v === "") return null;
+  const lat = Number(v.lat), lng = Number(v.lng), radiusKm = Number(v.radiusKm);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return "Choose the centre of the allowed area.";
+  if (!Number.isFinite(radiusKm) || radiusKm < 1 || radiusKm > 2000) return "The allowed area must be 1 to 2,000 km across from its centre.";
+  return { lat, lng, radiusKm: Math.round(radiusKm) };
+}
+export const outside = (g: Geofence | null | undefined, p: { lat: number; lng: number }) => !!g && distanceKm(g, p) > g.radiusKm;

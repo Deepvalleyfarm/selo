@@ -341,4 +341,5 @@ export const scheduled_hire = onSchedule({ schedule: "every 15 minutes", timeout
   await expireHire();
   await sweepSubscriptions();
   await (await import("./ops")).hireOpsTick();
+  await (await import("./tracking")).purgeTracks();
 });

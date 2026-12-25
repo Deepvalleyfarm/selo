@@ -186,7 +186,9 @@ function Bookings() {
   const [st, setSt] = useState("");
   const { d, err } = useLoad<any>("admin_hire_bookings", { state: st || undefined }, [st]);
   const [open, setOpen] = useState<any>(null);
-  const view = (id: string) => callAdmin("admin_hire_booking", { id }).then(setOpen).catch((e) => alert((e as Error).message));
+  const [loc, setLoc] = useState<any>(null);
+  const view = (id: string) => { setLoc(null); callAdmin("admin_hire_booking", { id }).then(setOpen).catch((e) => alert((e as Error).message)); };
+  const locate = (id: string) => callAdmin("admin_hire_trackView", { id }).then((r: any) => setLoc(r.tracking)).catch((e) => alert((e as Error).message));
   const b = open?.booking;
   return <>
     <Panel title="Bookings" right={<select value={st} onChange={(e) => setSt(e.target.value)}>{["", "PENDING_OPERATOR", "AVAILABILITY_CONFIRMED", "QUOTED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "CANCELLED"].map((s) => <option key={s} value={s}>{s ? words(s) : "all"}</option>)}</select>}>
@@ -199,7 +201,10 @@ function Bookings() {
         { h: "Deadline", r: (r) => r.deadlineMs ? when(r.deadlineMs) : "—" },
         { h: "State", r: (r) => <S s={r.state} /> }]} />}
     </Panel>
-    {b && <Panel title={`Booking ${b.id}`} right={<button className="btn sm out" onClick={() => setOpen(null)}>Close</button>}>
+    {b && <Panel title={`Booking ${b.id}`} right={<div className="row"><button className="btn sm out" onClick={() => locate(b.id)}>Location (audited)</button><button className="btn sm out" onClick={() => setOpen(null)}>Close</button></div>}>
+      {loc && <div className="banner"><div>Location: <b>{loc.label}</b>{loc.lastTs ? ` · last update ${when(loc.lastTs)}` : ""}{loc.outside ? " · outside the allowed area" : ""}
+        {loc.last ? <> · <a href={`https://www.openstreetmap.org/?mlat=${loc.last.lat}&mlon=${loc.last.lng}#map=15/${loc.last.lat}/${loc.last.lng}`} target="_blank" rel="noreferrer">open last point</a> ({loc.path?.length ?? 0} recent points)</> : null}
+        <div className="mute">{loc.note}</div></div></div>}
       <div className="grid2">
         <div><table className="kv"><tbody>
           <tr><td>Vehicle</td><td>{b.vehicleTitle} · {b.categoryName}</td></tr>

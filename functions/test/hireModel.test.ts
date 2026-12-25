@@ -163,3 +163,29 @@ describe("phase 2: inspections, deductions, settlement, cancellation", () => {
     expect(pdf.subarray(-6).toString()).toMatch(/%%EOF/);
   });
 });
+
+import { trackStatus, cleanPoints, cleanGeofence, outside } from "../src/hire/model";
+describe("phase 3: tracking", () => {
+  const N = 1_800_000_000_000;
+  it("status is honest: live < 5 min, delayed < 30 min, then offline; revoked/not agreed/stopped", () => {
+    expect(trackStatus({ consent: true, lastTs: N - 60_000 }, true, N)).toBe("LIVE");
+    expect(trackStatus({ consent: true, lastTs: N - 10 * 60_000 }, true, N)).toBe("DELAYED");
+    expect(trackStatus({ consent: true, lastTs: N - 60 * 60_000 }, true, N)).toBe("OFFLINE");
+    expect(trackStatus({ consent: true }, true, N)).toBe("OFFLINE");
+    expect(trackStatus({ consent: false, revoked: true }, true, N)).toBe("PERMISSION_REVOKED");
+    expect(trackStatus({}, true, N)).toBe("NOT_CONSENTED");
+    expect(trackStatus({ consent: true, lastTs: N }, false, N)).toBe("STOPPED");
+  });
+  it("buffered points keep their times; junk, future and duplicate points are dropped; sorted", () => {
+    const pts = cleanPoints([{ lat: -15.4, lng: 28.3, ts: N - 1000 }, { lat: -15.41, lng: 28.31, ts: N - 5000 }, { lat: 0, lng: 0, ts: N }, { lat: 95, lng: 1, ts: N },
+      { lat: -15.4, lng: 28.3, ts: N + 10 * 60_000 }, { lat: -15.4, lng: 28.3, ts: N - 1000 }], N - 86_400_000, N);
+    expect(pts.map((p) => p.ts)).toEqual([N - 5000, N - 1000]);
+  });
+  it("geofence: validated, and outside is by great-circle distance", () => {
+    expect(cleanGeofence({ lat: -15.4, lng: 28.3, radiusKm: 0 })).toMatch(/1 to 2,000/);
+    const g = cleanGeofence({ lat: -15.4167, lng: 28.2833, radiusKm: 50 }) as any;
+    expect(outside(g, { lat: -15.42, lng: 28.3 })).toBe(false);   // Lusaka
+    expect(outside(g, { lat: -12.97, lng: 28.64 })).toBe(true);   // Ndola, ~270 km
+    expect(outside(null, { lat: 0, lng: 0 })).toBe(false);
+  });
+});

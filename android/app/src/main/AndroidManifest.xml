@@ -110,6 +110,12 @@
             android:stopWithTask="false" />
 
         <service
+            android:name=".push.HireTrackingService"
+            android:exported="false"
+            android:foregroundServiceType="location"
+            android:stopWithTask="false" />
+
+        <service
             android:name=".push.SeloMessagingService"
             android:exported="false">
             <intent-filter>

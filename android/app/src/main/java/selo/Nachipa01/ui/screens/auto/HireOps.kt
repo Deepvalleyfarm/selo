@@ -40,10 +40,12 @@ internal fun HireOpsSection(b: Map<String, Any?>, isOperator: Boolean, act: Act,
             if (state == "AGREEMENT_PENDING") { if (isOperator && b["chauffeur"] != true) DriverDetails(id); AgreementCard(id, act, done) }
         }
         "READY_FOR_COLLECTION" -> {
+            if (!isOperator) TrackingCard(id, false)
             if (isOperator) InspectionForm(id, "pre", null, act, done)
             else { InspectionView(id); PrimaryButton("Confirm inspection and collect the car", loading = act.busy) { act.run("hire_handover", mapOf("id" to id), "The hire has started. Drive safely.", done) } }
         }
         "ACTIVE", "RETURN_OVERDUE" -> {
+            TrackingCard(id, isOperator)
             if (state == "RETURN_OVERDUE") NoteBox(if (isOperator) "The car is overdue. Contact the customer; late charges from the agreement apply." else "Your return is overdue. Return the car or contact the operator; late charges may apply.", Tone.WARN)
             if (isOperator) InspectionForm(id, "post", b["quote"].m()["depositMinor"].n(), act, done) else InspectionView(id)
         }
@@ -253,5 +255,47 @@ fun HireDashboardScreen(onBack: () -> Unit, go: (String) -> Unit) {
             Text("${whenText(r["endMs"])} · ${r["vehicleTitle"].s()} · ${HIRE_STATE[r["state"].s()]}", fontSize = 13.sp, color = if (r["state"] == "RETURN_OVERDUE") Selo.Red else Selo.Ink,
                 modifier = Modifier.clickable { go("hireBooking/${r["id"].s()}") }.padding(vertical = 4.dp)) } }
         OutlineButton("Agreement terms", sub = "Add your own terms for SeloNaChipa to approve") { go("hireOperator") }
+    }
+}
+
+/** Phase 3: location sharing during the hire. The renter agrees (or stops); the operator sees honest status and the last point. */
+@Composable
+private fun TrackingCard(id: String, isOperator: Boolean) {
+    val app = LocalAppState.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val uri = LocalUriHandler.current
+    var tick by remember { mutableIntStateOf(0) }
+    val (d, err, retry) = rememberAuto("hire_trackView", mapOf("id" to id), key = id to tick)
+    val perm = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted.values.any { it }) selo.Nachipa01.push.HireTrackingService.start(ctx, id) else app.fail("Location permission is off. Turn it on in Settings to share your location.")
+    }
+    LaunchedEffect(d) {
+        val t = d?.get("tracking").m()
+        if (!isOperator && t["consent"] == true && t["status"] != "STOPPED" && !selo.Nachipa01.push.HireTrackingService.running) {
+            if (selo.Nachipa01.push.RiderOnlineService.hasLocation(ctx)) selo.Nachipa01.push.HireTrackingService.start(ctx, id)
+        }
+    }
+    SeloCard {
+        H("Location sharing")
+        if (d == null) { Loading(err, retry); return@SeloCard }
+        val t = d["tracking"].m(); val st = t["status"].s()
+        StatusChip(t["label"].s(), when (st) { "LIVE" -> Tone.OK; "DELAYED" -> Tone.WARN; "OFFLINE", "PERMISSION_REVOKED", "NOT_CONSENTED" -> Tone.WARN; else -> Tone.GREY })
+        t["lastTs"]?.let { if (it.n() > 0) KvRow("Last update", whenText(it)) }
+        if (t["outside"] == true) NoteBox("Last reported outside the allowed area.", Tone.WARN)
+        if (isOperator) {
+            t["last"].m().takeIf { it.isNotEmpty() }?.let { p -> TextButton({ uri.openUri("https://www.openstreetmap.org/?mlat=${p["lat"]}&mlon=${p["lng"]}#map=15/${p["lat"]}/${p["lng"]}") }) { Text("Open last point on the map", color = Selo.Red) } }
+            KvRow("Points in the last part of the trip", t["path"].l().size.toString())
+            t["note"]?.s()?.let { Sub(it) }
+        } else {
+            Sub(d["notice"].s())
+            if (t["consent"] == true) OutlineButton("Stop sharing my location") {
+                scope.launch { runCatching { app.backend.auto("hire_trackConsent", mapOf("id" to id, "accept" to false)) }.onSuccess { selo.Nachipa01.push.HireTrackingService.stop(ctx); app.ok("Location sharing stopped. The operator has been told."); tick++ }.onFailure { app.fail(it.message) } }
+            } else PrimaryButton("Agree and share my location") {
+                scope.launch { runCatching { app.backend.auto("hire_trackConsent", mapOf("id" to id, "accept" to true, "version" to d["consentVersion"])) }.onSuccess {
+                    perm.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)); tick++ }.onFailure { app.fail(it.message) } }
+            }
+            OutlineButton("SOS · emergency help", sub = "Opens Guardian: alerts SeloNaChipa and your trusted contacts") { app.navRequest.value = "guardian" }
+        }
     }
 }

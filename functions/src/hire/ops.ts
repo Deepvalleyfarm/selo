@@ -208,6 +208,8 @@ export const hire_handover = onCall(async (req) => {
     if (!pre) throw new HttpsError("failed-precondition", "The operator must record the pick-up inspection first.");
     if (isOperator) throw new HttpsError("permission-denied", "The customer confirms the inspection to collect the car.");
     if (now() < r.startMs - 12 * 3_600_000) throw new HttpsError("failed-precondition", "Pick-up opens 12 hours before the hire starts.");
+    const veh = (await tx.get(H.vehicle(r.vehicleId))).data();
+    if (veh?.trackingRequired === true && r.tracking?.consent !== true) throw new HttpsError("failed-precondition", "This operator requires location sharing during the hire. Turn it on to collect the car.");
     tx.update(priv(id, "pre"), { customerConfirmedAtMs: now(), customerUid: uid });
     move(tx, ref, r, "ACTIVE", uid, { preInspection: { atMs: pre.atMs, confirmed: true }, collectedAtMs: now() });
     return r;

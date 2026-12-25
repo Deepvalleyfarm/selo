@@ -156,3 +156,48 @@ describe("car hire phase 2: disputes, cancellations, automatic acceptance", () =
     await db.doc(`commercialPolicies/cx_${run}`).update({ status: "RETIRED" });
   });
 });
+
+describe("car hire phase 3: tracking on the renter's phone", () => {
+  let T: typeof import("../src/hire/tracking");
+  let id = "";
+  beforeAll(async () => { T = await import("../src/hire/tracking"); });
+  it("nothing is accepted before consent; consent needs the current notice version; then batches (incl. buffered) are stored", async () => {
+    id = await paidBooking("T", -3_600_000);
+    await db.doc(`rentals/${id}`).update({ state: "ACTIVE" });
+    expect(await call(T.hire_track, cust, { id, points: [{ lat: -15.4, lng: 28.3, ts: Date.now() }] })).toMatchObject({ stop: true, status: "NOT_CONSENTED" });
+    await expect(call(T.hire_trackConsent, cust, { id, accept: true, version: "old" })).rejects.toThrow(/current tracking notice/);
+    const v = (await call(T.hire_trackView, cust, { id })).consentVersion;
+    await call(T.hire_trackConsent, cust, { id, accept: true, version: v });
+    const now = Date.now();
+    const r = await call(T.hire_track, cust, { id, points: [{ lat: -15.41, lng: 28.29, ts: now - 20 * 60_000 }, { lat: -15.4, lng: 28.3, ts: now - 1000 }, { lat: 0, lng: 0, ts: now }] });
+    expect(r).toMatchObject({ accepted: 2, status: "LIVE" });
+  });
+  it("the operator sees status, last point and path; the customer sees only their status", async () => {
+    const o = (await call(T.hire_trackView, op, { id })).tracking;
+    expect(o.status).toBe("LIVE"); expect(o.path).toHaveLength(2); expect(o.last.lat).toBe(-15.4);
+    const c = (await call(T.hire_trackView, cust, { id })).tracking;
+    expect(c.path).toBeUndefined(); expect(c.last).toBeUndefined();
+    await expect(call(T.hire_trackView, "stranger", { id })).rejects.toThrow(/not found/);
+  });
+  it("leaving the geofence alerts the operator once an hour", async () => {
+    await call(T.hire_geofenceSet, op, { vehicleId: `veh_${run}`, geofence: { lat: -15.4167, lng: 28.2833, radiusKm: 50 } });
+    await call(T.hire_track, cust, { id, points: [{ lat: -12.97, lng: 28.64, ts: Date.now() }] });
+    const r1 = (await db.doc(`rentals/${id}`).get()).data()!;
+    expect(r1.tracking.outside).toBe(true);
+    const at = r1.tracking.geofenceAlertAtMs;
+    await call(T.hire_track, cust, { id, points: [{ lat: -12.96, lng: 28.65, ts: Date.now() + 1 }] });
+    expect((await db.doc(`rentals/${id}`).get()).get("tracking.geofenceAlertAtMs")).toBe(at);
+    await call(T.hire_geofenceSet, op, { vehicleId: `veh_${run}`, geofence: null });
+  });
+  it("stale data shows as delayed/offline, never live; the customer can stop sharing; it stops when the hire ends; history is purged", async () => {
+    await db.doc(`rentals/${id}`).update({ "tracking.lastTs": Date.now() - 45 * 60_000 });
+    expect((await call(T.hire_trackView, op, { id })).tracking.status).toBe("OFFLINE");
+    await call(T.hire_trackConsent, cust, { id, accept: false });
+    expect((await call(T.hire_trackView, op, { id })).tracking.status).toBe("PERMISSION_REVOKED");
+    expect(await call(T.hire_track, cust, { id, points: [{ lat: -15.4, lng: 28.3, ts: Date.now() }] })).toMatchObject({ stop: true });
+    await db.doc(`rentals/${id}`).update({ state: "COMPLETED", updatedAtMs: Date.now() - 40 * DAY });
+    expect((await call(T.hire_trackView, op, { id })).tracking.status).toBe("STOPPED");
+    await T.purgeTracks();
+    expect((await db.collection(`rentals/${id}/track`).get()).size).toBe(0);
+  });
+});

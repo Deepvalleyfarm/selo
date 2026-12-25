@@ -1,4 +1,4 @@
-# Car Hire & Fleet — Phases 1–2 (marketplace and rental operations)
+# Car Hire & Fleet — Phases 1–3 (marketplace, rental operations, tracking)
 
 Part of the Automotive Ecosystem plan (`docs/AUTOMOTIVE_PLAN.md`). Server: `functions/src/hire/*`. Back office:
 **Car Hire & Fleet** (`backoffice/src/pages/CarHire.tsx`). App: `ui/screens/auto/Hire.kt` (Home → *Car hire*;
@@ -44,6 +44,12 @@ Journal accounts used: `asset:payments_clearing`, `revenue:vehicle_subscription`
 | Disputes | Either side can report a problem; the customer can dispute deductions. Money stays held. Staff decide in **Disputes**: a deduction (settles) or, before pick-up, a refund (cancels). Audited. |
 | Paid cancellation | Before pick-up. Customer: refund minus the cancellation fee (policy, to the operator) and the booking fee unless configured refundable; shown before confirming. Operator: full refund. Days released. |
 | Operator dashboard | Counts by stage, earned, held, deposits held, commission, upcoming pick-ups and returns. |
+
+## Phase 3: tracking on the renter's phone
+
+No GPS hardware. During an active hire only, after the customer agrees to the tracking notice (versioned; `TRACK_CONSENT_VERSION`), the app runs a foreground service with a visible notification and a **Stop** button. It records a point a minute, keeps up to 2,000 points on the phone while offline, and uploads them with their original times (`hire_track`). Status is honest: **live** (< 5 min), **delayed** (< 30 min), **phone offline**, **location permission revoked**, **not agreed**, **stopped** (hire not active) — the last point is always shown with its time, never as the car's current position. The operator sees status, last point and recent path; the customer sees only their status. Operators can set an allowed area per vehicle (centre + radius) and require sharing for collection; leaving the area alerts the operator at most hourly. Stopping sharing notifies the operator. Location history is deleted 30 days (configurable) after the hire. Staff views are audited. SOS opens the existing Guardian SOS.
+
+Limits: a phone can be switched off, left behind, or have location disabled; tracking shows that honestly but can't prevent it. Background location on some phones is restricted by battery savers.
 
 ## Honest limits
 
