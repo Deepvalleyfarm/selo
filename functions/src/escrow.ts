@@ -915,6 +915,14 @@ export const rider_setPresence = onCall(async (req) => {
 export const wallet_lookup = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async (req) => {
   const m = normaliseMsisdn(req.data?.msisdn);
   if (!m) throw new HttpsError("invalid-argument", "Enter a valid wallet number.");
+  // Returns the account holder's name, and works before sign-up, so it is rate-limited per caller and
+  // per IP address: no enumerating names by phone number at SeloNaChipa's Lipila cost (security audit M8).
+  const ip = String(req.rawRequest?.headers?.["x-forwarded-for"] ?? req.rawRequest?.ip ?? "").split(",")[0].trim() || "unknown";
+  const { rateLimited } = await import("./open/gateway");
+  if (await rateLimited(`walletlookup_ip_${ip.replace(/[^\w.:-]/g, "_")}`, 10)
+    || (req.auth?.uid && await rateLimited(`walletlookup_uid_${req.auth.uid}`, 20))) {
+    throw new HttpsError("resource-exhausted", "Too many wallet checks. Wait a minute and try again.");
+  }
   // Never blocks sign-up: when the name can't be checked, the app asks the person to confirm the number instead.
   const r = await lipila.lookupDetailed(m);
   if (r.status !== "found") logger.warn("wallet lookup", { status: r.status, reason: r.reason, attempts: r.attempts });
