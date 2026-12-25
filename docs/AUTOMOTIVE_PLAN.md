@@ -2,7 +2,9 @@
 
 Covers the master brief: Car Hire & Fleet Management, Automotive Services Marketplace, Fleet Electrification and
 Corporate Fleet Services. This is deliverables 1–3 (audit, gap analysis, schema and migration plan) plus the API and
-phase plan. Nothing in this document is built yet; each phase below is built, tested and reported on its own.
+phase plan. Each phase below is built, tested and reported on its own.
+
+**Status:** Phase 1 (Foundation & Car Hire marketplace) built — see `docs/CAR_HIRE.md`. Phases 2–8 not started.
 
 ## 1. What already exists and will be reused
 
