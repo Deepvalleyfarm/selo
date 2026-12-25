@@ -274,6 +274,17 @@ service cloud.firestore {
     match /vehicleThreads/{id=**} { allow read, write: if false; }
     match /vehicleQuotes/{id} { allow read, write: if false; }
     match /vehicleOrders/{id=**} { allow read, write: if false; }
+    // Car hire (Automotive Phase 1): server-only; the app and back office use callables
+    match /hireConfig/{id=**} { allow read, write: if false; }
+    match /autoCategories/{id=**} { allow read, write: if false; }
+    match /commercialPolicies/{id=**} { allow read, write: if false; }
+    match /hireOperators/{id=**} { allow read, write: if false; }
+    match /fleetVehicles/{id=**} { allow read, write: if false; }
+    match /hireRegs/{id=**} { allow read, write: if false; }
+    match /hireSubPayments/{id=**} { allow read, write: if false; }
+    match /rentals/{id=**} { allow read, write: if false; }
+    match /hirePayExceptions/{id=**} { allow read, write: if false; }
+    match /ledger_journal/{id=**} { allow read, write: if false; }
     match /vehicleDisputes/{id} { allow read, write: if false; }
     match /vehicleReviews/{id} { allow read, write: if false; }
     match /vehicleInspections/{id} { allow read, write: if false; }

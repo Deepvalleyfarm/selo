@@ -23,10 +23,12 @@ export type Leg = "delivery_fee" | "sending_fee" | "insurance" | "goods" | "serv
   // Automotive: installments held for a vehicle sale, then released as seller proceeds / commission / platform fee / third-party services
   | "vehicle_payment" | "commission" | "third_party_service" | "excess_refund"
   // Real Estate: purchase payments, a tenant's refundable security deposit (kept apart from rent) and rent
-  | "property_payment" | "security_deposit" | "rent";
+  | "property_payment" | "security_deposit" | "rent"
+  // Car hire: the rental charges and the platform booking fee held from the customer (the deposit uses security_deposit)
+  | "rental_payment" | "booking_fee";
 
 export interface LedgerEntry {
-  kind: OrderKind | "trip" | "carpool" | "vehicle" | "property"; orderId: string; type: LedgerType; leg: Leg; amountNgwee: number;
+  kind: OrderKind | "trip" | "carpool" | "vehicle" | "property" | "hire"; orderId: string; type: LedgerType; leg: Leg; amountNgwee: number;
   party: "escrow" | "rider" | "platform" | "rider_social_fund" | "seller" | "payer" | "courier" | "operator" | "provider";
   partyUid?: string | null; balanceBefore?: number | null; balanceAfter?: number | null;
   override?: boolean; by?: string; ref?: string | null; note?: string | null;
@@ -72,4 +74,36 @@ export function creditSellerInTx(tx: Transaction, orderId: string, o: FirebaseFi
     status: "CREDITED", settlementRef: `sale_${orderId}`,
     note: meta.note, at: FieldValue.serverTimestamp() });
   tx.update(db.doc(`orders/${orderId}`), { sellerPayoutStatus: "CREDITED", sellerCreditedAt: FieldValue.serverTimestamp(), sellerCreditNgwee: amountNgwee });
+}
+
+/* ------------------------------------------------------------------ double-entry journal */
+
+/**
+ * Balanced journal postings inside the Selo Ledger (collection `ledger_journal`). Each posting has lines that debit and
+ * credit named accounts; debits must equal credits or nothing is written. Used alongside the escrow_ledger entries
+ * above (which stay as they are) so every new money movement is also recorded double-entry.
+ *
+ * Account names: `asset:payments_clearing` (money received on the payment rail), `liability:escrow:<module>` (customer
+ * money held), `liability:deposits_held` (refundable deposits, never income), `revenue:<stream>` (platform income),
+ * `liability:payable:<uid>` (owed to an operator or provider).
+ */
+export interface JournalLine { account: string; debitMinor?: number; creditMinor?: number }
+export function journalProblem(lines: JournalLine[]): string | null {
+  if (!lines.length) return "empty posting";
+  let dr = 0, cr = 0;
+  for (const l of lines) {
+    const d = l.debitMinor ?? 0, c = l.creditMinor ?? 0;
+    if (!l.account || !/^[a-z_]+(:[A-Za-z0-9_-]+)*$/.test(l.account)) return `bad account ${l.account}`;
+    if (!Number.isInteger(d) || !Number.isInteger(c) || d < 0 || c < 0 || (d > 0) === (c > 0)) return `line ${l.account} must have one positive debit or credit`;
+    dr += d; cr += c;
+  }
+  return dr === cr ? null : `unbalanced posting: debits ${dr} ≠ credits ${cr}`;
+}
+/** Write one balanced posting. `key` makes it idempotent (the same key is never posted twice: tx.create fails). */
+export function postJournal(tx: Transaction, p: { key: string; category: string; currency: string; ref: string; lines: JournalLine[]; meta?: Record<string, unknown> }) {
+  const bad = journalProblem(p.lines.filter((l) => (l.debitMinor ?? 0) > 0 || (l.creditMinor ?? 0) > 0));
+  if (bad) throw new Error(`journal ${p.key}: ${bad}`);
+  tx.create(db.doc(`ledger_journal/${p.key}`), { category: p.category, currency: p.currency, ref: p.ref, meta: p.meta ?? null,
+    lines: p.lines.filter((l) => (l.debitMinor ?? 0) > 0 || (l.creditMinor ?? 0) > 0).map((l) => ({ account: l.account, debitMinor: l.debitMinor ?? 0, creditMinor: l.creditMinor ?? 0 })),
+    accounts: [...new Set(p.lines.map((l) => l.account))], atMs: Date.now(), at: FieldValue.serverTimestamp() });
 }

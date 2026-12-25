@@ -1,0 +1,328 @@
+/**
+ * SeloNaChipa Car Hire & Fleet — pure rules (no I/O), unit-tested. Phase 1: categories, commercial policies, operator
+ * and vehicle states, per-vehicle subscriptions, availability day keys, the booking state machine, quotations and the
+ * commission preview. Amounts are integer minor units of the country's currency (ngwee for ZMW).
+ *
+ * Nothing here holds a price: every subscription price, commission and fee comes from a commercial policy a Super Admin
+ * set (and, with maker-checker on, a second admin approved). Operators set their own rental rates.
+ */
+
+/* ------------------------------------------------------------------ categories */
+
+/** Suggested category names for a new country (no prices). Super Admin adds, renames, hides and orders them. */
+export const SUGGESTED_CATEGORIES = ["Small car", "Sedan", "SUV", "4x4", "Luxury", "Executive", "Pickup", "Van / minibus", "Truck"];
+export interface Category { id: string; name: string; active: boolean; sort: number }
+export function cleanCategory(v: any): { name: string; active: boolean; sort: number } | string {
+  const name = String(v?.name ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
+  if (name.length < 2) return "Give the category a name.";
+  const sort = Number.isFinite(Number(v?.sort)) ? Math.max(0, Math.min(999, Math.round(Number(v.sort)))) : 100;
+  return { name, active: v?.active !== false, sort };
+}
+export const categoryId = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "category";
+
+/* ------------------------------------------------------------------ commercial policies */
+
+/**
+ * Revenue streams a policy can price. Phase 1 uses the first three; the rest are configurable now and used by later
+ * phases (featured listings, cancellations, services, charging, corporate, referrals…).
+ */
+export const STREAMS = ["vehicle_subscription", "rental_commission", "booking_fee", "featured_listing", "cancellation_fee",
+  "delivery_collection_fee", "corporate_booking_fee", "service_commission", "provider_subscription", "charging_commission",
+  "installation_referral_fee", "referral_commission"] as const;
+export type Stream = (typeof STREAMS)[number];
+export const STREAM_LABEL: Record<Stream, string> = {
+  vehicle_subscription: "Vehicle subscription", rental_commission: "Rental commission", booking_fee: "Booking fee", featured_listing: "Featured listing",
+  cancellation_fee: "Cancellation fee", delivery_collection_fee: "Delivery & collection fee", corporate_booking_fee: "Corporate booking fee",
+  service_commission: "Automotive service commission", provider_subscription: "Provider subscription", charging_commission: "Charging commission",
+  installation_referral_fee: "Installation referral fee", referral_commission: "Referral commission",
+};
+/** Billing periods for subscriptions and rental units for commissions. */
+export const SUB_PERIODS = ["MONTHLY", "QUARTERLY", "ANNUAL"] as const;
+export type SubPeriod = (typeof SUB_PERIODS)[number];
+export const PERIOD_MONTHS: Record<SubPeriod, number> = { MONTHLY: 1, QUARTERLY: 3, ANNUAL: 12 };
+export const RENTAL_UNITS = ["HOUR", "DAY", "WEEK", "MONTH"] as const;
+export type RentalUnit = (typeof RENTAL_UNITS)[number];
+export const UNIT_MS: Record<RentalUnit, number> = { HOUR: 3_600_000, DAY: 86_400_000, WEEK: 7 * 86_400_000, MONTH: 30 * 86_400_000 };
+
+export const POLICY_STATUSES = ["DRAFT", "PENDING_APPROVAL", "ACTIVE", "RETIRED", "REJECTED"] as const;
+export type PolicyStatus = (typeof POLICY_STATUSES)[number];
+export interface Policy {
+  id: string; stream: Stream; countryCode: string; currency: string; categoryId: string | null;
+  /** SubPeriod for vehicle_subscription, RentalUnit for rental_commission, else null. */
+  period: string | null;
+  fixedMinor: number; pct: number; minMinor: number | null; maxMinor: number | null;
+  effectiveFromMs: number; effectiveToMs: number | null; status: PolicyStatus; version: number;
+  createdBy?: string; approvedBy?: string | null; note?: string | null;
+}
+
+/** Validate a draft policy from the back office. Returns the cleaned fields or a problem. */
+export function cleanPolicy(v: any, nowMs: number): Omit<Policy, "id" | "status" | "version"> | string {
+  const stream = String(v?.stream ?? "") as Stream;
+  if (!(STREAMS as readonly string[]).includes(stream)) return "Choose what this price is for.";
+  const cc = String(v?.countryCode ?? "").toUpperCase();
+  if (!/^[A-Z]{2}$/.test(cc)) return "Choose the country.";
+  const currency = String(v?.currency ?? "").toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) return "Choose the currency.";
+  const period = v?.period ? String(v.period).toUpperCase() : null;
+  if (stream === "vehicle_subscription" && !(SUB_PERIODS as readonly string[]).includes(period ?? "")) return "Choose monthly, quarterly or annual.";
+  if (stream === "rental_commission" && period && !(RENTAL_UNITS as readonly string[]).includes(period)) return "Choose hourly, daily, weekly or monthly rentals (or all).";
+  const int = (x: unknown) => (x === null || x === undefined || x === "" ? null : Math.round(Number(x)));
+  const fixedMinor = int(v?.fixedMinor) ?? 0, pct = Number(v?.pct ?? 0);
+  if (!Number.isFinite(fixedMinor) || fixedMinor < 0 || fixedMinor > 1e10) return "The fixed amount must be zero or more.";
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) return "The percentage must be between 0 and 100.";
+  if (stream === "vehicle_subscription" && (pct > 0 || fixedMinor <= 0)) return "A subscription is a fixed price above zero.";
+  if (fixedMinor === 0 && pct === 0) return "Enter a fixed amount, a percentage, or both.";
+  const minMinor = int(v?.minMinor), maxMinor = int(v?.maxMinor);
+  if (minMinor !== null && (!Number.isFinite(minMinor) || minMinor < 0)) return "The minimum must be zero or more.";
+  if (maxMinor !== null && (!Number.isFinite(maxMinor) || maxMinor <= 0)) return "The maximum must be above zero.";
+  if (minMinor !== null && maxMinor !== null && minMinor > maxMinor) return "The minimum can't be above the maximum.";
+  const effectiveFromMs = int(v?.effectiveFromMs) ?? nowMs;
+  const effectiveToMs = int(v?.effectiveToMs);
+  if (effectiveToMs !== null && effectiveToMs <= effectiveFromMs) return "The end date must be after the start date.";
+  const categoryId = v?.categoryId ? String(v.categoryId).slice(0, 40) : null;
+  return { stream, countryCode: cc, currency, categoryId, period, fixedMinor, pct: Math.round(pct * 100) / 100, minMinor, maxMinor,
+    effectiveFromMs, effectiveToMs, note: v?.note ? String(v.note).slice(0, 200) : null };
+}
+
+/**
+ * The policy in force for a stream: ACTIVE, in its date window, same country (and currency), the most specific match
+ * (category + period, then category, then period, then generic); among equals the latest start wins.
+ */
+export function resolvePolicy(list: Policy[], q: { stream: Stream; countryCode: string; currency: string; categoryId?: string | null; period?: string | null }, atMs: number): Policy | null {
+  const fits = list.filter((p) => p.stream === q.stream && p.status === "ACTIVE" && p.countryCode === q.countryCode && p.currency === q.currency
+    && p.effectiveFromMs <= atMs && (p.effectiveToMs == null || atMs < p.effectiveToMs)
+    && (p.categoryId == null || p.categoryId === (q.categoryId ?? null)) && (p.period == null || p.period === (q.period ?? null)));
+  const score = (p: Policy) => (p.categoryId ? 2 : 0) + (p.period ? 1 : 0);
+  return fits.sort((a, b) => score(b) - score(a) || b.effectiveFromMs - a.effectiveFromMs || b.version - a.version)[0] ?? null;
+}
+
+/** Amount a policy charges on a base amount: fixed + base × pct, then the min/max caps. */
+export function applyPolicy(p: Pick<Policy, "fixedMinor" | "pct" | "minMinor" | "maxMinor">, baseMinor: number): number {
+  let a = p.fixedMinor + Math.round((Math.max(0, baseMinor) * p.pct) / 100);
+  if (p.minMinor != null) a = Math.max(a, p.minMinor);
+  if (p.maxMinor != null) a = Math.min(a, p.maxMinor);
+  return Math.max(0, a);
+}
+
+/** Maker-checker: may this admin activate this policy? */
+export function approvalProblem(p: { status: PolicyStatus; createdBy?: string }, approverUid: string, makerChecker: boolean): string | null {
+  if (p.status !== "PENDING_APPROVAL") return "Only a policy waiting for approval can be approved.";
+  if (makerChecker && p.createdBy === approverUid) return "A second admin must approve this (maker-checker).";
+  return null;
+}
+
+/* ------------------------------------------------------------------ operators and vehicles */
+
+export const OPERATOR_KINDS = ["INDIVIDUAL", "COMPANY"] as const;
+export type OperatorKind = (typeof OPERATOR_KINDS)[number];
+export const OPERATOR_STATUSES = ["DRAFT", "PENDING", "UNDER_REVIEW", "VERIFIED", "REJECTED", "SUSPENDED"] as const;
+export type OperatorStatus = (typeof OPERATOR_STATUSES)[number];
+/** Documents an operator must upload before submitting (staff review them; an upload is never "verified" by itself). */
+export const OPERATOR_DOCS: Record<OperatorKind, string[]> = { INDIVIDUAL: ["idFront", "idBack", "proofOfAddress"], COMPANY: ["idFront", "idBack", "registration", "proofOfAddress"] };
+
+export const VEHICLE_STATUSES = ["DRAFT", "PENDING_REVIEW", "APPROVED", "REJECTED", "PAUSED", "MAINTENANCE", "SUSPENDED"] as const;
+export type VehicleStatus = (typeof VEHICLE_STATUSES)[number];
+export const FUELS = ["Petrol", "Diesel", "Hybrid", "Plug-in hybrid", "Electric", "Gas"] as const;
+export const TRANSMISSIONS = ["Automatic", "Manual"] as const;
+export const VEHICLE_DOCS = ["ownership", "insurance", "fitness"] as const;
+/** Ownership basis: owns it, or is authorised by the owner to rent it out (authority letter required). */
+export const OWNERSHIP = ["OWNER", "AUTHORISED"] as const;
+
+export interface Rates { HOUR?: number; DAY?: number; WEEK?: number; MONTH?: number }
+export function cleanRates(v: any): Rates | string {
+  const out: Rates = {};
+  for (const u of RENTAL_UNITS) {
+    const x = v?.[u];
+    if (x === undefined || x === null || x === "") continue;
+    const n = Math.round(Number(x));
+    if (!Number.isFinite(n) || n <= 0 || n > 1e10) return `Check the ${u.toLowerCase()} rate.`;
+    out[u] = n;
+  }
+  return Object.keys(out).length ? out : "Set at least one rental rate (hourly, daily, weekly or monthly).";
+}
+/** Registration numbers compared without spaces or dashes, upper case. */
+export const regKey = (cc: string, reg: string) => `${cc}_${String(reg).toUpperCase().replace(/[^A-Z0-9]/g, "")}`;
+
+/**
+ * Can this vehicle take new bookings? Approved and not paused or under maintenance, the operator verified, the
+ * subscription ACTIVE (expired or unpaid → no new bookings; existing paid rentals are never affected), car hire on in the country.
+ */
+export function bookableProblem(v: { status?: string } | undefined, op: { status?: string } | undefined, sub: { status?: string; untilMs?: number | null } | undefined, countryOn: boolean, nowMs: number): string | null {
+  if (!countryOn) return "Car hire isn't available in this country yet.";
+  if (!v || v.status !== "APPROVED") return v?.status === "MAINTENANCE" ? "This vehicle is under maintenance." : "This vehicle isn't available for hire.";
+  if (!op || op.status !== "VERIFIED") return "This operator isn't verified.";
+  if (!sub || sub.status !== "ACTIVE" || !sub.untilMs || sub.untilMs <= nowMs) return "This vehicle's listing subscription isn't active.";
+  return null;
+}
+
+/* ------------------------------------------------------------------ subscriptions */
+
+export const SUB_STATUSES = ["NONE", "PAYMENT_PENDING", "ACTIVE", "GRACE", "EXPIRED", "SUSPENDED"] as const;
+export type SubStatus = (typeof SUB_STATUSES)[number];
+/** Add calendar months in UTC, clamping to the month's last day (31 Jan + 1 month → 28/29 Feb). */
+export function addMonths(ms: number, months: number): number {
+  const d = new Date(ms), day = d.getUTCDate();
+  const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, 1, d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()));
+  const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  t.setUTCDate(Math.min(day, last));
+  return t.getTime();
+}
+/** A paid period starts now, or at the current expiry when renewing early. */
+export function subscriptionWindow(current: { untilMs?: number | null } | undefined, period: SubPeriod, nowMs: number) {
+  const startMs = current?.untilMs && current.untilMs > nowMs ? current.untilMs : nowMs;
+  return { startMs, untilMs: addMonths(startMs, PERIOD_MONTHS[period]) };
+}
+/** Lifecycle at a point in time: ACTIVE → GRACE (graceDays after expiry, still no new bookings) → EXPIRED. */
+export function subscriptionStatusAt(s: { status?: string; untilMs?: number | null }, graceDays: number, nowMs: number): SubStatus {
+  if (s.status === "SUSPENDED" || s.status === "PAYMENT_PENDING" || s.status === "NONE") return s.status as SubStatus;
+  if (!s.untilMs) return "NONE";
+  if (nowMs < s.untilMs) return "ACTIVE";
+  return nowMs < s.untilMs + graceDays * 86_400_000 ? "GRACE" : "EXPIRED";
+}
+
+/* ------------------------------------------------------------------ availability */
+
+/** Local calendar day "YYYYMMDD" in the country's time zone (Zambia: Africa/Lusaka). */
+export function dayKey(ms: number, timeZone = "Africa/Lusaka"): string {
+  const p = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+  return p.replace(/-/g, "");
+}
+/** Every local day a rental touches (start inclusive, end exclusive, at least one). Day-level locking: an hourly hire holds the day. */
+export function daysBetween(startMs: number, endMs: number, timeZone = "Africa/Lusaka"): string[] {
+  const out: string[] = [];
+  for (let t = startMs; t < endMs; t += 3_600_000) { const k = dayKey(t, timeZone); if (out[out.length - 1] !== k) out.push(k); }
+  const last = dayKey(endMs - 1, timeZone);
+  if (out[out.length - 1] !== last) out.push(last);
+  return out.length ? out : [dayKey(startMs, timeZone)];
+}
+
+/* ------------------------------------------------------------------ bookings */
+
+export const BOOKING_STATES = ["PENDING_OPERATOR", "AVAILABILITY_CONFIRMED", "QUOTED", "AWAITING_PAYMENT", "PAYMENT_CONFIRMED", "AGREEMENT_PENDING",
+  "READY_FOR_COLLECTION", "ACTIVE", "RETURN_OVERDUE", "RETURN_INSPECTION", "COMPLETED", "DISPUTED", "CANCELLED"] as const;
+export type BookingState = (typeof BOOKING_STATES)[number];
+export const BOOKING_LABEL: Record<BookingState, string> = {
+  PENDING_OPERATOR: "Waiting for the operator to confirm", AVAILABILITY_CONFIRMED: "Available · quotation coming", QUOTED: "Quotation ready",
+  AWAITING_PAYMENT: "Awaiting payment", PAYMENT_CONFIRMED: "Paid", AGREEMENT_PENDING: "Rental agreement pending", READY_FOR_COLLECTION: "Ready for collection",
+  ACTIVE: "On hire", RETURN_OVERDUE: "Return overdue", RETURN_INSPECTION: "Return inspection", COMPLETED: "Completed", DISPUTED: "In dispute", CANCELLED: "Cancelled",
+};
+const NEXT: Record<BookingState, BookingState[]> = {
+  PENDING_OPERATOR: ["AVAILABILITY_CONFIRMED", "QUOTED", "CANCELLED"],
+  AVAILABILITY_CONFIRMED: ["QUOTED", "CANCELLED"],
+  QUOTED: ["QUOTED", "AWAITING_PAYMENT", "CANCELLED"],
+  AWAITING_PAYMENT: ["PAYMENT_CONFIRMED", "CANCELLED"],
+  PAYMENT_CONFIRMED: ["AGREEMENT_PENDING", "DISPUTED"],
+  AGREEMENT_PENDING: ["READY_FOR_COLLECTION", "DISPUTED", "CANCELLED"],
+  READY_FOR_COLLECTION: ["ACTIVE", "DISPUTED", "CANCELLED"],
+  ACTIVE: ["RETURN_OVERDUE", "RETURN_INSPECTION", "DISPUTED"],
+  RETURN_OVERDUE: ["RETURN_INSPECTION", "DISPUTED"],
+  RETURN_INSPECTION: ["COMPLETED", "DISPUTED"],
+  COMPLETED: ["DISPUTED"], DISPUTED: ["COMPLETED", "CANCELLED"], CANCELLED: [],
+};
+export const canMove = (from: BookingState, to: BookingState) => NEXT[from]?.includes(to) ?? false;
+/** States where the vehicle is held for the customer and the money (if paid) is protected: never auto-cancelled or released. */
+export const PROTECTED: BookingState[] = ["PAYMENT_CONFIRMED", "AGREEMENT_PENDING", "READY_FOR_COLLECTION", "ACTIVE", "RETURN_OVERDUE", "RETURN_INSPECTION", "DISPUTED"];
+/** States still holding days on the calendar. */
+export const HOLDING: BookingState[] = ["PENDING_OPERATOR", "AVAILABILITY_CONFIRMED", "QUOTED", "AWAITING_PAYMENT", ...PROTECTED];
+
+export interface HireConfig {
+  /** Car hire on per country (default off). */
+  countries: Record<string, boolean>;
+  /** Hours the operator has to confirm availability (brief: 24). */
+  confirmHours: number;
+  /** Hours a quotation stays valid for the customer to accept. */
+  quoteHours: number;
+  /** Hours the customer has to pay once they accept (pay later), unless the operator sets a shorter time on the vehicle. */
+  payHours: number;
+  /** Subscription grace after expiry (no new bookings during grace). */
+  graceDays: number;
+  /** Longest single booking (days); longer leases are Phase 7 contracts. */
+  maxDays: number;
+  /** Earliest start (minutes from now) and furthest start (days ahead). */
+  minLeadMin: number; maxAheadDays: number;
+  /** Two admins for activating a commercial policy. */
+  makerChecker: boolean;
+}
+export const DEFAULT_HIRE: HireConfig = { countries: {}, confirmHours: 24, quoteHours: 48, payHours: 24, graceDays: 3, maxDays: 120, minLeadMin: 60, maxAheadDays: 180, makerChecker: true };
+export function mergeHire(raw: any): HireConfig {
+  const r = raw ?? {};
+  const n = (x: unknown, lo: number, hi: number, d: number) => { const v = Number(x); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+  const countries = Object.fromEntries(Object.entries(r.countries ?? {}).filter(([cc, v]) => /^[A-Z]{2}$/.test(cc) && typeof v === "boolean")) as Record<string, boolean>;
+  return { countries, confirmHours: n(r.confirmHours, 1, 168, 24), quoteHours: n(r.quoteHours, 1, 336, 48), payHours: n(r.payHours, 1, 168, 24),
+    graceDays: n(r.graceDays, 0, 60, 3), maxDays: n(r.maxDays, 1, 365, 120), minLeadMin: n(r.minLeadMin, 0, 10_080, 60), maxAheadDays: n(r.maxAheadDays, 1, 730, 180),
+    makerChecker: r.makerChecker !== false };
+}
+
+/** Validate a booking request's dates and choice. */
+export function requestProblem(q: { startMs: number; endMs: number; unit: RentalUnit }, rates: Rates, c: HireConfig, nowMs: number): string | null {
+  if (!Number.isFinite(q.startMs) || !Number.isFinite(q.endMs) || q.endMs <= q.startMs) return "Choose when the hire starts and ends.";
+  if (q.startMs < nowMs + c.minLeadMin * 60_000) return `The hire must start at least ${c.minLeadMin} minutes from now.`;
+  if (q.startMs > nowMs + c.maxAheadDays * 86_400_000) return `Bookings open up to ${c.maxAheadDays} days ahead.`;
+  if (q.endMs - q.startMs > c.maxDays * 86_400_000) return `A single booking can be up to ${c.maxDays} days. For longer leases, contact the operator.`;
+  if (!(RENTAL_UNITS as readonly string[]).includes(q.unit)) return "Choose hourly, daily, weekly or monthly.";
+  if (!rates[q.unit]) return `This vehicle isn't offered ${q.unit === "HOUR" ? "by the hour" : q.unit.toLowerCase() + "ly"}.`;
+  return null;
+}
+/** Units billed: duration ÷ unit length, rounded up (at least one). */
+export const unitsFor = (startMs: number, endMs: number, unit: RentalUnit) => Math.max(1, Math.ceil((endMs - startMs) / UNIT_MS[unit]));
+
+/** What an operator may add to a quotation (all checked server-side). */
+export interface QuoteInput {
+  chauffeurMinor?: number; outOfTownMinor?: number; deliveryMinor?: number; additionalDriverMinor?: number; discountMinor?: number;
+  extras?: { label: string; amountMinor: number }[]; taxPct?: number; depositMinor?: number;
+  mileageKmPerDay?: number | null; excessPerKmMinor?: number | null; lateReturnPerHourMinor?: number | null; note?: string;
+}
+export interface Quote {
+  unit: RentalUnit; units: number; rateMinor: number; baseMinor: number;
+  lines: { key: string; label: string; amountMinor: number }[]; discountMinor: number; subtotalMinor: number; taxPct: number; taxMinor: number;
+  rentalTotalMinor: number; bookingFeeMinor: number; depositMinor: number; payableMinor: number;
+  commissionPreviewMinor: number; operatorNetPreviewMinor: number;
+  terms: { mileageKmPerDay: number | null; excessPerKmMinor: number | null; lateReturnPerHourMinor: number | null };
+  bookingFeePolicy: { id: string; version: number } | null; commissionPolicy: { id: string; version: number } | null;
+  note: string | null;
+}
+const amt = (x: unknown, max = 1e10) => { const n = Math.round(Number(x ?? 0)); return Number.isFinite(n) && n >= 0 && n <= max ? n : NaN; };
+
+/**
+ * Build the quotation on the server: operator's own rate × units + the operator's extras − discount, tax, then the
+ * platform booking fee (policy, paid by the customer) and the refundable deposit (kept apart, never income). The
+ * commission (policy, deducted from the operator on completion) is previewed here and recorded on completion.
+ */
+export function buildQuote(b: { startMs: number; endMs: number; unit: RentalUnit }, rates: Rates, input: QuoteInput,
+  bookingFee: Policy | null, commission: Policy | null): Quote | string {
+  const rate = rates[b.unit];
+  if (!rate) return "This vehicle has no rate for that rental type.";
+  const units = unitsFor(b.startMs, b.endMs, b.unit);
+  const baseMinor = units * rate;
+  const lines: Quote["lines"] = [];
+  const add = (key: string, label: string, x: unknown) => { const n = amt(x); if (Number.isNaN(n)) return `Check the ${label.toLowerCase()}.`; if (n > 0) lines.push({ key, label, amountMinor: n }); return null; };
+  for (const [k, l, v] of [["chauffeur", "Chauffeur", input.chauffeurMinor], ["out_of_town", "Out-of-town charge", input.outOfTownMinor],
+    ["delivery", "Delivery & collection", input.deliveryMinor], ["additional_driver", "Additional driver", input.additionalDriverMinor]] as const) {
+    const p = add(k, l, v); if (p) return p;
+  }
+  for (const e of (input.extras ?? []).slice(0, 10)) {
+    const label = String(e?.label ?? "").trim().slice(0, 40);
+    if (!label) return "Give each extra a name.";
+    const p = add("extra", label, e?.amountMinor); if (p) return p;
+  }
+  const discountMinor = amt(input.discountMinor);
+  if (Number.isNaN(discountMinor)) return "Check the discount.";
+  const gross = baseMinor + lines.reduce((s, l) => s + l.amountMinor, 0);
+  if (discountMinor > gross) return "The discount can't be more than the hire charges.";
+  const subtotalMinor = gross - discountMinor;
+  const taxPct = Number(input.taxPct ?? 0);
+  if (!Number.isFinite(taxPct) || taxPct < 0 || taxPct > 50) return "Tax must be between 0% and 50%.";
+  const taxMinor = Math.round((subtotalMinor * taxPct) / 100);
+  const rentalTotalMinor = subtotalMinor + taxMinor;
+  const depositMinor = amt(input.depositMinor);
+  if (Number.isNaN(depositMinor)) return "Check the deposit.";
+  const bookingFeeMinor = bookingFee ? applyPolicy(bookingFee, rentalTotalMinor) : 0;
+  const commissionPreviewMinor = commission ? Math.min(rentalTotalMinor, applyPolicy(commission, rentalTotalMinor)) : 0;
+  const opt = (x: unknown, max: number) => (x === null || x === undefined || x === "" ? null : (() => { const n = Math.round(Number(x)); return Number.isFinite(n) && n >= 0 && n <= max ? n : null; })());
+  return { unit: b.unit, units, rateMinor: rate, baseMinor, lines, discountMinor, subtotalMinor, taxPct: Math.round(taxPct * 100) / 100, taxMinor, rentalTotalMinor,
+    bookingFeeMinor, depositMinor, payableMinor: rentalTotalMinor + bookingFeeMinor + depositMinor, commissionPreviewMinor,
+    operatorNetPreviewMinor: rentalTotalMinor - commissionPreviewMinor,
+    terms: { mileageKmPerDay: opt(input.mileageKmPerDay, 10_000), excessPerKmMinor: opt(input.excessPerKmMinor, 1e8), lateReturnPerHourMinor: opt(input.lateReturnPerHourMinor, 1e9) },
+    bookingFeePolicy: bookingFee ? { id: bookingFee.id, version: bookingFee.version } : null, commissionPolicy: commission ? { id: commission.id, version: commission.version } : null,
+    note: input.note ? String(input.note).slice(0, 500) : null };
+}
