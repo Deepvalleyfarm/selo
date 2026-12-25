@@ -22,6 +22,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - name: Refuse Storage deploys (bucket shared with Mabala)
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          if echo ",$ONLY," | grep -qiE ',[[:space:]]*storage([:,]|$)'; then
+            echo "::error::Storage rules are deployed from the Mabala repository only (the default bucket is shared)."; exit 1
+          fi
       - name: Install and build functions
         working-directory: functions
         run: npm ci && npm run build && npm test
