@@ -53,6 +53,14 @@ export const hire_request = onCall(async (req) => {
   const u = us.data() ?? {};
   const open = await H.rentals().where("customerUid", "==", uid).where("state", "in", ["PENDING_OPERATOR", "AVAILABILITY_CONFIRMED", "QUOTED", "AWAITING_PAYMENT"]).limit(MAX_OPEN_REQUESTS + 1).get();
   if (open.size >= MAX_OPEN_REQUESTS) throw new HttpsError("resource-exhausted", `You have ${open.size} open hire requests. Finish or cancel one first.`);
+  let corporate: Record<string, unknown> | null = null;
+  if (d.corporateId) {
+    const cid = idOf(d.corporateId, "company");
+    const c = (await db.doc(`hireCorporates/${cid}`).get()).data();
+    const isMember = c && (c.ownerUid === uid || (c.members ?? []).some((m: any) => m.uid === uid && m.active !== false));
+    if (!isMember) throw new HttpsError("permission-denied", "You're not a member of this company account.");
+    corporate = { id: cid, name: c!.name, bookerUid: uid, approval: null };
+  }
   const id = newId("HR");
   const res = await db.runTransaction(async (tx) => {
     const vs = await tx.get(H.vehicle(vehicleId));
@@ -79,7 +87,7 @@ export const hire_request = onCall(async (req) => {
       operatorUid: v.ownerUid, operatorName: op?.businessName || op?.contactName || "Operator", operatorPhone: op?.phone ?? null,
       customerUid: uid, customerName: String(u.fullName ?? "Customer"), customerPhone: String(u.msisdn ?? ""), countryCode: v.countryCode, currency: v.currency, timeZone,
       startMs, endMs, unit, days, chauffeur: d.chauffeur === true, delivery: d.delivery ? { address: text(d.delivery.address, 200) } : null, note: text(d.note ?? "", 500) || null,
-      estimateMinor, rates: v.rates, depositDefaultMinor: v.depositMinor ?? 0, deadlineMs, confirmByMs: deadlineMs, quote: null, quoteVersion: 0, payment: null,
+      estimateMinor, rates: v.rates, depositDefaultMinor: v.depositMinor ?? 0, deadlineMs, confirmByMs: deadlineMs, quote: null, quoteVersion: 0, payment: null, corporate,
       createdAtMs: t, updatedAtMs: t,
     });
     timeline(tx, id, "REQUESTED", uid);
@@ -128,7 +136,8 @@ export const hire_quote = onCall(async (req) => {
   const input = (req.data?.quote ?? {}) as QuoteInput;
   const c = await hireConfig();
   const r0 = (await operatorRental(uid, id)).r;
-  const [fee, com] = await Promise.all([policyFor("booking_fee", r0.countryCode, r0.currency, r0.categoryId, null, now(), true),
+  const [fee, com] = await Promise.all([policyFor(r0.corporate ? "corporate_booking_fee" : "booking_fee", r0.countryCode, r0.currency, r0.categoryId, null, now(), true)
+      .then(async (p) => p ?? (r0.corporate ? policyFor("booking_fee", r0.countryCode, r0.currency, r0.categoryId, null, now(), true) : null)),
     policyFor("rental_commission", r0.countryCode, r0.currency, r0.categoryId, r0.unit, now(), true)]);
   const out = await db.runTransaction(async (tx) => {
     const { ref, r } = await operatorRental(uid, id, tx);
@@ -166,6 +175,15 @@ export const hire_accept = onCall(async (req) => {
   const id = idOf(req.data?.id, "booking");
   const version = Math.round(Number(req.data?.version));
   const c = await hireConfig();
+  const pre = (await H.rental(id).get()).data();
+  let approval: Record<string, unknown> | null = null;
+  if (pre?.corporate && pre.quote) {
+    const { memberSpend, needsApproval } = await import("./corporate");
+    const corp = (await db.doc(`hireCorporates/${pre.corporate.id}`).get()).data() ?? {};
+    const me = (corp.members ?? []).find((m: any) => m.uid === uid);
+    const reason = corp.ownerUid === uid ? null : needsApproval(pre.quote.payableMinor, corp.approvalAboveMinor ?? null, me?.limitMinor ?? null, await memberSpend(pre.corporate.id, uid));
+    if (reason) approval = { status: "PENDING", reason, atMs: now() };
+  }
   const out = await db.runTransaction(async (tx) => {
     const { ref, r } = await customerRental(uid, id, tx);
     if (r.state !== "QUOTED") throw new HttpsError("failed-precondition", "There's no quotation to accept.");
@@ -173,11 +191,16 @@ export const hire_accept = onCall(async (req) => {
     if (now() > r.quote.validUntilMs) throw new HttpsError("deadline-exceeded", "This quotation has expired.");
     if (now() >= r.startMs - 15 * 60_000) throw new HttpsError("deadline-exceeded", "The hire start time is too close. Ask the operator for new dates.");
     const deadlineMs = Math.min(now() + c.payHours * 3_600_000, r.startMs);
-    move(tx, ref, r, "AWAITING_PAYMENT", uid, { acceptedAtMs: now(), acceptedVersion: version, deadlineMs, payByMs: deadlineMs });
+    move(tx, ref, r, "AWAITING_PAYMENT", uid, { acceptedAtMs: now(), acceptedVersion: version, deadlineMs, payByMs: deadlineMs, ...(approval ? { "corporate.approval": approval } : {}) });
     return { r, deadlineMs };
   });
   await notify(out.r.operatorUid, "Quotation accepted", `${out.r.vehicleTitle}: the customer accepted and is paying.`, "HIRE", link(id)).catch(() => undefined);
-  return { state: "AWAITING_PAYMENT", payByMs: out.deadlineMs };
+  if (approval) {
+    const corp = (await db.doc(`hireCorporates/${out.r.corporate.id}`).get()).data() ?? {};
+    for (const m of [{ uid: corp.ownerUid, role: "admin" }, ...(corp.members ?? [])].filter((m: any) => ["admin", "approver"].includes(m.role) && m.uid !== uid))
+      await notify(m.uid, "Car hire needs your approval", `${out.r.customerName}: ${out.r.vehicleTitle}, ${money(out.r.quote.payableMinor, out.r.currency)} (${approval.reason}).`, "HIRE", link(id)).catch(() => undefined);
+  }
+  return { state: "AWAITING_PAYMENT", payByMs: out.deadlineMs, approval };
 });
 
 /** Pay the accepted quotation (`SELO-HRP-<id>-<n>`). Online booking payments are switched on per country. */
@@ -191,6 +214,7 @@ export const hire_pay = onCall(PAY, async (req) => {
     if (r.state !== "AWAITING_PAYMENT") throw new HttpsError("failed-precondition", "Accept the quotation first.");
     if (c.bookingPayments[r.countryCode] !== true) throw new HttpsError("failed-precondition", "Online payment for car hire isn't open in this country yet. Your booking stays reserved until the payment deadline.");
     if (now() > r.payByMs) throw new HttpsError("deadline-exceeded", "The time to pay has passed.");
+    if (r.corporate?.approval?.status === "PENDING") throw new HttpsError("failed-precondition", "Waiting for your company to approve this booking.");
     const p = r.payment ?? {};
     if (p.status === "PENDING" && now() - (p.startedAtMs ?? 0) < 10 * 60_000) return { state: "PENDING" as const, r };
     const attempt = (p.attempts ?? 0) + 1;

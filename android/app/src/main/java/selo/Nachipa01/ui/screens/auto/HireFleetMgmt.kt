@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import selo.Nachipa01.ui.LocalAppState
 import selo.Nachipa01.ui.components.*
 import selo.Nachipa01.ui.theme.Selo
@@ -161,6 +162,62 @@ fun HireAgreementsScreen(onBack: () -> Unit) {
                     }
                 } }
             }
+        }
+    }
+}
+
+@Composable
+fun HireCorporateScreen(onBack: () -> Unit, go: (String) -> Unit) {
+    val app = LocalAppState.current
+    val scope = rememberCoroutineScope()
+    val act = remember { Act(app, scope) }
+    var tick by remember { mutableIntStateOf(0) }
+    val (d, err, retry) = rememberAuto("hire_corpMine", key = tick)
+    AutoPage("Company car hire", "Book on your company's account · approvals · spend", onBack) {
+        if (d == null) { Loading(err, retry); return@AutoPage }
+        d["accounts"].l().forEach { a -> SeloCard {
+            H(a["name"].s()); Sub("Your role: ${a["role"].s()}" + (a["limitMinor"]?.let { " · monthly limit ${money(it)}" } ?: ""))
+            if (a["role"] in listOf("admin", "approver")) {
+                val (rep, _, _) = rememberAuto("hire_corpReport", mapOf("id" to a["id"]), key = a["id"].s() + tick)
+                rep?.let { r ->
+                    r["pending"].l().forEach { p -> Column { Text("${p["customerName"].s()} · ${p["vehicleTitle"].s()} · ${money(p["payableMinor"], r["currency"])}", fontSize = 13.sp, fontWeight = FontWeight.Bold); Sub(p["reason"].s())
+                        Row { TextButton({ act.run("hire_corpApprove", mapOf("rentalId" to p["id"], "approve" to true), "Approved.") { tick++ } }) { Text("Approve", color = Selo.Red) }
+                            TextButton({ act.run("hire_corpApprove", mapOf("rentalId" to p["id"], "approve" to false), "Rejected.") { tick++ } }) { Text("Reject", color = Selo.Red) } } } }
+                    r["members"].m().values.forEach { mm -> val m = mm.m(); KvRow(m["name"].s(), money(m["total"], r["currency"])) }
+                }
+            }
+            if (a["role"] == "admin") {
+                var phone by remember { mutableStateOf("") }; var role by remember { mutableStateOf("booker") }; var limit by remember { mutableStateOf("") }
+                SeloField("Add member (SeloNaChipa number)", phone, { phone = it }, keyboard = KeyboardType.Phone)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { listOf("booker", "approver", "admin").forEach { r -> SeloChip(w(r), role == r) { role = r } } }
+                SeloField("Monthly limit (optional)", limit, { limit = it }, keyboard = KeyboardType.Decimal)
+                OutlineButton("Add member") { act.run("hire_corpMember", mapOf("id" to a["id"], "msisdn" to phone, "role" to role, "limitMinor" to limit.toDoubleOrNull()?.let { Math.round(it * 100) }), "Added.") { phone = ""; tick++ } }
+            }
+        } }
+        var name by remember { mutableStateOf("") }; var above by remember { mutableStateOf("") }
+        SeloCard { H("Create a company account"); SeloField("Company name", name, { name = it }); SeloField("Approval needed above (optional)", above, { above = it }, keyboard = KeyboardType.Decimal)
+            OutlineButton("Create") { act.run("hire_corpSave", mapOf("name" to name, "approvalAboveMinor" to above.toDoubleOrNull()?.let { Math.round(it * 100) }), "Created.") { name = ""; tick++ } } }
+        Sub("Company bookings are paid by mobile money like any hire; bookings above the threshold or a member's limit wait for an approver.")
+    }
+}
+
+@Composable
+fun HireAssistantScreen(onBack: () -> Unit, go: (String) -> Unit) {
+    val app = LocalAppState.current
+    val scope = rememberCoroutineScope()
+    var q by remember { mutableStateOf("") }
+    var ans by remember { mutableStateOf<Map<String, Any?>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val (d, err, retry) = rememberAuto("hire_fleetAssistant")
+    AutoPage("Fleet assistant", "Advice from your own records · it never changes anything", onBack) {
+        SeloCard { H("Needs attention")
+            if (d == null) Loading(err, retry) else if (d["highlights"].l().isEmpty()) Sub("Nothing urgent.") else d["highlights"].l().forEach { h -> Text("• " + h["text"].s(), fontSize = 13.sp) } }
+        SeloCard {
+            SeloField("Ask about your fleet", q, { q = it }, singleLine = false, placeholder = "Which car earned the most this month?")
+            PrimaryButton("Ask", enabled = q.isNotBlank(), loading = busy) { busy = true
+                scope.launch { runCatching { app.backend.auto("hire_fleetAssistant", mapOf("question" to q)) }.onSuccess { ans = it["answer"].m() }.onFailure { app.fail(it.message) }; busy = false } }
+            ans?.let { a -> Text(a["text"].s(), fontSize = 14.sp); a["recommendations"].sl().forEach { Sub("Advice: $it") }
+                if (a["refs"].sl().isNotEmpty()) Sub("Based on: " + a["refs"].sl().joinToString()); a["note"]?.s()?.let { Sub(it) } }
         }
     }
 }

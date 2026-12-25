@@ -210,3 +210,13 @@ describe("phase 4: fleet management", () => {
     expect(ownerSplit(310_000, null)).toEqual({ ownerMinor: 0, operatorMinor: 310_000 });
   });
 });
+
+import { needsApproval } from "../src/hire/corporate";
+describe("phase 7: corporate approval rule", () => {
+  it("approval when above the threshold or the booker's monthly limit", () => {
+    expect(needsApproval(500_000, 300_000, null, 0)).toMatch(/threshold/);
+    expect(needsApproval(200_000, 300_000, 400_000, 250_000)).toMatch(/monthly limit/);
+    expect(needsApproval(200_000, 300_000, 400_000, 100_000)).toBeNull();
+    expect(needsApproval(200_000, null, null, 0)).toBeNull();
+  });
+});

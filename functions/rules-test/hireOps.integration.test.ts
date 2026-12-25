@@ -328,3 +328,40 @@ describe("car hire: walk-in customers, documents, multi-period renewal", () => {
     await db.doc(`commercialPolicies/sub_${run}`).update({ status: "RETIRED" });
   });
 });
+
+describe("car hire phase 7: corporate accounts and the fleet assistant", () => {
+  let K: typeof import("../src/hire/corporate");
+  let B: typeof import("../src/hire/bookings");
+  const boss = `oBoss_${run}`, vid = `vehW${run}`;
+  beforeAll(async () => {
+    K = await import("../src/hire/corporate"); B = await import("../src/hire/bookings");
+    await db.doc(`users/${boss}`).set({ fullName: "Boss", msisdn: "+260971600031", countryCode: "ZM", role: "BUYER" });
+    await db.doc(`users/${cust}`).set({ fullName: "Mutale Banda", msisdn: "+260971600002", countryCode: "ZM", role: "BUYER" }, { merge: true });
+    await db.doc(`fleetVehicles/${vid}`).update({ busyDays: [], operatorVerified: true, "sub.status": "ACTIVE", "sub.untilMs": Date.now() + 90 * DAY });
+  });
+  it("company booking above the approval threshold waits for an approver before payment", async () => {
+    const { id: corp } = await call(K.hire_corpSave, boss, { name: "Acme Mining", approvalAboveMinor: 100_000 });
+    await call(K.hire_corpMember, boss, { id: corp, msisdn: "0971600002", role: "booker" });
+    await expect(call(K.hire_corpMember, cust, { id: corp, msisdn: "0971600031", role: "admin" })).rejects.toThrow(/Only a company admin/);
+    const start = Date.now() + 40 * DAY;
+    const { id } = await call(B.hire_request, cust, { vehicleId: vid, startMs: start, endMs: start + 2 * DAY, unit: "DAY", corporateId: corp });
+    await call(B.hire_respond, op, { id, action: "confirm" });
+    await call(B.hire_quote, op, { id, quote: {} });
+    const acc = await call(B.hire_accept, cust, { id, version: 1 });
+    expect(acc.approval).toMatchObject({ status: "PENDING" });
+    await expect(call(B.hire_pay, cust, { id })).rejects.toThrow(/company to approve/);
+    await expect(call(K.hire_corpApprove, cust, { rentalId: id, approve: true })).rejects.toThrow(/approver/);
+    const rep = await call(K.hire_corpReport, boss, { id: corp });
+    expect(rep.pending.map((p: any) => p.id)).toContain(id);
+    await call(K.hire_corpApprove, boss, { rentalId: id, approve: true });
+    calls = [];
+    await call(B.hire_pay, cust, { id });
+    expect(calls.some((c) => c.url.includes("collect"))).toBe(true);
+  });
+  it("the fleet assistant lists highlights from the operator's own records (no AI needed for highlights)", async () => {
+    await db.doc(`fleetVehicles/${vid}`).update({ compliance: { insurance: Date.now() - DAY }, "sub.untilMs": Date.now() + 90 * DAY });
+    const r = await call(K.hire_fleetAssistant, op, {});
+    expect(r.highlights.some((h: any) => /insurance expired/.test(h.text) && h.refs.includes(vid))).toBe(true);
+    await expect(call(K.hire_fleetAssistant, "stranger", {})).resolves.toMatchObject({ highlights: [] });
+  });
+});

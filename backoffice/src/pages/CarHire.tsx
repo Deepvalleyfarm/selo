@@ -10,7 +10,7 @@ import { Kpi, Panel, Pill, Table, useAction } from "../lib/ui";
  * approves), operator and vehicle review with 10-minute document links, bookings and payment exceptions. Every
  * button calls an admin_hire_* callable that checks the role and writes the audit log.
  */
-const SUB = ["Overview", "Operators", "Vehicles", "Bookings", "Disputes", "Terms", "Fleet", "Pricing", "Categories", "Exceptions", "Settings"] as const;
+const SUB = ["Overview", "Operators", "Vehicles", "Bookings", "Disputes", "Terms", "Fleet", "Corporate", "Pricing", "Categories", "Exceptions", "Settings"] as const;
 type Sub = (typeof SUB)[number];
 const words = (s: unknown) => String(s ?? "—").replace(/_/g, " ").toLowerCase();
 const tone = (s: string) => (["VERIFIED", "APPROVED", "ACTIVE", "PAYMENT_CONFIRMED", "COMPLETED", "RESOLVED"].includes(s) ? "ok"
@@ -46,6 +46,7 @@ export default function CarHire() {
     {sub === "Disputes" && <Disputes />}
     {sub === "Terms" && <Terms />}
     {sub === "Fleet" && <Fleet />}
+    {sub === "Corporate" && <Corporate />}
     {sub === "Exceptions" && <Exceptions />}
     {sub === "Settings" && <Settings />}
   </>;
@@ -444,5 +445,14 @@ function Fleet() {
       { h: "Vehicle", r: (r) => <>{r.vehicleTitle}<div className="mute">{r.registration}</div></> },
       { h: "Owner share", r: (r) => `${r.ownerPct}%` }, { h: "Created", r: (r) => when(r.createdAtMs) },
       { h: "Status", r: (r) => <S s={r.status} /> }]} />}</Panel>
+  </>;
+}
+
+function Corporate() {
+  const { d, err } = useLoad<any>("admin_hire_corporates");
+  return <>
+    <div className="banner"><div>Company accounts book car hire for their staff. Bookings above the company's threshold or a member's monthly limit wait for the company's approver; payment is by mobile money (no credit). The corporate booking fee is set under Pricing (Corporate booking fee).</div></div>
+    <Panel title="Company accounts">{!d ? <Loading err={err} /> : <Table<any> rows={d.accounts} empty="No company accounts." cols={[
+      { h: "Company", r: (r) => r.name }, { h: "Members", r: (r) => r.members }, { h: "Approval above", r: (r) => r.approvalAboveMinor != null ? km(r.approvalAboveMinor) : "—" }, { h: "Country", r: (r) => r.countryCode }]} />}</Panel>
   </>;
 }

@@ -86,6 +86,7 @@ fun HireSearchScreen(onBack: () -> Unit, go: (String) -> Unit) {
     }
     val (res, err, retry) = rememberAuto("hire_search", args, key = query to cat)
     AutoPage("Car hire", "Self-drive or with a driver · verified operators", onBack, trailing = { TextButton({ go("hireBookings/customer") }) { Text("My hires", color = Selo.Red) } }) {
+        TextButton({ go("hireCorporate") }) { Text("Company accounts · book for work", color = Selo.Red) }
         ChipLine(listOf("" to "All") + cats?.get("categories").l().map { it["id"].s() to it["name"].s() }, cat) { cat = it }
         SeloField("Town", town, { town = it }, placeholder = "e.g. Lusaka")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -140,6 +141,7 @@ fun HireVehicleScreen(id: String, onBack: () -> Unit, go: (String) -> Unit) {
     var delivery by remember { mutableStateOf(false) }
     var address by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var corp by remember { mutableStateOf<String?>(null) }
     val n = count.toIntOrNull()?.coerceAtLeast(1) ?: 1
     val startMs = start?.let { atHour(it, hour) }
     val endMs = startMs?.let { it + n * (UNIT_MS[unit] ?: 86_400_000L) }
@@ -182,11 +184,15 @@ fun HireVehicleScreen(id: String, onBack: () -> Unit, go: (String) -> Unit) {
             if (v["chauffeur"] == true && v["selfDrive"] != false) CheckRow(chauffeur, { chauffeur = it }, "With a driver")
             if (v["delivery"] == true) { CheckRow(delivery, { delivery = it }, "Deliver the car to me"); if (delivery) SeloField("Delivery address", address, { address = it }) }
             SeloField("Note to the operator (optional)", note, { note = it }, singleLine = false)
+            val (corps, _, _) = rememberAuto("hire_corpMine")
+            val accounts = corps?.get("accounts").l()
+            if (accounts.isNotEmpty()) { Text("Pay as", fontSize = 12.sp, color = Selo.Mute)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) { SeloChip("Myself", corp == null) { corp = null }; accounts.forEach { a -> SeloChip(a["name"].s(), corp == a["id"]) { corp = a["id"].s() } } } }
             val busyDays = v["busyDays"].sl()
             if (busyDays.isNotEmpty()) Sub("Already booked on ${busyDays.take(6).joinToString(", ") { "${it.substring(6, 8)}/${it.substring(4, 6)}" }}${if (busyDays.size > 6) "…" else ""}")
             PrimaryButton("Send request", enabled = startMs != null && (!delivery || address.isNotBlank()), loading = act.busy, whyDisabled = "Choose the pick-up date" + if (delivery) " and delivery address." else ".") {
                 act.run("hire_request", mapOf("vehicleId" to id, "unit" to unit, "startMs" to startMs, "endMs" to endMs, "chauffeur" to chauffeur,
-                    "delivery" to if (delivery) mapOf("address" to address) else null, "note" to note)) { r -> go("hireBooking/${r["id"].s()}") }
+                    "delivery" to if (delivery) mapOf("address" to address) else null, "note" to note, "corporateId" to corp)) { r -> go("hireBooking/${r["id"].s()}") }
             }
             Sub("Your dates are held while the operator confirms (within ${d["confirmHours"].n()} hours). Nothing is charged until you accept the quotation.")
         }
@@ -234,6 +240,7 @@ fun HireBookingScreen(id: String, onBack: () -> Unit, go: (String) -> Unit) {
             b["deadlineMs"]?.let { if (it.n() > 0) KvRow(when (state) { "PENDING_OPERATOR", "AVAILABILITY_CONFIRMED" -> "Operator must respond in"; "QUOTED" -> "Quotation valid for"; "AWAITING_PAYMENT" -> "Pay within"; else -> "Deadline" }, hoursLeft(it)) }
             b["note"]?.s()?.takeIf { it.isNotBlank() }?.let { KvRow("Note", it) }
             b["cancel"].m()["reason"]?.let { NoteBox("Cancelled: ${it.s()}", Tone.GREY) }
+            b["corporate"].m().takeIf { it.isNotEmpty() }?.let { c -> KvRow("Company account", c["name"].s()); c["approval"].m()["status"]?.let { KvRow("Company approval", it.s().lowercase()) } }
         }
         if (q.isNotEmpty()) SeloCard {
             H("Quotation${if (b["quoteVersion"].n() > 1) " (updated, v${b["quoteVersion"].n()})" else ""}")
@@ -389,7 +396,7 @@ fun HireFleetScreen(onBack: () -> Unit, go: (String) -> Unit) {
     AutoPage("My hire fleet", null, onBack, trailing = { TextButton({ go("hireBookings/operator") }) { Text("Requests", color = Selo.Red) } }) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { OutlineButton("Dashboard", Modifier.weight(1f)) { go("hireDashboard") }; PrimaryButton("Add a vehicle", Modifier.weight(1f)) { go("hireVehicleEdit/new") } }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SeloChip("Team", false) { go("hireTeam") }; SeloChip("Profitability", false) { go("hireProfit") }; SeloChip("Owner agreements", false) { go("hireAgreements") } }
+            SeloChip("Walk-in hire", false) { go("hireWalkIn") }; SeloChip("Assistant", false) { go("hireAssistant") }; SeloChip("Team", false) { go("hireTeam") }; SeloChip("Profitability", false) { go("hireProfit") }; SeloChip("Owner agreements", false) { go("hireAgreements") } }
         if (d == null) Loading(err, retry)
         else if (d["vehicles"].l().isEmpty()) NoteBox("No vehicles yet. Add one, submit it for review, then choose a listing subscription.")
         else d["vehicles"].l().forEach { v ->

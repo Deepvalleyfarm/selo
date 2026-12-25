@@ -216,6 +216,8 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("hireTeam") { selo.Nachipa01.ui.screens.auto.HireTeamScreen(back) }
         composable("hireProfit") { selo.Nachipa01.ui.screens.auto.HireProfitScreen(back) }
         composable("hireAgreements") { selo.Nachipa01.ui.screens.auto.HireAgreementsScreen(back) }
+        composable("hireCorporate") { selo.Nachipa01.ui.screens.auto.HireCorporateScreen(back, go) }
+        composable("hireAssistant") { selo.Nachipa01.ui.screens.auto.HireAssistantScreen(back, go) }
         composable("services") { selo.Nachipa01.ui.screens.auto.ServicesHomeScreen(back, go) }
         composable("evStations") { selo.Nachipa01.ui.screens.auto.EvStationsScreen(back, go) }
         composable("evStationAdd") { selo.Nachipa01.ui.screens.auto.EvStationAddScreen(back) }
