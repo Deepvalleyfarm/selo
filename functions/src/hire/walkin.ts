@@ -18,7 +18,7 @@ import { normaliseMsisdn } from "../domain";
 import { requireUser } from "../util";
 import { bookableProblem, buildQuote, daysBetween, RENTAL_UNITS, unitsFor, type Quote, type QuoteInput, type RentalUnit } from "./model";
 import { textPdf } from "./pdf";
-import { H, actingOperator, hireConfig, idOf, localOf, money, newId, now, policyFor, publicUrl, text, timeline } from "./store";
+import { H, actingOperator, hireConfig, idOf, localOf, money, newId, now, policyFor, publicUrl, requireVerifiedOperator, text, timeline } from "./store";
 
 export const hire_walkIn = onCall(async (req) => {
   const { uid } = requireUser(req);
@@ -28,6 +28,7 @@ export const hire_walkIn = onCall(async (req) => {
   if (!v0) throw new HttpsError("not-found", "Vehicle not found.");
   const { opUid } = await actingOperator(uid, "requests", v0.ownerUid === uid ? undefined : v0.ownerUid);
   if (v0.ownerUid !== opUid) throw new HttpsError("not-found", "Vehicle not found.");
+  await requireVerifiedOperator(opUid);
   const name = text(d.customerName, 80);
   const phone = normaliseMsisdn(d.customerPhone);
   if (name.length < 2 || !phone) throw new HttpsError("invalid-argument", "Enter the customer's name and mobile money number.");

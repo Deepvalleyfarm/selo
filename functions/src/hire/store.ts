@@ -122,6 +122,12 @@ export const isListed = (v: any, nowMs = Date.now()) => v?.status === "APPROVED"
  * Who is acting for an operator: the owner themself, or a staff member (hireStaff/{uid}) with a role. Staff act on the
  * owner's bookings and vehicles within their role's permissions.
  */
+/** Refuses new fleet business until the operator's application is approved (see fleetAccess). */
+export async function requireVerifiedOperator(opUid: string) {
+  const { FLEET_LOCKED } = await import("./model");
+  const o = (await H.operator(opUid).get()).data();
+  if (o?.status !== "VERIFIED") throw new HttpsError("failed-precondition", FLEET_LOCKED);
+}
 export async function actingOperator(uid: string, perm: import("./model").StaffPerm, forOperator?: string): Promise<{ opUid: string; role: import("./model").StaffRole }> {
   const { can } = await import("./model");
   if (!forOperator || forOperator === uid) {

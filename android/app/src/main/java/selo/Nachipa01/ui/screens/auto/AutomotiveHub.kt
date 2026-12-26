@@ -29,18 +29,7 @@ fun AutomotiveHubScreen(onBack: () -> Unit, go: (String) -> Unit) {
             Row1(Icons.Outlined.Receipt, "My car hires", "Bookings, quotations, payments, agreements", "hireBookings/customer")
             Row1(Icons.Outlined.Groups, "Company car hire", "Book for work · approvals · spend", "hireCorporate")
         }
-        SeloCard {
-            H("Fleet management (car hire operators)")
-            Row1(Icons.Outlined.Key, "Rent out your cars", "Operator profile and verification", "hireOperator")
-            Row1(Icons.Outlined.DirectionsCar, "My hire fleet", "Vehicles, subscriptions, maintenance, documents", "hireFleet")
-            Row1(Icons.Outlined.Dashboard, "Fleet dashboard", "Earnings, pick-ups, returns, money held", "hireDashboard")
-            Row1(Icons.Outlined.PersonAdd, "New walk-in hire", "Counter booking · payment request · invoice and receipt", "hireWalkIn")
-            Row1(Icons.Outlined.Receipt, "Hire requests", "Confirm, quote, inspect, settle", "hireBookings/operator")
-            Row1(Icons.Outlined.Groups, "Team and branches", "Staff roles: manager, agent, inspector, finance", "hireTeam")
-            Row1(Icons.Outlined.Insights, "Vehicle profitability", "Earned vs maintenance and subscription costs", "hireProfit")
-            Row1(Icons.Outlined.Handshake, "Owner agreements", "Manage owners' cars for a share of earnings", "hireAgreements")
-            Row1(Icons.Outlined.AutoAwesome, "Fleet assistant", "Advice from your own records", "hireAssistant")
-        }
+        FleetManagementSection(go)
         SeloCard {
             H("Car services")
             Row1(Icons.Outlined.Search, "Find a mechanic or workshop", "Quotes, job card, pay held until done", "services")

@@ -106,3 +106,18 @@ Firestore rules deny direct client access to every new collection (tested). Reco
    commission); a second finance admin approves them.
 4. **Settings**: a Super Admin opens car hire for Zambia, then switches on online booking payments when ready.
 5. Operators sign up in the app, add vehicles; compliance reviews them; operators pay the subscription.
+
+## Fleet management access (app 7.56.0)
+
+Fleet management (car hire operations) opens only once the "Rent out your cars" application is approved:
+the user's own operator profile is `VERIFIED`, or they are active staff of a `VERIFIED` operator (`fleetAccess` in
+`hire/model.ts`). `hire_operatorGet` returns `access: { fleet, role, status, operatorName }`.
+
+- **App:** the Automotive hub and profile cards show only "Rent out your cars" with the application status until
+  approval; every fleet route (fleet, dashboard, walk-in, requests, team, profitability, agreements, assistant,
+  vehicle edit/manage) is wrapped in `FleetGate`.
+- **Server:** new fleet business is refused before approval: adding a vehicle, walk-in hires, staff, branches,
+  owner agreements and the fleet assistant (`requireVerifiedOperator`). Editing existing vehicles and finishing
+  hires already in progress are not blocked, so a suspended operator can still complete open hires.
+- **Home:** services run left to right: Send Parcel, Book a Ride, Cars for sale, Property, Automotive.
+  Car hire and Car services & roadside help are inside Automotive.

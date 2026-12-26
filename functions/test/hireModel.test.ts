@@ -220,3 +220,16 @@ describe("phase 7: corporate approval rule", () => {
     expect(needsApproval(200_000, null, null, 0)).toBeNull();
   });
 });
+
+describe("fleet management access (Rent out your cars must be approved first)", () => {
+  it("opens only for a verified operator or active staff of a verified operator", async () => {
+    const { fleetAccess } = await import("../src/hire/model");
+    expect(fleetAccess(null, null)).toEqual({ fleet: false, role: null, status: "NONE" });
+    for (const s of ["DRAFT", "PENDING", "UNDER_REVIEW", "REJECTED", "SUSPENDED"]) expect(fleetAccess({ status: s }, null).fleet).toBe(false);
+    expect(fleetAccess({ status: "VERIFIED" }, null)).toEqual({ fleet: true, role: "owner", status: "VERIFIED" });
+    expect(fleetAccess(null, { active: true, role: "agent", operatorStatus: "VERIFIED" })).toEqual({ fleet: true, role: "agent", status: "VERIFIED" });
+    expect(fleetAccess(null, { active: true, role: "agent", operatorStatus: "PENDING" }).fleet).toBe(false);
+    expect(fleetAccess(null, { active: false, role: "manager", operatorStatus: "VERIFIED" }).fleet).toBe(false);
+    expect(fleetAccess({ status: "PENDING" }, { active: true, role: "manager", operatorStatus: "VERIFIED" }).role).toBe("manager");
+  });
+});

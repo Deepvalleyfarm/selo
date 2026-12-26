@@ -27,8 +27,9 @@ fun AutomotiveCard() {
         }
     SeloCard {
         Item(Icons.Outlined.DirectionsCar, "Hire a car", "Self-drive or with a driver · verified operators", "hire")
-        Item(Icons.Outlined.Key, "Rent out your cars", "Become a car hire operator: profile, documents, verification", "hireOperator")
-        Item(Icons.Outlined.Dashboard, "My hire fleet", "Vehicles, subscriptions, walk-in hires, dashboard", "hireFleet")
+        val access = selo.Nachipa01.ui.screens.auto.rememberFleetAccess()
+        if (access.fleet) Item(Icons.Outlined.Dashboard, "Fleet management (car hire operations)", "Fleet, dashboard, walk-in hires, team, profitability", "automotive")
+        else Item(Icons.Outlined.Key, "Rent out your cars", selo.Nachipa01.ui.screens.auto.applicationLabel(access.status), "hireOperator")
         Item(Icons.Outlined.Build, "Car services & roadside help", "Mechanics, tyres, towing · or offer your services", "services")
         Item(Icons.Outlined.Bolt, "EV charging stations", "Find a charger · add your station", "evStations")
         Item(Icons.Outlined.Apps, "Everything automotive", "All rental, fleet, services and electrification tools", "automotive")

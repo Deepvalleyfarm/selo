@@ -541,6 +541,19 @@ const ROLE_PERMS: Record<StaffRole, StaffPerm[]> = { owner: ["requests", "inspec
   agent: ["requests"], inspector: ["inspections"], finance: ["finance"] };
 export const can = (role: StaffRole, p: StaffPerm) => ROLE_PERMS[role]?.includes(p) ?? false;
 
+/**
+ * Fleet management (car hire operations) opens only once the "Rent out your cars" application is approved: the user's own
+ * operator profile is VERIFIED, or they are active staff of a VERIFIED operator. Otherwise the app shows the application status.
+ */
+export function fleetAccess(own: { status?: string } | null | undefined, staff: { active?: boolean; role?: string; operatorStatus?: string } | null | undefined):
+  { fleet: boolean; role: StaffRole | null; status: string } {
+  if (own?.status === "VERIFIED") return { fleet: true, role: "owner", status: "VERIFIED" };
+  if (staff?.active === true && staff.operatorStatus === "VERIFIED" && (STAFF_ROLES as readonly string[]).includes(staff.role ?? ""))
+    return { fleet: true, role: staff.role as StaffRole, status: "VERIFIED" };
+  return { fleet: false, role: null, status: own?.status ?? "NONE" };
+}
+export const FLEET_LOCKED = "Fleet management opens once your Rent out your cars application is approved.";
+
 /** Per-vehicle profitability over a window: what the operator earned, what the car cost, and how much it was booked. */
 export function profitRow(v: { earnedMinor: number; maintenanceMinor: number; subscriptionMinor: number; bookedDays: number }, windowDays: number) {
   const profitMinor = v.earnedMinor - v.maintenanceMinor - v.subscriptionMinor;

@@ -12,7 +12,7 @@ import { db } from "../config";
 import { normaliseMsisdn } from "../domain";
 import { notify, requireAdmin, requireUser } from "../util";
 import { COMPLIANCE_KEYS, COMPLIANCE_LABEL, MAINTENANCE_KINDS, MAINTENANCE_STATUSES, STAFF_ROLES, complianceState, profitRow, reminderDue } from "./model";
-import { H, actingOperator, idOf, now, text } from "./store";
+import { H, actingOperator, idOf, now, requireVerifiedOperator, text } from "./store";
 
 const ACTIVE_RENTAL = ["READY_FOR_COLLECTION", "ACTIVE", "RETURN_OVERDUE"];
 async function myVehicle(uid: string, vehicleId: string, perm: "fleet" | "finance" = "fleet") {
@@ -111,6 +111,7 @@ export async function complianceSweep(nowMs = now()) {
 export const hire_branchSave = onCall(async (req) => {
   const { uid } = requireUser(req);
   const { opUid } = await actingOperator(uid, "staff");
+  await requireVerifiedOperator(opUid);
   const name = text(req.data?.name, 60), town = text(req.data?.town, 60);
   if (name.length < 2 || !town) throw new HttpsError("invalid-argument", "Give the branch a name and town.");
   const id = req.data?.id ? idOf(req.data.id, "branch") : `b${now()}`;
@@ -128,6 +129,7 @@ export const hire_branchSave = onCall(async (req) => {
 export const hire_staffSave = onCall(async (req) => {
   const { uid } = requireUser(req);
   const { opUid } = await actingOperator(uid, "staff");
+  await requireVerifiedOperator(opUid);
   const role = String(req.data?.role ?? "");
   const remove = req.data?.remove === true;
   if (!remove && !(STAFF_ROLES as readonly string[]).includes(role)) throw new HttpsError("invalid-argument", "Choose manager, agent, inspector or finance.");
@@ -193,6 +195,7 @@ const AG = (id: string) => db.doc(`managementAgreements/${id}`);
 export const hire_mgmtPropose = onCall(async (req) => {
   const { uid } = requireUser(req);
   const vehicleId = idOf(req.data?.vehicleId, "vehicle");
+  await requireVerifiedOperator(uid);
   const v = await myVehicle(uid, vehicleId);
   const pct = Number(req.data?.ownerPct);
   if (!Number.isFinite(pct) || pct < 1 || pct > 95) throw new HttpsError("invalid-argument", "The owner's share must be between 1% and 95%.");

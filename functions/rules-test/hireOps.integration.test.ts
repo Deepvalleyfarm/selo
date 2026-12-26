@@ -362,7 +362,7 @@ describe("car hire phase 7: corporate accounts and the fleet assistant", () => {
     await db.doc(`fleetVehicles/${vid}`).update({ compliance: { insurance: Date.now() - DAY }, "sub.untilMs": Date.now() + 90 * DAY });
     const r = await call(K.hire_fleetAssistant, op, {});
     expect(r.highlights.some((h: any) => /insurance expired/.test(h.text) && h.refs.includes(vid))).toBe(true);
-    await expect(call(K.hire_fleetAssistant, "stranger", {})).resolves.toMatchObject({ highlights: [] });
+    await expect(call(K.hire_fleetAssistant, "stranger", {})).rejects.toThrow(/application is approved/);
   });
 });
 

@@ -17,7 +17,7 @@ import { GEMINI_API_KEY, SMS_SECRETS, db } from "../config";
 import { normaliseMsisdn } from "../domain";
 import { notify, requireAdmin, requireUser } from "../util";
 import { complianceState } from "./model";
-import { H, actingOperator, idOf, newId, now, text } from "./store";
+import { H, actingOperator, idOf, newId, now, requireVerifiedOperator, text } from "./store";
 
 export const CORP_ROLES = ["admin", "approver", "booker"] as const;
 const C = (id: string) => db.doc(`hireCorporates/${id}`);
@@ -180,6 +180,7 @@ function highlights(f: Awaited<ReturnType<typeof fleetFacts>>) {
 export const hire_fleetAssistant = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 90, memory: "512MiB" }, async (req) => {
   const { uid } = requireUser(req);
   const { opUid } = await actingOperator(uid, "finance").catch(() => actingOperator(uid, "fleet"));
+  await requireVerifiedOperator(opUid);
   const question = text(req.data?.question ?? "", 400);
   const facts = await fleetFacts(opUid);
   const hl = highlights(facts);

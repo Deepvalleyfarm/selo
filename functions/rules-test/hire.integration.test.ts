@@ -128,6 +128,12 @@ describe("car hire: operator and vehicle", () => {
     expect((await call(M.hire_vehicleSubmit, op, U, { id: vehicleId })).status).toBe("PENDING_REVIEW");
     // another operator can't list the same registration
     await call(M.hire_operatorSave, op2, U, { kind: "INDIVIDUAL", town: "Ndola" });
+    // fleet management stays locked until the Rent out your cars application is approved
+    await expect(call(M.hire_vehicleSave, op2, U, { categoryId: cat, make: "Toyota", model: "Axio", year: 2018, registration: `ZZ-${run.slice(-4)}ZM`, seats: 5, fuel: "Petrol",
+      transmission: "Automatic", rates: { DAY: 1 } })).rejects.toThrow(/application is approved/);
+    expect((await call(M.hire_operatorGet, op2, U, {})).access).toMatchObject({ fleet: false, role: null });
+    expect((await call(M.hire_operatorGet, op, U, {})).access).toMatchObject({ fleet: true, role: "owner" });
+    await db.doc(`hireOperators/${op2}`).update({ status: "VERIFIED" });
     await expect(call(M.hire_vehicleSave, op2, U, { categoryId: cat, make: "Toyota", model: "Fortuner", year: 2021, registration: `AB-${run.slice(-4)}ZM`, seats: 7, fuel: "Diesel",
       transmission: "Automatic", rates: { DAY: 1 } })).rejects.toThrow(/already listed/);
     expect((await call(A.admin_hire_vehicleDecide, "c", COMP, { id: vehicleId, status: "APPROVED" })).status).toBe("APPROVED");

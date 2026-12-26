@@ -12,7 +12,7 @@ import { lipila } from "../lipila";
 import { postJournal } from "../ledger";
 import { notify, requireUser } from "../util";
 import {
-  FUELS, MAX_PERIODS, OPERATOR_DOCS, OPERATOR_KINDS, OWNERSHIP, SUB_PERIODS, TRANSMISSIONS, cleanRates, daysBetween, regKey, subscriptionWindow,
+  FLEET_LOCKED, FUELS, MAX_PERIODS, OPERATOR_DOCS, fleetAccess, OPERATOR_KINDS, OWNERSHIP, SUB_PERIODS, TRANSMISSIONS, cleanRates, daysBetween, regKey, subscriptionWindow,
   type OperatorKind, type RentalUnit, type SubPeriod,
 } from "./model";
 import { H, hireConfig, idOf, isListed, localOf, money, newId, now, operatorPublic, ownsKyc, ownsUpload, policyFor, publicUrl, text, vehiclePublic } from "./store";
@@ -42,10 +42,14 @@ export const hire_categories = onCall(async () => {
 
 export const hire_operatorGet = onCall(async (req) => {
   const { uid } = requireUser(req);
-  const [o, u, c] = await Promise.all([H.operator(uid).get(), userOf(uid), hireConfig()]);
+  const [o, u, c, st] = await Promise.all([H.operator(uid).get(), userOf(uid), hireConfig(), db.doc(`hireStaff/${uid}`).get()]);
   const x = o.data();
+  const sd = st.data();
+  const staffOp = sd?.active === true && sd.operatorUid ? (await H.operator(String(sd.operatorUid)).get()).data() : undefined;
+  const access = fleetAccess(x, sd ? { active: sd.active, role: sd.role, operatorStatus: staffOp?.status } : null);
   return { operator: x ? { ...x, logoUrl: publicUrl(x.logoPath) } : null, countryCode: u.countryCode, open: c.countries[u.countryCode] === true,
-    requiredDocs: OPERATOR_DOCS, kinds: OPERATOR_KINDS };
+    requiredDocs: OPERATOR_DOCS, kinds: OPERATOR_KINDS,
+    access: { ...access, operatorName: access.role && access.role !== "owner" ? (staffOp?.businessName || staffOp?.contactName || null) : null } };
 });
 
 /** Create or edit the operator profile. Changing documents or identity after verification sends it back for review. */
@@ -123,6 +127,7 @@ export const hire_vehicleSave = onCall(async (req) => {
   if (!op) throw new HttpsError("failed-precondition", "Set up your car hire operator profile first.");
   if (op.status === "SUSPENDED") throw new HttpsError("failed-precondition", "Your operator account is suspended.");
   const d = req.data ?? {};
+  if (!d.id && op.status !== "VERIFIED") throw new HttpsError("failed-precondition", FLEET_LOCKED);
   const id = d.id ? idOf(d.id, "vehicle") : newId("HV");
   const ref = H.vehicle(id);
   const cur = d.id ? (await ref.get()).data() : undefined;

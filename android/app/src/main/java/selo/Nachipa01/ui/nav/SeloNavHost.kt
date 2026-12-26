@@ -207,18 +207,18 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("automotive") { selo.Nachipa01.ui.screens.auto.AutomotiveHubScreen(back, go) }
         composable("hire") { selo.Nachipa01.ui.screens.auto.HireSearchScreen(back, go) }
         composable("hireVehicle/{id}") { e -> selo.Nachipa01.ui.screens.auto.HireVehicleScreen(e.arguments?.getString("id") ?: "", back) { r -> nav.navigate(r) { popUpTo("hireVehicle/{id}") { inclusive = true } } } }
-        composable("hireBookings/{as}") { e -> selo.Nachipa01.ui.screens.auto.HireBookingsScreen(e.arguments?.getString("as") ?: "customer", back, go) }
+        composable("hireBookings/{as}") { e -> val who = e.arguments?.getString("as") ?: "customer"; if (who == "operator") selo.Nachipa01.ui.screens.auto.FleetGate(back, go) { selo.Nachipa01.ui.screens.auto.HireBookingsScreen(who, back, go) } else selo.Nachipa01.ui.screens.auto.HireBookingsScreen(who, back, go) }
         composable("hireBooking/{id}") { e -> selo.Nachipa01.ui.screens.auto.HireBookingScreen(e.arguments?.getString("id") ?: "", back, go) }
         composable("hireOperator") { selo.Nachipa01.ui.screens.auto.HireOperatorScreen(back, go) }
-        composable("hireFleet") { selo.Nachipa01.ui.screens.auto.HireFleetScreen(back, go) }
-        composable("hireDashboard") { selo.Nachipa01.ui.screens.auto.HireDashboardScreen(back, go) }
-        composable("hireWalkIn") { selo.Nachipa01.ui.screens.auto.HireWalkInScreen(back) { r -> nav.navigate(r) { popUpTo("hireWalkIn") { inclusive = true } } } }
-        composable("hireVehicleManage/{id}") { e -> selo.Nachipa01.ui.screens.auto.HireVehicleManageScreen(e.arguments?.getString("id") ?: "", back) }
-        composable("hireTeam") { selo.Nachipa01.ui.screens.auto.HireTeamScreen(back) }
-        composable("hireProfit") { selo.Nachipa01.ui.screens.auto.HireProfitScreen(back) }
-        composable("hireAgreements") { selo.Nachipa01.ui.screens.auto.HireAgreementsScreen(back) }
+        composable("hireFleet") { selo.Nachipa01.ui.screens.auto.FleetGate(back, go) { selo.Nachipa01.ui.screens.auto.HireFleetScreen(back, go) } }
+        composable("hireDashboard") { selo.Nachipa01.ui.screens.auto.FleetGate(back, go) { selo.Nachipa01.ui.screens.auto.HireDashboardScreen(back, go) } }
+        composable("hireWalkIn") { selo.Nachipa01.ui.screens.auto.FleetGate(back, go) { selo.Nachipa01.ui.screens.auto.HireWalkInScreen(back) { r -> nav.navigate(r) { popUpTo("hireWalkIn") { inclusive = true } } } } }
+        composable("hireVehicleManage/{id}") { e -> selo.Nachipa01.ui.screens.auto.FleetGate(back, go) { selo.Nachipa01.ui.screens.auto.HireVehicleManageScreen(e.arguments?.getString("id") ?: "", back) } }
+        composable("hireTeam") { selo.Nachipa01.ui.screens.auto.FleetGate(back, go) { selo.Nachipa01.ui.screens.auto.HireTeamScreen(back) } }
+        composable("hireProfit") { selo.Nachipa01.ui.screens.auto.FleetGate(back, go) { selo.Nachipa01.ui.screens.auto.HireProfitScreen(back) } }
+        composable("hireAgreements") { selo.Nachipa01.ui.screens.auto.FleetGate(back, go) { selo.Nachipa01.ui.screens.auto.HireAgreementsScreen(back) } }
         composable("hireCorporate") { selo.Nachipa01.ui.screens.auto.HireCorporateScreen(back, go) }
-        composable("hireAssistant") { selo.Nachipa01.ui.screens.auto.HireAssistantScreen(back, go) }
+        composable("hireAssistant") { selo.Nachipa01.ui.screens.auto.FleetGate(back, go) { selo.Nachipa01.ui.screens.auto.HireAssistantScreen(back, go) } }
         composable("services") { selo.Nachipa01.ui.screens.auto.ServicesHomeScreen(back, go) }
         composable("evStations") { selo.Nachipa01.ui.screens.auto.EvStationsScreen(back, go) }
         composable("evStationAdd") { selo.Nachipa01.ui.screens.auto.EvStationAddScreen(back) }
@@ -227,7 +227,7 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("svcJobs/{as}") { e -> selo.Nachipa01.ui.screens.auto.ServiceJobsScreen(e.arguments?.getString("as") ?: "customer", back, go) }
         composable("svcJob/{id}") { e -> selo.Nachipa01.ui.screens.auto.ServiceJobScreen(e.arguments?.getString("id") ?: "", back) }
         composable("svcProviderSetup") { selo.Nachipa01.ui.screens.auto.ServiceProviderSetupScreen(back, go) }
-        composable("hireVehicleEdit/{id}") { e -> selo.Nachipa01.ui.screens.auto.HireVehicleEditScreen(e.arguments?.getString("id") ?: "new", back) { nav.popBackStack() } }
+        composable("hireVehicleEdit/{id}") { e -> selo.Nachipa01.ui.screens.auto.FleetGate(back, go) { selo.Nachipa01.ui.screens.auto.HireVehicleEditScreen(e.arguments?.getString("id") ?: "new", back) { nav.popBackStack() } } }
         composable("car/{id}") { e -> selo.Nachipa01.ui.screens.auto.CarDetailScreen(e.arguments?.getString("id") ?: "", back, go) }
         composable("carThread/{key}") { e -> selo.Nachipa01.ui.screens.auto.CarThreadScreen(e.arguments?.getString("key") ?: "", back, go) }
         composable("carQuote/{id}") { e -> selo.Nachipa01.ui.screens.auto.CarQuoteScreen(e.arguments?.getString("id") ?: "", back) { r -> nav.navigate(r) { popUpTo("carQuote/{id}") { inclusive = true } } } }
