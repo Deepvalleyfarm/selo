@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { collection, doc, onSnapshot, query, setDoc, serverTimestamp, type QueryConstraint } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { auth, db, fns, isDemo } from "./firebase";
+import { auth, autoFns, db, fns, isDemo } from "./firebase";
 import { demo, demoAudit, demoChanged, demoPatch, demoSubscribe } from "./demo";
 import { liveMapDemoFns } from "../pages/livemap/demo";
 import { tariffDemoFns } from "../pages/tariffs/demo";
@@ -278,7 +278,7 @@ export async function callAdmin<T = any>(name: string, data: Record<string, unkn
   if (isDemo) { await new Promise((r) => setTimeout(r, 350)); return (demoFns[name]?.(data) ?? { ok: true }) as T; } // demo stand-ins may throw like the real API
   // Automotive admin calls go through one deployed function (admin_auto_api) on the server.
   const routed = /^admin_(hire|svc|ev)_|^admin_auto_reconcileAll$/.test(name);
-  const res = routed ? await httpsCallable(fns!, "admin_auto_api")({ fn: name, data }) : await httpsCallable(fns!, name)(data);
+  const res = routed ? await httpsCallable(autoFns!, "admin_auto_api")({ fn: name, data }) : await httpsCallable(fns!, name)(data);
   return res.data as T;
 }
 

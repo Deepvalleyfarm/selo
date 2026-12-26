@@ -18,6 +18,7 @@ let app: FirebaseApp | null = null;
 export let auth: Auth | null = null;
 export let db: Firestore | null = null;
 export let fns: Functions | null = null;
+export let autoFns: Functions | null = null;
 export let rtdb: Database | null = null;
 export let storage: FirebaseStorage | null = null;
 
@@ -49,6 +50,7 @@ if (!isDemo) {
   auth = getAuth(app);
   db = getFirestore(app, DB_ID);
   fns = getFunctions(app, REGION);
+  autoFns = getFunctions(app, "europe-west1"); // automotive functions run in their own region (functions/src/autoApi.ts)
   rtdb = env.VITE_FIREBASE_DATABASE_URL ? getDatabase(app) : null;
   storage = getStorage(app);
 }

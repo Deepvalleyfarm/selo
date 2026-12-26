@@ -24,7 +24,12 @@ const pick = (re: RegExp) => Object.fromEntries(Object.entries(all).filter(([k, 
 export const USER_FNS = pick(/^(hire|svc|ev)_/);
 export const ADMIN_FNS = pick(/^admin_(hire|svc|ev)_|^admin_auto_reconcileAll$/);
 
-const OPTS = { secrets: [...SMS_SECRETS, LIPILA_API_KEY, DELIVERY_CODE_SECRET, GEMINI_API_KEY], timeoutSeconds: 300, memory: "512MiB" as const };
+/**
+ * Region: us-central1 is at its Cloud Run quota for this project (it also hosts Mabala), so these run in europe-west1
+ * with few instances. The app and back office call them in this region; Firestore, Storage and payments are shared.
+ */
+export const AUTO_REGION = "europe-west1";
+const OPTS = { region: AUTO_REGION, maxInstances: 5, secrets: [...SMS_SECRETS, LIPILA_API_KEY, DELIVERY_CODE_SECRET, GEMINI_API_KEY], timeoutSeconds: 300, memory: "512MiB" as const };
 function route(table: Record<string, Callable>) {
   return async (req: any) => {
     const name = String(req.data?.fn ?? "");
@@ -37,7 +42,7 @@ function route(table: Record<string, Callable>) {
 export const auto_api = onCall(OPTS, route(USER_FNS));
 export const admin_auto_api = onCall(OPTS, route(ADMIN_FNS));
 
-export const scheduled_automotive = onSchedule({ schedule: "every 10 minutes", timeoutSeconds: 540, secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async () => {
+export const scheduled_automotive = onSchedule({ region: AUTO_REGION, maxInstances: 1, schedule: "every 10 minutes", timeoutSeconds: 540, secrets: [...SMS_SECRETS, LIPILA_API_KEY] }, async () => {
   const steps: [string, () => Promise<unknown>][] = [
     ["hire expiry", () => Hire.expireHire()], ["hire subscriptions", () => Hire.sweepSubscriptions()], ["hire operations", () => Hire.hireOpsTick()],
     ["track purge", () => Hire.purgeTracks()], ["service jobs", () => Svc.svcTick()],

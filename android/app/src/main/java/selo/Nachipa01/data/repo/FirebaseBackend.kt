@@ -48,6 +48,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         firestoreSettings = firestoreSettings { setLocalCacheSettings(PersistentCacheSettings.newBuilder().build()) }
     }
     private val functions = FirebaseFunctions.getInstance(app, BuildConfig.FUNCTIONS_REGION).also { selo.Nachipa01.data.log.ActivityLog.init(it) }
+    /** Automotive (car hire, services, EV) runs in its own region: see functions/src/autoApi.ts. */
+    private val autoFunctions = FirebaseFunctions.getInstance(app, "europe-west1")
     private val storage = FirebaseStorage.getInstance(app)
     private val rtdb = FirebaseDatabase.getInstance(app, BuildConfig.RTDB_URL)
 
@@ -58,7 +60,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     private val SLOW_CALLS = mapOf("motion_create" to 60L, "ad_generate" to 150L, "listing_runAiPipeline" to 75L, "studio_start" to 120L, "listing_publish" to 90L)
 
     private suspend fun call(name: String, data: Map<String, Any?>): Map<*, *> = try {
-        val c = functions.getHttpsCallable(name).apply { SLOW_CALLS[name]?.let { setTimeout(it, java.util.concurrent.TimeUnit.SECONDS) } }
+        val c = (if (name == "auto_api") autoFunctions.getHttpsCallable(name).apply { setTimeout(120, java.util.concurrent.TimeUnit.SECONDS) }
+            else functions.getHttpsCallable(name)).apply { SLOW_CALLS[name]?.let { setTimeout(it, java.util.concurrent.TimeUnit.SECONDS) } }
         c.call(data).await().getData() as? Map<*, *> ?: emptyMap<String, Any>()
     } catch (e: FirebaseFunctionsException) {
         if (name != "app_logEvents") selo.Nachipa01.data.log.ActivityLog.error(name, "${e.code}: ${e.message}")

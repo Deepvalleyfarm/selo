@@ -21,3 +21,13 @@ describe("automotive router (Cloud Run quota)", () => {
     await expect((R.admin_auto_api as any).run({ data: { fn: "admin_hire_configSave", data: {} }, auth: { uid: "u", token: {} } })).rejects.toThrow(/Admin access required/);
   }, 60_000);
 });
+
+describe("automotive functions region (us-central1 is at its Cloud Run quota)", () => {
+  it("auto_api, admin_auto_api and scheduled_automotive run in europe-west1 with a small instance cap", async () => {
+    const R = await import("../src/autoApi");
+    for (const f of [R.auto_api, R.admin_auto_api, R.scheduled_automotive] as any[]) {
+      expect(f.__endpoint.region).toEqual(["europe-west1"]);
+      expect(f.__endpoint.maxInstances).toBeLessThanOrEqual(5);
+    }
+  }, 60_000);
+});
