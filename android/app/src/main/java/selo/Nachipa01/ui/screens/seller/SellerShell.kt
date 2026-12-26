@@ -427,6 +427,13 @@ internal fun SellerSettings(onLogout: () -> Unit, onRestaurant: () -> Unit = {})
             }
         }
         val appNav = selo.Nachipa01.ui.LocalAppState.current
+        SeloCard(Modifier.clickable { appNav.navRequest.value = "automotive" }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.DirectionsCar, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) { Text("Automotive · rental, fleet & EV", fontWeight = FontWeight.Bold); Sub("Rent out your cars, manage your hire fleet, walk-in hires, car services and EV charging") }
+                Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute)
+            }
+        }
         SeloCard(Modifier.clickable { appNav.navRequest.value = "sellerType" }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.DirectionsCar, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))

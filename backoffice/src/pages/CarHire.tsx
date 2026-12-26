@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import { callAdmin } from "../lib/data";
 import { km, when } from "../lib/format";
 import { useSession } from "../lib/session";
@@ -12,6 +13,7 @@ import { Kpi, Panel, Pill, Table, useAction } from "../lib/ui";
  */
 const SUB = ["Overview", "Operators", "Vehicles", "Bookings", "Disputes", "Terms", "Fleet", "Corporate", "Pricing", "Categories", "Exceptions", "Settings"] as const;
 type Sub = (typeof SUB)[number];
+const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const words = (s: unknown) => String(s ?? "—").replace(/_/g, " ").toLowerCase();
 const tone = (s: string) => (["VERIFIED", "APPROVED", "ACTIVE", "PAYMENT_CONFIRMED", "COMPLETED", "RESOLVED"].includes(s) ? "ok"
   : ["PENDING", "PENDING_REVIEW", "PENDING_APPROVAL", "PENDING_OPERATOR", "QUOTED", "AWAITING_PAYMENT", "UNDER_REVIEW", "GRACE", "OPEN"].includes(s) ? "warn"
@@ -31,8 +33,12 @@ function Docs({ links }: { links?: Record<string, string | null> }) {
 }
 
 export default function CarHire() {
-  const [sub, setSub] = useState<Sub>("Overview");
+  const { tab = "" } = useParams();
+  const go = useNavigate();
+  const sub: Sub = (SUB as readonly string[]).find((t) => slug(t) === tab) as Sub ?? "Overview";
+  const setSub = (t: Sub) => go(t === "Overview" ? "/car-hire" : `/car-hire/${slug(t)}`);
   return <>
+    <h2 style={{ margin: "4px 0 10px" }}>Vehicle Rental &amp; Fleet Management</h2>
     <div className="banner"><div>Car hire stays <b>off</b> in every country until a Super Admin turns it on (Settings), and online booking payments have a separate switch.
       Prices, commissions and fees are never built in: finance sets them under <b>Pricing</b>, and a second finance admin approves each one. Paid money is <b>held</b> until the return is accepted;
       then the operator's share goes to their Selo Ledger balance and the rest of the deposit back to the customer.</div></div>
@@ -435,7 +441,19 @@ function Terms() {
 function Fleet() {
   const holds = useLoad<any>("admin_hire_compliance");
   const ags = useLoad<any>("admin_hire_mgmt");
+  const all = useLoad<any>("admin_hire_vehicles", {});
+  const vs: any[] = all.d?.vehicles ?? [];
+  const by = (f: (v: any) => boolean) => vs.filter(f).length;
   return <>
+    <div className="kpis">
+      <Kpi label="Rental vehicles" value={vs.length} note={`${by((v) => v.listed)} listed now`} />
+      <Kpi label="Approved" value={by((v) => v.status === "APPROVED")} />
+      <Kpi label="Under maintenance" value={by((v) => v.status === "MAINTENANCE")} />
+      <Kpi label="Paused" value={by((v) => v.status === "PAUSED")} />
+      <Kpi label="Subscription expired / none" value={by((v) => !v.listed && v.status === "APPROVED")} tone="wn" />
+      <Kpi label="Compliance holds" value={holds.d?.vehicles?.length ?? "…"} tone="dn" />
+      <Kpi label="EV / hybrid" value={by((v) => !!v.ev)} />
+    </div>
     <div className="banner"><div>Vehicles whose insurance, fitness or road tax expired are held from new bookings automatically until the operator updates the date. Dates are the operator's declaration with their uploaded documents.</div></div>
     <Panel title="Compliance holds">{!holds.d ? <Loading err={holds.err} /> : <Table<any> rows={holds.d.vehicles} empty="No vehicles on hold." cols={[
       { h: "Vehicle", r: (r) => <>{r.title}<div className="mute">{r.registration}</div></> },

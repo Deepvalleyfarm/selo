@@ -204,6 +204,7 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         val go: (String) -> Unit = { r -> nav.navigate(r) }
         val back: () -> Unit = { nav.popBackStack() }
         composable("cars") { selo.Nachipa01.ui.screens.auto.CarsScreen(back, go) }
+        composable("automotive") { selo.Nachipa01.ui.screens.auto.AutomotiveHubScreen(back, go) }
         composable("hire") { selo.Nachipa01.ui.screens.auto.HireSearchScreen(back, go) }
         composable("hireVehicle/{id}") { e -> selo.Nachipa01.ui.screens.auto.HireVehicleScreen(e.arguments?.getString("id") ?: "", back) { r -> nav.navigate(r) { popUpTo("hireVehicle/{id}") { inclusive = true } } } }
         composable("hireBookings/{as}") { e -> selo.Nachipa01.ui.screens.auto.HireBookingsScreen(e.arguments?.getString("as") ?: "customer", back, go) }

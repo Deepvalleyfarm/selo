@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import { callAdmin } from "../lib/data";
 import { km, when } from "../lib/format";
 import { useSession } from "../lib/session";
@@ -17,8 +18,13 @@ const S = ({ s }: { s?: string }) => <Pill tone={tone(s ?? "")}>{words(s)}</Pill
 const DOCS: Record<string, string> = { idFront: "ID · front", idBack: "ID · back", registration: "Company registration", tradeCertificate: "Trade certificate", premises: "Premises", hvQualification: "High-voltage (EV) qualification" };
 
 export default function Services() {
-  const [sub, setSub] = useState<Sub>("Providers");
+  const { tab = "" } = useParams();
+  const go = useNavigate();
+  const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const sub: Sub = (SUB as readonly string[]).find((t) => slug(t) === tab) as Sub ?? "Providers";
+  const setSub = (t: Sub) => go(t === "Providers" ? "/auto-services" : `/auto-services/${slug(t)}`);
   return <>
+    <h2 style={{ margin: "4px 0 10px" }}>{sub === "EV stations" ? "Electrification · EV charging" : "Automotive Services & Electrification"}</h2>
     <div className="banner"><div>Automotive services stay <b>off</b> per country until a Super Admin opens them; online payments have a separate switch. Customer money is held until they confirm the work.
       Commission comes from <b>Car Hire &amp; Fleet → Pricing</b> (Automotive service commission); with no approved policy, no commission is taken.</div></div>
     <div className="tabs" role="tablist">{SUB.map((t) => <button key={t} role="tab" aria-selected={sub === t} className={sub === t ? "on" : ""} onClick={() => setSub(t)}>{t}</button>)}</div>

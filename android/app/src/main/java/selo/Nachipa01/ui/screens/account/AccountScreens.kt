@@ -176,6 +176,7 @@ private fun MenuScreen(which: String, onBack: () -> Unit, open: (String) -> Unit
             Triple(Icons.Outlined.DirectionsCar, "My cars · purchases, offers & saved", go("carGarage")),
             Triple(Icons.Outlined.PlayCircle, "Cars & Property feed", go("market")),
             Triple(Icons.Outlined.Search, "Cars for sale", go("cars")),
+            Triple(Icons.Outlined.DirectionsCar, "Automotive · vehicle rental, fleet management, electrification", go("automotive")),
             Triple(Icons.Outlined.DirectionsCar, "Car hire · find a car, my hires", go("hire")),
             Triple(Icons.Outlined.Key, "Rent out your cars · car hire operator", go("hireOperator")),
             Triple(Icons.Outlined.Handshake, "Car management agreements · cars you own or manage", go("hireAgreements")),
