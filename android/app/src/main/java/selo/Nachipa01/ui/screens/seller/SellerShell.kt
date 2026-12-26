@@ -370,7 +370,7 @@ internal fun SellerSettings(onLogout: () -> Unit, onRestaurant: () -> Unit = {})
             "paymentPrefs" to mapOf("mobileMoney" to momo), "notificationPrefs" to mapOf("likes" to nLikes, "enquiries" to nEnq, "algorithm" to nAlgo))) }
             .onSuccess { saved = "Settings saved." }.onFailure { saved = it.message } } }
     // Settings are grouped under scrollable headings; only the chosen group shows.
-    selo.Nachipa01.ui.screens.account.GroupedHeadings(listOf("Shop settings", "Sell more", "Parcels", "Account & support"), onChange = { saved = null }) { group ->
+    selo.Nachipa01.ui.screens.account.GroupedHeadings(listOf("Shop settings", "Sell more", "Automotive", "Parcels", "Account & support"), onChange = { saved = null }) { group ->
     when (group) {
         "Shop settings" -> {
         selo.Nachipa01.ui.screens.account.ExpandableMenuCard(listOf(
@@ -456,7 +456,8 @@ internal fun SellerSettings(onLogout: () -> Unit, onRestaurant: () -> Unit = {})
             }
         }
         }
-        "Parcels" -> selo.Nachipa01.ui.components.ParcelServicesCard()
+        "Automotive" -> selo.Nachipa01.ui.components.AutomotiveCard()
+"Parcels" -> selo.Nachipa01.ui.components.ParcelServicesCard()
         else -> {
         selo.Nachipa01.ui.screens.account.AccountSettingsCard(open = { app.navRequest.value = "account?r=$it" })
         OutlineButton("Log out") { scope.launch { app.backend.logout(); ProfileLanding.done = false; onLogout() } }

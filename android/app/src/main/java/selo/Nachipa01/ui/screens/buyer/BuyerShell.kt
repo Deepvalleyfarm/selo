@@ -219,10 +219,11 @@ private fun BuyerProfile(onLogout: () -> Unit, onOrders: () -> Unit, onOpen: (Li
                 StatCard(Fees.formatK(myOrders.filter { it.state !in listOf(OrderState.REFUNDED, OrderState.CANCELLED, OrderState.INITIATED) }.sumOf { it.totalNgwee }).removeSuffix(".00"), "Total spent", Modifier.weight(1f))
                 StatCard("${lists.sumOf { it.itemIds.size }}", "Saved", Modifier.weight(1f))
             }
-            selo.Nachipa01.ui.screens.account.GroupedHeadings(listOf("Liked & saved", "Parcels", "Privacy", "Account & support")) { group ->
+            selo.Nachipa01.ui.screens.account.GroupedHeadings(listOf("Liked & saved", "Automotive", "Parcels", "Privacy", "Account & support")) { group ->
                 when (group) {
                     "Liked & saved" -> selo.Nachipa01.ui.screens.discover.LikedSavedTabs(onOpen)
-                    "Parcels" -> selo.Nachipa01.ui.components.ParcelServicesCard()
+                    "Automotive" -> selo.Nachipa01.ui.components.AutomotiveCard()
+"Parcels" -> selo.Nachipa01.ui.components.ParcelServicesCard()
                     "Privacy" -> {
                     SeloCard {
                         var consent by rememberSaveable { mutableStateOf(false) }

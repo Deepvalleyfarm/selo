@@ -52,7 +52,7 @@ fun AgentHomeScreen(onLogout: () -> Unit, onAddListing: () -> Unit) {
                 }
                 Text(if (approved) "Your tools" else "Unlocks after approval", fontWeight = FontWeight.ExtraBold)
             }
-            selo.Nachipa01.ui.screens.account.GroupedHeadings(listOf("Agent tools", "Verified agent badge", "Parcels", "Account & support")) { group ->
+            selo.Nachipa01.ui.screens.account.GroupedHeadings(listOf("Agent tools", "Verified agent badge", "Automotive", "Parcels", "Account & support")) { group ->
                 when (group) {
                     "Agent tools" -> {
                     // Agreements with sellers and My Sales & Transactions (agency/engine.ts). Commission is credited after delivery, never paid by the buyer to the agent.
@@ -73,7 +73,8 @@ fun AgentHomeScreen(onLogout: () -> Unit, onAddListing: () -> Unit) {
                         else LockedNote("You'll get a push notification once approved.")
                     }
                     "Verified agent badge" -> selo.Nachipa01.ui.screens.seller.BlueTickEntryCard(agent = true)
-                    "Parcels" -> selo.Nachipa01.ui.components.ParcelServicesCard()
+                    "Automotive" -> selo.Nachipa01.ui.components.AutomotiveCard()
+"Parcels" -> selo.Nachipa01.ui.components.ParcelServicesCard()
                     else -> {
                         selo.Nachipa01.ui.screens.account.AccountSettingsCard(open = { app.navRequest.value = "account?r=$it" })
                         OutlineButton("Log out") { scope.launch { app.backend.logout(); onLogout() } }
