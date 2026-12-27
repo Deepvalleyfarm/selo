@@ -1,7 +1,7 @@
 /**
  * selonachipa.com — the public landing page for Territory Partners (content from the Territory Partner one-pager),
- * a map of the African countries SeloNaChipa operates in, the partner application form, and the logins:
- * admins → /admin (back office), partners and their staff → /business (or their own https://<name>.selonachipa.com).
+ * a map of the African countries SeloNaChipa operates in and the partner application form. The login addresses (/admin for
+ * the back office, /business or https://<name>.selonachipa.com for partners) are shared privately, not linked from here.
  * Data and submissions go through site_api (europe-west1). Demo builds (no Firebase config) use sample data.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -116,7 +116,6 @@ function Header() {
     <nav className={open ? "open" : ""}>
       <a href="#modules" onClick={() => setOpen(false)}>Modules</a><a href="#how" onClick={() => setOpen(false)}>How it works</a><a href="#coverage" onClick={() => setOpen(false)}>Countries</a>
       <a href="#apply" onClick={() => setOpen(false)}>Apply</a>
-      <span className="logins"><a className="btn ghost" href="/business">Partner login</a><a className="btn ghost" href="/admin">Admin login</a></span>
     </nav>
     <button className="burger" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}><span /><span /><span /></button>
   </header>;
@@ -214,19 +213,19 @@ function Apply({ d, loadErr }: { d: Landing | null; loadErr: string | null }) {
       {err && <div className="err" role="alert">{err}</div>}
       {loadErr && <div className="note">Live country data couldn't load; showing the list we know. You can still apply.</div>}
       <div className="row2">
-        <label>Full names *<input value={f.fullName} onChange={set("fullName")} autoComplete="name" placeholder="First and last name" required /></label>
-        <label>Business name <small>(if any)</small><input value={f.businessName} onChange={set("businessName")} autoComplete="organization" /></label>
+        <label><span className="lab">Full names *</span><input value={f.fullName} onChange={set("fullName")} autoComplete="name" placeholder="First and last name" required /></label>
+        <label><span className="lab">Business name <small>(if any)</small></span><input value={f.businessName} onChange={set("businessName")} autoComplete="organization" /></label>
       </div>
       <div className="row2">
-        <label>Email address *<input type="email" value={f.email} onChange={set("email")} autoComplete="email" required /></label>
-        <label>Contact number *<input type="tel" value={f.phone} onChange={set("phone")} autoComplete="tel" placeholder="+260 97 1234567" required /></label>
+        <label><span className="lab">Email address *</span><input type="email" value={f.email} onChange={set("email")} autoComplete="email" required /></label>
+        <label><span className="lab">Contact number *</span><input type="tel" value={f.phone} onChange={set("phone")} autoComplete="tel" placeholder="+260 97 1234567" required /></label>
       </div>
       <fieldset><legend>Business modules you're interested in *</legend>
         <div className="checks">{(d?.modules ?? []).map((m) => <label key={m.id} className={`chk ${mods.includes(m.id) ? "on" : ""}`}>
           <input type="checkbox" checked={mods.includes(m.id)} onChange={() => toggle(mods, m.id, setMods)} />{m.label}</label>)}</div>
       </fieldset>
       <fieldset><legend>Where do you want to launch? *</legend>
-        <label>Country<select value={f.countryCode} onChange={(e) => { setF({ ...f, countryCode: e.target.value }); setCities([]); }}>
+        <label><span className="lab">Country</span><select value={f.countryCode} onChange={(e) => { setF({ ...f, countryCode: e.target.value }); setCities([]); }}>
           {(d?.countries ?? []).map((c) => <option key={c.code} value={c.code}>{c.name}{c.operating ? "" : " (being set up)"}</option>)}</select></label>
         <div className="sub">Cities in {country?.name ?? "this country"} (choose one or more)</div>
         <div className="checks">{(country?.cities ?? []).length ? country!.cities.map((c) => <label key={c.name} className={`chk ${cities.includes(c.name) ? "on" : ""}`}>
@@ -234,10 +233,10 @@ function Apply({ d, loadErr }: { d: Landing | null; loadErr: string | null }) {
           : <span className="mute">No cities are set up in this country yet. Choose another country, or email us.</span>}</div>
       </fieldset>
       <div className="row2">
-        <label>Your ID (NRC or passport) *<input type="file" accept="image/jpeg,image/png,application/pdf" onChange={(e) => setIdFile(e.target.files?.[0] ?? null)} /><small>JPG, PNG or PDF, up to 5 MB</small></label>
-        <label>Company registration {f.businessName.trim() ? "*" : <small>(if you have a business)</small>}<input type="file" accept="image/jpeg,image/png,application/pdf" onChange={(e) => setRegFile(e.target.files?.[0] ?? null)} /><small>Certificate of incorporation or business registration</small></label>
+        <label><span className="lab">Your ID (NRC or passport) *</span><input type="file" accept="image/jpeg,image/png,application/pdf" onChange={(e) => setIdFile(e.target.files?.[0] ?? null)} /><small>JPG, PNG or PDF, up to 5 MB</small></label>
+        <label><span className="lab">Company registration {f.businessName.trim() ? "*" : <small>(if you have a business)</small>}</span><input type="file" accept="image/jpeg,image/png,application/pdf" onChange={(e) => setRegFile(e.target.files?.[0] ?? null)} /><small>Certificate of incorporation or business registration</small></label>
       </div>
-      <label>Anything else we should know? <small>(optional)</small><textarea rows={3} value={f.message} onChange={set("message")} placeholder="Your experience, team, vehicles or plans for the territory" /></label>
+      <label><span className="lab">Anything else we should know? <small>(optional)</small></span><textarea rows={3} value={f.message} onChange={set("message")} placeholder="Your experience, team, vehicles or plans for the territory" /></label>
       <input className="hp" tabIndex={-1} autoComplete="off" value={f.website} onChange={set("website")} aria-hidden="true" placeholder="Leave empty" />
       <label className="consent"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />I confirm these details are correct and agree that SeloNaChipa may use them and my documents to review my application.</label>
       <button className="btn big" disabled={busy}>{busy ? "Sending…" : "Submit my application"}</button>
@@ -251,7 +250,7 @@ function Footer({ contact }: { contact: Landing["contact"] }) {
     <div className="foot-cta"><h2>Claim your territory. Launch your business.</h2><a className="btn light" href="#apply">Apply now</a></div>
     <div className="foot-grid">
       <div><b>Inonge Imasiku</b>, CEO<br /><a href={`mailto:${contact.email}`}>{contact.email}</a><br />{contact.phone}<br /><a href={`https://${contact.web}`}>{contact.web}</a></div>
-      <div><b>Logins</b><br /><a href="/business">Partner and staff login</a><br /><a href="/admin">Admin login</a><br /><a href="/developers">Developers</a></div>
+      <div><b>Partners</b><br /><a href="#apply">Apply to become a partner</a><br /><a href="#coverage">Where we operate</a><br /><a href="/developers">Developers</a></div>
       <div className="mute">Partnership is subject to applicable terms and conditions. SeloNaChipa is a service of Deep Valley Farms Limited, Lusaka, Zambia. Map data: Natural Earth.</div>
     </div>
   </div></footer>;

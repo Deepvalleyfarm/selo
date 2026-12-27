@@ -21,6 +21,8 @@ export default function GrowthTp() {
   const [sub, setSub] = useState<Sub>("Programme");
   return <>
     <div className="banner">Territory Partner referrals pay members a cash commission on the platform fees new partners pay. The programme stays <b>off</b> until legal, finance and compliance sign-off is recorded.</div>
+    <div className="banner" style={{ marginTop: 8 }}>Looking for the partners' own referral codes (customers who join with a partner's code, and partners verifying and managing those customers)?
+      That's the <a href="/franchise/partners"><b>Partner referral programme</b></a> under Global Franchise Control Centre → Partners &amp; referral programme.</div>
     <div className="tabs" role="tablist">{SUB.map((t) => <button key={t} role="tab" aria-selected={sub === t} className={sub === t ? "on" : ""} onClick={() => setSub(t)}>{t}</button>)}</div>
     {sub === "Programme" && <Programme />}
     {sub === "Referrals" && <Referrals />}
