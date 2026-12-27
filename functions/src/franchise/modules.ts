@@ -76,6 +76,8 @@ export const partnerLink = (host: string, code: string) => `https://${host}/p/${
 
 export type OrphanPolicy = "platform" | "territory_partner";
 export interface ProgrammeSettings {
+  /** Partners may verify (KYC), suspend and reactivate the customers linked to them. Off until a Super Admin switches it on. */
+  partnerManageEnabled: boolean;
   /** Customers can be linked to partners at sign-up. Off until a Super Admin switches it on for the country. */
   attributionEnabled: boolean;
   /** Linked customers' transactions earn referral commission. Off until switched on. */
@@ -89,16 +91,17 @@ export interface ProgrammeSettings {
   /** A rotated code keeps working this many days. */
   rotationGraceDays: number;
 }
-export const DEFAULT_PROGRAMME: ProgrammeSettings = { attributionEnabled: false, commissionEnabled: false, orphanPolicy: "platform", lateClaimHours: 72, linkWindowDays: 7, rotationGraceDays: 30 };
+export const DEFAULT_PROGRAMME: ProgrammeSettings = { partnerManageEnabled: false, attributionEnabled: false, commissionEnabled: false, orphanPolicy: "platform", lateClaimHours: 72, linkWindowDays: 7, rotationGraceDays: 30 };
 export function readProgramme(d: any): ProgrammeSettings {
   const n = (v: unknown, dflt: number) => (v == null || v === "" || !Number.isFinite(Number(v)) ? dflt : Math.round(Number(v)));
-  return { attributionEnabled: d?.attributionEnabled === true, commissionEnabled: d?.commissionEnabled === true,
+  return { partnerManageEnabled: d?.partnerManageEnabled === true, attributionEnabled: d?.attributionEnabled === true, commissionEnabled: d?.commissionEnabled === true,
     orphanPolicy: d?.orphanPolicy === "territory_partner" ? "territory_partner" : "platform", lateClaimHours: n(d?.lateClaimHours, DEFAULT_PROGRAMME.lateClaimHours),
     linkWindowDays: n(d?.linkWindowDays, DEFAULT_PROGRAMME.linkWindowDays), rotationGraceDays: n(d?.rotationGraceDays, DEFAULT_PROGRAMME.rotationGraceDays) };
 }
 export function programmeProblems(p: ProgrammeSettings): string[] {
   const out: string[] = [];
   if (p.commissionEnabled && !p.attributionEnabled) out.push("Switch on attribution before referral commission.");
+  if (p.partnerManageEnabled && !p.attributionEnabled) out.push("Switch on attribution before letting partners manage their customers.");
   if (!(p.lateClaimHours >= 0 && p.lateClaimHours <= 720)) out.push("Late code entry is 0–720 hours.");
   if (!(p.linkWindowDays >= 1 && p.linkWindowDays <= 30)) out.push("A link counts for 1–30 days.");
   if (!(p.rotationGraceDays >= 0 && p.rotationGraceDays <= 90)) out.push("A rotated code keeps working 0–90 days.");

@@ -404,7 +404,10 @@ export const partner_earnings = onCall(async (req) => {
     PAYOUTS().where("orgId", "==", m.orgId).orderBy("requestedAtMs", "desc").limit(30).get()]);
   const cc = String(m.org.countryCode ?? "ZM");
   const sched = await currentSchedule(cc);
-  return { earnings: earningsView(e.data()), schedule: sched, lines: lines.docs.map((d) => ({ id: d.id, ...d.data(), history: undefined })),
+  const { shareSummary } = await import("./partnerManage");
+  const since = Date.now() - 30 * 86_400_000;
+  const recent = await COMM().where("orgId", "==", m.orgId).where("createdAtMs", ">=", since).get();
+  return { earnings: earningsView(e.data()), schedule: sched, share30d: shareSummary(recent.docs.map((d) => d.data())), lines: lines.docs.map((d) => ({ id: d.id, ...d.data(), history: undefined })),
     payouts: pays.docs.map((d) => ({ id: d.id, ...d.data() })), payoutWallet: m.org.payoutMsisdn ?? null };
 });
 
@@ -428,7 +431,8 @@ export async function statement(orgId: string, org: Record<string, any>, month: 
   const byStream: Record<string, number> = {};
   for (const r of rows) byStream[r.stream] = (byStream[r.stream] ?? 0) + r.amountNgwee;
   const summary = { month, org: org.legalName ?? org.name, earnedNgwee: earned, reversedNgwee: reversed, netNgwee: earned - reversed,
-    paidNgwee: paidRows.reduce((a, p) => a + p.amountNgwee, 0), withholdingNgwee: paidRows.reduce((a, p) => a + (p.withholdingNgwee ?? 0), 0), byStream };
+    paidNgwee: paidRows.reduce((a, p) => a + p.amountNgwee, 0), withholdingNgwee: paidRows.reduce((a, p) => a + (p.withholdingNgwee ?? 0), 0), byStream,
+    share: (await import("./partnerManage")).shareSummary(rows) };
   if (format === "csv") {
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const head = ["date", "type", "stream", "territory", "source", "qualifying_ngwee", "rate_pct", "amount_ngwee", "status"];

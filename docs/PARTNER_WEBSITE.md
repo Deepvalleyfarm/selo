@@ -47,3 +47,41 @@ Shapes come from Natural Earth (public domain), via world-atlas `countries-50m.j
 ## Functions
 
 `site_api` (europe-west1): `site_landing`, `site_apply`, `admin_webApplication_decide`, `admin_webApplication_documents`.
+
+## After approval: partners manage their own customers
+
+An active partner's portal (`/business` or their own address), page **My customers**:
+
+- **Who appears:** everyone who joined with the partner's referral code, link or QR code (app sign-up), filed as Buyers, Sellers, Riders & drivers, Restaurants or Agents.
+- **What it shows:** each customer's live verification and account status. Names and masked numbers only; nothing can be exported.
+- **Opening a customer** shows:
+  - their verification;
+  - their ID with the number masked, and their documents. Owner and manager only; links last 15 minutes and every view is audited.
+  - the commission earned from them;
+  - the actions allowed:
+
+| Who | Can |
+|---|---|
+| Owner, manager | Approve verification, reject (with reason), ask for documents, suspend (with reason), reactivate an account they suspended |
+| Support | Ask for documents |
+| Field agent | See the customers they signed up |
+| Finance | Counts only |
+
+Limits:
+
+- **Country switch:** off by default. Back office → Partner referral programme → "Partners manage their customers (KYC, suspend)", Super Admin only, needs attribution on.
+- **Operating access:** an active subscription and agreement for at least one territory.
+- **Business modules:**
+  - Riders and drivers need **Logistics**.
+  - Restaurants need **Restaurants**.
+  - Buyers, sellers and agents come with the territory.
+- **SeloNaChipa stays in charge:**
+  - A partner never overrides a SeloNaChipa compliance decision, and never reactivates an account SeloNaChipa suspended.
+  - Every partner decision is recorded in `kycQueue` (`decidedByPartnerOrgId`) and the audit log, and compliance can always change it.
+
+**Earnings** shows, for the last 30 days and in each monthly statement:
+- the platform revenue from the partner's territories and customers;
+- the partner's share (territory and referral commission at the rates in the commission schedule);
+- SeloNaChipa's share.
+
+Functions (via `site_api`, europe-west1): `partner_manage_detail`, `partner_manage_kyc`, `partner_manage_account`. The list is the existing `partner_customers`.

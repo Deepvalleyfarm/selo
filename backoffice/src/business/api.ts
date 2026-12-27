@@ -1,11 +1,15 @@
 import { signInWithCustomToken, signOut } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
-import { auth, fns, isDemo } from "../lib/firebase";
+import { auth, autoFns, fns, isDemo } from "../lib/firebase";
 
 /** Every action is a server call that checks the signed-in person's membership, role and scope. */
 export async function call<T = any>(name: string, data: Record<string, unknown> = {}): Promise<T> {
   if (isDemo || !fns) throw new Error("The portal isn't connected to SeloNaChipa in this build.");
-  try { return (await httpsCallable(fns, name, { timeout: 120_000 })(data)).data as T; }
+  try {
+    // Partner customer management runs behind site_api in europe-west1 (us-central1 is at its function quota).
+    if (/^partner_manage_/.test(name) && autoFns) return (await httpsCallable(autoFns, "site_api", { timeout: 120_000 })({ fn: name, data })).data as T;
+    return (await httpsCallable(fns, name, { timeout: 120_000 })(data)).data as T;
+  }
   catch (e: any) { throw new Error(e?.message?.replace(/^[A-Z_-]+: /, "") || "Something went wrong. Check your connection and try again."); }
 }
 export async function signIn(msisdn: string, pin: string) {

@@ -683,24 +683,39 @@ async function portalMember(req: CallableRequest, perm: "view_territories" | "vi
  */
 export const partner_customers = onCall(async (req) => {
   const m = await portalMember(req, "view_territories");
-  const q = CUST().where("orgId", "==", m.orgId);
-  const total = (await q.count().get()).data().count;
-  const byStatus = { active: (await q.where("status", "==", "active").count().get()).data().count, review: (await q.where("status", "==", "review").count().get()).data().count };
-  if (m.role === "finance") return { role: m.role, total, byStatus, customers: [] };
+  const { SEGMENTS } = await import("./partnerManage");
+  const base = CUST().where("orgId", "==", m.orgId);
+  const total = (await base.count().get()).data().count;
+  const byStatus = { active: (await base.where("status", "==", "active").count().get()).data().count, review: (await base.where("status", "==", "review").count().get()).data().count };
+  const bySegment: Record<string, number> = {};
+  for (const sg of SEGMENTS) bySegment[sg.id] = (await base.where("role", "==", sg.role).count().get()).data().count;
+  const seg = SEGMENTS.find((x) => x.id === req.data?.segment);
+  const q = seg ? base.where("role", "==", seg.role) : base;
+  if (m.role === "finance") return { role: m.role, total, byStatus, bySegment, customers: [] };
   const search = str(req.data?.search, 60).toLowerCase();
   if (m.role === "support" && search.length < 3) return { role: m.role, total, byStatus, customers: [], note: "Search for one customer by name or the last 3 digits of their number." };
   let docs = (m.role === "field_agent" ? await q.where("staffUid", "==", m.uid).limit(500).get() : await q.limit(1000).get()).docs;
   if (search) docs = docs.filter((d) => String(d.get("name") ?? "").toLowerCase().includes(search) || String(d.get("msisdn") ?? "").endsWith(search.replace(/\D/g, "") || "~"));
   if (m.role === "support") docs = docs.slice(0, 5);
   const staff = new Map<string, string>();
-  const rows = [];
+  const rows: Record<string, any>[] = [];
   for (const d of docs.sort((x, y) => Number(y.get("createdAtMs")) - Number(x.get("createdAtMs"))).slice(0, 300)) {
     const s = d.get("staffUid") as string | null;
     if (s && !staff.has(s)) staff.set(s, String((await db.doc(`users/${s}`).get()).get("fullName") ?? ""));
     rows.push({ uid: d.id, name: d.get("name"), phone: maskPhone(d.get("msisdn")), role: d.get("role"), status: d.get("status"), method: d.get("method"), sinceMs: d.get("sinceMs"),
       createdAtMs: d.get("createdAtMs"), staffName: s ? staff.get(s) ?? "" : null });
   }
-  return { role: m.role, total, byStatus, customers: rows };
+  // Live account and verification status; a customer who changed role since sign-up (a buyer who became a seller) is re-filed.
+  if (rows.length) {
+    const users = await db.getAll(...rows.map((r) => db.doc(`users/${r.uid}`)));
+    users.forEach((u, i) => {
+      const x = u.data(); if (!x) return;
+      const r = rows[i] as Record<string, unknown>;
+      r.kycStatus = x.kycStatus ?? null; r.accountStatus = x.accountStatus ?? "ACTIVE";
+      if (x.role && x.role !== r.role) { r.role = x.role; void CUST().doc(String(r.uid)).update({ role: x.role, updatedAtMs: Date.now() }).catch(() => undefined); }
+    });
+  }
+  return { role: m.role, total, byStatus, bySegment, customers: rows };
 });
 
 /** One customer's commission activity, limited to the modules the partner holds. */

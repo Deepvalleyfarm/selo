@@ -230,27 +230,71 @@ function Overview({ o }: Ws) {
  * My customers: people who joined with your code, link or QR. Names and masked numbers only; nothing here can be exported.
  * A field agent sees the customers they signed up; support searches one at a time; finance sees totals.
  */
+const SEGMENTS: [string, string][] = [["", "Everyone"], ["buyer", "Buyers"], ["seller", "Sellers"], ["rider", "Riders & drivers"], ["restaurant", "Restaurants"], ["agent", "Agents"]];
+const KYC_LABEL: Record<string, string> = { VERIFIED: "Verified", SUBMITTED: "Waiting for review", PENDING: "Waiting for review", DOCUMENTS_REQUESTED: "Documents requested", REJECTED: "Rejected", NOT_REQUIRED: "Not needed" };
+const ACCT_LABEL: Record<string, string> = { ACTIVE: "Active", PENDING: "Awaiting verification", SUSPENDED: "Suspended" };
+
 function Customers({ orgId }: Ws) {
-  const [d, setD] = useState<any>(null), [q, setQ] = useState(""), [open, setOpen] = useState<any>(null);
-  const { m, run } = useMsg();
-  const load = (search = "") => call("partner_customers", { orgId, search }).then(setD).catch((e) => setD({ error: e.message }));
-  useEffect(() => { load(); }, [orgId]);
+  const [d, setD] = useState<any>(null), [q, setQ] = useState(""), [seg, setSeg] = useState(""), [open, setOpen] = useState<string | null>(null);
+  const load = (search = q, segment = seg) => call("partner_customers", { orgId, search, segment }).then(setD).catch((e) => setD({ error: e.message }));
+  useEffect(() => { load(); }, [orgId, seg]);
   if (!d) return <p>Loading…</p>;
   if (d.error) return <p className="banner err">{d.error}</p>;
   return <div className="stack"><h2>My customers</h2>
     <div className="grid3"><div className="card"><div className="small mute">Customers linked to you</div><b>{d.total}</b></div>
       <div className="card"><div className="small mute">Active</div><b>{d.byStatus.active}</b></div><div className="card"><div className="small mute">Being reviewed</div><b>{d.byStatus.review}</b></div></div>
-    <p className="small mute">Customers who signed up with your partner code, link or QR code. You see their name and the last digits of their number so you can support them. Customer data can't be downloaded or exported.</p>
+    <p className="small mute">Everyone who joined with your referral code, link or QR code: buyers, sellers, riders and drivers, restaurants and agents. Open a customer to see their
+      verification and, where your role and business modules allow, verify their documents, ask for documents, or suspend the account. Names and the last digits of numbers only; customer data can't be exported.</p>
+    <div className="row" style={{ flexWrap: "wrap" }}>{SEGMENTS.map(([id, label]) => <button key={id} className={`btn sm ${seg === id ? "" : "out"}`} onClick={() => setSeg(id)}>
+      {label}{id && d.bySegment ? ` (${d.bySegment[id] ?? 0})` : ""}</button>)}</div>
     {d.role !== "finance" && <div className="row"><input placeholder={d.role === "support" ? "Name or last 3 digits" : "Search by name or last digits"} value={q} onChange={(e) => setQ(e.target.value)} />
       <button className="btn sm" onClick={() => load(q)}>Search</button></div>}
     {d.note && <div className="banner">{d.note}</div>}
-    {d.customers.length > 0 && <table className="table"><thead><tr><th>Name</th><th>Number</th><th>Joined as</th><th>Since</th><th>How</th><th>Signed up by</th><th>Status</th></tr></thead>
-      <tbody>{d.customers.map((c: any) => <tr key={c.uid} onClick={() => run(async () => setOpen(await call("partner_customerActivity", { orgId, uid: c.uid })), "")} style={{ cursor: "pointer" }}>
-        <td>{c.name}</td><td>{c.phone}</td><td>{String(c.role).toLowerCase()}</td><td>{day(c.sinceMs)}</td><td>{String(c.method).replace("_", " ")}</td><td>{c.staffName ?? ""}</td><td>{c.status}</td></tr>)}</tbody></table>}
-    {open && <div className="card stack"><div className="row between"><b>{open.customer.name} · {open.customer.phone}</b><button className="link" onClick={() => setOpen(null)}>Close</button></div>
-      {open.activity.length ? open.activity.map((x: any, i: number) => <div key={i} className="row between small"><span>{day(x.createdAtMs)} · {STREAM_LABEL[x.stream] ?? x.stream}</span>
-        <span>{x.amountNgwee != null ? K(x.amountNgwee) : ""} · {x.status}</span></div>) : <p className="small mute">No commission from this customer yet.</p>}</div>}
-    <Msg m={m} /></div>;
+    {d.customers.length > 0 && <table className="table"><thead><tr><th>Name</th><th>Number</th><th>Type</th><th>Verification</th><th>Account</th><th>Since</th><th>Signed up by</th></tr></thead>
+      <tbody>{d.customers.map((c: any) => <tr key={c.uid} onClick={() => setOpen(c.uid)} style={{ cursor: "pointer" }}>
+        <td>{c.name}</td><td>{c.phone}</td><td>{String(c.role).toLowerCase()}</td><td><Pill s={KYC_LABEL[c.kycStatus] ?? c.kycStatus ?? "—"} /></td>
+        <td><Pill s={ACCT_LABEL[c.accountStatus] ?? c.accountStatus ?? "—"} /></td><td>{day(c.sinceMs)}</td><td>{c.staffName ?? ""}</td></tr>)}</tbody></table>}
+    {!d.customers.length && !d.note && d.role !== "finance" && <p className="small mute">No customers here yet. Share your referral code from "Referral code & QR".</p>}
+    {open && <CustomerCard orgId={orgId} uid={open} onClose={() => setOpen(null)} onChanged={() => load()} />}
+  </div>;
+}
+
+/** One customer: verification, documents (owner and manager), commission from them, and the actions allowed. */
+function CustomerCard({ orgId, uid, onClose, onChanged }: { orgId: string; uid: string; onClose: () => void; onChanged: () => void }) {
+  const [d, setD] = useState<any>(null), [act, setAct] = useState<any>(null), [why, setWhy] = useState("");
+  const { m, run } = useMsg();
+  const load = () => Promise.all([call("partner_manage_detail", { orgId, uid }), call("partner_customerActivity", { orgId, uid }).catch(() => null)])
+    .then(([x, a]) => { setD(x); setAct(a); }).catch((e) => setD({ error: e.message }));
+  useEffect(() => { setD(null); setWhy(""); load(); }, [uid]);
+  if (!d) return <div className="card"><p>Loading…</p></div>;
+  if (d.error) return <div className="card"><p className="banner err">{d.error}</p><button className="link" onClick={onClose}>Close</button></div>;
+  const c = d.customer, can = (a: string) => d.actions.includes(a);
+  const doIt = (fn: string, data: Record<string, unknown>, ok: string) => run(async () => { await call(fn, { orgId, uid, ...data }); setWhy(""); await load(); onChanged(); }, ok);
+  return <div className="card stack">
+    <div className="row between"><b>{c.name} · {c.phone}</b><button className="link" onClick={onClose}>Close</button></div>
+    <div className="grid3"><div><div className="small mute">Type</div><b>{String(c.role).toLowerCase()}</b></div>
+      <div><div className="small mute">Verification</div><Pill s={KYC_LABEL[c.kycStatus] ?? c.kycStatus ?? "—"} />{c.kycReason && <div className="small mute">{c.kycReason}</div>}
+        {c.kycDecidedBy && <div className="small mute">Decided by {String(c.kycDecidedBy).replace(/^partner:/, "")}</div>}</div>
+      <div><div className="small mute">Account</div><Pill s={ACCT_LABEL[c.accountStatus] ?? c.accountStatus} />{c.suspendReason && <div className="small mute">{c.suspendReason}</div>}</div></div>
+    {d.id && <div className="small">ID: {d.id.type ?? "—"} {d.id.number ?? ""}</div>}
+    {d.documents?.length > 0 && <div className="row" style={{ flexWrap: "wrap" }}>{d.documents.map((x: any) => x.url
+      ? <a key={x.name} className="btn sm out" href={x.url} target="_blank" rel="noreferrer">Open {x.name.replace(/_/g, " ")}</a>
+      : <span key={x.name} className="small mute">{x.name}: not available</span>)}<span className="small mute">Links work for 15 minutes; every view is recorded.</span></div>}
+    {d.actions.length > 0 ? <div className="stack">
+      {(can("kyc_reject") || can("kyc_request_documents") || can("suspend")) && <label>Reason or message to the customer<input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="e.g. Please upload a clear photo of the back of your NRC" /></label>}
+      <div className="row" style={{ flexWrap: "wrap" }}>
+        {can("kyc_approve") && <button className="btn sm" onClick={() => doIt("partner_manage_kyc", { action: "approve", reason: why }, "Verified. The customer has been told.")}>Approve verification</button>}
+        {can("kyc_request_documents") && <button className="btn sm out" onClick={() => doIt("partner_manage_kyc", { action: "request_documents", reason: why }, "Sent. The customer can upload from the app.")}>Ask for documents</button>}
+        {can("kyc_reject") && <button className="btn sm out" onClick={() => doIt("partner_manage_kyc", { action: "reject", reason: why }, "Rejected. The customer has been told why.")}>Reject</button>}
+        {can("suspend") && <button className="btn sm out" onClick={() => confirm(`Suspend ${c.name}? They'll be signed out and can't use SeloNaChipa until reactivated.`) && doIt("partner_manage_account", { suspend: true, reason: why }, "Suspended.")}>Suspend account</button>}
+        {can("reactivate") && <button className="btn sm" onClick={() => doIt("partner_manage_account", { suspend: false }, "Reactivated.")}>Reactivate</button>}
+      </div></div> : null}
+    {d.reason && <p className="small mute">{d.reason}</p>}
+    <Msg m={m} />
+    {act && <div><b className="small">Commission from this customer</b>{act.activity.length ? act.activity.map((x: any, i: number) => <div key={i} className="row between small">
+      <span>{day(x.createdAtMs)} · {STREAM_LABEL[x.stream] ?? x.stream}</span><span>{x.amountNgwee != null ? K(x.amountNgwee) : ""} · {x.status}</span></div>)
+      : <p className="small mute">No commission from this customer yet.</p>}</div>}
+  </div>;
 }
 
 /** Referral code, link and QR code. Field agents get their own code so the customers they sign up are shown as theirs. */
@@ -354,12 +398,16 @@ function Earnings({ orgId, perms }: Ws) {
   return <div className="stack"><h2>Earnings & payouts</h2><Msg m={m} />
     <div className="card grid3">{[["Pending", e.pendingNgwee, `held ${s?.holdDays ?? 14} days for refunds and disputes`], ["On hold (dispute)", e.heldNgwee, ""], ["Withdrawable", e.withdrawableNgwee, ""],
       ["Payout in progress", e.requestedNgwee, ""], ["Paid to you", e.paidNgwee, ""], ["Reversed (refunds)", e.reversedNgwee, ""]].map(([l, v, n]) => <div key={l as string}><div className="small mute">{l}</div><b>{K(v as number)}</b>{n && <div className="small mute">{n}</div>}</div>)}</div>
+    {d.share30d && <div className="card"><b>Last 30 days: who earns what</b>
+      <div className="grid3"><div><div className="small mute">Platform revenue from your territories and customers</div><b>{K(d.share30d.platformRevenueNgwee)}</b><div className="small mute">{d.share30d.transactions} transactions</div></div>
+        <div><div className="small mute">Your share</div><b>{K(d.share30d.partnerShareNgwee)}</b></div><div><div className="small mute">SeloNaChipa's share</div><b>{K(d.share30d.platformShareNgwee)}</b></div></div></div>}
     {s && <p className="small mute">Your share: {Object.entries(s.ratesPct).map(([k, v]) => `${k} ${v}%`).join(", ")} of qualifying platform revenue{s.parentOverrideEnabled ? `; ${s.parentOverridePct}% override on subordinate territories run by another partner` : ""}. Minimum payout {K(s.minPayoutNgwee)}.</p>}
     {perms.has("request_payout") && <div className="card row between"><div><b>Withdraw</b><div className="small mute">Paid by mobile money to {d.payoutWallet ? `the registered number ending ${d.payoutWallet.slice(-3)}` : "— no payout number registered yet, contact SeloNaChipa"}. SeloNaChipa finance approves each payout.</div></div>
       <button className="btn sm" disabled={!d.payoutWallet || e.withdrawableNgwee <= 0} onClick={() => run(async () => { const r = await call("partner_payoutRequest", { orgId }); load(); return r; }, "Payout requested.")}>Request {K(e.withdrawableNgwee)}</button></div>}
     {d.payouts.length > 0 && <div className="card"><b>Payouts</b>{d.payouts.map((p: any) => <div key={p.id} className="row between small"><span>{day(p.requestedAtMs)} · {K(p.amountNgwee)}{p.withholdingNgwee ? ` (net ${K(p.netNgwee)} after ${K(p.withholdingNgwee)} withholding tax)` : ""}</span><Pill s={p.status} /></div>)}</div>}
     <div className="card stack"><div className="row between"><b>Monthly statement</b><input type="month" value={month} onChange={(x) => setMonth(x.target.value)} /></div>
       {st && <><div className="small">Earned {K(st.summary.earnedNgwee)} · reversed {K(st.summary.reversedNgwee)} · net {K(st.summary.netNgwee)} · paid out {K(st.summary.paidNgwee)}</div>
+        {st.summary.share && <div className="small mute">Platform revenue {K(st.summary.share.platformRevenueNgwee)}: your share {K(st.summary.share.partnerShareNgwee)}, SeloNaChipa {K(st.summary.share.platformShareNgwee)}</div>}
         {perms.has("export") && <button className="btn sm out" onClick={() => run(async () => { const r = await call("partner_statement", { orgId, month, format: "csv" }); download(`statement-${month}.csv`, r.csv); })}>Download CSV</button>}</>}</div>
     <div className="card"><b>Recent commission</b>{d.lines.slice(0, 40).map((l: any) => <div key={l.id} className="row between small">
       <span>{day(l.createdAtMs)} · {l.kind === "parent_override" ? "override" : l.kind} · {l.stream}{l.reversedNgwee ? ` · ${K(l.reversedNgwee)} reversed` : ""}</span><span>{K(l.amountNgwee)} <Pill s={l.status} /></span></div>)}
