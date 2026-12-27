@@ -739,7 +739,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         fun card(m: Map<*, *>?) = m?.let { SellerListingCard(it["id"] as String, it["title"] as? String ?: "", it["status"] as? String ?: "", it["thumbUrl"] as? String,
             it["mediaType"] as? String ?: "photo", (it["priceNgwee"] as? Number)?.toLong() ?: 0, (it["views"] as? Number)?.toInt() ?: 0,
             (it["likes"] as? Number)?.toInt() ?: 0, (it["shares"] as? Number)?.toInt() ?: 0, (it["enquiries"] as? Number)?.toInt() ?: 0,
-            (it["postedAt"] as? Number)?.toLong() ?: 0, it["studioStatus"] as? String, it["studioApplied"] == true, it["studioVideoUrl"] as? String, it["studioError"] as? String) }
+            (it["postedAt"] as? Number)?.toLong() ?: 0, it["studioStatus"] as? String, it["studioApplied"] == true, it["studioVideoUrl"] as? String, it["studioError"] as? String,
+            it["hasVariants"] == true, (it["colourPreviews"] as? Number)?.toInt() ?: 0) }
         val w = r["week"] as Map<String, Number>; val f = r["funnel"] as Map<String, Number>; val t = r["top"] as Map<String, Map<*, *>?>
         val a = r["audience"] as Map<String, Map<String, Number>>
         return SellerDashboard((r["listings"] as List<Map<*, *>>).mapNotNull { card(it) }, w["views"]!!.toInt(), w["lastWeekViews"]!!.toInt(),

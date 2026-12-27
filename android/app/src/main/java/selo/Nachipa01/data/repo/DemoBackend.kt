@@ -395,7 +395,7 @@ class DemoBackend : Backend {
         delay(200)
         val mine = (myListings.value + DemoData.listings.filter { it.sellerUid == "s1" }).map {
             SellerListingCard(it.id, it.title, it.status, it.thumbUrl, it.mediaType, it.priceNgwee, it.views, it.likes, it.shares, it.enquiries, System.currentTimeMillis() - 86_400_000L * (it.id.length),
-                studioStatus = listOf("ready", "processing", null)[it.id.hashCode().mod(3)], studioApplied = it.id.hashCode().mod(3) == 0)
+                studioStatus = listOf("ready", "processing", null)[it.id.hashCode().mod(3)], studioApplied = it.id.hashCode().mod(3) == 0, hasVariants = it.hasVariants)
         }
         return SellerDashboard(mine, 5_420, 4_310, 1_160, 232, 291,
             listOf("Views" to 6_200, "Taps" to 1_480, "Enquiries" to 291, "Sales" to 61),

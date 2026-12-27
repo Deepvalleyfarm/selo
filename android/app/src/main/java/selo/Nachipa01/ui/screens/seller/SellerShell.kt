@@ -309,6 +309,14 @@ private fun StudioStrip(c: SellerListingCard, onMsg: (String?) -> Unit, onChange
         }
         QuickLink("  Realistic AI") { app.navRequest.value = "realad/${c.id}" }
     }
+    // Fashion products: a photo/video per colour and the size shown, for the buyer's colour & size preview.
+    if (c.hasVariants) Row(Modifier.fillMaxWidth().padding(top = 6.dp).background(Selo.Red.copy(.06f), RoundedCornerShape(10.dp)).clickable { app.navRequest.value = "fashionPreviews/${c.id}" }
+        .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Palette, null, tint = Selo.Red, modifier = Modifier.size(16.dp))
+        Text(if (c.colourPreviews > 0) "  Colour previews · ${c.colourPreviews} colour${if (c.colourPreviews == 1) "" else "s"} done" else "  Colour previews · add a photo for each colour",
+            fontSize = 12.sp, color = Selo.Red, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Red, modifier = Modifier.size(16.dp))
+    }
 }
 
 @Composable

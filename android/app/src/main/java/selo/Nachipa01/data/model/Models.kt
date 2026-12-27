@@ -189,7 +189,9 @@ data class Wishlist(val id: String, val name: String, val itemIds: List<String>)
 data class SellerListingCard(val id: String, val title: String, val status: String, val thumbUrl: String?, val mediaType: String, val priceNgwee: Long,
                              val views: Int, val likes: Int, val shares: Int, val enquiries: Int, val postedAt: Long,
                              /** Listing Studio: processing | ready | failed (+ whether the studio version is live). */
-                             val studioStatus: String? = null, val studioApplied: Boolean = false, val studioVideoUrl: String? = null, val studioError: String? = null)
+                             val studioStatus: String? = null, val studioApplied: Boolean = false, val studioVideoUrl: String? = null, val studioError: String? = null,
+                             /** Fashion: the product has sizes/colours, and how many colours have their own preview. */
+                             val hasVariants: Boolean = false, val colourPreviews: Int = 0)
 data class SellerDashboard(
     val listings: List<SellerListingCard>, val weekViews: Int, val lastWeekViews: Int, val likes: Int, val shares: Int, val enquiries: Int,
     val funnel: List<Pair<String, Int>>, val top: Map<String, SellerListingCard?>, val ageBand: Map<String, Int>, val province: Map<String, Int>,
