@@ -385,7 +385,10 @@ fun PropertyDetailScreen(id: String, onBack: () -> Unit, open: (String) -> Unit)
             Sub(d["detail"].str()); d["limitations"]?.str()?.let { Sub("Limits: $it") }
             listOfNotNull(r["interest"]?.str()?.let { "Seller's interest: $it" }, r["tenure"]?.str()?.let { "Tenure: $it" }).forEach { Sub(it) }
         }
-        SeloCard { SectionLabel("Details"); r["specs"].lm().forEach { sp -> Row(Modifier.padding(vertical = 2.dp)) { Text(sp["label"].str(), color = Selo.Mute, modifier = Modifier.weight(1f), fontSize = 13.sp); Text(sp["value"].str(), fontWeight = FontWeight.Bold, fontSize = 13.sp) } }
+        SeloCard { SectionLabel("Details"); r["specs"].lm().forEach { sp -> Row(Modifier.padding(vertical = 2.dp)) { Text(sp["label"].str(), color = Selo.Mute, modifier = Modifier.weight(1f), fontSize = 13.sp)
+            Column(horizontalAlignment = Alignment.End) { Text(sp["value"].str(), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                // Areas: the same size in m², acres and hectares.
+                sp["breakdown"]?.str()?.takeIf { it.isNotBlank() }?.let { Text(it, color = Selo.Mute, fontSize = 11.sp) } } } }
             r["facilities"].ls().takeIf { it.isNotEmpty() }?.let { f -> Spacer(Modifier.height(6.dp)); FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { f.forEach { StatusChip(it, Tone.GREY) } } }
             r["rent"].mp().takeIf { it.isNotEmpty() }?.let { rt -> Spacer(Modifier.height(6.dp))
                 Sub(listOfNotNull("Deposit ${amount(rt["depositMinor"], r["currency"])}", rt["advanceMonths"]?.num()?.takeIf { it > 0 }?.let { "$it months in advance" }, rt["minMonths"]?.num()?.takeIf { it > 0 }?.let { "minimum $it months" }, rt["furnishing"]?.str()).joinToString(" · ")) }

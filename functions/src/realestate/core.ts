@@ -56,6 +56,31 @@ export const UNIT_LABEL: Record<LandUnit, string> = { m2: "m²", ft2: "ft²", ac
 export const toM2 = (v: number, unit: LandUnit) => Math.round(v * (TO_M2[unit] ?? 1));
 export const areaText = (v: number, unit: LandUnit) => `${Number(v).toLocaleString("en-GB", { maximumFractionDigits: 2 })} ${UNIT_LABEL[unit] ?? unit}`;
 
+/**
+ * Plot dimensions: "70mx50m", "70 x 50", "70m by 50m", "70 × 50 m", "100ft x 50ft" → length and width in metres and the
+ * area. Metres unless the text says feet (ft, feet, '). Null when it isn't two positive numbers.
+ */
+export function parseDimensions(raw: unknown): { lengthM: number; widthM: number; m2: number; text: string } | null {
+  const t = String(raw ?? "").toLowerCase().replace(/,/g, ".").replace(/\s+/g, " ").trim();
+  const m = /^(\d+(?:\.\d+)?)\s*(m|metres?|meters?|ft|feet|')?\s*(?:x|×|\*|by)\s*(\d+(?:\.\d+)?)\s*(m|metres?|meters?|ft|feet|')?$/.exec(t);
+  if (!m) return null;
+  const feet = [m[2], m[4]].some((u) => u === "ft" || u === "feet" || u === "'");
+  const k = feet ? 0.3048 : 1;
+  const a = Number(m[1]) * k, b = Number(m[3]) * k;
+  if (!(a > 0 && b > 0 && a < 100_000 && b < 100_000)) return null;
+  const r = (x: number) => Math.round(x * 100) / 100;
+  const lengthM = r(Math.max(a, b)), widthM = r(Math.min(a, b));
+  return { lengthM, widthM, m2: Math.round(a * b * 100) / 100, text: `${fmtN(r(a))} m × ${fmtN(r(b))} m` };
+}
+const fmtN = (n: number) => Number(n).toLocaleString("en-GB", { maximumFractionDigits: 2 });
+
+/** One area in every unit buyers use: "3,500 m² · 0.86 acres · 0.35 ha". */
+export function areaBreakdown(m2: number) {
+  const acres = m2 / TO_M2.acre, ha = m2 / TO_M2.hectare;
+  return { m2: Math.round(m2 * 100) / 100, acres: Math.round(acres * 1000) / 1000, hectares: Math.round(ha * 1000) / 1000, ft2: Math.round(m2 / TO_M2.ft2),
+    text: `${fmtN(Math.round(m2 * 100) / 100)} m² · ${fmtN(Math.round(acres * 100) / 100)} acre${Math.abs(acres - 1) < 0.005 ? "" : "s"} · ${fmtN(Math.round(ha * 1000) / 1000)} ha` };
+}
+
 /* ------------------------------------------------------------------ dynamic specifications per category */
 
 type Field = { key: string; label: string; type: "int" | "area" | "text" | "choice" | "bool"; options?: readonly string[]; required?: boolean; max?: number };
@@ -90,7 +115,7 @@ const DEV: Field[] = [
 ];
 export const SPEC_FIELDS: Record<Category, Field[]> = { RESIDENTIAL: RES, COMMERCIAL: COM, INDUSTRIAL: COM, LAND, AGRICULTURAL: LAND, DEVELOPMENT: DEV };
 
-export type AreaValue = { value: number; unit: LandUnit; m2: number };
+export type AreaValue = { value: number; unit: LandUnit; m2: number; dims?: { lengthM: number; widthM: number; text: string } };
 /** Validates the specification for the chosen category; fields of other categories are dropped (smart, category-dependent forms). */
 export function cleanSpecs(category: Category, raw: Record<string, unknown>): { specs: Record<string, unknown>; problems: string[] } {
   const p: string[] = [];
@@ -104,16 +129,28 @@ export function cleanSpecs(category: Category, raw: Record<string, unknown>): { 
       if (!(n >= 0 && n <= (f.max ?? 1_000_000))) { p.push(`${f.label}: enter a number from 0 to ${f.max}.`); continue; }
       out[f.key] = n;
     } else if (f.type === "area") {
-      const a = v as { value?: unknown; unit?: unknown };
-      const n = Number(a?.value), unit = String(a?.unit ?? "m2") as LandUnit;
-      if (!(n > 0 && n < 1e9) || !(LAND_UNITS as readonly string[]).includes(unit)) { p.push(`${f.label}: enter the size and unit.`); continue; }
-      out[f.key] = { value: Math.round(n * 100) / 100, unit, m2: toM2(n, unit) } satisfies AreaValue;
+      const a = { ...(v as object) } as { value?: unknown; unit?: unknown; dims?: unknown };
+      const unit = String(a?.unit ?? "m2") as LandUnit;
+      if (!(LAND_UNITS as readonly string[]).includes(unit)) { p.push(`${f.label}: choose the unit.`); continue; }
+      // Dimensions ("70mx50m") give the area: shown in the chosen unit, and the dimensions are kept for buyers.
+      // Stored values carry dims as { lengthM, widthM }; the app sends the seller's text ("70mx50m").
+      if (a?.dims && typeof a.dims === "object") { const o = a.dims as { lengthM?: unknown; widthM?: unknown }; a.dims = `${o.lengthM}x${o.widthM}`; }
+      const d = a?.dims !== undefined && a?.dims !== "" ? parseDimensions(a.dims) : null;
+      if (a?.dims !== undefined && a?.dims !== "" && !d) { p.push(`${f.label}: write the dimensions like 70m x 50m.`); continue; }
+      const n = d ? d.m2 / (TO_M2[unit] ?? 1) : Number(a?.value);
+      if (!(n > 0 && n < 1e9)) { p.push(`${f.label}: enter the size and unit.`); continue; }
+      out[f.key] = { value: Math.round(n * 100) / 100, unit, m2: d ? Math.round(d.m2) : toM2(n, unit), ...(d ? { dims: { lengthM: d.lengthM, widthM: d.widthM, text: d.text } } : {}) } satisfies AreaValue;
     } else if (f.type === "choice") {
       const c = (f.options ?? []).find((o) => o.toLowerCase() === String(v).trim().toLowerCase());
       if (!c) { p.push(`Choose ${f.label.toLowerCase()}.`); continue; }
       out[f.key] = c;
     } else if (f.type === "bool") out[f.key] = v === true;
     else out[f.key] = String(v).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 160);
+  }
+  // Land: "Plot dimensions" filled in but no area → the area comes from the dimensions.
+  if (typeof out.dimensions === "string" && !out.landArea && (SPEC_FIELDS[category] ?? []).some((f) => f.key === "landArea")) {
+    const d = parseDimensions(out.dimensions);
+    if (d) { out.landArea = { value: d.m2, unit: "m2", m2: Math.round(d.m2), dims: { lengthM: d.lengthM, widthM: d.widthM, text: d.text } } satisfies AreaValue; const i = p.indexOf("Enter total land area."); if (i >= 0) p.splice(i, 1); }
   }
   return { specs: out, problems: p };
 }

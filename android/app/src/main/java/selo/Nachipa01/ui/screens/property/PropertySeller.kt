@@ -290,6 +290,7 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
     val f = remember { mutableStateMapOf<String, String>() }        // simple fields
     val spec = remember { mutableStateMapOf<String, String>() }     // spec values as text
     val units = remember { mutableStateMapOf<String, String>() }    // area units
+    val dims = remember { mutableStateMapOf<String, String>() }     // area as plot dimensions ("70m x 50m"), when given
     val facilities = remember { mutableStateListOf<String>() }
     val photos = remember { mutableStateListOf<String>() }          // storage paths (existing or uploaded)
     val photoUrls = remember { mutableStateMapOf<String, String>() }
@@ -300,6 +301,7 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
     var loaded by remember { mutableStateOf(idArg == "new") }
     var gps by remember { mutableStateOf<Pair<Double, Double>?>(null) }      // the seller's exact pin (verified sellers)
     var pinPicker by remember { mutableStateOf(false) }
+    var aiUsed by remember { mutableStateOf(false) }       // the description came from the assistant (the seller reviews it)
     val canPin = mine?.get("canPin") == true
     LaunchedEffect(mine) { if (loaded) return@LaunchedEffect; val row = mine?.get("listings").lm()?.firstOrNull { it["id"] == idArg } ?: return@LaunchedEffect
         val raw = row["raw"].mp(); val priv = row["private"].mp()
@@ -307,7 +309,8 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
         listOf("title", "description", "town", "suburb", "province", "areaDescription", "interest", "tenure", "developmentName").forEach { k -> raw[k]?.str()?.let { f[k] = it } }
         priv["exactAddress"]?.str()?.let { f["exactAddress"] = it }; priv["ownerName"]?.str()?.let { f["ownerName"] = it }
         f["price"] = (raw["priceMinor"].num() / 100).toString()
-        raw["specs"].mp().forEach { (k, v) -> if (v is Map<*, *>) { spec[k] = v["value"].str(); units[k] = v["unit"].str() } else spec[k] = v.str() }
+        raw["specs"].mp().forEach { (k, v) -> if (v is Map<*, *>) { spec[k] = v["value"].str(); units[k] = v["unit"].str()
+            (v["dims"] as? Map<*, *>)?.let { d -> dims[k] = "${d["lengthM"].str()}m x ${d["widthM"].str()}m" } } else spec[k] = v.str() }
         facilities.addAll(raw["facilities"].ls())
         raw["media"].mp()["photos"].lm().forEachIndexed { i, p -> photos.add(p["path"].str()); row["photos"].ls().getOrNull(i)?.let { photoUrls[p["path"].str()] = it } }
         videoPath = raw["media"].mp()["videoPath"]?.str()
@@ -332,7 +335,11 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
     val pickDoc = rememberPhotoSource("Property document") { uri -> val k = docKey; uploading = true
         scope.launch { runCatching { app.backend.uploadPrivate("kyc", uri) }.onSuccess { docs[k] = it }.onFailure { app.fail(it.message) }; uploading = false } }
 
-    fun specsOut(): Map<String, Any?> = fields.mapNotNull { fd -> val k = fd["key"].str(); val v = spec[k]?.trim().orEmpty(); if (v.isBlank()) return@mapNotNull null
+    fun specsOut(): Map<String, Any?> = fields.mapNotNull { fd -> val k = fd["key"].str(); val v = spec[k]?.trim().orEmpty()
+        // An area given as dimensions: the server works out the size (in the chosen unit) and keeps the dimensions.
+        if (fd["type"] == "area" && selo.Nachipa01.domain.PlotSize.parse(dims[k]) != null)
+            return@mapNotNull k to mapOf("dims" to dims[k]!!.trim(), "unit" to (units[k] ?: if (category in listOf("LAND", "AGRICULTURAL")) vocab["landUnit"].str().ifBlank { "m2" } else vocab["areaUnit"].str().ifBlank { "m2" }))
+        if (v.isBlank()) return@mapNotNull null
         k to when (fd["type"]) { "int" -> v.filter(Char::isDigit).toLongOrNull(); "area" -> v.toDoubleOrNull()?.let { mapOf("value" to it, "unit" to (units[k] ?: if (category in listOf("LAND", "AGRICULTURAL")) vocab["landUnit"].str().ifBlank { "m2" } else vocab["areaUnit"].str().ifBlank { "m2" })) }
             "bool" -> v == "true"; else -> v } }.filter { it.second != null }.toMap()
     fun payload(): Map<String, Any?> = buildMap {
@@ -343,9 +350,10 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
         if (purpose == "RENT") put("rent", mapOf("period" to "MONTH", "depositMinor" to (f["deposit"]?.toLongOrNull() ?: 0) * 100, "minMonths" to (f["minMonths"]?.toIntOrNull() ?: 0), "advanceMonths" to (f["advanceMonths"]?.toIntOrNull() ?: 0), "furnishing" to f["furnishing"]))
         put("photos", photos.map { mapOf("path" to it) }); if (videoPath != null) put("videoPath", videoPath)
         put("docs", docs.toMap()); put("acceptOffers", acceptOffers); put("buyNow", buyNow && purpose == "SALE")
-        // Only a verified seller's pin can be shown exactly; everyone else's listing shows the approximate area.
+        if (aiUsed) put("aiApproved", true)
+        // Every seller's pin is saved (private); only a verified seller's can be shown exactly, others show the approximate area.
         put("approximate", if (canPin && gps != null) approximate else true)
-        if (canPin) gps?.let { put("gps", mapOf("lat" to it.first, "lng" to it.second)) }
+        gps?.let { put("gps", mapOf("lat" to it.first, "lng" to it.second)) }
     }
     fun save(then: (Map<String, Any?>) -> Unit) = act.run("re_listingSave", payload()) { r -> id = r["id"]?.str() ?: id
         (r["problems"].ls().firstOrNull() ?: r["pinNote"]?.str()?.takeIf { it.isNotBlank() })?.let { app.info(it) }; then(r) }
@@ -370,12 +378,24 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
                     when (fd["type"]) {
                         "choice" -> { Sub(lab); Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { fd["options"].ls().forEach { o -> SeloChip(o, spec[k] == o) { spec[k] = o } } } }
                         "bool" -> CheckRow(spec[k] == "true", { spec[k] = it.toString() }, lab)
-                        "area" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        "area" -> { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             SeloField(lab, spec[k] ?: "", { spec[k] = it.filter { c -> c.isDigit() || c == '.' } }, Modifier.weight(1f), keyboard = KeyboardType.Decimal)
                             val us = vocab["units"].ls().ifEmpty { listOf("m2", "ha", "acre") }; val cur = units[k] ?: if (category in listOf("LAND", "AGRICULTURAL")) vocab["landUnit"].str().ifBlank { us.first() } else vocab["areaUnit"].str().ifBlank { us.first() }
                             us.take(4).forEach { u -> SeloChip(if (u == "m2") "m²" else u, cur == u) { units[k] = u } } }
+                        // Or the plot's dimensions: the area is worked out (m², acres, hectares).
+                        if (fd["type"] == "area") {
+                            SeloField("…or dimensions, e.g. 70m x 50m", dims[k] ?: "", { dims[k] = it }, keyboard = KeyboardType.Text)
+                            val d = selo.Nachipa01.domain.PlotSize.parse(dims[k])
+                            when {
+                                d != null -> { Sub("= ${selo.Nachipa01.domain.PlotSize.breakdown(d.m2)}"); LaunchedEffect(d.m2) { spec[k] = "" } }
+                                !dims[k].isNullOrBlank() -> Text("Write it like 70m x 50m (or 100ft x 50ft).", color = Selo.Red, fontSize = 12.sp)
+                            }
+                        } }
                         "int" -> SeloField(lab, spec[k] ?: "", { spec[k] = it.filter(Char::isDigit) }, keyboard = KeyboardType.Number)
-                        else -> SeloField(lab, spec[k] ?: "", { spec[k] = it })
+                        else -> {
+                            SeloField(if (k == "dimensions") "$lab (e.g. 70m x 50m)" else lab, spec[k] ?: "", { spec[k] = it })
+                            if (k == "dimensions") selo.Nachipa01.domain.PlotSize.parse(spec[k])?.let { d -> Sub("= ${selo.Nachipa01.domain.PlotSize.breakdown(d.m2)}") }
+                        }
                     } }
                 if (category !in listOf("LAND", "AGRICULTURAL")) { Sub("Facilities"); FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     vocab["facilities"].ls().forEach { x -> SeloChip(x, x in facilities) { if (x in facilities) facilities.remove(x) else facilities.add(x) } } } }
@@ -390,7 +410,7 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
                 SeloField("Area / neighbourhood (shown to buyers)", f["suburb"] ?: "", { f["suburb"] = it })
                 SeloField("Exact address or plot number (private)", f["exactAddress"] ?: "", { f["exactAddress"] = it }, singleLine = false)
                 PinSection(canPin, gps, approximate, onApproximate = { approximate = it }, onPick = { pinPicker = true }, onClear = { gps = null; approximate = true },
-                    onGetTick = { open("propertySeller/home") })
+                    onGetTick = { open("propertySeller/home") }, onHere = { gps = it; approximate = true })
                 SeloField("Short description of the area (optional)", f["areaDescription"] ?: "", { f["areaDescription"] = it })
                 H("Photos and video")
                 Sub("Up to 5 genuine photos; the first is the cover. Don't edit out defects. One optional walk-around video.")
@@ -404,11 +424,18 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
                 OutlineButton(if (videoPath != null) "Walk-around video added ✓ · replace" else "Add a walk-around video (optional)") {
                     pickVideo.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.VideoOnly)) }
                 SeloField("Description", f["description"] ?: "", { f["description"] = it }, singleLine = false)
-                if (id != null) OutlineButton("Write it for me (AI draft — you check it)") { act.run("re_aiDescribe", mapOf("id" to id)) { r -> f["description"] = r["description"].str(); if (f["title"].isNullOrBlank()) f["title"] = r["headline"].str()
-                    r["missing"].ls().takeIf { it.isNotEmpty() }?.let { app.info("Adding these would help buyers: ${it.joinToString()}") } } }
+                // Saves first, so the assistant writes from what's on screen now (town, area, details, size), then fills the box for the seller to check.
+                OutlineButton(if (act.busy) "Writing…" else "Write it for me (AI draft — you check it)") { save { r0 -> act.run("re_aiDescribe", mapOf("id" to (r0["id"]?.str() ?: id))) { r ->
+                    val d = r["description"].str()
+                    if (d.isBlank()) { app.fail("The assistant couldn't write a description. Please write one yourself."); return@run }
+                    f["description"] = d; aiUsed = true; if (f["title"].isNullOrBlank()) f["title"] = r["headline"].str()
+                    val extra = listOfNotNull(r["note"]?.str()?.takeIf { it.isNotBlank() }, r["missing"].ls().takeIf { it.isNotEmpty() }?.let { "Adding these would help buyers: ${it.joinToString()}" })
+                    app.info(extra.joinToString(" ").ifBlank { "Draft written. Check it and edit anything that isn't right." })
+                } } }
                 Sub("Be accurate: claims are checked against your details. No “guaranteed title” or “no risk” wording.")
                 if (id != null && photos.isNotEmpty()) OutlineButton("Make a video ad in Selo AI Studio") { save { open("adstudio/property:$id") } }
-                BackNextRow(onBack = { step = 1 }, nextLabel = "Continue", loading = act.busy || uploading, nextEnabled = photos.isNotEmpty() && !f["town"].isNullOrBlank(), whyDisabled = "Add at least one photo and choose the town.", onNext = { save { step = 3 } })
+                BackNextRow(onBack = { step = 1 }, nextLabel = "Continue", loading = act.busy || uploading, nextEnabled = photos.isNotEmpty() && !f["town"].isNullOrBlank() && gps != null,
+                    whyDisabled = when { photos.isEmpty() -> "Add at least one photo."; f["town"].isNullOrBlank() -> "Choose the town."; else -> "Set the map location (drop a pin or tap I'm at the property)." }, onNext = { save { step = 3 } })
             }
             3 -> {
                 H("Ownership and documents")
@@ -429,35 +456,46 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
         }
     }
     if (pinPicker) selo.Nachipa01.ui.components.MapPicker(gps?.let { selo.Nachipa01.data.model.Place("pin", "Property pin", "", it.first, it.second, null, null, null, true) }, null,
-        onDismiss = { pinPicker = false }, onConfirm = { p -> gps = p.lat to p.lng; approximate = false; pinPicker = false },
+        onDismiss = { pinPicker = false }, onConfirm = { p -> gps = p.lat to p.lng; approximate = !canPin; pinPicker = false },
         note = "Place the pin on the property itself (zoom in; the aerial view helps). Buyers get the distance, directions and aerial view.", anywhere = true)
 }
 
 /**
- * The exact map pin. Verified sellers drop a pin on the property; buyers then see it exactly with their distance from
- * it, turn-by-turn directions and the aerial view. Other sellers' properties show the approximate area only.
+ * The property's location. Every seller sets it: drop a pin on the map (zoom in; the aerial view helps) or use the phone's
+ * location when standing at the property. The pin itself stays private; buyers see the approximate area (~1 km), and
+ * verified sellers can show the exact pin (distance, directions and aerial view for buyers).
  */
 @Composable
-internal fun PinSection(canPin: Boolean, gps: Pair<Double, Double>?, approximate: Boolean, onApproximate: (Boolean) -> Unit, onPick: () -> Unit, onClear: () -> Unit, onGetTick: () -> Unit) {
-    SectionLabel("Map location")
-    if (!canPin) {
-        NoteBox("Buyers see the approximate area of your property. With the SeloNaChipa Verified tick you can pin the exact location, and buyers get the distance from them, turn-by-turn directions and an aerial view.", Tone.INFO, Icons.Outlined.Verified)
-        OutlineButton("Get the Verified tick") { onGetTick() }
-        return
-    }
+internal fun PinSection(canPin: Boolean, gps: Pair<Double, Double>?, approximate: Boolean, onApproximate: (Boolean) -> Unit, onPick: () -> Unit, onClear: () -> Unit,
+                        onGetTick: () -> Unit, onHere: (Pair<Double, Double>) -> Unit = {}) {
+    val app = selo.Nachipa01.ui.LocalAppState.current
+    val locator = selo.Nachipa01.ui.components.rememberLocator()
+    var locating by remember { mutableStateOf(false) }
+    SectionLabel("Map location *")
     if (gps == null) {
-        Sub("Open the map and drop a pin on the property so buyers can find it.")
-        OutlineButton("Drop a pin on the map") { onPick() }
-        return
+        Sub("Set where the property is so it shows in map searches and in \"near me\". Your pin stays private; buyers see the approximate area.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlineButton("Drop a pin on the map", modifier = Modifier.weight(1f)) { onPick() }
+            OutlineButton(if (locating) "Locating…" else "I'm at the property", modifier = Modifier.weight(1f)) {
+                locating = true
+                locator.locate { fix, err -> locating = false; if (fix != null) onHere(fix.at) else app.fail(err ?: "We couldn't get your location.") }
+            }
+        }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Place, null, tint = Selo.Red)
+            Column(Modifier.weight(1f).padding(start = 8.dp)) { Text("Location set", fontWeight = FontWeight.Bold); Sub("%.5f, %.5f".format(gps.first, gps.second)) }
+            TextButton(onPick) { Text("Move pin", color = Selo.Red) }
+            TextButton(onClear) { Text("Remove", color = Selo.Mute) }
+        }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Outlined.Place, null, tint = Selo.Red)
-        Column(Modifier.weight(1f).padding(start = 8.dp)) { Text("Pinned", fontWeight = FontWeight.Bold); Sub("%.5f, %.5f".format(gps.first, gps.second)) }
-        TextButton(onPick) { Text("Move pin", color = Selo.Red) }
-        TextButton(onClear) { Text("Remove", color = Selo.Mute) }
+    if (canPin) {
+        if (gps != null) CheckRow(!approximate, { onApproximate(!it) }, "Show the exact pin to buyers (distance, directions and aerial view)")
+        if (gps != null && approximate) Sub("Buyers see the approximate area until you switch this on. The pin stays private.")
+    } else {
+        NoteBox("Buyers see the approximate area (about 1 km) of your property. With the SeloNaChipa Verified tick you can show the exact pin, and buyers get the distance from them, turn-by-turn directions and an aerial view.", Tone.INFO, Icons.Outlined.Verified)
+        TextButton(onGetTick) { Text("Get the Verified tick", color = Selo.Red, fontWeight = FontWeight.Bold) }
     }
-    CheckRow(!approximate, { onApproximate(!it) }, "Show the exact pin to buyers (distance, directions and aerial view)")
-    if (approximate) Sub("Buyers see the approximate area until you switch this on. The pin stays private.")
 }
 
 @Composable

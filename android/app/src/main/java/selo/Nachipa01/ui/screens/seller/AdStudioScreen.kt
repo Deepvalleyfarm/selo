@@ -110,24 +110,28 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
     }
 
     // Load the listing, its photos, the saved design (phone first, then the one stored with the listing), cut-outs.
-    LaunchedEffect(listingId) {
+    // Any failure, or a load that takes over a minute, ends in a plain message with "Try again" (never an endless spinner).
+    var loadTry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(listingId, loadTry) {
+        status = "Selo AI is preparing your studio…"
+        val finished = runCatching { kotlinx.coroutines.withTimeoutOrNull(60_000) { run load@{
         if (propertyId != null) {
             @Suppress("UNCHECKED_CAST") val pm = runCatching { app.backend.property("re_listing", mapOf("id" to propertyId)) as Map<String, Any?> }.getOrNull().orEmpty()
-            if (pm.isEmpty() || pm["owner"] != true) { status = "Couldn't open this property. Check your connection and try again."; return@LaunchedEffect }
+            if (pm.isEmpty() || pm["owner"] != true) { status = "Couldn't open this property. Check your connection and try again."; return@load }
             val p = PropertyAdDirector.fromListing(pm, ::adMoney).also { property = it }
             val saved = AdDraftStore.load(ctx, listingId)
             extraUris = saved?.second.orEmpty()
             @Suppress("UNCHECKED_CAST") val shots = ((pm["media"] as? Map<String, Any?>)?.get("photos") as? List<Map<String, Any?>>).orEmpty()
             val bitmaps = withContext(Dispatchers.IO) { shots.mapNotNull { it["url"] as? String }.take(5).mapNotNull { loadUrl(it) } + extraUris.mapNotNull { loadUri(ctx, Uri.parse(it)) } }
             photos = bitmaps
-            if (bitmaps.isEmpty()) { status = "Add photos of your property to start."; return@LaunchedEffect }
+            if (bitmaps.isEmpty()) { status = "Add photos of your property to start."; return@load }
             design = saved?.first?.takeIf { it.text.isProperty }?.also { restored = true } ?: PropertyAdDirector.design(p, bitmaps.size)
-            rebuildAssets(bitmaps); return@LaunchedEffect
+            rebuildAssets(bitmaps); return@load
         }
         if (vehicleId != null) {
             val v = runCatching { app.backend.auto("auto_vehicle", mapOf("id" to vehicleId)) as? Map<*, *> }.getOrNull()
             @Suppress("UNCHECKED_CAST") val vm = (v as? Map<String, Any?>).orEmpty()
-            if (vm.isEmpty()) { status = "Couldn't open this car. Check your connection and try again."; return@LaunchedEffect }
+            if (vm.isEmpty()) { status = "Couldn't open this car. Check your connection and try again."; return@load }
             val c = CarAdDirector.fromVehicle(vm, ::adMoney).also { car = it }
             val saved = AdDraftStore.load(ctx, listingId)
             extraUris = saved?.second.orEmpty()
@@ -135,9 +139,9 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
             val urls = originals.mapNotNull { it["url"] as? String }
             val bitmaps = withContext(Dispatchers.IO) { urls.take(5).mapNotNull { loadUrl(it) } + extraUris.mapNotNull { loadUri(ctx, Uri.parse(it)) } }
             photos = bitmaps
-            if (bitmaps.isEmpty()) { status = "Add a photo of your car to start."; return@LaunchedEffect }
+            if (bitmaps.isEmpty()) { status = "Add a photo of your car to start."; return@load }
             design = saved?.first?.also { restored = true } ?: CarAdDirector.design(c, bitmaps.size)
-            rebuildAssets(bitmaps); return@LaunchedEffect
+            rebuildAssets(bitmaps); return@load
         }
         val l = runCatching { app.backend.listing(listingId) }.getOrNull()
         listing = l
@@ -149,11 +153,13 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
         val urls = (l?.photoUrls.orEmpty().ifEmpty { listOfNotNull(l?.thumbUrl) })
         val bitmaps = withContext(Dispatchers.IO) { urls.take(6).mapNotNull { loadUrl(it) } + extraUris.mapNotNull { loadUri(ctx, Uri.parse(it)) } }
         photos = bitmaps
-        if (bitmaps.isEmpty()) { status = "Add a photo of your product to start."; return@LaunchedEffect }
+        if (bitmaps.isEmpty()) { status = "Add a photo of your product to start."; return@load }
         val serverDesign = if (saved == null) runCatching { app.backend.motion("motion_localDesign", mapOf("listingId" to listingId))["design"] as? String }.getOrNull() else null
         design = (saved?.first ?: serverDesign?.let { runCatching { AdDesign.fromJson(JSONObject(it)) }.getOrNull() })?.also { restored = true }
             ?: l.directed(bitmaps.size, app.session.value?.storeName ?: l?.sellerName ?: "", fam)
         rebuildAssets(bitmaps)
+    }; true } }
+        if (finished.isFailure || finished.getOrNull() == null) { if (design == null || assets == null) status = "Couldn't load your photos. Check your connection and try again." }
     }
     // Auto-save every change (debounced): designs can be reopened and edited later.
     LaunchedEffect(design, extraUris) { val d = design ?: return@LaunchedEffect; delay(700); AdDraftStore.save(ctx, listingId, d, extraUris) }
@@ -196,6 +202,7 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                     if (photos.isEmpty() && status?.startsWith("Add") == true) { Text(status!!, color = Color.White); Spacer(Modifier.height(12.dp)); PrimaryButton("Add photos") { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
+                    else if (status?.startsWith("Couldn't") == true) { Text(status!!, color = Color.White, fontSize = 14.sp); Spacer(Modifier.height(12.dp)); PrimaryButton("Try again") { loadTry++ } }
                     else { CircularProgressIndicator(color = Selo.Red); Spacer(Modifier.height(12.dp)); Text(status ?: "", color = Color.White, fontSize = 13.sp) }
                 }
             }
@@ -551,7 +558,9 @@ private fun ResultView(r: AdExporter.Result, listingId: String, vehicleId: Strin
 private const val MAX_SIDE = 1280
 
 private fun loadUrl(url: String): Bitmap? = runCatching {
-    val bytes = java.net.URL(url).openStream().use { it.readBytes() }
+    // Time limits: a stalled connection must not leave the studio spinning for ever.
+    val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply { connectTimeout = 15_000; readTimeout = 30_000; instanceFollowRedirects = true }
+    val bytes = try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
     var s = 1; while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= MAX_SIDE) s *= 2
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })

@@ -557,3 +557,33 @@ describe("scheduler", () => {
     expect((await db.doc("reStats/scheduler").get()).get("lastRunAtMs")).toBeGreaterThan(0);
   });
 });
+
+describe("Add property in the app's order (details first, photos in step 2)", () => {
+  it("photos added after the first save count for publishing, and the AI description works", async () => {
+    const s = await seller("Stepper");
+    const r1 = await call(L.re_listingSave, user(s, "SELLER", { purpose: "SALE", category: "RESIDENTIAL", title: "3 Bedroom house in Makeni, Lusaka", priceMinor: K(950_000),
+      specs: { bedrooms: 3, bathrooms: 2 } }));
+    const photos = (await upload(s, 2)).map((path) => ({ path }));
+    await call(L.re_listingSave, user(s, "SELLER", { id: r1.id, town: "Lusaka", suburb: "Makeni", province: "Lusaka", photos,
+      specs: { bedrooms: 3, bathrooms: 2, plotSize: { dims: "70mx50m", unit: "m2" } } }));
+    // no map location yet → publishing asks for it
+    await call(L.re_listingSave, user(s, "SELLER", { id: r1.id, description: "x".repeat(50), interest: "OWNER" }));
+    expect((await errOf(call(L.re_listingSubmit, user(s, "SELLER", { id: r1.id }))))?.message).toMatch(/location on the map/);
+    // any seller can save a pin (private; buyers see the approximate area unless the seller is verified and chooses exact)
+    await call(L.re_listingSave, user(s, "SELLER", { id: r1.id, gps: { lat: -15.47, lng: 28.25 }, approximate: true }));
+    let l = await listing(r1.id);
+    expect(l.media.photos).toHaveLength(2);
+    expect(l["media.photos"]).toBeUndefined();
+    expect(l.specs.plotSize).toMatchObject({ value: 3500, unit: "m2", m2: 3500, dims: { text: "70 m × 50 m" } });
+    // saving again with the same upload paths keeps the same copies
+    await call(L.re_listingSave, user(s, "SELLER", { id: r1.id, photos }));
+    l = await listing(r1.id);
+    expect(l.media.photos).toHaveLength(2);
+    const ai = await call(L.re_aiDescribe, user(s, "SELLER", { id: r1.id }));
+    expect(ai.description.length).toBeGreaterThan(40);
+    await call(L.re_listingSave, user(s, "SELLER", { id: r1.id, description: ai.description, aiApproved: true, interest: "OWNER" }));
+    l = await listing(r1.id);
+    expect(l.ai?.approved).toBe(true);
+    expect((await call(L.re_listingSubmit, user(s, "SELLER", { id: r1.id }))).next).toBe("PAY");
+  }, 60_000);
+});

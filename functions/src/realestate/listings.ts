@@ -15,7 +15,7 @@ import { GEMINI_API_KEY, SMS_SECRETS, db } from "../config";
 import { notify, requireUser } from "../util";
 import {
   CATEGORIES, CATEGORY_LABEL, FACILITIES, FURNISHING, INTERESTS, LAND_UNITS, MAX_PHOTOS, PLAN_PRESETS, PRICING, PURPOSES, SERVICE_DISCLAIMER, SERVICE_KINDS, SERVICE_LABEL,
-  SPEC_FIELDS, TENURES, areaText, affordability, belowAsking, cleanSpecs, countryCfg, fraudSignals, honestyProblems, investment, km, matches, parseQuery, serviceProblems,
+  SPEC_FIELDS, TENURES, areaBreakdown, areaText, affordability, belowAsking, cleanSpecs, countryCfg, fraudSignals, honestyProblems, investment, km, matches, parseQuery, serviceProblems,
   sizeM2, templateDescription, verifiedTick, isLatLng, pinState, type LatLng, type Category, type Filters, type Purpose, type SearchDoc, type Service,
 } from "./core";
 import { R, card, countryOn, publicPin, currencyFor, docStatus, idOf, interestLabel, money, now, publicUrl, reConfig, sellerPublic, servicesView, shortName, text, txnSummary } from "./store";
@@ -133,15 +133,19 @@ export const re_listingSave = onCall(async (req) => {
     if (d.photos.length > MAX_PHOTOS) throw new HttpsError("invalid-argument", `Up to ${MAX_PHOTOS} photos per property. Remove one to add another.`);
     if (locked) throw new HttpsError("failed-precondition", "Photos can't be replaced while a transaction is active.");
     const bucket = getStorage().bucket();
-    const existing = new Map<string, any>((cur?.media?.photos ?? []).map((m: any) => [m.path, m]));
-    const photos: { path: string; md5: string | null; visualisation: boolean }[] = [];
+    // Earlier saves may have stored photos under a literal "media.photos" key (see nestDots below): read both.
+    const curPhotos: any[] = (cur?.media?.photos?.length ? cur.media.photos : cur?.["media.photos"]) ?? [];
+    const existing = new Map<string, any>();
+    curPhotos.forEach((m: any) => { existing.set(m.path, m); if (m.src) existing.set(m.src, m); });
+    const photos: { path: string; src?: string; md5: string | null; visualisation: boolean }[] = [];
     for (const p of d.photos as { path: string; visualisation?: boolean }[]) {
-      if (existing.has(p.path)) { photos.push({ ...existing.get(p.path), visualisation: p.visualisation === true }); continue; }
+      const known = existing.get(String(p.path).replace(/^\//, "")) ?? existing.get(p.path);
+      if (known) { if (!photos.some((x) => x.path === known.path)) photos.push({ ...known, visualisation: p.visualisation === true }); continue; }
       if (!ownsUpload(uid, String(p.path))) throw new HttpsError("permission-denied", "Invalid photo.");
       const dest = `listing-media/properties/${id}/photo-${now()}-${photos.length}.jpg`;
       try { await bucket.file(String(p.path).replace(/^\//, "")).copy(bucket.file(dest)); } catch { throw new HttpsError("failed-precondition", "A photo is still uploading. Try again in a moment."); }
       const [meta] = await bucket.file(dest).getMetadata().catch(() => [{} as any]);
-      photos.push({ path: dest, md5: (meta as any)?.md5Hash ?? null, visualisation: p.visualisation === true });
+      photos.push({ path: dest, src: String(p.path).replace(/^\//, ""), md5: (meta as any)?.md5Hash ?? null, visualisation: p.visualisation === true });
     }
     upd["media.photos"] = photos;
     upd.photoHashes = photos.map((x) => x.md5).filter(Boolean);
@@ -173,7 +177,13 @@ export const re_listingSave = onCall(async (req) => {
   if (!cur) { delete upd["media.photos"]; delete upd["media.videoPath"]; }
   upd.searchText = [upd.title ?? cur?.title, upd.town ?? cur?.town, upd.suburb ?? cur?.suburb].filter(Boolean).join(" ").toLowerCase();
   const batch = db.batch();
-  batch.set(ref, upd, { merge: true });
+  // set(..., { merge }) does not read "a.b" keys as paths (only update() does): nest them, so media.photos, media.videoPath
+  // and ai.approved land inside their maps. Listings saved before this fix get the stray literal keys removed.
+  const out = nestDots(upd);
+  if (cur) for (const k of ["media.photos", "media.videoPath", "ai.approved"]) if (k in cur) out[k] = FieldValue.delete();
+  if (cur && !("media" in out && (out.media as any).photos) && cur["media.photos"] && !cur.media?.photos?.length) out.media = { ...(out.media as object ?? {}), photos: cur["media.photos"] };
+  if (cur && cur["media.videoPath"] !== undefined && !(out.media as any)?.videoPath && !cur.media?.videoPath) out.media = { ...(out.media as object ?? {}), videoPath: cur["media.videoPath"] };
+  batch.set(ref, out, { merge: true });
   if (Object.keys(priv).length) batch.set(R.listingPrivate(id), { ...priv, sellerUid: uid, updatedAtMs: now() }, { merge: true });
   await batch.commit();
   // A material change while offers are open is announced to those buyers (their offers keep their own terms).
@@ -207,6 +217,19 @@ export const re_listingPromo = onCall(async (req) => {
   return { ok: true, video: publicUrl(video), poster: publicUrl(poster) };
 });
 
+/** {"media.photos": x, title: y} → {media: {photos: x}, title: y}, for set(..., { merge: true }). */
+export function nestDots(o: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (!k.includes(".")) { out[k] = v && typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object" ? { ...out[k], ...(v as object) } : v; continue; }
+    const parts = k.split(".");
+    let at = out;
+    for (const p of parts.slice(0, -1)) { if (!at[p] || typeof at[p] !== "object" || Array.isArray(at[p])) at[p] = {}; at = at[p]; }
+    at[parts[parts.length - 1]] = v;
+  }
+  return out;
+}
+
 /** Checks before paying the listing fee: required details, photos, location and the seller's approval. */
 export const re_listingSubmit = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER");
@@ -218,8 +241,9 @@ export const re_listingSubmit = onCall(async (req) => {
   const p: string[] = [];
   if (!l.title || l.title.length < 8) p.push("Add a title.");
   if (!(l.priceMinor > 0)) p.push("Enter the price.");
-  if (!(l.media?.photos ?? []).length) p.push("Add at least one photo.");
+  if (!(l.media?.photos ?? l["media.photos"] ?? []).length) p.push("Add at least one photo.");
   if (!l.town) p.push("Add the town or city.");
+  if (!(await R.listingPrivate(id).get()).get("gps")) p.push("Set the property's location on the map (drop a pin, or tap \"I'm at the property\").");
   if (!l.description || l.description.length < 40) p.push("Write a description (or use the assistant and approve it).");
   if (!l.interest) p.push("Say what your interest in the property is.");
   const sp = cleanSpecs(l.category, l.specs ?? {});
@@ -486,7 +510,9 @@ export const re_listing = onCall(async (req) => {
   const fields = SPEC_FIELDS[l.category as Category] ?? [];
   const specs = fields.filter((f) => l.specs?.[f.key] !== undefined).map((f) => {
     const v = l.specs[f.key];
-    return { key: f.key, label: f.label, value: f.type === "area" ? areaText(v.value, v.unit) : f.type === "bool" ? (v ? "Yes" : "No") : String(v) };
+    // Areas: the seller's figure, the dimensions when given, and the same area in m², acres and hectares.
+    return { key: f.key, label: f.label, value: f.type === "area" ? [v.dims?.text, areaText(v.value, v.unit)].filter(Boolean).join(" = ") : f.type === "bool" ? (v ? "Yes" : "No") : String(v),
+      ...(f.type === "area" && v?.m2 ? { breakdown: areaBreakdown(v.m2).text } : {}) };
   });
   const o = offer?.docs[0];
   const from = isLatLng(req.data?.from) ? { lat: Number(req.data.from.lat), lng: Number(req.data.from.lng) } : null;
