@@ -302,9 +302,12 @@ export function Partners({ sa, role }: { sa: boolean; role: string }) {
 function Programme({ sa }: { sa: boolean }) {
   const [cc, setCc] = useState("ZM"), [d, setD] = useState<any>(null), [f, setF] = useState<any>(null);
   const { busy, run, Msg } = useAction();
-  const load = () => callAdmin("admin_partnerProgramme", { countryCode: cc }).then((r: any) => { setD(r); setF({ ...r.settings }); });
+  const [err, setErr] = useState<string | null>(null);
+  const load = () => callAdmin("admin_partnerProgramme", { countryCode: cc }).then((r: any) => { setErr(null); setD(r); setF({ ...r.settings }); })
+    .catch((e: any) => setErr(e?.message ?? "Couldn't load the programme settings."));
   useEffect(() => { load(); }, [cc]);
-  if (!d || !f) return null;
+  if (err) return <Panel title="Partner referral programme"><div className="banner err">{err}</div></Panel>;
+  if (!d || !f) return <Panel title="Partner referral programme"><p style={mute}>Loading…</p></Panel>;
   const s = d.settings;
   return <Panel title="Partner referral programme" right={<select aria-label="Country" value={cc} onChange={(e) => setCc(e.target.value)}>{["ZM", "MW", "BW", "ZW", "NA", "MZ", "TZ", "KE", "UG"].map((c) => <option key={c}>{c}</option>)}</select>}>
     <p style={mute}>Each active partner gets a referral code, link and QR code. A customer is linked to the first valid partner code they use when their account is created, and stays linked.
