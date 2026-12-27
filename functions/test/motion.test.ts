@@ -103,3 +103,48 @@ describe("motion framing", () => {
     expect(g).toContain("boxblur"); // only the backdrop fills the frame
   });
 });
+
+describe("Ad Studio realism options", () => {
+  it("capture style, lighting and variations are validated; a pick pause needs more than one variation and AI video", async () => {
+    const { cleanOptions } = await import("../src/motion/core");
+    const src = [{ url: "https://x/p.jpg", type: "image" as const }];
+    const a = cleanOptions({ capture: "phone_ugc", lighting: "golden_hour", variations: 9, pickFirst: true }, src).options;
+    expect(a).toMatchObject({ capture: "phone_ugc", lighting: "golden_hour", variations: 3, pickFirst: true });
+    const b = cleanOptions({ capture: "nonsense", lighting: "x", variations: 0, pickFirst: true }, src).options;
+    expect(b).toMatchObject({ capture: "studio", lighting: "auto", variations: 1, pickFirst: false });
+    expect(cleanOptions({ variations: 2, pickFirst: true, generative: false }, src).options.pickFirst).toBe(false);
+  });
+
+  it("restyle prompts follow the five things and keep the product exact; on-model shots are adults and keep the garment", async () => {
+    const { cleanOptions, planShots } = await import("../src/motion/core");
+    const src = [{ url: "https://x/p.jpg", type: "image" as const }];
+    const o = cleanOptions({ background: { scene: "on_model_woman" }, capture: "editorial", lighting: "soft_window" }, src).options;
+    const [s] = planShots(o, src, { product: "green wrap dress" });
+    expect(s.restyle).toBe(true);
+    expect(s.restylePrompt).toMatch(/^The green wrap dress from the attached photo, reproduced exactly, worn by an adult woman model/);
+    expect(s.restylePrompt).toMatch(/Light: soft, warm daylight through a window on the left/);
+    expect(s.restylePrompt).toMatch(/The look: a fashion magazine editorial photo/);
+    expect(s.restylePrompt).toMatch(/exact colour, fabric texture, cut, length, print and trims; plain, with no added logos or writing/);
+    expect(s.motionPrompt).toMatch(/An adult woman model wearing green wrap dress/);
+    expect(s.motionPrompt).toMatch(/slow, confident editorial camera/);
+    expect(s.motionPrompt.length).toBeLessThanOrEqual(950);
+    const ugc = planShots(cleanOptions({ background: { scene: "kitchen" }, capture: "phone_ugc" }, src).options, src, { product: "blender" })[0];
+    expect(ugc.restylePrompt).toMatch(/like a happy customer took it/);
+    expect(ugc.motionPrompt).toMatch(/handheld phone footage with small natural shakes/);
+  });
+
+  it("the catalogue lists the new options", async () => {
+    const { catalogue } = await import("../src/motion/core");
+    const c = catalogue() as any;
+    expect(c.captureStyles.map((x: any) => x.id)).toContain("phone_ugc");
+    expect(c.lighting.map((x: any) => x.id)).toContain("golden_hour");
+    expect(c.scenes.find((x: any) => x.id === "on_model_man")).toMatchObject({ fashion: true, model: "man" });
+    expect(c.maxVariations).toBe(3);
+  });
+
+  it("ads_api runs in europe-west1 with a small instance cap", async () => {
+    const { ads_api } = await import("../src/adsApi");
+    expect((ads_api as any).__endpoint.region).toEqual(["europe-west1"]);
+    expect((ads_api as any).__endpoint.maxInstances).toBeLessThanOrEqual(5);
+  }, 60_000);
+});

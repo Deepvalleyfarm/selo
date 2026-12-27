@@ -72,9 +72,14 @@ object DemoGrowth {
                 "bokeh" to "Bokeh lights", "light_leaks" to "Light leaks", "confetti" to "Confetti", "petals" to "Petals"),
             "scenes" to listOf(mapOf("id" to "original", "label" to "Keep my background"), mapOf("id" to "white_studio", "label" to "White studio"),
                 mapOf("id" to "brand_poster", "label" to "Bold brand poster", "colour" to true), mapOf("id" to "kitchen", "label" to "Home kitchen", "lifestyle" to true),
-                mapOf("id" to "market", "label" to "Market stall", "lifestyle" to true), mapOf("id" to "custom", "label" to "Describe your own")),
+                mapOf("id" to "market", "label" to "Market stall", "lifestyle" to true), mapOf("id" to "on_model_woman", "label" to "Worn by a model (woman)", "fashion" to true, "model" to "woman"),
+                mapOf("id" to "flat_lay", "label" to "Flat lay", "fashion" to true), mapOf("id" to "custom", "label" to "Describe your own")),
             "transitions" to opts("flash" to "Flash", "whip" to "Whip pan", "fade" to "Cross-fade", "slide_left" to "Slide left", "zoom" to "Zoom through"),
-            "looks" to opts("vivid" to "Vivid", "warm" to "Warm", "cinematic" to "Cinematic", "natural" to "Natural"))
+            "looks" to opts("vivid" to "Vivid", "warm" to "Warm", "cinematic" to "Cinematic", "natural" to "Natural"),
+            "captureStyles" to opts("studio" to "Clean studio", "phone_ugc" to "Phone video (like a real customer)", "editorial" to "Fashion editorial", "film_35mm" to "35mm film",
+                "documentary" to "Documentary", "night_flash" to "Night flash"),
+            "lighting" to opts("auto" to "Match the scene", "soft_window" to "Soft window light", "golden_hour" to "Golden hour", "softbox" to "Studio softbox", "overcast" to "Overcast daylight"),
+            "maxVariations" to 3)
         "motion_create" -> mapOf("jobId" to "demo-motion")
         "motion_status" -> mapOf("id" to "demo-motion", "status" to "ready", "progress" to 100, "notes" to emptyList<String>(),
             "result" to mapOf("videoUrl" to "https://res.cloudinary.com/demo/video/upload/dog.mp4", "posterUrl" to "https://res.cloudinary.com/demo/video/upload/dog.jpg"))

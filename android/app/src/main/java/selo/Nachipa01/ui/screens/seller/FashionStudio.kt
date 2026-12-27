@@ -177,6 +177,10 @@ fun FashionStudioScreen(listingId: String, onDismiss: () -> Unit, onApplied: (St
                         }
                     }
                 }
+                Row(Modifier.padding(start = 16.dp, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton({ onDismiss(); app.navRequest.value = "fashionPreviews/$listingId" }) { Text("Colour & size previews", color = Selo.Red, fontWeight = FontWeight.Bold) }
+                    TextButton({ onDismiss(); app.navRequest.value = "realad/$listingId" }) { Text("Realistic AI ad", color = Selo.Red, fontWeight = FontWeight.Bold) }
+                }
                 Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton({ onDismiss(); app.navRequest.value = "adstudio/$listingId" }, Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(50)) {
                         Text("Create advert", color = Selo.Red, fontWeight = FontWeight.Bold) }

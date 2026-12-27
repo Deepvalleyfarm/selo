@@ -87,7 +87,9 @@ export function publicListing(d: DocumentSnapshot, extra: Record<string, unknown
       variants: x.variants.map((v: any) => ({ id: v.id, colour: v.colour ?? "", sizeSystem: v.sizeSystem, size: v.size, priceNgwee: v.priceNgwee ?? null, stock: Number(v.stock ?? 0) })),
       variantSizes: x.variantSizes ?? [], variantColours: x.variantColours ?? [] } : {}),
     ...(x.fashion ? { fashion: { audience: x.fashion.audience ?? null, department: x.fashion.department ?? null, productType: x.fashion.productType ?? null,
-      brand: x.fashion.brand ?? null, material: x.fashion.material ?? null, sizeChart: x.fashion.sizeChart ?? [] } } : {}),
+      brand: x.fashion.brand ?? null, material: x.fashion.material ?? null, sizeChart: x.fashion.sizeChart ?? [], shownSize: x.fashion.shownSize ?? null } } : {}),
+    // Colour previews: each colour's own photos/video (seller's, or AI previews the seller approved; source says which).
+    ...(x.variantMedia && typeof x.variantMedia === "object" ? { variantMedia: x.variantMedia } : {}),
     // Seller's pickup point, rounded to ~100 m: enough for "2.3 km from you", not an exact address.
     ...(x.geo && Number.isFinite(x.geo.lat) && Number.isFinite(x.geo.lng) ? { sellerGeo: { lat: Math.round(x.geo.lat * 1000) / 1000, lng: Math.round(x.geo.lng * 1000) / 1000 } } : {}),
     ...postedByOf(x), ...extra,

@@ -182,6 +182,14 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().background(Color(0xFF0F0F14))) {
         SeloHeader("Selo AI Ad Studio", car?.fullName?.ifBlank { null } ?: property?.title?.ifBlank { null } ?: listing?.title ?: "Animated ad", onBack = onBack)
+        // Cloud tools for product listings: a realistic AI ad from the seller's own photos/video, and colour & size previews for fashion.
+        if (vehicleId == null && propertyId == null && listingId.isNotBlank()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AssistChip({ app.navRequest.value = "realad/$listingId" }, { Text("Realistic AI ad", color = Color.White) },
+                leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null, tint = Selo.Amber) })
+            if (listing?.hasVariants == true) AssistChip({ app.navRequest.value = "fashionPreviews/$listingId" }, { Text("Colour & size previews", color = Color.White) },
+                leadingIcon = { Icon(Icons.Outlined.Palette, null, tint = Selo.Amber) })
+        }
         val d = design; val a = assets
         if (result != null && d != null) { ResultView(result!!, listingId, vehicleId, propertyId, d, onEdit = { result = null; playing = true }, onDone = onBack); return@Column }
         if (d == null || a == null) {

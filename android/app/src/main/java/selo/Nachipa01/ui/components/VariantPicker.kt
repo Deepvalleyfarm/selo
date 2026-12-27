@@ -46,6 +46,8 @@ fun VariantPicker(l: Listing, onDone: (ListingVariant, Int, Boolean) -> Unit, sy
     val problem = Fashion.problem(vs, colour, size, qty)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(l.title, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, maxLines = 2)
+        // Preview follows the chosen colour and size, on the photo and on the video.
+        ColourSizePreview(l, colour, size, systems)
         // Same price the server charges: the size's own price (or the product price) after the listing's discount.
         val base = chosen?.priceNgwee ?: l.priceNgwee
         val unit = when { l.discountNgwee > 0 -> (base - l.discountNgwee).coerceAtLeast(0); l.discountPct > 0 -> Math.round(base * (1 - minOf(90.0, l.discountPct) / 100)); else -> base }

@@ -58,6 +58,8 @@ interface Backend {
     suspend fun motion(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoGrowth.motion(name)
     /** Automotive marketplace (auto_* callables): dealers, cars, offers, installments, escrow handover. Demo mode shows samples. */
     suspend fun auto(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoAuto.answer(name, data)
+    /** Ad Studio (ads_api in europe-west1): fashion colour/size previews and Motion Studio choices. Demo mode answers with samples. */
+    suspend fun ads(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoAds.answer(name, data)
     /** Real estate (re_* callables). Demo mode answers with sample data; nothing is sent. */
     suspend fun property(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoProperty.answer(name, data)
     /** Cars & Property discovery feed (market_feed, market_event, market_profile). */

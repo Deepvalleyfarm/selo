@@ -60,7 +60,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     private val SLOW_CALLS = mapOf("motion_create" to 60L, "ad_generate" to 150L, "listing_runAiPipeline" to 75L, "studio_start" to 120L, "listing_publish" to 90L)
 
     private suspend fun call(name: String, data: Map<String, Any?>): Map<*, *> = try {
-        val c = (if (name == "auto_api") autoFunctions.getHttpsCallable(name).apply { setTimeout(120, java.util.concurrent.TimeUnit.SECONDS) }
+        val c = (if (name == "auto_api" || name == "ads_api") autoFunctions.getHttpsCallable(name).apply { setTimeout(120, java.util.concurrent.TimeUnit.SECONDS) }
             else functions.getHttpsCallable(name)).apply { SLOW_CALLS[name]?.let { setTimeout(it, java.util.concurrent.TimeUnit.SECONDS) } }
         c.call(data).await().getData() as? Map<*, *> ?: emptyMap<String, Any>()
     } catch (e: FirebaseFunctionsException) {
@@ -330,6 +330,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         originPlatform = getString("origin.partnerName"), checkoutUrl = getString("origin.checkoutUrl"),
         restaurant = get("restaurant.orgId") != null, menuOptions = selo.Nachipa01.domain.MenuOptions.parse(get("restaurant.modifierGroups")),
         variants = selo.Nachipa01.domain.Fashion.parseVariants(get("variants")), fashion = selo.Nachipa01.domain.Fashion.parseInfo(get("fashion")),
+        variantMedia = selo.Nachipa01.domain.FashionPreview.parse(get("variantMedia")),
     )
 
     @Suppress("UNCHECKED_CAST")
@@ -403,6 +404,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     // Car hire, services and EV calls go through one deployed function (auto_api) on the server.
     override suspend fun auto(name: String, data: Map<String, Any?>): Map<*, *> =
         if (AUTO_ROUTED.matches(name)) call("auto_api", mapOf("fn" to name, "data" to data)) else call(name, data)
+    override suspend fun ads(name: String, data: Map<String, Any?>): Map<*, *> = call("ads_api", mapOf("fn" to name, "data" to data))
     override suspend fun property(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
     override suspend fun market(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
     override suspend fun uploadPrivate(folder: String, uri: Uri): String {
@@ -607,6 +609,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         fun n(k: String) = (this[k] as? Number)
         return Listing(
             variants = selo.Nachipa01.domain.Fashion.parseVariants(this["variants"]), fashion = selo.Nachipa01.domain.Fashion.parseInfo(this["fashion"]),
+            variantMedia = selo.Nachipa01.domain.FashionPreview.parse(this["variantMedia"]),
             id = this["id"] as String, sellerUid = this["sellerUid"] as? String ?: "", sellerName = this["sellerName"] as? String ?: "",
             title = this["title"] as? String ?: "", description = this["description"] as? String ?: "", priceNgwee = n("priceNgwee")?.toLong() ?: 0,
             category = this["category"] as? String ?: "", zone = this["district"] as? String ?: "", thumbUrl = this["thumbUrl"] as? String,

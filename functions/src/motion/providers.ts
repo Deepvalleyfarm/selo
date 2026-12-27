@@ -71,7 +71,13 @@ Reply with JSON only: {"product": short product name, "category": one word, "hea
 }
 
 /** Background change / lifestyle shot of a still: returns a PNG/JPEG, or throws. */
+type Restyle = (image: { data: Buffer; type: string }, prompt: string) => Promise<{ data: Buffer; type: string }>;
+let restyleOverride: Restyle | null = null;
+/** Test hook: replace the image model (emulator tests have no Gemini key). */
+export function _setRestyleImage(f: Restyle | null) { restyleOverride = f; }
+
 export async function restyleImage(image: { data: Buffer; type: string }, prompt: string): Promise<{ data: Buffer; type: string }> {
+  if (restyleOverride) return restyleOverride(image, prompt);
   const { generate } = await import("../gemini");
   const model = v(MOTION_IMAGE_MODEL, "MOTION_IMAGE_MODEL", "gemini-2.5-flash-image");
   const fallbacks = v(MOTION_IMAGE_FALLBACKS, "MOTION_IMAGE_FALLBACKS", "").split(",").map((x) => x.trim()).filter(Boolean);

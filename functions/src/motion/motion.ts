@@ -29,7 +29,8 @@ import { DB_ID, GEMINI_API_KEY, db, loadConfig, SMS_SECRETS } from "../config";
 import { OPEN_SECRETS } from "../open/model";
 import { STUDIO_SECRETS, cloudinaryUpload, voiceover } from "../studio/providers";
 import { requireUser } from "../util";
-import { ASPECTS, catalogue, cleanOptions, planShots, renderArgs, runwaySeconds, type Brief, type MotionOptions, type PlannedShot, type Source } from "./core";
+import { ASPECTS, SCENES, catalogue, cleanOptions, planShots, renderArgs, runwaySeconds, type Brief, type MotionOptions, type PlannedShot, type Source } from "./core";
+import { colourKey, cutoutUrl, recolourImagePrompt, recolourVideoPrompt } from "../fashion/preview";
 import { fetchMedia, productBrief, restyleImage, runwayImageToVideo, runwayTaskStatus, runwayVideoToVideo } from "./providers";
 
 const job = (id: string) => db.doc(`motionJobs/${id}`);
@@ -46,6 +47,12 @@ export async function startMotion(owner: Owner, sources: Source[], rawOptions: u
   const clean = sources.filter((s) => typeof s?.url === "string" && /^https:\/\//.test(s.url) && (s.type === "image" || s.type === "video")).slice(0, 6);
   const { options, problems } = cleanOptions(rawOptions, clean);
   if (problems.length) throw new HttpsError("invalid-argument", problems.join(" "));
+  // Worn-by-a-model shots are for adult clothing only: no generated children.
+  const modelShot = [options.background.scene, ...options.shots.map((x) => x.scene)].some((sc) => !!SCENES[sc]?.model);
+  if (modelShot && ctx.listingId) {
+    const aud = String((await db.doc(`listings/${ctx.listingId}`).get()).get("fashion.audience") ?? "");
+    if (["boys", "girls", "children", "babies", "newborns"].includes(aud)) throw new HttpsError("invalid-argument", "Worn-by-a-model shots are for adult clothing. For children's items use a flat lay, mannequin or rail.");
+  }
   const who = owner.kind === "seller" ? `seller:${owner.uid}` : `partner:${owner.pid}`;
   const today = await db.collection("motionJobs").where("who", "==", who).where("day", "==", day()).count().get();
   const cap = owner.kind === "seller" ? Number(cfg.motionMaxJobsPerSellerPerDay ?? 5) : Number(cfg.motionPartnerDailyCap ?? 100);
@@ -62,9 +69,9 @@ export function motionView(id: string, j: Record<string, any>) {
   const shots = (j.shots ?? []) as any[];
   const ready = shots.filter((s) => s.clipUrl || s.status === "fallback").length;
   const stepIdx = Math.max(0, STEPS.indexOf(j.step));
-  return { id, status: j.status === "done" ? "ready" : j.status === "failed" ? "failed" : "processing", step: j.step, progress: j.status === "done" ? 100 : Math.round(((stepIdx + (shots.length ? ready / shots.length : 0)) / STEPS.length) * 100),
+  return { id, status: j.status === "done" ? "ready" : j.status === "failed" ? "failed" : j.status === "awaiting_pick" ? "choose" : "processing", step: j.step, progress: j.status === "done" ? 100 : Math.round(((stepIdx + (shots.length ? ready / shots.length : 0)) / STEPS.length) * 100),
     externalRef: j.owner?.externalRef ?? null, listingId: j.listingId ?? null, options: j.options, brief: j.brief ?? null,
-    shots: shots.map((s) => ({ index: s.index, camera: s.camera, effects: s.effects, scene: s.scene, lifestyle: s.lifestyle, status: s.status, styledImageUrl: s.styledUrl ?? null, clipUrl: s.clipUrl ?? null })),
+    shots: shots.map((s) => ({ index: s.index, camera: s.camera, effects: s.effects, scene: s.scene, lifestyle: s.lifestyle, status: s.status, styledImageUrl: s.styledUrl ?? null, styledOptions: s.styledOptions ?? [], clipUrl: s.clipUrl ?? null })),
     result: j.result ?? null, notes: j.notes ?? [], error: j.error ?? null, sample: !!j.sample,
     createdAt: j.createdAt?.toDate?.().toISOString() ?? null, finishedAt: j.finishedAt?.toDate?.().toISOString() ?? null };
 }
@@ -84,8 +91,15 @@ async function advance(id: string) {
   if (!claimed) return;
   const step = claimed.step as Step;
   try {
-    const r = await runStep(id, claimed, step);
+    const r = claimed.kind === "colourway" ? await colourwayStep(id, claimed, step) : await runStep(id, claimed, step);
     if (r === "wait") { await job(id).update({ status: "waiting", updatedAt: FieldValue.serverTimestamp() }); return; }
+    if ((r as any).__pick) {
+      // The seller picks one still per shot before any video is made (cheap stills first, video only for the pick).
+      const { __pick, ...rest } = r as any; void __pick;
+      await job(id).update({ ...rest, step: "animate", status: "awaiting_pick", attempts: 0, updatedAt: FieldValue.serverTimestamp() });
+      await pickNeeded(id);
+      return;
+    }
     const next = STEPS[STEPS.indexOf(step) + 1];
     await job(id).update({ ...r, step: next ?? "render", status: next ? "queued" : "done", attempts: 0, updatedAt: FieldValue.serverTimestamp(), ...(next ? {} : { finishedAt: FieldValue.serverTimestamp() }) });
     if (!next) await finished(id);
@@ -123,15 +137,22 @@ async function runStep(id: string, j: any, step: Step): Promise<Record<string, u
     }
     case "restyle": {
       const shots = [...j.shots] as (PlannedShot & Record<string, any>)[];
+      const n = Math.max(1, Math.min(3, Number(o.variations ?? 1)));
       for (const s of shots) {
         if (!s.restyle || s.styledUrl) continue;
-        try {
-          const img = await fetchMedia(j.sources[s.source].url, 15 * 1024 * 1024);
-          const out = await restyleImage(img, s.restylePrompt!);
-          const up = await cloudinaryUpload(`data:${out.type};base64,${out.data.toString("base64")}`, { publicId: `motion/${id}/styled${s.index}`, resourceType: "image" });
-          s.styledUrl = up.secureUrl;
-        } catch (e) { s.restyleError = String((e as Error).message).slice(0, 120); logger.info("motion restyle unavailable", { id, shot: s.index, err: s.restyleError }); }
+        const options: string[] = [];
+        for (let k = 0; k < n; k++) {
+          try {
+            const img = await fetchMedia(j.sources[s.source].url, 15 * 1024 * 1024);
+            const prompt = k ? `${s.restylePrompt} Take ${k + 1}: a different framing and arrangement of the same product, same look and light.` : s.restylePrompt!;
+            const out = await restyleImage(img, prompt);
+            const up = await cloudinaryUpload(`data:${out.type};base64,${out.data.toString("base64")}`, { publicId: `motion/${id}/styled${s.index}${k ? `_${k}` : ""}`, resourceType: "image" });
+            options.push(up.secureUrl);
+          } catch (e) { s.restyleError = String((e as Error).message).slice(0, 120); logger.info("motion restyle unavailable", { id, shot: s.index, take: k, err: s.restyleError }); }
+        }
+        if (options.length) { s.styledUrl = options[0]; s.styledOptions = options; }
       }
+      if (o.pickFirst && shots.some((x) => (x.styledOptions?.length ?? 0) > 1)) return { shots, notes, __pick: true };
       return { shots, notes };
     }
     case "animate": {
@@ -238,6 +259,14 @@ async function render(id: string, j: any) {
 /** Ready or failed: tell the owner (notification / partner webhook). The seller decides whether to use it. */
 async function finished(id: string) {
   const j = (await job(id).get()).data(); if (!j) return;
+  if (j.kind === "colourway") {
+    const ok = j.status === "done" && Object.values(j.results ?? {}).some((r: any) => r.imageUrl || r.videoUrl);
+    const { notify } = await import("../util");
+    if (j.owner?.uid) await notify(j.owner.uid, ok ? "Colour previews are ready" : "Colour previews couldn't be made",
+      ok ? "Open the product's colour and size previews to check each colour and approve the ones that look right." : "Your photos and video are unchanged. You can add your own photos of each colour instead.",
+      "MOTION", `selo://listing/${j.listingId}/previews`).catch(() => undefined);
+    return;
+  }
   const view = motionView(id, j);
   if (j.owner?.kind === "seller" && j.owner.uid) {
     const { notify } = await import("../util");
@@ -255,6 +284,120 @@ async function finished(id: string) {
   }
 }
 
+/* ------------------------------------------------------------------ colour previews (fashion) */
+
+/**
+ * A colourway job recolours a fashion product's main photo (and video) into the colours it is sold in, for the seller
+ * to check and approve. Nothing reaches buyers until the seller approves a colour (ads_api variantMedia_approve), and
+ * approved AI colours stay labelled as previews.
+ */
+export async function startColourways(uid: string, listingId: string, l: Record<string, any>, colours: string[], src: { photo: string | null; video: string | null }) {
+  const cfg = await loadConfig() as Record<string, any>;
+  if (cfg.motionEnabled === false) throw new HttpsError("failed-precondition", "The Ad Studio is switched off right now.");
+  const who = `seller:${uid}`;
+  const today = await db.collection("motionJobs").where("who", "==", who).where("day", "==", day()).count().get();
+  if (today.data().count >= Number(cfg.motionMaxJobsPerSellerPerDay ?? 5)) throw new HttpsError("resource-exhausted", "Daily Ad Studio limit reached. Try again tomorrow.");
+  const ref = db.collection("motionJobs").doc();
+  const results = Object.fromEntries(colours.map((c) => [colourKey(c), { colour: c, status: "planned", imageUrl: null, cutoutUrl: null, videoUrl: null, posterUrl: null }]));
+  await ref.set({ kind: "colourway", who, owner: { kind: "seller", uid }, listingId, product: String(l.fashion?.productType || l.title || "garment").slice(0, 60),
+    colourSources: src, results, step: "prepare", status: "queued", attempts: 0, notes: [], day: day(), createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+  return ref.id;
+}
+
+export function colourwayView(id: string, j: Record<string, any>) {
+  return { id, status: j.status === "done" ? "ready" : j.status === "failed" ? "failed" : "processing", step: j.step, listingId: j.listingId,
+    colours: Object.values(j.results ?? {}).map((r: any) => ({ colour: r.colour, status: r.status, imageUrl: r.imageUrl ?? null, cutoutUrl: r.cutoutUrl ?? null, videoUrl: r.videoUrl ?? null, posterUrl: r.posterUrl ?? null })),
+    error: j.error ?? null, createdAt: j.createdAt?.toDate?.().toISOString() ?? null };
+}
+
+const runwayRatio = (w?: number, h?: number) => (!w || !h ? "720:1280" : w > h * 1.15 ? "1280:720" : h > w * 1.15 ? "720:1280" : "960:960");
+
+async function colourwayStep(id: string, j: any, step: Step): Promise<Record<string, unknown> | "wait"> {
+  const results = { ...(j.results ?? {}) } as Record<string, any>;
+  const cfg = await loadConfig() as Record<string, any>;
+  switch (step) {
+    case "prepare": {
+      const hosted: Record<string, any> = { photo: null, video: null };
+      if (j.colourSources?.photo) hosted.photo = (await cloudinaryUpload(j.colourSources.photo, { publicId: `colourway/${id}/photo`, resourceType: "image" })).secureUrl;
+      if (j.colourSources?.video) {
+        const up = await cloudinaryUpload(j.colourSources.video, { publicId: `colourway/${id}/video`, resourceType: "video" });
+        hosted.video = up.secureUrl; hosted.ratio = runwayRatio(up.width, up.height);
+      }
+      return { hosted };
+    }
+    case "restyle": {
+      if (!j.hosted?.photo) return {};
+      const img = await fetchMedia(j.hosted.photo, 15 * 1024 * 1024);
+      for (const [k, r] of Object.entries(results)) {
+        if (r.imageUrl) continue;
+        if (!(await underCap("recolour", Number(cfg.colourwayImageDailyCap ?? 300)))) { r.imageError = "daily limit"; continue; }
+        try {
+          const out = await restyleImage(img, recolourImagePrompt(j.product, r.colour));
+          const up = await cloudinaryUpload(`data:${out.type};base64,${out.data.toString("base64")}`, { publicId: `colourway/${id}/${k}`, resourceType: "image" });
+          r.imageUrl = up.secureUrl; r.cutoutUrl = cutoutUrl(up.secureUrl); r.status = "image_ready";
+        } catch (e) { r.imageError = String((e as Error).message).slice(0, 120); logger.info("colourway recolour unavailable", { id, colour: r.colour, err: r.imageError }); }
+      }
+      return { results };
+    }
+    case "animate": {
+      if (!j.hosted?.video || cfg.motionRunwayEnabled === false) return {};
+      for (const r of Object.values(results)) {
+        if (r.taskId || r.videoUrl) continue;
+        if (!(await underCap("runway", Number(cfg.motionRunwayDailyCap ?? 200)))) { r.videoError = "daily limit"; continue; }
+        try { r.taskId = await runwayVideoToVideo(j.hosted.video, recolourVideoPrompt(j.product, r.colour), j.hosted.ratio ?? "720:1280"); r.startedAt = Date.now(); r.status = "video_generating"; }
+        catch (e) { r.videoError = String((e as Error).message).slice(0, 120); logger.info("colourway video unavailable", { id, colour: r.colour, err: r.videoError }); }
+      }
+      return { results };
+    }
+    case "wait": {
+      let pending = 0;
+      for (const [k, r] of Object.entries(results)) {
+        if (!r.taskId || r.videoUrl || r.videoError) continue;
+        try {
+          const t = await runwayTaskStatus(r.taskId);
+          if (t.status === "SUCCEEDED" && t.output?.[0]) {
+            const up = await cloudinaryUpload(t.output[0], { publicId: `colourway/${id}/${k}_video`, resourceType: "video" });
+            r.videoUrl = up.secureUrl; r.posterUrl = up.secureUrl.replace(/\/upload\//, "/upload/so_1/").replace(/\.mp4$/, ".jpg");
+          } else if (["FAILED", "CANCELLED"].includes(t.status) || Date.now() - (r.startedAt ?? 0) > 20 * 60_000) r.videoError = t.failure ?? t.status;
+          else pending++;
+        } catch { pending++; }
+      }
+      await job(id).update({ results });
+      return pending ? "wait" : { results };
+    }
+    case "voice": return {};
+    case "render": {
+      for (const r of Object.values(results)) r.status = r.imageUrl || r.videoUrl ? "ready" : "failed";
+      if (!Object.values(results).some((r: any) => r.status === "ready")) throw new Error("no colour preview could be made");
+      return { results, result: { colourways: Object.keys(results).length } };
+    }
+  }
+}
+
+/** The seller picks one still per shot; the job then makes video only from the picks. */
+export async function pickVariation(uid: string, jobId: string, picks: { shot: number; option: number }[]) {
+  return db.runTransaction(async (tx) => {
+    const s = await tx.get(job(jobId)); const j = s.data();
+    if (!j || j.owner?.uid !== uid) throw new HttpsError("not-found", "Not found.");
+    if (j.status !== "awaiting_pick") throw new HttpsError("failed-precondition", "This ad isn't waiting for a choice.");
+    const shots = [...j.shots] as Record<string, any>[];
+    for (const p of picks) {
+      const sh = shots.find((x) => x.index === p.shot);
+      const opt = sh?.styledOptions?.[p.option];
+      if (!sh || !opt) throw new HttpsError("invalid-argument", "Choose one of the pictures shown.");
+      sh.styledUrl = opt;
+    }
+    tx.update(job(jobId), { shots, status: "queued", updatedAt: FieldValue.serverTimestamp() });
+    return { ok: true };
+  });
+}
+
+async function pickNeeded(id: string) {
+  const j = (await job(id).get()).data(); if (!j?.owner?.uid) return;
+  const { notify } = await import("../util");
+  await notify(j.owner.uid, "Pick your favourite picture", "Your ad's pictures are ready. Choose one for each shot, then we make the video from your picks.", "MOTION", "selo://motion").catch(() => undefined);
+}
+
 /* ------------------------------------------------------------------ triggers */
 
 export const onMotionJob = onDocumentWritten({ document: "motionJobs/{id}", database: DB_ID, secrets: [...SMS_SECRETS, ...STUDIO_SECRETS, GEMINI_API_KEY, ...OPEN_SECRETS],
@@ -269,6 +412,9 @@ export const motion_poll = onSchedule({ schedule: "every 1 minutes", secrets: [.
   for (const d of waiting.docs) await d.ref.update({ status: "queued", updatedAt: FieldValue.serverTimestamp() });
   const stuck = await db.collection("motionJobs").where("status", "==", "running").where("leaseUntil", "<", Timestamp.now()).limit(20).get();
   for (const d of stuck.docs) await d.ref.update({ status: "queued", attempts: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() });
+  // A choice left for a day: carry on with the first picture of each shot.
+  const idle = await db.collection("motionJobs").where("status", "==", "awaiting_pick").where("updatedAt", "<", Timestamp.fromMillis(Date.now() - 24 * 3_600_000)).limit(20).get();
+  for (const d of idle.docs) await d.ref.update({ status: "queued", notes: FieldValue.arrayUnion("No choice was made within a day, so the first picture of each shot was used."), updatedAt: FieldValue.serverTimestamp() });
 });
 
 /* ------------------------------------------------------------------ SeloNaChipa callables */

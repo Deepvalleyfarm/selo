@@ -32,6 +32,7 @@ export * from "./mobility";
 export * from "./auto";
 // Automotive (car hire, services, EV): three deployed functions route to 120+ handlers (Cloud Run quota)
 export { auto_api, admin_auto_api, scheduled_automotive } from "./autoApi";
+export { ads_api } from "./adsApi";
 export * from "./realestate";
 export { admin_bannerSave, admin_bannerRemove, admin_bannerTargets } from "./banners";
 export { market_feed, market_event, market_profile, admin_market_config } from "./discover/market";

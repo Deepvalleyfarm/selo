@@ -60,7 +60,7 @@ export const EFFECTS: Record<string, Effect> = {
 };
 
 /** Backgrounds / scenes for photos (restyled before animation) and videos (video-to-video). */
-export interface Scene { label: string; prompt: string; lifestyle?: boolean; colour?: boolean }
+export interface Scene { label: string; prompt: string; lifestyle?: boolean; colour?: boolean; fashion?: boolean; model?: "woman" | "man" }
 export const SCENES: Record<string, Scene> = {
   original: { label: "Keep my background", prompt: "" },
   white_studio: { label: "White studio", prompt: "a seamless bright white photo-studio sweep with soft shadows" },
@@ -83,7 +83,41 @@ export const SCENES: Record<string, Scene> = {
   gym: { label: "Gym", prompt: "a modern gym with dramatic lighting", lifestyle: true },
   beach: { label: "Beach", prompt: "a sunny beach with gentle waves", lifestyle: true },
   neon_night: { label: "Neon night", prompt: "a dark scene with vivid neon lights and reflections" },
+  // Fashion: worn by an adult model (never children), or styled without a person.
+  on_model_woman: { label: "Worn by a model (woman)", prompt: "a bright, simple city setting that suits the outfit", fashion: true, model: "woman" },
+  on_model_man: { label: "Worn by a model (man)", prompt: "a bright, simple city setting that suits the outfit", fashion: true, model: "man" },
+  flat_lay: { label: "Flat lay", prompt: "a neat flat lay on a clean, light linen surface, seen from directly above, with one or two simple accessories beside it", fashion: true },
+  mannequin: { label: "On a mannequin", prompt: "a plain dressmaker's mannequin in a bright, modern boutique", fashion: true },
+  boutique_rail: { label: "On a boutique rail", prompt: "a wooden hanger on a clothes rail in a bright, modern boutique", fashion: true },
+  street_style: { label: "Street style", prompt: "a sunny Lusaka street with soft background blur, a street-style fashion photo", fashion: true, lifestyle: true },
   custom: { label: "Describe your own", prompt: "{custom}" },
+};
+
+/**
+ * How the picture looks like it was taken (realism): each one changes the whole picture. "Phone" and "documentary"
+ * add the small imperfections that make an ad look like a real person filmed it (handheld shake, focus that hunts
+ * and lands, a slightly crooked frame), instead of a polished render.
+ */
+export const CAPTURE_STYLES: Record<string, { label: string; look: string; camera: string }> = {
+  studio: { label: "Clean studio", look: "a clean studio product photo on a full-frame camera with a 50mm lens, straight on, crisp and true to colour", camera: "steady, smooth studio camera" },
+  phone_ugc: { label: "Phone video (like a real customer)", look: "a casual phone photo, framing slightly crooked, a little grain and natural imperfections, like a happy customer took it at home",
+    camera: "handheld phone footage with small natural shakes that react to what happens; the focus hunts for a moment and lands" },
+  editorial: { label: "Fashion editorial", look: "a fashion magazine editorial photo, medium shot at eye level on an 85mm lens, shallow depth of field, natural skin texture",
+    camera: "slow, confident editorial camera that glides gently toward the subject" },
+  film_35mm: { label: "35mm film", look: "a 35mm film photograph with soft grain, gentle halation and warm, natural colour", camera: "a slightly handheld film camera, unhurried" },
+  documentary: { label: "Documentary", look: "a quiet documentary photo taken from a few metres away, a real unposed moment", camera: "observational handheld camera following the moment, as if nobody planned it" },
+  night_flash: { label: "Night flash", look: "a night photo with a hard on-camera flash, crisp shadows behind the subject, glossy highlights", camera: "handheld with a flash-lit look, quick confident moves" },
+};
+
+/** Light, written as a source, a direction and a quality (hard or soft, warm or cool). */
+export const LIGHTING: Record<string, { label: string; prompt: string }> = {
+  auto: { label: "Match the scene", prompt: "" },
+  soft_window: { label: "Soft window light", prompt: "soft, warm daylight through a window on the left, gentle shadows to the right" },
+  golden_hour: { label: "Golden hour", prompt: "low golden-hour sun from behind, a warm rim of light on the edges, soft fill from the front" },
+  softbox: { label: "Studio softbox", prompt: "a large soft studio light from the front left with a gentle fill from the right, even and true to colour" },
+  overcast: { label: "Overcast daylight", prompt: "even, cool overcast daylight with soft, low-contrast shadows" },
+  hard_sun: { label: "Bright midday sun", prompt: "bright midday sun from above, crisp short shadows, vivid colour" },
+  neon: { label: "Neon night", prompt: "coloured neon signs to the side, cool blue and magenta light with reflections" },
 };
 
 /** Motion transitions between shots (ffmpeg xfade). */
@@ -132,6 +166,10 @@ export interface MotionOptions {
     style: typeof TEXT_STYLES[number]; animation: typeof TEXT_ANIMATIONS[number]; protectPosterText: boolean };
   voiceover: boolean; keepOriginalAudio: boolean; endCard: boolean;
   generative: boolean;                   // false = fast edit only (camera moves emulated, no AI video)
+  capture: string;                       // CAPTURE_STYLES: how the picture looks like it was taken
+  lighting: string;                      // LIGHTING
+  variations: number;                    // 1–3 stills per restyled shot to choose from
+  pickFirst: boolean;                    // pause after the stills so the seller picks before any video is made
 }
 
 export interface Source { url: string; type: "image" | "video" }
@@ -172,7 +210,10 @@ export function cleanOptions(raw: any, sources: Source[]): { options: MotionOpti
       brand: str(t.brand, 30), brandColour: hex(t.brandColour, "#F59E0B"), textColour: hex(t.textColour, "#FFFFFF"),
       style: pick(t.style, TEXT_STYLES, "bold"), animation: pick(t.animation, TEXT_ANIMATIONS, "slide"), protectPosterText: t.protectPosterText !== false },
     voiceover: r.voiceover === true, keepOriginalAudio: r.keepOriginalAudio !== false, endCard: r.endCard !== false, generative: r.generative !== false,
+    capture: pick(r.capture, CAPTURE_STYLES, "studio"), lighting: pick(r.lighting, LIGHTING, "auto"),
+    variations: Math.min(3, Math.max(1, Math.round(Number(r.variations) || 1))), pickFirst: false,
   };
+  options.pickFirst = r.pickFirst === true && options.variations > 1 && options.generative;
   return { options, problems };
 }
 
@@ -201,28 +242,51 @@ export function colourName(h: string): string {
   return `${l < 0.42 ? "deep " : l > 0.7 ? "light " : ""}${name}`;
 }
 
-/** The generative motion prompt for one shot: camera move + effects + scene + product fidelity rules. */
-export function motionPrompt(shot: { camera: string; effects: string[]; sceneText: string; lifestyle: boolean }, o: MotionOptions, b: Brief = {}): string {
+/** Product fidelity: the product is always the one in the attached photo, never a new one. */
+const FIDELITY = "Keep the product identical to the photo: same shape, colours, fabric, print, proportions, label and logo. No morphing.";
+
+/** The generative motion prompt for one shot: what happens, the camera, the light, the look, effects and the fidelity rules. */
+export function motionPrompt(shot: { camera: string; effects: string[]; sceneText: string; lifestyle: boolean; scene?: string }, o: MotionOptions, b: Brief = {}): string {
   const cam = CAMERA_MOVES[shot.camera] ?? CAMERA_MOVES.dolly_in;
+  const cap = CAPTURE_STYLES[o.capture] ?? CAPTURE_STYLES.studio;
+  const light = LIGHTING[o.lighting]?.prompt;
+  const sc = shot.scene ? SCENES[shot.scene] : undefined;
   const fx = shot.effects.map((e) => EFFECTS[e]?.prompt).filter(Boolean);
+  const subject = sc?.model ? `An adult ${sc.model} model wearing ${b.product || "the garment"} from the photo, moving naturally (a small step, a turn, a hand brushing the fabric)` : `Advert of ${b.product || "the product"}`;
   const parts = [
-    `Premium commercial advert of ${b.product || "the product"}.`,
-    `Camera: ${cam.prompt}.`,
-    fx.length ? `Effects: ${fx.join("; ")}.` : "",
+    `${subject}.`,
+    `Camera: ${cam.prompt}; ${cap.camera}.`,
     shot.sceneText ? `Setting: ${shot.sceneText}.` : "",
-    shot.lifestyle ? "Natural lifestyle moment showing the product in real use." : "",
+    light ? `Light: ${light}.` : "",
+    fx.length ? `Effects: ${fx.join("; ")}.` : "",
+    shot.lifestyle ? "A natural moment of the product in real use." : "",
     "Keep the whole product in frame at all times; never zoom in so far that any part of it is cut off.", categoryFraming(b.category, b.product),
-    "Keep the product identical to the photo: same shape, colours, proportions, label and logo. Photorealistic, sharp focus on the product, rich lighting, smooth motion, no morphing.",
+    FIDELITY, sc?.model ? "The fabric keeps its colour and print in every frame and drapes and moves like real cloth." : "",
     o.text.protectPosterText ? "Any printed text, logos and lettering stay perfectly still and legible; do not add new text." : "Do not add any text or watermarks.",
   ];
   return parts.filter(Boolean).join(" ").replace(/\s+/g, " ").slice(0, 950);
 }
 
-/** The still-image restyle prompt (background change / lifestyle) applied before animating. */
-export function restylePrompt(shot: { sceneText: string; lifestyle: boolean }, b: Brief = {}): string {
-  return [`Place this exact product (${b.product || "the product in the photo"}) ${shot.lifestyle ? "in a natural lifestyle scene" : "on"} ${shot.sceneText}.`,
-    "Keep the product pixel-faithful: identical shape, colours, packaging, label text and logo; correct scale, realistic contact shadows and reflections.",
-    "Professional advertising photograph, high detail, no added text, no watermark."].join(" ");
+/**
+ * The still restyle prompt, written as the five things in order: what it is, where it is, the light, what else is in
+ * the frame, and the look (how it was shot). Short (about 60–100 words), and it says what is there rather than listing
+ * what isn't, apart from clothes, which models like to decorate: "plain, with no added logos or writing".
+ */
+export function restylePrompt(shot: { sceneText: string; lifestyle: boolean; scene?: string }, b: Brief = {}, o?: Pick<MotionOptions, "capture" | "lighting">): string {
+  const sc = shot.scene ? SCENES[shot.scene] : undefined;
+  const product = b.product || "the product in the photo";
+  const cap = CAPTURE_STYLES[o?.capture ?? "studio"] ?? CAPTURE_STYLES.studio;
+  const light = LIGHTING[o?.lighting ?? "auto"]?.prompt || "soft, natural light that matches the setting, from one clear direction";
+  const what = sc?.model
+    ? `The ${product} from the attached photo, reproduced exactly, worn by an adult ${sc.model} model with a relaxed, natural pose; the garment fits as it would in real life.`
+    : `This exact product (${product}) ${shot.lifestyle ? "in a natural moment of real use" : "as the hero of the picture"}.`;
+  return [what,
+    shot.sceneText ? `Where: ${shot.sceneText}.` : "",
+    `Light: ${light}.`,
+    "In the frame: realistic contact shadows and reflections, correct scale, and at most one or two simple things that suit the setting, kept clear of the product.",
+    `The look: ${cap.look}.`,
+    sc?.fashion ? "Keep the garment's exact colour, fabric texture, cut, length, print and trims; plain, with no added logos or writing." : "Keep the product pixel-faithful: identical shape, colours, packaging, label text and logo.",
+    "No added text or watermarks."].filter(Boolean).join(" ");
 }
 
 /**
@@ -249,9 +313,9 @@ export function planShots(o: MotionOptions, sources: Source[], b: Brief = {}): P
     const wantsChange = !!text || s.effects.length > 0;
     const generate = !o.generative ? "none" : src.type === "image" ? "image_to_video" : wantsChange ? "video_to_video" : "none";
     const restyle = src.type === "image" && (!!text || s.lifestyle);
-    const shot = { camera: s.camera, effects: s.effects, sceneText: text, lifestyle: !!s.lifestyle };
+    const shot = { camera: s.camera, effects: s.effects, sceneText: text, lifestyle: !!s.lifestyle, scene: s.scene };
     return { index, source: s.source, sourceType: src.type, camera: s.camera, effects: s.effects, scene: s.scene, sceneText: text, lifestyle: !!s.lifestyle, restyle,
-      generate, seconds: Math.round(each * 10) / 10, motionPrompt: motionPrompt(shot, o, b), restylePrompt: restyle ? restylePrompt(shot, b) : null };
+      generate, seconds: Math.round(each * 10) / 10, motionPrompt: motionPrompt(shot, o, b), restylePrompt: restyle ? restylePrompt(shot, b, o) : null };
   });
 }
 
@@ -395,7 +459,8 @@ export function catalogue() {
   const lab = (o: Record<string, { label: string }>) => Object.entries(o).map(([id, v]) => ({ id, label: v.label }));
   return { aspects: Object.entries(ASPECTS).map(([id, v]) => ({ id, label: v.label })), cameraMoves: lab(CAMERA_MOVES),
     effects: Object.entries(EFFECTS).map(([id, v]) => ({ id, label: v.label, group: v.group })),
-    scenes: Object.entries(SCENES).map(([id, v]) => ({ id, label: v.label, lifestyle: !!v.lifestyle, colour: !!v.colour })),
+    scenes: Object.entries(SCENES).map(([id, v]) => ({ id, label: v.label, lifestyle: !!v.lifestyle, colour: !!v.colour, fashion: !!v.fashion, model: v.model ?? null })),
+    captureStyles: lab(CAPTURE_STYLES), lighting: lab(LIGHTING), maxVariations: 3,
     transitions: lab(TRANSITIONS), looks: lab(LOOKS), textStyles: [...TEXT_STYLES], textAnimations: [...TEXT_ANIMATIONS],
     limits: { maxSources: 6, minSeconds: 6, maxSeconds: 30, maxEffects: 4 } };
 }

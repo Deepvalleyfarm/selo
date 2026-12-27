@@ -159,6 +159,8 @@ data class Listing(
     val restaurant: Boolean = false, val menuOptions: List<selo.Nachipa01.domain.MenuOptions.Group> = emptyList(),
     /** Fashion: sizes/colours with stock per variant (buyers must pick one) and seller-confirmed details for the size guide. */
     val variants: List<selo.Nachipa01.domain.ListingVariant> = emptyList(), val fashion: selo.Nachipa01.domain.FashionInfo? = null,
+    /** Fashion colour previews: each colour's own photos/video (seller's, or AI previews the seller approved). */
+    val variantMedia: Map<String, selo.Nachipa01.domain.ColourMedia> = emptyMap(),
 ) {
     val hasVariants get() = variants.isNotEmpty()
     val isVideo get() = mediaType == "video"

@@ -307,6 +307,7 @@ private fun StudioStrip(c: SellerListingCard, onMsg: (String?) -> Unit, onChange
         QuickLink(if (c.studioStatus == "ready") "Edit ad" else "Create ad") {
             app.navRequest.value = "adstudio/${c.id}"
         }
+        QuickLink("  Realistic AI") { app.navRequest.value = "realad/${c.id}" }
     }
 }
 

@@ -14,7 +14,7 @@ data class SizeSystem(val id: String, val label: String, val kind: String, val a
 data class SizeChartRow(val size: String, val measurements: Map<String, String>)
 
 data class FashionInfo(val audience: String? = null, val department: String? = null, val productType: String? = null, val brand: String? = null,
-                       val material: String? = null, val sizeChart: List<SizeChartRow> = emptyList())
+                       val material: String? = null, val sizeChart: List<SizeChartRow> = emptyList(), val shownSize: String? = null)
 
 object Fashion {
     val AUDIENCES = listOf("men" to "Men", "women" to "Women", "unisex" to "Unisex", "boys" to "Boys", "girls" to "Girls", "children" to "Children",
@@ -41,7 +41,7 @@ object Fashion {
     fun parseInfo(raw: Any?): FashionInfo? {
         val m = raw as? Map<String, Any?> ?: return null
         return FashionInfo(m["audience"] as? String, m["department"] as? String, m["productType"] as? String, m["brand"] as? String, m["material"] as? String,
-            (m["sizeChart"] as? List<*>).orEmpty().mapNotNull { r -> (r as? Map<String, Any?>)?.let { SizeChartRow(it["size"] as? String ?: "", (it["measurements"] as? Map<String, Any?>).orEmpty().mapValues { (_, v) -> v.toString() }) } })
+            (m["sizeChart"] as? List<*>).orEmpty().mapNotNull { r -> (r as? Map<String, Any?>)?.let { SizeChartRow(it["size"] as? String ?: "", (it["measurements"] as? Map<String, Any?>).orEmpty().mapValues { (_, v) -> v.toString() }) } }, m["shownSize"] as? String)
     }
 
     /** Colours in the seller's order; "" when the product has no colours. */
