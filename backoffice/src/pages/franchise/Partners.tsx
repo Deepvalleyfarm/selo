@@ -17,18 +17,18 @@ const mute = { color: "var(--mute)" };
 /* ------------------------------------------------------------------ applications */
 
 export function Applications({ sa, role }: { sa: boolean; role: string }) {
-  const [rows, setRows] = useState<any[] | null>(null), [open, setOpen] = useState<string | null>(null), [filter, setFilter] = useState("open"), [register, setRegister] = useState<any>(null);
-  const canRegister = sa || ["operations", "compliance", "country_director"].includes(role);
+  const [rows, setRows] = useState<any[] | null>(null), [open, setOpen] = useState<string | null>(null), [filter, setFilter] = useState("open"), [register, setRegister] = useState<any>(null), [regWeb, setRegWeb] = useState(false);
   const load = () => callAdmin("admin_partnerApplications", {}).then((r: any) => setRows(r.applications));
   useEffect(() => { load(); }, []);
-  const OPEN = ["WEB_RECEIVED", "WEB_APPROVED", "DRAFT", "SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED", "APPROVED_IN_PRINCIPLE", "AGREEMENT_ACCEPTED"];
+  const OPEN = ["WEB_RECEIVED", "WEB_APPROVED", "WEB_PAID", "DRAFT", "SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED", "APPROVED_IN_PRINCIPLE", "AGREEMENT_ACCEPTED"];
   const shown = (rows ?? []).filter((r) => filter === "all" || (filter === "open" ? OPEN.includes(r.status) : filter === "website" ? r.channel === "website" : r.status === filter));
   return <>
-    <Panel title="Partner applications" right={<span className="toolbar">{canRegister && <button className="btn" onClick={() => setRegister({})}>Register partner</button>}
+    <Panel title="Partner applications" right={<span className="toolbar">{sa && <button className="btn" onClick={() => setRegWeb(true)}>Register partner</button>}
       <select aria-label="Show" value={filter} onChange={(e) => setFilter(e.target.value)}>
-      <option value="open">In progress</option><option value="website">From the website</option><option value="DRAFT">Drafts</option><option value="ACTIVATED">Activated</option><option value="REJECTED">Rejected</option><option value="all">All</option></select></span>}>
-      <p style={mute}>Register a partner here (GFCC), or partners apply themselves in the Business portal. Compliance verifies identity and business, operations assesses suitability, a Super Admin or the Country Director approves in principle,
-        and a Super Admin activates once the agreement is accepted and the first invoice is paid. Activation locks the modules and fees and issues the partner's referral code. Whoever registers a partner can't approve or activate it.</p>
+      <option value="open">In progress</option><option value="website">From the website</option><option value="DRAFT">Drafts</option><option value="WEB_ACTIVATED">Partner live (simplified)</option><option value="ACTIVATED">Activated</option><option value="REJECTED">Rejected</option><option value="all">All</option></select></span>}>
+      <p style={mute}>Partners apply on selonachipa.com, or a Super Admin registers them here. Open an application to verify its documents and approve all or some of the
+        business modules and territories: the applicant is emailed the fees from the fee rule and a payment link. When they pay (or a Super Admin records a payment made another way)
+        the partner is set up automatically and emailed their login details for the partner dashboard.</p>
       <Table<any> rows={shown} onRow={(r) => setOpen(r.id)} empty={rows ? "No applications." : "Loading…"} cols={[
         { h: "Applicant", r: (r) => <><b>{r.business || r.applicant}</b><div style={mute}>{r.business ? r.applicant : "Individual"}{r.channel === "gfcc" ? ` · registered by ${r.registeredBy}` : ""}
           {r.channel === "website" ? <> · <span className="pill info">Website {r.webRef}</span></> : null}</div>
@@ -39,6 +39,7 @@ export function Applications({ sa, role }: { sa: boolean; role: string }) {
     </Panel>
     {open && <ApplicationDrawer id={open} sa={sa} role={role} onClose={() => setOpen(null)} reload={load} onEdit={(a) => { setOpen(null); setRegister(a); }} />}
     {register && <RegisterDrawer draft={register} onClose={() => setRegister(null)} reload={load} />}
+    {regWeb && <RegisterWeb onClose={() => setRegWeb(false)} reload={load} />}
   </>;
 }
 
@@ -144,29 +145,137 @@ function KycLink({ path }: { path: string }) {
   return url ? <a href={url} target="_blank" rel="noreferrer">Open</a> : <button className="link" onClick={() => getDownloadURL(ref(storage!, path)).then(setUrl).catch(() => setErr("Compliance only"))}>{err ?? "View"}</button>;
 }
 
-/** An application from the selonachipa.com form: contact, documents, and Approve (payment email) or Reject (reason email). */
+const money = (minor: number, cur = "ZMW") => `${cur} ${((minor ?? 0) / 100).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const STEP: Record<string, string> = { WEB_RECEIVED: "1 · Review documents and approve", WEB_APPROVED: "2 · Waiting for payment", WEB_PAID: "3 · Paid: setting up", WEB_ACTIVATED: "4 · Partner live", REJECTED: "Rejected" };
+
+/**
+ * An application from the selonachipa.com form or registered here by a Super Admin. Simplified flow:
+ * verify each document → approve all or some modules and territories (fees from the fee rule, payment link emailed) →
+ * paid by the link, or recorded here by a Super Admin → the partner is set up and emailed their login details.
+ */
 function WebsiteApplication({ a, sa, role, done }: { a: any; sa: boolean; role: string; done: () => void }) {
-  const [docs, setDocs] = useState<Record<string, string> | null>(null), [note, setNote] = useState("");
+  const [docs, setDocs] = useState<Record<string, string> | null>(null), [note, setNote] = useState(""), [opt, setOpt] = useState<any>(null);
+  const [mods, setMods] = useState<string[]>(a.modules ?? []), [ters, setTers] = useState<string[]>([]), [months, setMonths] = useState<number | null>(null), [quote, setQuote] = useState<any>(null);
+  const [docNote, setDocNote] = useState<Record<string, string>>({}), [pay, setPay] = useState({ method: "bank_transfer", reference: "", note: "" }), [link, setLink] = useState<string | null>(null);
   const { busy, run, Msg } = useAction();
   const can = sa || ["country_director", "compliance", "operations"].includes(role);
   const LABEL: Record<string, string> = { idDocument: "ID (NRC / passport)", businessCertificate: "Company registration" };
-  return <div className="card" style={{ borderLeft: "none", background: "#FFF7F8", padding: 12, marginBottom: 12 }}>
-    <b>From the website · {a.webRef}</b>
-    <p style={{ margin: "6px 0" }}>{a.personal.fullName}{a.business?.legalName ? ` · ${a.business.legalName}` : " · individual"} · <a href={`mailto:${a.personal.email}`}>{a.personal.email}</a> · {a.personal.msisdn}</p>
-    <p style={{ margin: "6px 0" }}>Country {a.countryCode} · cities {(a.cityNames ?? []).join(", ")} · modules {(a.modules ?? []).map((m: string) => MODULE_LABEL[m] ?? m).join(", ")}</p>
-    {a.message && <p style={{ ...mute, margin: "6px 0" }}>“{a.message}”</p>}
-    <p style={{ margin: "6px 0" }}>Confirmation email: {a.confirmationEmail?.sent ? "sent" : "not sent (check Payment, SMS & email providers)"}</p>
-    <p style={{ margin: "6px 0" }}>Documents: {docs ? Object.entries(docs).map(([k, u]) => <a key={k} href={u} target="_blank" rel="noreferrer" style={{ marginRight: 10 }}>{LABEL[k] ?? k}</a>)
-      : <button className="link" onClick={() => callAdmin("admin_webApplication_documents", { applicationId: a.id }).then((r: any) => setDocs(r.documents)).catch((e) => alert(e.message))}>Open documents</button>}</p>
-    {a.status === "WEB_APPROVED" && <p style={mute}>Approved by {a.webDecision?.by}: payment email {a.webDecision?.emailed ? "sent" : "not sent"}. It joins the normal flow when the applicant signs in to the partner portal with {a.personal.msisdn}.</p>}
-    {can && a.status === "WEB_RECEIVED" && <>
+  const loadOpt = () => callAdmin("admin_webApplication_options", { applicationId: a.id }).then((o: any) => { setOpt(o); setTers((t) => t.length ? t : o.territories.filter((x: any) => x.requested && x.open).map((x: any) => x.id)); });
+  useEffect(() => { if (can && a.status === "WEB_RECEIVED") loadOpt().catch(() => undefined); }, [a.id, a.status]);
+  useEffect(() => { setQuote(null); }, [mods.join(), ters.join(), months]);
+  const p = a.payment, act = a.activation ?? {};
+  const toggle = (xs: string[], x: string, set: (v: string[]) => void) => set(xs.includes(x) ? xs.filter((y) => y !== x) : [...xs, x]);
+  const docsOk = opt && opt.documents.every((d: any) => d.check?.result === "verified");
+  return <div className="stack">
+    <div className="card" style={{ background: "#FFF7F8", padding: 12 }}>
+      <b>{a.source === "admin" ? "Registered in the back office" : "From the website"} · {a.webRef}</b> · <StatePill s={a.status} /> <span style={mute}>{STEP[a.status] ?? ""}</span>
+      <p style={{ margin: "6px 0" }}>{a.personal.fullName}{a.business?.legalName ? ` · ${a.business.legalName}` : " · individual"} · <a href={`mailto:${a.personal.email}`}>{a.personal.email}</a> · {a.personal.msisdn}</p>
+      <p style={{ margin: "6px 0" }}>Country {a.countryCode} · cities applied for: {(a.cityNames ?? []).join(", ")} · modules applied for: {(a.modules ?? []).map((m: string) => MODULE_LABEL[m] ?? m).join(", ")}</p>
+      {a.message && <p style={{ ...mute, margin: "6px 0" }}>“{a.message}”</p>}
+      <p style={{ ...mute, margin: "6px 0" }}>Received email: {a.confirmationEmail?.sent ? "sent" : "not sent (check Payment, SMS & email providers)"}</p>
+    </div>
+
+    <h4>1. Documents</h4>
+    <p>{docs ? Object.entries(docs).map(([k, u]) => <a key={k} className="btn sm out" href={u} target="_blank" rel="noreferrer" style={{ marginRight: 8 }}>Open {LABEL[k] ?? k}</a>)
+      : <button className="btn sm out" onClick={() => callAdmin("admin_webApplication_documents", { applicationId: a.id }).then((r: any) => setDocs(r.documents)).catch((e) => alert(e.message))}>Open documents</button>}</p>
+    <Table<any> rows={(opt?.documents ?? Object.keys(a.kyc ?? {}).map((k) => ({ key: k, label: LABEL[k] ?? k, check: a.docChecks?.[k] ?? null })))} empty="No documents." cols={[
+      { h: "Document", r: (d) => d.label },
+      { h: "Check", r: (d) => d.check ? <><StatePill s={d.check.result} /> <span style={mute}>{d.check.by}{d.check.note ? ` · ${d.check.note}` : ""}</span></> : <span style={mute}>Not checked</span> },
+      { h: "", r: (d) => can && a.status === "WEB_RECEIVED" ? <span className="toolbar"><input placeholder="Note (needed if not acceptable)" value={docNote[d.key] ?? ""} onChange={(e) => setDocNote({ ...docNote, [d.key]: e.target.value })} />
+        <button className="btn sm" disabled={busy} onClick={async () => { if (await run("admin_webApplication_verifyDoc", { applicationId: a.id, document: d.key, result: "verified", note: docNote[d.key] ?? "" }, "Marked verified.")) { loadOpt(); done(); } }}>Verified</button>
+        <button className="btn sm out" disabled={busy} onClick={async () => { if (await run("admin_webApplication_verifyDoc", { applicationId: a.id, document: d.key, result: "rejected", note: docNote[d.key] ?? "" }, "Marked not acceptable.")) { loadOpt(); done(); } }}>Not acceptable</button></span> : null }]} />
+
+    {can && a.status === "WEB_RECEIVED" && opt && <>
+      <h4>2. Approve modules and territories</h4>
+      <div><b style={{ fontSize: 13 }}>Business modules (applied for)</b><div className="toolbar">{opt.modules.map((m: any) => <label key={m.id} className="check" style={{ flexDirection: "row" }}>
+        <input type="checkbox" checked={mods.includes(m.id)} onChange={() => toggle(mods, m.id, setMods)} />{m.label}</label>)}</div></div>
+      <div><b style={{ fontSize: 13 }}>Territories in {a.countryCode}</b><div className="toolbar" style={{ flexWrap: "wrap" }}>{opt.territories.map((t: any) => <label key={t.id} className="check" style={{ flexDirection: "row", opacity: t.open ? 1 : .5 }}
+        title={t.open ? "" : "Not open: unpublished, inactive or already run by a partner"}><input type="checkbox" disabled={!t.open} checked={ters.includes(t.id)} onChange={() => toggle(ters, t.id, setTers)} />
+        {t.name}{t.requested ? " ★" : ""}{t.open ? "" : " (not open)"}</label>)}</div>
+        <div style={mute}>★ applied for. Cities applied for that aren't territories yet must be set up in Territories & operators before they can be approved.</div></div>
+      {opt.durations.length > 1 && <div className="field"><label htmlFor="dur">Subscription term</label><select id="dur" value={months ?? ""} onChange={(e) => setMonths(Number(e.target.value) || null)}>
+        <option value="">Default (12 months)</option>{opt.durations.map((d: any) => <option key={d.months} value={d.months}>{d.label}</option>)}</select></div>}
+      <div className="toolbar"><button className="btn out" disabled={busy || !mods.length || !ters.length} onClick={async () => setQuote(await run("admin_webApplication_quote", { applicationId: a.id, modules: mods, territoryIds: ters, durationMonths: months }, "Fees calculated from the fee rule in force."))}>Show the fees</button></div>
+      {quote && <div className="card" style={{ padding: 10 }}>{quote.problems?.length ? <div className="banner err">{quote.problems.join(" ")}</div> : null}
+        {quote.lines.map((l: any, i: number) => <div key={i} style={{ display: "flex", justifyContent: "space-between" }}><span>{l.name}</span><span>{money(l.totalNgwee, quote.currency)}</span></div>)}
+        <hr /><div style={{ display: "flex", justifyContent: "space-between" }}><span>Application fee</span><b>{money(quote.applicationFeeNgwee, quote.currency)}</b></div>
+        <div style={{ display: "flex", justifyContent: "space-between" }}><span>Territory subscription · {quote.durationLabel}</span><b>{money(quote.subscriptionNgwee, quote.currency)}</b></div>
+        <div style={{ display: "flex", justifyContent: "space-between" }}><span>Total the applicant pays</span><b>{money(quote.totalNgwee, quote.currency)}</b></div></div>}
       <div className="field"><label htmlFor="web-note">Note (added to the email; required to reject)</label><input id="web-note" value={note} onChange={(e) => setNote(e.target.value)} /></div>
+      {!docsOk && <div className="banner">Verify every document before approving.</div>}
       <div className="toolbar">
-        <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_webApplication_decide", { applicationId: a.id, decision: "approve", note }, "Approved: the success email with the fees to pay was sent.")) done(); }}>Approve and email the fees to pay</button>
+        <button className="btn" disabled={busy || !docsOk || !mods.length || !ters.length} onClick={async () => { const r: any = await run("admin_webApplication_decide", { applicationId: a.id, decision: "approve", modules: mods, territoryIds: ters, durationMonths: months, note },
+          "Approved: the approval email with the fees and the payment link was sent."); if (r) { setLink(r.payUrl); done(); } }}>Approve and email the payment link</button>
         <button className="btn out" disabled={busy || note.trim().length < 5} onClick={async () => { if (await run("admin_webApplication_decide", { applicationId: a.id, decision: "reject", note }, "Rejected: the applicant was emailed.")) done(); }}>Reject</button>
+      </div></>}
+
+    {p && <>
+      <h4>{a.status === "WEB_APPROVED" ? "3. Payment" : "Payment"}</h4>
+      <p>Approved {(a.approvedModules ?? []).map((m: string) => MODULE_LABEL[m] ?? m).join(", ")} in {(a.approvedTerritoryNames ?? []).join(", ")} by {a.webDecision?.by} ·
+        approval email {a.webDecision?.emailed ? "sent" : "NOT sent"}</p>
+      <p>Application fee {money(p.applicationFeeNgwee, p.currency)} + territory subscription {money(p.subscriptionNgwee, p.currency)} ({p.durationLabel}) = <b>{money(p.totalNgwee, p.currency)}</b> · <StatePill s={p.status} />
+        {p.status === "AWAITING" ? <span style={mute}> · link valid until {day(p.expiresMs)}</span> : null}</p>
+      {p.paid && <p>Paid {money(p.paid.amountNgwee, p.currency)} on {day(p.paid.atMs)} · {String(p.paid.method).replace(/_/g, " ")} · {p.paid.reference}{p.paid.by !== "payment" ? ` · recorded by ${p.paid.by}` : ""}</p>}
+      {link && <div className="banner ok">Payment link (also emailed): <a href={link} target="_blank" rel="noreferrer">{link}</a></div>}
+      {can && a.status === "WEB_APPROVED" && p.status === "AWAITING" && <button className="btn sm out" disabled={busy} onClick={async () => { const r: any = await run("admin_webApplication_resendPaymentLink", { applicationId: a.id }, "A new payment link was emailed (the old one no longer works)."); if (r) setLink(r.payUrl); }}>Email a new payment link</button>}
+      {sa && a.status === "WEB_APPROVED" && p.status === "AWAITING" && <div className="card" style={{ padding: 10, marginTop: 8 }}>
+        <b>Record a payment received another way</b><p style={mute}>Super Admin only. The full amount ({money(p.totalNgwee, p.currency)}). The partner is then set up and emailed their login details.</p>
+        <div className="toolbar">
+          <div className="field"><label htmlFor="pm">Method</label><select id="pm" value={pay.method} onChange={(e) => setPay({ ...pay, method: e.target.value })}>
+            <option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="mobile_money">Mobile money (company line)</option><option value="cheque">Cheque</option><option value="other">Other</option></select></div>
+          <div className="field"><label htmlFor="pr">Receipt / bank / transaction reference</label><input id="pr" value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} /></div>
+          <div className="field"><label htmlFor="pn">Note</label><input id="pn" value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} /></div>
+        </div>
+        <button className="btn" disabled={busy || pay.reference.trim().length < 3} onClick={async () => { if (!confirm(`Record ${money(p.totalNgwee, p.currency)} received by ${pay.method.replace(/_/g, " ")} (${pay.reference}) and set the partner up?`)) return;
+          const r: any = await run("admin_webApplication_recordPayment", { applicationId: a.id, amountNgwee: p.totalNgwee, ...pay }, "Payment recorded."); if (r) done(); }}>Record payment and set up the partner</button>
+      </div>}
+    </>}
+
+    {(a.status === "WEB_PAID" || a.status === "WEB_ACTIVATED") && <>
+      <h4>{a.status === "WEB_PAID" ? "4. Setting up" : "Partner"}</h4>
+      {act.error && <div className="banner err">Setup stopped: {act.error}</div>}
+      <p>Account: {act.uid ? (act.accountCreated ? "new SeloNaChipa account (temporary PIN, reset at first sign-in)" : "existing SeloNaChipa account (their own PIN)") : "—"} · organisation {act.orgId ?? "—"}
+        {act.address ? <> · <a href={`https://${act.address}`} target="_blank" rel="noreferrer">{act.address}</a></> : null}</p>
+      <p>Modules {(act.modules ?? []).map((m: string) => MODULE_LABEL[m] ?? m).join(", ") || "—"} · referral code {act.referralCode ?? "—"} · agreement {act.agreementId ? "issued (the partner accepts it in their dashboard)" : act.agreementId === null ? "NOT issued: no approved agreement template for this country; issue one from Agreements" : "—"}
+        {act.territoriesSkipped?.length ? ` · not assigned (succession or another operator): ${act.territoriesSkipped.join(", ")}` : ""}</p>
+      <p>Welcome email with login details: {act.welcomeSent ? `sent ${day(act.welcomeAtMs)}` : "NOT sent (check the email provider)"}</p>
+      <div className="toolbar">
+        {sa && a.status === "WEB_PAID" && <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_webApplication_activate", { applicationId: a.id }, "The partner is set up.")) done(); }}>Finish setting up</button>}
+        {sa && a.status === "WEB_ACTIVATED" && <button className="btn out" disabled={busy} onClick={async () => { const r: any = await run("admin_webApplication_resendWelcome", { applicationId: a.id }, "Welcome email sent again."); if (r) done(); }}>
+          Send the welcome email again{act.accountCreated ? " (new temporary PIN if not yet changed)" : ""}</button>}
       </div></>}
     <Msg />
   </div>;
+}
+
+/** Super Admin: register a partner with the same details and documents as the website form; it then follows the same review. */
+function RegisterWeb({ onClose, reload }: { onClose: () => void; reload: () => void }) {
+  const [land, setLand] = useState<any>(null), [f, setF] = useState<any>({ fullName: "", businessName: "", email: "", phone: "", countryCode: "ZM", modules: [] as string[], cities: [] as string[], message: "" });
+  const [idFile, setIdFile] = useState<File | null>(null), [regFile, setRegFile] = useState<File | null>(null);
+  const { busy, run, Msg } = useAction();
+  useEffect(() => { callAdmin("site_landing", {}).then((r: any) => setLand(r?.countries ? r : { countries: [], modules: [] })).catch(() => setLand({ countries: [], modules: [] })); }, []);
+  const b64 = (file: File | null) => new Promise<string | null>((res, rej) => { if (!file) return res(null); if (file.size > 5 * 1024 * 1024) return rej(new Error(`${file.name} is larger than 5 MB.`));
+    const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error("Couldn't read the file.")); r.readAsDataURL(file); });
+  const country = land?.countries.find((c: any) => c.code === f.countryCode);
+  const tog = (k: string, v: string) => setF({ ...f, [k]: f[k].includes(v) ? f[k].filter((x: string) => x !== v) : [...f[k], v] });
+  return <Drawer title="Register a partner" onClose={onClose}>
+    <p style={mute}>Same details and documents as the website form. The applicant is emailed a confirmation, and the application then goes through the same review: verify documents, approve modules and territories, payment, setup.</p>
+    {!land ? <p>Loading…</p> : <div className="form">
+      <div className="toolbar"><div className="field"><label htmlFor="rf">Full names *</label><input id="rf" value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} /></div>
+        <div className="field"><label htmlFor="rb">Business name (if any)</label><input id="rb" value={f.businessName} onChange={(e) => setF({ ...f, businessName: e.target.value })} /></div></div>
+      <div className="toolbar"><div className="field"><label htmlFor="re">Email *</label><input id="re" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
+        <div className="field"><label htmlFor="rp">Contact number *</label><input id="rp" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="+260 97 1234567" /></div></div>
+      <div><b style={{ fontSize: 13 }}>Business modules *</b><div className="toolbar">{land.modules.map((m: any) => <label key={m.id} className="check" style={{ flexDirection: "row" }}><input type="checkbox" checked={f.modules.includes(m.id)} onChange={() => tog("modules", m.id)} />{m.label}</label>)}</div></div>
+      <div className="field"><label htmlFor="rc">Country *</label><select id="rc" value={f.countryCode} onChange={(e) => setF({ ...f, countryCode: e.target.value, cities: [] })}>{land.countries.map((c: any) => <option key={c.code} value={c.code}>{c.name}</option>)}</select></div>
+      <div><b style={{ fontSize: 13 }}>Cities *</b><div className="toolbar" style={{ flexWrap: "wrap" }}>{(country?.cities ?? []).map((c: any) => <label key={c.name} className="check" style={{ flexDirection: "row" }}><input type="checkbox" checked={f.cities.includes(c.name)} onChange={() => tog("cities", c.name)} />{c.name}</label>)}</div></div>
+      <div className="toolbar"><div className="field"><label htmlFor="ri">ID (NRC or passport) *</label><input id="ri" type="file" accept="image/jpeg,image/png,application/pdf" onChange={(e) => setIdFile(e.target.files?.[0] ?? null)} /></div>
+        <div className="field"><label htmlFor="rr">Company registration{f.businessName.trim() ? " *" : ""}</label><input id="rr" type="file" accept="image/jpeg,image/png,application/pdf" onChange={(e) => setRegFile(e.target.files?.[0] ?? null)} /></div></div>
+      <div className="field"><label htmlFor="rm">Notes</label><textarea id="rm" rows={2} value={f.message} onChange={(e) => setF({ ...f, message: e.target.value })} /></div>
+      <button className="btn" disabled={busy} onClick={async () => { try { const r: any = await run("admin_webApplication_register", { ...f, idFile: await b64(idFile), registrationFile: await b64(regFile) }, "Registered: it is now in the list for review.");
+        if (r) { reload(); onClose(); } } catch (e) { alert((e as Error).message); } }}>Register</button>
+    </div>}
+    <Msg />
+  </Drawer>;
 }
 
 function ApplicationDrawer({ id, sa, role, onClose, reload, onEdit }: { id: string; sa: boolean; role: string; onClose: () => void; reload: () => void; onEdit: (a: any) => void }) {
@@ -181,8 +290,9 @@ function ApplicationDrawer({ id, sa, role, onClose, reload, onEdit }: { id: stri
   if (!d) return <Drawer title="Application" onClose={onClose}><p>Loading…</p></Drawer>;
   const a = d.application, reviewing = ["SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(a.status);
   const compliance = sa || role === "compliance", operations = sa || role === "operations";
+  if (a.channel === "website") return <Drawer title={a.business?.legalName || a.personal?.fullName || "Application"} onClose={onClose}>
+    <WebsiteApplication a={{ ...a, id }} sa={sa} role={role} done={() => { load(); reload(); }} /></Drawer>;
   return <Drawer title={a.business?.legalName || a.personal?.fullName || "Application"} onClose={onClose}>
-    {a.channel === "website" && <WebsiteApplication a={{ ...a, id }} sa={sa} role={role} done={() => { load(); reload(); }} />}
     <p><StatePill s={a.status} /> · territories {a.territoryNames.join(", ")}{a.reservation?.expiresMs ? ` · held until ${day(a.reservation.expiresMs)}` : ""}</p>
     {a.status === "DRAFT" && <p><button className="btn" onClick={() => onEdit({ ...a, id })}>Continue the registration</button></p>}
     {a.channel === "gfcc" && <p style={mute}>Registered from the GFCC by {a.registeredBy?.email} — they can't approve or activate it.</p>}

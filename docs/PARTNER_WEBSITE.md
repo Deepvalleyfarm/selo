@@ -22,21 +22,29 @@ Shapes come from Natural Earth (public domain), via world-atlas `countries-50m.j
 | Pink | Configured countries being set up |
 | Grey | Everything else |
 
-## Application flow
+## Onboarding flow (simplified)
 
-1. **Form:** the form calls `site_api → site_apply`.
-   - **No account needed.** Requests are rate-limited (5 a day per IP, 3 a day per email) and have a honeypot field.
-   - **Files:** JPG, PNG or PDF, up to 5 MB, checked by their contents.
-   - **Stored as:** `franchiseApplications/{id}` with `channel: "website"`, `status: "WEB_RECEIVED"` and `webRef` `SNP-YYYY-XXXXXX`.
-   - **Documents:** saved under `partner-applications/{id}/` in Storage (server-written only).
-2. **Confirmation email:** sent to the applicant from `admin@selonachipa.com` as "SeloNaChipa Partnership Team", branded, with the reference. A copy goes to `admin@selonachipa.com`.
-3. **Review:** back office → Global Franchise Control Centre → Partner applications (filter "From the website").
-   - **Approve and email the fees to pay:** sends the success email with the application fee and territory subscription from the fee rule in force, and how to pay (sign in at `/business` with the same phone number).
-   - **Reject:** emails the reason.
-4. **Sign-in:** when the applicant signs in to the partner portal (or the app's partner screens) with that number, the `WEB_APPROVED` application is linked to their account.
-   - It becomes `SUBMITTED`, with a locked quote when the cities are territories.
-   - It then follows the normal flow: pay in the portal, checks, approval in principle, agreement, activation.
-5. **Activation:** claims `domains/<slug>` (kind business) for the partner. The edge resolver serves territory partners' addresses once business addresses are switched on (Logistics Control Centre → `config/logisticsSubdomains.enabled`) and the Cloudflare Worker is live (cloudflare/merchant-worker/README.md).
+Partners apply on selonachipa.com, or a **Super Admin registers them** in the back office (Partner applications → Register partner, same details and documents). Then:
+
+1. **Review** (`WEB_RECEIVED`). Open the application, open each document and mark it **Verified** or **Not acceptable** (with a note). The ID is always required; the company registration when one was submitted.
+2. **Approve** (`WEB_APPROVED`). Tick **all or some of the business modules applied for** and the **territories** (cities applied for are starred; only published territories not run by another partner can be ticked). "Show the fees" prices the selection from the fee rule in force. **Approve and email the payment link**:
+   - locks the quote (application fee + territory subscription for the approved territories and modules);
+   - emails the branded approval: what was approved, what wasn't, the fees, and a **personal payment link** (`selonachipa.com/?pay=SNP-…&t=…`, valid 30 days; "Email a new payment link" replaces it).
+   - A selection the fee rule prices at 0 is refused: set the fees first.
+3. **Payment** (`WEB_PAID`):
+   - **By the link:** the applicant enters their mobile money number and approves the prompt (Lipila, reference `SELO-WAP-…`).
+   - **Manually:** a **Super Admin** records a payment made another way (bank transfer, cash, cheque, company mobile money line), full amount only, with the receipt or bank reference.
+4. **Setup and welcome** (`WEB_ACTIVATED`), automatic once paid:
+   - **Account:** a new SeloNaChipa account with a **temporary PIN**, or their existing account if the number is already registered. An existing account's PIN is never changed or emailed.
+   - **Partner records:** the partner organisation (owner = the applicant), the subscription with its first invoice paid, the application fee in the franchise ledger, the territories assigned, the approved business modules and referral code, and their own web address.
+   - **Agreement:** the newest **approved** agreement template for the country is issued, for acceptance in the dashboard. With no approved template, issue one from Agreements; the partner can't operate until an agreement is accepted.
+   - **Welcome email:** application successful, payment received (amount, reference, date), the dashboard address `selonachipa.com/business`, their phone number as login, and the temporary PIN (or "your existing PIN"). The Partnership Team gets a copy without the PIN.
+   - If a step fails, the application stays `WEB_PAID` with the error shown; **Finish setting up** continues where it stopped (nothing is created twice).
+5. **First sign-in**: the temporary PIN works only on the partner dashboard (`/business`), only to choose their own 5-digit PIN, and expires after 14 days. "Send the welcome email again" issues a new temporary PIN if they haven't set their own yet.
+
+Applications made in the app (the older full flow with checks, approval in principle and activation) are unchanged.
+
+A second payment for an already-paid application is recorded as a duplicate and logged for a manual refund.
 
 ## Before it can send email
 
@@ -46,7 +54,7 @@ Shapes come from Natural Earth (public domain), via world-atlas `countries-50m.j
 
 ## Functions
 
-`site_api` (europe-west1): `site_landing`, `site_apply`, `admin_webApplication_decide`, `admin_webApplication_documents`.
+`site_api` (europe-west1): `site_landing`, `site_apply`, `site_pay_info`, `site_pay_start`, `admin_webApplication_options`, `admin_webApplication_verifyDoc`, `admin_webApplication_quote`, `admin_webApplication_decide`, `admin_webApplication_resendPaymentLink`, `admin_webApplication_recordPayment`, `admin_webApplication_activate`, `admin_webApplication_resendWelcome`, `admin_webApplication_register`, `admin_webApplication_documents`. Lipila callbacks for `SELO-WAP-` are routed in `escrow.ts`.
 
 ## After approval: partners manage their own customers
 

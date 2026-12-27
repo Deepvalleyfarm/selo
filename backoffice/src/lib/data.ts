@@ -279,7 +279,7 @@ export async function callAdmin<T = any>(name: string, data: Record<string, unkn
   // Automotive admin calls go through one deployed function (admin_auto_api) on the server.
   const routed = /^admin_(hire|svc|ev)_|^admin_auto_reconcileAll$/.test(name);
   // Website partner applications (selonachipa.com form) go through site_api, also in europe-west1.
-  const site = /^admin_webApplication_/.test(name);
+  const site = /^admin_webApplication_|^site_landing$/.test(name);
   const res = routed ? await httpsCallable(autoFns!, "admin_auto_api")({ fn: name, data }) : site ? await httpsCallable(autoFns!, "site_api")({ fn: name, data }) : await httpsCallable(fns!, name)(data);
   return res.data as T;
 }

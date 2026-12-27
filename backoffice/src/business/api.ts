@@ -12,9 +12,19 @@ export async function call<T = any>(name: string, data: Record<string, unknown> 
   }
   catch (e: any) { throw new Error(e?.message?.replace(/^[A-Z_-]+: /, "") || "Something went wrong. Check your connection and try again."); }
 }
-export async function signIn(msisdn: string, pin: string) {
-  const { token } = await call<{ token: string }>("auth_loginWithPin", { msisdn, pin, surface: "business_web" });
+/** Signs in, unless the account still has its temporary PIN: then the caller shows "choose your PIN" first (setOwnPin). */
+export async function signIn(msisdn: string, pin: string): Promise<{ mustChangePin: true; token: string } | null> {
+  const r = await call<{ token: string; mustChangePin?: boolean }>("auth_loginWithPin", { msisdn, pin, surface: "business_web" });
+  if (r.mustChangePin) return { mustChangePin: true, token: r.token };
+  await signInWithCustomToken(auth!, r.token);
+  return null;
+}
+/** First sign-in with a temporary PIN: replace it, then sign in with the new PIN. */
+export async function setOwnPin(msisdn: string, token: string, tempPin: string, newPin: string) {
   await signInWithCustomToken(auth!, token);
+  try { await call("auth_changePin", { currentPin: tempPin, newPin }); }
+  finally { await signOut(auth!); }
+  await signIn(msisdn, newPin);
 }
 export const signOutNow = () => auth && signOut(auth);
 export const K = (n?: number | null) => `K ${((n ?? 0) / 100).toLocaleString("en-ZM", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

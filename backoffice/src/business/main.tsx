@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { PageGuard } from "../lib/PageGuard";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { auth, isDemo } from "../lib/firebase";
-import { call, signIn, signOutNow, type Org } from "./api";
+import { call, setOwnPin, signIn, signOutNow, type Org } from "./api";
 import { Msg, RoutePicker, TownPicker, useMsg } from "./components";
 import { Book } from "./pages/Book";
 import { Shipments } from "./pages/Shipments";
@@ -33,14 +33,26 @@ function Centered({ children }: { children: React.ReactNode }) { return <main cl
 
 function Login() {
   const [msisdn, setMsisdn] = useState(""), [pin, setPin] = useState(""), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null);
-  return <Centered><div className="bar" /><h1>Business Logistics</h1>
-    <p className="mute">Corporate shipping, courier companies, their customers and Territory Partners. Sign in with your SeloNaChipa mobile number and PIN — no separate account needed.</p>
-    <form className="stack" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setErr(null); try { await signIn(msisdn, pin); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } }}>
+  const [temp, setTemp] = useState<string | null>(null), [p1, setP1] = useState(""), [p2, setP2] = useState("");
+  const digits = (v: string) => v.replace(/\D/g, "").slice(0, 5);
+  if (temp) return <Centered><div className="bar" /><h1>Choose your own PIN</h1>
+    <p className="mute">You signed in with a temporary PIN. For your security, choose your own 5-digit PIN now. You'll use it to sign in to your partner dashboard and the SeloNaChipa app.</p>
+    <form className="stack" onSubmit={async (e) => { e.preventDefault(); setErr(null);
+      if (p1.length !== 5) return setErr("Your PIN must be 5 digits."); if (p1 !== p2) return setErr("The two PINs don't match.");
+      setBusy(true); try { await setOwnPin(msisdn, temp, pin, p1); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } }}>
+      <label>New PIN<input type="password" inputMode="numeric" autoComplete="new-password" value={p1} onChange={(e) => setP1(digits(e.target.value))} required /></label>
+      <label>Confirm new PIN<input type="password" inputMode="numeric" autoComplete="new-password" value={p2} onChange={(e) => setP2(digits(e.target.value))} required /></label>
+      {err && <div className="banner err">{err}</div>}
+      <button className="btn" disabled={busy}>{busy ? "Saving…" : "Save my PIN and continue"}</button></form>
+    <p className="small mute">Don't use an easy PIN like 12345 or your birth year, and never share it with anyone.</p></Centered>;
+  return <Centered><div className="bar" /><h1>SeloNaChipa Business</h1>
+    <p className="mute">Territory Partners and their staff, corporate shipping, courier companies and their customers. Sign in with your SeloNaChipa mobile number and PIN.</p>
+    <form className="stack" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setErr(null); try { const r = await signIn(msisdn, pin); if (r?.mustChangePin) setTemp(r.token); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } }}>
       <label>Mobile number<input inputMode="tel" autoComplete="username" value={msisdn} onChange={(e) => setMsisdn(e.target.value)} required /></label>
       <label>PIN<input type="password" inputMode="numeric" autoComplete="current-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>
       {err && <div className="banner err">{err}</div>}
       <button className="btn" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button></form>
-    <p className="small mute">No SeloNaChipa account yet? Register in the SeloNaChipa app (any account type), then come back.</p></Centered>;
+    <p className="small mute">New Territory Partners: use the phone number and temporary PIN from your welcome email. No SeloNaChipa account yet? Register in the SeloNaChipa app, then come back.</p></Centered>;
 }
 
 /** On https://<name>.selonachipa.com the address names the organisation to open (the base domain has 2 labels). */
