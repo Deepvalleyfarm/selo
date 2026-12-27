@@ -850,6 +850,7 @@ export type Member = { uid: string; orgId: string; role: string; territoryIds: s
 /** The caller's membership of this partner organisation, checked on every call (test 57: own organisation, own territories, own functions). */
 export async function requirePartnerMember(req: CallableRequest, orgId: unknown, perm: PartnerPerm, opts: { allowOnboarding?: boolean; allowExited?: boolean } = {}): Promise<Member> {
   const uid = signedIn(req);
+  if (req.auth?.token?.pinReset === true) throw new HttpsError("failed-precondition", "Set your own PIN first.");
   const id = str(orgId, 80);
   const [m, o] = await Promise.all([db.doc(`orgMembers/${id}_${uid}`).get(), db.doc(`orgs/${id}`).get()]);
   if (!m.exists || m.get("status") !== "active" || !o.exists || o.get("kind") !== PARTNER_KIND) throw new HttpsError("permission-denied", "You're not a member of this partner organisation.");
@@ -869,6 +870,7 @@ export async function requirePartnerMember(req: CallableRequest, orgId: unknown,
 
 export const partner_mine = onCall(async (req) => {
   const uid = signedIn(req);
+  if (req.auth?.token?.pinReset === true) throw new HttpsError("failed-precondition", "Set your own PIN first.");
   const ms_ = await db.collection("orgMembers").where("uid", "==", uid).where("kind", "==", PARTNER_KIND).get();
   const orgs = [];
   for (const m of ms_.docs.filter((d) => d.get("status") === "active")) {
@@ -1071,3 +1073,16 @@ export const admin_agreementCountry_save = onCall(async (req) => {
   await audit(a, "franchise.agreement_country_save", `countries/${cc}`, before?.agreementLaw ?? null, agreementLaw, ip(req));
   return { ok: true, open: openAgreementFields(cc, { agreementLaw }).map((f) => f.key) };
 });
+
+/**
+ * Simplified onboarding (website and back office registrations): issue the country's newest approved agreement template
+ * to a newly activated partner, for acceptance in the partner dashboard. Null when no approved template exists yet
+ * (then issue one from Agreements; the partner can't operate until an agreement is accepted).
+ */
+export async function issueApprovedAgreement(by: string, o: { orgId: string; countryCode: string; territoryIds: string[]; subscriptionId: string; applicationId: string }) {
+  const t = (await TPL().where("countryCode", "==", o.countryCode).where("status", "==", "approved").get()).docs
+    .sort((a, b) => Number(b.get("createdAtMs") ?? 0) - Number(a.get("createdAtMs") ?? 0))[0];
+  if (!t) return null;
+  return issueAgreement(by, { orgId: o.orgId, territoryIds: o.territoryIds, template: { id: t.id, ...t.data(), pilot: false }, subscriptionId: o.subscriptionId, kind: "original",
+    applicationId: o.applicationId });
+}

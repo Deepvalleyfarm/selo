@@ -9,6 +9,8 @@ export type AdminRole = "super_admin" | "operations" | "finance" | "compliance" 
 export function requireUser(req: CallableRequest, ...roles: AppRole[]): { uid: string; role: AppRole } {
   const uid = req.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Please log in again.");
+  // Signed in with a temporary PIN (new partner accounts): nothing but changing the PIN until it is replaced.
+  if (req.auth?.token?.pinReset === true) throw new HttpsError("failed-precondition", "Set your own PIN first.");
   const role = req.auth?.token.role as AppRole | undefined;
   if (roles.length && (!role || !roles.includes(role))) throw new HttpsError("permission-denied", "This action isn't available for your account.");
   return { uid, role: role! };

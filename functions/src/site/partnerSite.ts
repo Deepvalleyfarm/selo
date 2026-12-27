@@ -10,12 +10,8 @@
  *                      channel "website" and status WEB_RECEIVED (it appears in the back office Partner applications
  *                      list), files in Storage under partner-applications/{id}/. The applicant gets a confirmation
  *                      email; the Partnership Team inbox gets a copy.
- *   3. admin_webApplication_decide  approve → status WEB_APPROVED and an email saying the application was successful,
- *                      with the application fee and territory subscription fees from the Global Franchise Control
- *                      Centre fee rule in force (never typed in), and how to pay. Reject → a polite email.
- *   4. The applicant signs in to the partner portal (selonachipa.com/business) with the same phone number: the approved
- *      application is linked to their account (claimWebApplications) and continues in the normal partner flow
- *      (quote and payment, checks, agreement, activation, their own subdomain).
+ *   3. Review, approval (all or some modules and territories), payment link or manual payment, activation and the
+ *      welcome email with login details: see partnerFlow.ts.
  *
  * Emails go out from admin@selonachipa.com as "SeloNaChipa Partnership Team" through the active email provider
  * (back office → Payment, SMS & email providers). The provider must allow that sender (verified domain).
@@ -135,22 +131,51 @@ export function receivedEmail(a: { ref: string; fullName: string; businessName: 
   });
 }
 
-export function successEmail(a: { ref: string; fullName: string; phone: string; currency: string | null; lines: [string, string][]; note?: string | null }) {
+/** Approval: what was approved (and what wasn't), the fees as quoted from the fee rule, and the payment link. */
+export function approvalEmail(a: { ref: string; fullName: string; modules: string[]; territories: string[]; notApproved: string[]; lines: [string, string][]; payUrl: string;
+  expiresOn: string; note?: string | null }) {
   const first = greetName(a.fullName);
   return brandedEmail({
-    preheader: `Good news: your Territory Partner application ${a.ref} was successful.`,
-    title: "Your application was successful",
+    preheader: `Good news: your Territory Partner application ${a.ref} has been approved.`,
+    title: "Your application has been approved",
     greeting: `Dear ${first},`,
     paragraphs: [
-      `Congratulations! We're pleased to tell you that your application to become a SeloNaChipa Territory Partner (${a.ref}) has been approved.`,
-      "To secure your territory, please pay the application fee and the territory subscription fees below.",
+      `Congratulations! We're pleased to tell you that your application to become a SeloNaChipa Territory Partner (${a.ref}) has been approved for:`,
+      `Business modules: ${a.modules.join(", ")}.`,
+      `Territories: ${a.territories.join(", ")}.`,
+      ...(a.notApproved.length ? [`Not approved at this time: ${a.notApproved.join(", ")}.`] : []),
       ...(a.note ? [a.note] : []),
+      "To secure your territories, please pay the application fee and the territory subscription below.",
     ],
     tableTitle: "Fees to pay", table: a.lines,
-    button: { label: "Sign in and pay", url: PARTNERSHIP.portal },
+    button: { label: "Pay now by mobile money", url: a.payUrl },
     after: [
-      `How to pay: sign in to the partner portal at ${PARTNERSHIP.portal} with your phone number ${a.phone}. If you don't have a SeloNaChipa account yet, download the SeloNaChipa app and sign up with that same number first. Your approved application will be waiting for you, with a button to pay by mobile money.`,
-      "Once your payment is confirmed we'll send your partner agreement to sign, then activate your territory, your partner dashboard and your own web address for you and your staff.",
+      `The payment link is personal to you and works until ${a.expiresOn}. If you'd rather pay by bank transfer or another way, reply to this email or call ${PARTNERSHIP.phone} and we'll record your payment for you.`,
+      "As soon as your payment is received we'll email you to confirm, with your login details for your partner dashboard.",
+    ],
+  });
+}
+
+/** Payment received and partnership live: receipt, dashboard address and login details (temporary PIN to reset on first sign-in). */
+export function welcomeEmail(a: { ref: string; fullName: string; amount: string; paymentRef: string; paidOn: string; msisdn: string; tempPin: string | null; expiresOn: string | null;
+  dashboard: string; address: string | null; agreementWaiting: boolean }) {
+  const first = greetName(a.fullName);
+  return brandedEmail({
+    preheader: `Payment received: welcome to SeloNaChipa, Territory Partner. Your login details are inside.`,
+    title: "Welcome, Territory Partner",
+    greeting: `Dear ${first},`,
+    paragraphs: [
+      `Your application (${a.ref}) has been successful and we've received your payment. Welcome to SeloNaChipa as a Territory Partner!`,
+      "Your partner dashboard is ready. From it you and your staff manage your territory, your customers, your team and your earnings.",
+    ],
+    tableTitle: "Payment and login details", table: [["Amount received", a.amount], ["Payment reference", a.paymentRef], ["Date", a.paidOn], ["Partner dashboard", a.dashboard],
+      ...(a.address ? [["Your own address", a.address] as [string, string]] : []), ["Login (phone number)", a.msisdn],
+      [a.tempPin ? "Temporary PIN" : "PIN", a.tempPin ?? "Your existing SeloNaChipa PIN"]],
+    button: { label: "Open your partner dashboard", url: a.dashboard },
+    after: [
+      ...(a.tempPin ? [`For your security you'll be asked to choose your own 5-digit PIN the first time you sign in. The temporary PIN works only once you set a new one and expires on ${a.expiresOn}. Never share your PIN with anyone, including SeloNaChipa staff.`]
+        : ["You already have a SeloNaChipa account with this phone number, so sign in with the PIN you already use. If you've forgotten it, use \"Forgot PIN\" in the SeloNaChipa app."]),
+      ...(a.agreementWaiting ? ["Your first step after signing in: read and accept your partner agreement (Agreement page). Your territory goes live as soon as it is accepted."] : []),
     ],
   });
 }
@@ -238,22 +263,31 @@ async function site_apply(req: Req) {
   if (!v) throw new HttpsError("invalid-argument", problems.join(" "));
   await rateLimit(`ip:${ipKey}`, 5);
   await rateLimit(`email:${v.email}`, 3);
+  const r = await storeApplication(v, d, land, { channel: "website", by: "website" });
+  return { ok: true, ref: r.ref, emailed: r.emailed };
+}
+
+/**
+ * Save an application (website form or a Super Admin registering a partner in the back office): documents to Storage,
+ * the record as status WEB_RECEIVED, the branded "received" email to the applicant and a copy to the Partnership Team.
+ */
+export async function storeApplication(v: WebApplicationInput, d: any, land: Awaited<ReturnType<typeof landingData>>, o: { channel: "website" | "admin"; by: string }) {
   const ref = db.collection("franchiseApplications").doc();
-  const idDocument = await saveFile(ref.id, "id", d.idFile, "a copy of your ID (NRC or passport)", true);
-  const businessCertificate = await saveFile(ref.id, "company-registration", d.registrationFile, "your company registration certificate", !!v.businessName);
+  const idDocument = await saveFile(ref.id, "id", d.idFile, "a copy of the ID (NRC or passport)", true);
+  const businessCertificate = await saveFile(ref.id, "company-registration", d.registrationFile, "the company registration certificate", !!v.businessName);
   const country = land.countries.find((c) => c.code === v.countryCode)!;
   const territoryIds = country.cities.filter((c) => v.cities.includes(c.name) && c.territoryId).map((c) => c.territoryId!) as string[];
   const now = Date.now();
   const code = webRef(ref.id, now);
   const moduleLabels = v.modules.map((m) => land.modules.find((x) => x.id === m)?.label ?? m);
   await ref.set({
-    channel: "website", webRef: code, status: "WEB_RECEIVED", applicantUid: null, countryCode: v.countryCode, territoryIds, territoryNames: v.cities, cityNames: v.cities, modules: v.modules,
+    channel: "website", source: o.channel, webRef: code, status: "WEB_RECEIVED", applicantUid: null, countryCode: v.countryCode, territoryIds, territoryNames: v.cities, cityNames: v.cities, modules: v.modules,
     personal: { fullName: v.fullName, email: v.email, msisdn: v.msisdn, nationalId: null }, business: { legalName: v.businessName, tradingName: v.businessName, registrationNumber: null },
-    kyc: { idDocument, ...(businessCertificate ? { businessCertificate } : {}) }, message: v.message || null,
+    kyc: { idDocument, ...(businessCertificate ? { businessCertificate } : {}) }, docChecks: {}, message: v.message || null,
     checks: { identity: { result: "pending" }, business: { result: v.businessName ? "pending" : "not_applicable" }, suitability: { result: "pending" } }, infoRequests: [],
-    history: [{ status: "WEB_RECEIVED", atMs: now, by: "website", note: "Application received from selonachipa.com" }],
+    history: [{ status: "WEB_RECEIVED", atMs: now, by: o.by, note: o.channel === "admin" ? "Registered in the back office" : "Application received from selonachipa.com" }],
     selection: { componentIds: v.modules, durationMonths: null, categoryId: null }, orgId: null, subscriptionId: null, agreementId: null,
-    createdAt: FieldValue.serverTimestamp(), createdAtMs: now, updatedAtMs: now,
+    createdBy: o.by, createdAt: FieldValue.serverTimestamp(), createdAtMs: now, updatedAtMs: now,
   });
   const { sendEmail } = await import("../rails/email");
   const mail = receivedEmail({ ref: code, fullName: v.fullName, businessName: v.businessName, countryName: country.name, cities: v.cities, modules: moduleLabels });
@@ -262,61 +296,33 @@ async function site_apply(req: Req) {
   // A copy for the Partnership Team inbox.
   await sendEmail({ to: PARTNERSHIP.email, subject: `New partner application ${code}: ${v.fullName} · ${country.name}`, eventType: "PARTNER_WEB_RECEIVED_TEAM", referenceId: ref.id,
     from: PARTNERSHIP.from, fromName: PARTNERSHIP.fromName, replyTo: v.email,
-    text: `A new Territory Partner application arrived from the website.\n\nReference: ${code}\nName: ${v.fullName}\nBusiness: ${v.businessName ?? "—"}\nEmail: ${v.email}\nPhone: ${v.msisdn}\nCountry: ${country.name}\nCities: ${v.cities.join(", ")}\nModules: ${moduleLabels.join(", ")}\n${v.message ? `\nMessage: ${v.message}\n` : ""}\nReview it in the back office: Global Franchise Control Centre → Partner applications.` }).catch(() => undefined);
+    text: `A new Territory Partner application arrived${o.channel === "admin" ? " (registered in the back office by " + o.by + ")" : " from the website"}.\n\nReference: ${code}\nName: ${v.fullName}\nBusiness: ${v.businessName ?? "—"}\nEmail: ${v.email}\nPhone: ${v.msisdn}\nCountry: ${country.name}\nCities: ${v.cities.join(", ")}\nModules: ${moduleLabels.join(", ")}\n${v.message ? `\nMessage: ${v.message}\n` : ""}\nReview it in the back office: Global Franchise Control Centre → Partner applications.` }).catch(() => undefined);
   await ref.update({ confirmationEmail: { sent: (sent as any).ok === true, at: Date.now() } });
-  return { ok: true, ref: code, emailed: (sent as any).ok === true };
+  return { id: ref.id, ref: code, emailed: (sent as any).ok === true };
 }
 
-/** Fee lines for the success email, from the fee rule in force for the chosen territories and modules. */
-async function feeLines(a: Record<string, any>): Promise<{ lines: [string, string][]; currency: string | null; note: string | null }> {
-  const money = (minor: number, cur: string) => `${cur} ${(minor / 100).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  if (!(a.territoryIds ?? []).length) return { lines: [], currency: null, note: "Your fees will be shown in the partner portal when you sign in (your chosen cities are being set up as territories)." };
-  try {
-    const { priceNow } = await import("../franchise/quotes");
-    const { q } = await priceNow({ territoryIds: a.territoryIds, componentIds: a.modules ?? [], durationMonths: null, categoryId: null }, { applicant: true });
-    if (q.problems?.length) throw new Error(q.problems.join(" "));
-    const cur = String(q.currency ?? "ZMW");
-    const app = Number(q.applicationFee?.total ?? 0);
-    const lines: [string, string][] = [];
-    if (app > 0) lines.push(["Application fee (one-time)", money(app, cur)]);
-    lines.push([`Territory subscription · ${q.durationLabel ?? `${q.durationMonths} months`}`, money(Number(q.total ?? 0), cur)]);
-    lines.push(["Total to pay", money(app + Number(q.total ?? 0), cur)]);
-    return { lines, currency: cur, note: null };
-  } catch {
-    return { lines: [], currency: null, note: "Your exact fees will be shown in the partner portal when you sign in." };
-  }
-}
-
+/** Reject a website or back office application (approval is in partnerFlow: modules, territories, fees, payment link). */
 async function admin_webApplication_decide(req: Req) {
+  if (req.data?.decision === "approve") return (await import("./partnerFlow")).approveApplication(req);
   const { requireScopedAdmin } = await import("../franchise/scope");
   const a = await requireScopedAdmin(req as any, "country_director", "compliance", "operations");
   const ref = db.doc(`franchiseApplications/${s(req.data?.applicationId, 60).replace(/\//g, "")}`);
   const app = (await ref.get()).data();
   if (!app || app.channel !== "website") throw new HttpsError("not-found", "Website application not found.");
   if (a.role !== "super_admin" && a.role !== "compliance" && a.role !== "operations" && !(a.scope ?? []).includes(`country:${app.countryCode}`)) throw new HttpsError("permission-denied", "This application is outside your countries.");
-  const decision = String(req.data?.decision ?? "");
-  if (!["approve", "reject"].includes(decision)) throw new HttpsError("invalid-argument", "Approve or reject.");
+  if (req.data?.decision !== "reject") throw new HttpsError("invalid-argument", "Approve or reject.");
   if (!["WEB_RECEIVED", "WEB_APPROVED"].includes(app.status)) throw new HttpsError("failed-precondition", "This application has already moved on.");
   const note = s(req.data?.note, 600);
+  if (note.length < 5) throw new HttpsError("invalid-argument", "Give a short reason (it is included in the email).");
   const { sendEmail } = await import("../rails/email");
   const code = app.webRef ?? webRef(ref.id, app.createdAtMs ?? Date.now());
-  let emailed = false;
-  if (decision === "approve") {
-    const f = await feeLines(app);
-    const mail = successEmail({ ref: code, fullName: app.personal.fullName, phone: app.personal.msisdn, currency: f.currency, lines: f.lines, note: [f.note, note].filter(Boolean).join(" ") || null });
-    emailed = (await sendEmail({ to: app.personal.email, subject: `Your SeloNaChipa partner application was successful (${code})`, text: mail.text, html: mail.html, eventType: "PARTNER_WEB_APPROVED",
-      referenceId: ref.id, from: PARTNERSHIP.from, fromName: PARTNERSHIP.fromName, replyTo: PARTNERSHIP.email }).catch(() => ({ ok: false }))).ok;
-    await ref.update({ status: "WEB_APPROVED", webDecision: { by: a.email, atMs: Date.now(), note: note || null, fees: f.lines, emailed }, updatedAtMs: Date.now(),
-      history: FieldValue.arrayUnion({ status: "WEB_APPROVED", atMs: Date.now(), by: a.email, note: `Approved; payment email ${emailed ? "sent" : "NOT sent (check the email provider)"}` }) });
-  } else {
-    if (note.length < 5) throw new HttpsError("invalid-argument", "Give a short reason (it is included in the email).");
-    const mail = rejectEmail({ ref: code, fullName: app.personal.fullName, reason: note });
-    emailed = (await sendEmail({ to: app.personal.email, subject: `Your SeloNaChipa partner application (${code})`, text: mail.text, html: mail.html, eventType: "PARTNER_WEB_REJECTED",
-      referenceId: ref.id, from: PARTNERSHIP.from, fromName: PARTNERSHIP.fromName, replyTo: PARTNERSHIP.email }).catch(() => ({ ok: false }))).ok;
-    await ref.update({ status: "REJECTED", webDecision: { by: a.email, atMs: Date.now(), note, emailed }, updatedAtMs: Date.now(),
-      history: FieldValue.arrayUnion({ status: "REJECTED", atMs: Date.now(), by: a.email, note }) });
-  }
-  await audit(a as any, `franchise.web_application_${decision}`, ref.path, { status: app.status }, { emailed }, req.rawRequest?.ip);
+  const mail = rejectEmail({ ref: code, fullName: app.personal.fullName, reason: note });
+  const emailed = (await sendEmail({ to: app.personal.email, subject: `Your SeloNaChipa partner application (${code})`, text: mail.text, html: mail.html, eventType: "PARTNER_WEB_REJECTED",
+    referenceId: ref.id, from: PARTNERSHIP.from, fromName: PARTNERSHIP.fromName, replyTo: PARTNERSHIP.email }).catch(() => ({ ok: false }))).ok;
+  await ref.update({ status: "REJECTED", webDecision: { by: a.email, atMs: Date.now(), note, emailed }, "payment.status": app.payment ? "CANCELLED" : FieldValue.delete(), updatedAtMs: Date.now(),
+    history: FieldValue.arrayUnion({ status: "REJECTED", atMs: Date.now(), by: a.email, note }) });
+  if (app.payment?.quoteRef) await db.doc(`franchiseQuotes/${app.payment.quoteRef}`).update({ status: "CANCELLED" }).catch(() => undefined);
+  await audit(a as any, "franchise.web_application_reject", ref.path, { status: app.status }, { emailed }, req.rawRequest?.ip);
   return { ok: true, emailed };
 }
 
@@ -345,7 +351,7 @@ export async function claimWebApplications(uid: string): Promise<string[]> {
   const q = await db.collection("franchiseApplications").where("personal.msisdn", "==", msisdn).where("status", "==", "WEB_APPROVED").limit(5).get();
   const out: string[] = [];
   for (const d of q.docs) {
-    if (d.get("applicantUid")) continue;
+    if (d.get("applicantUid") || d.get("payment")) continue; // approved under the simplified flow: paid by payment link, not here
     const a = d.data();
     let quote: Record<string, any> | null = null;
     if ((a.territoryIds ?? []).length) {
@@ -364,3 +370,5 @@ export async function claimWebApplications(uid: string): Promise<string[]> {
 }
 
 export const SITE_FNS: Record<string, (req: Req) => Promise<unknown>> = { site_landing, site_apply, admin_webApplication_decide, admin_webApplication_documents };
+export type { Req as SiteReq };
+export { saveFile as _saveFile };

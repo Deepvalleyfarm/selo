@@ -1,4 +1,4 @@
-/** selonachipa.com partner form (emulator): application → back office list → approval email with fees → linked at sign-in. */
+/** selonachipa.com partner form (emulator): application → back office list → rejection; approval and payment are in partnerFlow.integration. */
 process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || "demo-selo";
 process.env.OPEN_API_ENC_KEY = process.env.OPEN_API_ENC_KEY || "it-enc-key-0123456789";
 process.env.FIREBASE_STORAGE_EMULATOR_HOST = process.env.FIREBASE_STORAGE_EMULATOR_HOST || "127.0.0.1:9199";
@@ -61,27 +61,6 @@ describe("Become a Territory Partner (website)", () => {
     expect(stored.businessCertificate).toMatch(/^partner-applications\/.+\/company-registration-.+\.pdf$/);
     // honeypot and rate limit
     expect(await S.SITE_FNS.site_apply(pub({ website: "spam" }))).toMatchObject({ ok: true });
-  });
-
-  it("approval emails success with how to pay; the applicant's account picks the application up at sign-in", async () => {
-    const list = await call(P.admin_partnerApplications, admin("super_admin"));
-    const row = list.applications.find((a: any) => a.channel === "website" && a.status === "WEB_RECEIVED" && a.applicant === "Inonge Imasiku");
-    await expect(S.SITE_FNS.admin_webApplication_decide(admin("analyst", { applicationId: row.id, decision: "approve" }))).rejects.toThrow(/role/);
-    const before = sent.length;
-    expect(await S.SITE_FNS.admin_webApplication_decide(admin("country_director", { applicationId: row.id, decision: "approve" })).catch((e) => e.message)).toMatch(/outside your countries|role/);
-    const ok = await S.SITE_FNS.admin_webApplication_decide(admin("super_admin", { applicationId: row.id, decision: "approve" })) as any;
-    expect(ok).toMatchObject({ ok: true, emailed: true });
-    const m = sent.slice(before)[0];
-    expect(m.subject).toMatch(/was successful/);
-    expect(m.text).toMatch(/application fee and the territory subscription fees/);
-    expect(m.text).toContain("https://selonachipa.com/business");
-    expect((await db.doc(`franchiseApplications/${row.id}`).get()).get("status")).toBe("WEB_APPROVED");
-    // The applicant signs in with the same number → linked to their account
-    const uid = `web-applicant-${T}`;
-    await db.doc(`users/${uid}`).set({ fullName: "Inonge Imasiku", msisdn: "+260978070734", role: "BUYER" });
-    const mine = await call(P.partner_applicationMine, { auth: { uid, token: {} }, data: {} });
-    expect(mine.applications.find((a: any) => a.id === row.id)).toMatchObject({ status: "SUBMITTED" });
-    expect((await db.doc(`franchiseApplications/${row.id}`).get()).get("applicantUid")).toBe(uid);
   });
 
   it("a rejection needs a reason and emails it", async () => {

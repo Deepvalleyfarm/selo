@@ -33,8 +33,8 @@ async function questionBank(): Promise<{ id: string; text: string }[]> {
 }
 const minutes = (m: number) => Timestamp.fromMillis(Date.now() + m * 60_000);
 
-async function token(uid: string, role: AppRole, sid?: string) {
-  return getAuth().createCustomToken(uid, sid ? { role, sid } : { role });
+async function token(uid: string, role: AppRole, sid?: string, pinReset = false) {
+  return getAuth().createCustomToken(uid, { role, ...(sid ? { sid } : {}), ...(pinReset ? { pinReset: true } : {}) });
 }
 
 /**
@@ -381,6 +381,14 @@ export const auth_loginWithPin = onCall(async (req) => {
   }
   await secRef.update({ failedPinAttempts: 0, pinLockedUntil: null });
   await ensureAuthUser(uid, role, user.fullName, user.accountStatus !== "SUSPENDED");
+  // A temporary PIN (sent by email to a new Territory Partner): valid for a limited time, on the partner dashboard only,
+  // and the only thing it allows is setting their own PIN (auth_changePin).
+  if (sec.mustChangePin === true) {
+    if (Number(sec.tempPinExpiresMs ?? 0) < Date.now()) throw new HttpsError("failed-precondition", "Your temporary PIN has expired. Contact the SeloNaChipa Partnership Team for a new one.");
+    if (req.data?.surface !== "business_web") throw new HttpsError("failed-precondition", "Sign in to your partner dashboard at selonachipa.com/business first to set your own PIN.");
+    await securityEvent("LOGIN_TEMP_PIN", { uid, ip: req.rawRequest.ip ?? null }).catch(() => undefined);
+    return { token: await token(uid, role, undefined, true), mustChangePin: true };
+  }
   // Restaurant headquarters on the web: staff with an active restaurant membership sign in on a browser without
   // signing their phone out. Everyone else keeps the one-device rule.
   // Business portal (corporate logistics, courier companies, courier customers): any account may sign in on the web
@@ -481,13 +489,15 @@ export const auth_resetPin = onCall(async (req) => {
 });
 
 export const auth_changePin = onCall(async (req) => {
-  const { uid } = requireUser(req);
+  const uid = req.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Please log in again.");
   const pinErr = pinProblem(req.data?.newPin);
   if (pinErr) throw new HttpsError("invalid-argument", pinErr);
   const secRef = db.doc(`users/${uid}/private/security`);
   const sec = (await secRef.get()).data()!;
   if (!(await bcrypt.compare(String(req.data?.currentPin ?? ""), sec.pinHash))) throw new HttpsError("permission-denied", "Current PIN is incorrect.");
-  await secRef.update({ pinHash: await bcrypt.hash(req.data.newPin, 12) });
+  if (req.data.newPin === req.data.currentPin) throw new HttpsError("invalid-argument", "Choose a PIN different from the temporary one.");
+  await secRef.update({ pinHash: await bcrypt.hash(req.data.newPin, 12), mustChangePin: FieldValue.delete(), tempPinExpiresMs: FieldValue.delete() });
   await securityEvent("PIN_CHANGED", { uid });
   return { ok: true };
 });
