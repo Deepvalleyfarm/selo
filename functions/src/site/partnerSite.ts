@@ -173,7 +173,7 @@ export function welcomeEmail(a: { ref: string; fullName: string; amount: string;
       [a.tempPin ? "Temporary PIN" : "PIN", a.tempPin ?? "Your existing SeloNaChipa PIN"]],
     button: { label: "Open your partner dashboard", url: a.dashboard },
     after: [
-      ...(a.tempPin ? [`For your security you'll be asked to choose your own 5-digit PIN the first time you sign in. The temporary PIN works only once you set a new one and expires on ${a.expiresOn}. Never share your PIN with anyone, including SeloNaChipa staff.`]
+      ...(a.tempPin ? [`For your security you'll be asked to choose your own 5-digit PIN the first time you sign in. The temporary PIN can only be used to set your new PIN, and it expires on ${a.expiresOn}. Never share your PIN with anyone, including SeloNaChipa staff.`]
         : ["You already have a SeloNaChipa account with this phone number, so sign in with the PIN you already use. If you've forgotten it, use \"Forgot PIN\" in the SeloNaChipa app."]),
       ...(a.agreementWaiting ? ["Your first step after signing in: read and accept your partner agreement (Agreement page). Your territory goes live as soon as it is accepted."] : []),
     ],
