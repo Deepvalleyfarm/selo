@@ -14,7 +14,9 @@ import { getProvider, healthId, recordHealth, routeFor, type Pick, type RailProv
 
 /** A file sent with the email. Providers receive [{ filename, content (base64), type }] wherever their body template has "{{attachments}}". */
 export interface EmailAttachment { filename: string; contentType: string; base64: string }
-export interface EmailMessage { to: string | string[]; subject: string; text: string; html?: string; eventType?: string; referenceId?: string; sensitive?: boolean; attachments?: EmailAttachment[] }
+export interface EmailMessage { to: string | string[]; subject: string; text: string; html?: string; eventType?: string; referenceId?: string; sensitive?: boolean; attachments?: EmailAttachment[];
+  /** Sender for this message (e.g. admin@selonachipa.com as "SeloNaChipa Partnership Team"); the provider must allow it. Defaults to the provider's sender. */
+  from?: string; fromName?: string; replyTo?: string }
 export interface EmailResult { ok: boolean; provider: string; error?: string; providerId?: string; skipped?: boolean; attached?: boolean }
 
 let fetchImpl: typeof fetch = (...a) => fetch(...a);
@@ -38,7 +40,7 @@ export function textToHtml(text: string) {
 export function emailRequest(p: RailProvider, m: EmailMessage, to: string[]) {
   const c = p.config, o = c.ops?.send ?? {};
   const vars: Vars = { to: to.join(","), toFirst: to[0] ?? "", subject: m.subject.slice(0, 200), text: m.text.slice(0, 20_000), html: (m.html ?? textToHtml(m.text)).slice(0, 100_000),
-    toList: "\u0000SELO_TOLIST\u0000", attachments: "\u0000SELO_ATTACH\u0000", from: c.from ?? "", fromName: c.fromName ?? "SeloNaChipa", replyTo: c.replyTo ?? c.from ?? "", reference: m.referenceId ?? "" };
+    toList: "\u0000SELO_TOLIST\u0000", attachments: "\u0000SELO_ATTACH\u0000", from: m.from ?? c.from ?? "", fromName: m.fromName ?? c.fromName ?? "SeloNaChipa", replyTo: m.replyTo ?? c.replyTo ?? m.from ?? c.from ?? "", reference: m.referenceId ?? "" };
   for (const [k, x] of Object.entries((c.variables ?? {}) as Record<string, string>)) vars[`var.${k}`] = x;
   for (const [k, x] of Object.entries(p.secrets)) vars[`secret.${k}`] = x;
   const url = `${String(c.baseUrl ?? "").replace(/\/+$/, "")}${String(renderString(o.path ?? "", vars))}`;
@@ -65,7 +67,7 @@ export async function viaEmailProvider(p: RailProvider, m: EmailMessage, to: str
     const mask = (v: unknown) => JSON.parse(JSON.stringify(v ?? null).replace(new RegExp(secrets.join("|") || "$^", "g"), "••••"));
     return { ok: true, provider: p.name, request: { method: r.method, url: r.url, body: mask(r.body) } };
   }
-  if (!p.config.from) return { ok: false, provider: p.name, error: "no sender address (config.from)" };
+  if (!(m.from ?? p.config.from)) return { ok: false, provider: p.name, error: "no sender address (config.from)" };
   if (!p.config.ops?.send?.path && !p.config.baseUrl) return { ok: false, provider: p.name, error: "not configured" };
   let ok = false, error: string | undefined;
   try {

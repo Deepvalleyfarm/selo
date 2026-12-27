@@ -21,18 +21,19 @@ export function Applications({ sa, role }: { sa: boolean; role: string }) {
   const canRegister = sa || ["operations", "compliance", "country_director"].includes(role);
   const load = () => callAdmin("admin_partnerApplications", {}).then((r: any) => setRows(r.applications));
   useEffect(() => { load(); }, []);
-  const OPEN = ["DRAFT", "SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED", "APPROVED_IN_PRINCIPLE", "AGREEMENT_ACCEPTED"];
-  const shown = (rows ?? []).filter((r) => filter === "all" || (filter === "open" ? OPEN.includes(r.status) : r.status === filter));
+  const OPEN = ["WEB_RECEIVED", "WEB_APPROVED", "DRAFT", "SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED", "APPROVED_IN_PRINCIPLE", "AGREEMENT_ACCEPTED"];
+  const shown = (rows ?? []).filter((r) => filter === "all" || (filter === "open" ? OPEN.includes(r.status) : filter === "website" ? r.channel === "website" : r.status === filter));
   return <>
     <Panel title="Partner applications" right={<span className="toolbar">{canRegister && <button className="btn" onClick={() => setRegister({})}>Register partner</button>}
       <select aria-label="Show" value={filter} onChange={(e) => setFilter(e.target.value)}>
-      <option value="open">In progress</option><option value="DRAFT">Drafts</option><option value="ACTIVATED">Activated</option><option value="REJECTED">Rejected</option><option value="all">All</option></select></span>}>
+      <option value="open">In progress</option><option value="website">From the website</option><option value="DRAFT">Drafts</option><option value="ACTIVATED">Activated</option><option value="REJECTED">Rejected</option><option value="all">All</option></select></span>}>
       <p style={mute}>Register a partner here (GFCC), or partners apply themselves in the Business portal. Compliance verifies identity and business, operations assesses suitability, a Super Admin or the Country Director approves in principle,
         and a Super Admin activates once the agreement is accepted and the first invoice is paid. Activation locks the modules and fees and issues the partner's referral code. Whoever registers a partner can't approve or activate it.</p>
       <Table<any> rows={shown} onRow={(r) => setOpen(r.id)} empty={rows ? "No applications." : "Loading…"} cols={[
-        { h: "Applicant", r: (r) => <><b>{r.business}</b><div style={mute}>{r.applicant}{r.channel === "gfcc" ? ` · registered by ${r.registeredBy}` : ""}</div>
+        { h: "Applicant", r: (r) => <><b>{r.business || r.applicant}</b><div style={mute}>{r.business ? r.applicant : "Individual"}{r.channel === "gfcc" ? ` · registered by ${r.registeredBy}` : ""}
+          {r.channel === "website" ? <> · <span className="pill info">Website {r.webRef}</span></> : null}</div>
           {r.flags?.length > 0 && <div style={{ color: "var(--wn, #b26a00)" }}>⚑ {r.flags.join(" ")}</div>}</> },
-        { h: "Territories", r: (r) => <>{r.territoryNames.join(", ")}{r.modules?.length ? <div style={mute}>{r.modules.map((m: string) => MODULE_LABEL[m] ?? m).join(", ")}</div> : null}</> },
+        { h: "Territories", r: (r) => <>{(r.territoryNames ?? r.cities ?? []).join(", ")}{r.modules?.length ? <div style={mute}>{r.modules.map((m: string) => MODULE_LABEL[m] ?? m).join(", ")}</div> : null}</> },
         { h: "Checks", r: (r) => ["identity", "business", "suitability"].map((c) => `${c[0].toUpperCase()}${c.slice(1)}: ${r.checks[c]}`).join(" · ") },
         { h: "Submitted", r: (r) => day(r.createdAtMs) }, { h: "Status", r: (r) => <StatePill s={r.status} /> }]} />
     </Panel>
@@ -143,6 +144,31 @@ function KycLink({ path }: { path: string }) {
   return url ? <a href={url} target="_blank" rel="noreferrer">Open</a> : <button className="link" onClick={() => getDownloadURL(ref(storage!, path)).then(setUrl).catch(() => setErr("Compliance only"))}>{err ?? "View"}</button>;
 }
 
+/** An application from the selonachipa.com form: contact, documents, and Approve (payment email) or Reject (reason email). */
+function WebsiteApplication({ a, sa, role, done }: { a: any; sa: boolean; role: string; done: () => void }) {
+  const [docs, setDocs] = useState<Record<string, string> | null>(null), [note, setNote] = useState("");
+  const { busy, run, Msg } = useAction();
+  const can = sa || ["country_director", "compliance", "operations"].includes(role);
+  const LABEL: Record<string, string> = { idDocument: "ID (NRC / passport)", businessCertificate: "Company registration" };
+  return <div className="card" style={{ borderLeft: "none", background: "#FFF7F8", padding: 12, marginBottom: 12 }}>
+    <b>From the website · {a.webRef}</b>
+    <p style={{ margin: "6px 0" }}>{a.personal.fullName}{a.business?.legalName ? ` · ${a.business.legalName}` : " · individual"} · <a href={`mailto:${a.personal.email}`}>{a.personal.email}</a> · {a.personal.msisdn}</p>
+    <p style={{ margin: "6px 0" }}>Country {a.countryCode} · cities {(a.cityNames ?? []).join(", ")} · modules {(a.modules ?? []).map((m: string) => MODULE_LABEL[m] ?? m).join(", ")}</p>
+    {a.message && <p style={{ ...mute, margin: "6px 0" }}>“{a.message}”</p>}
+    <p style={{ margin: "6px 0" }}>Confirmation email: {a.confirmationEmail?.sent ? "sent" : "not sent (check Payment, SMS & email providers)"}</p>
+    <p style={{ margin: "6px 0" }}>Documents: {docs ? Object.entries(docs).map(([k, u]) => <a key={k} href={u} target="_blank" rel="noreferrer" style={{ marginRight: 10 }}>{LABEL[k] ?? k}</a>)
+      : <button className="link" onClick={() => callAdmin("admin_webApplication_documents", { applicationId: a.id }).then((r: any) => setDocs(r.documents)).catch((e) => alert(e.message))}>Open documents</button>}</p>
+    {a.status === "WEB_APPROVED" && <p style={mute}>Approved by {a.webDecision?.by}: payment email {a.webDecision?.emailed ? "sent" : "not sent"}. It joins the normal flow when the applicant signs in to the partner portal with {a.personal.msisdn}.</p>}
+    {can && a.status === "WEB_RECEIVED" && <>
+      <div className="field"><label htmlFor="web-note">Note (added to the email; required to reject)</label><input id="web-note" value={note} onChange={(e) => setNote(e.target.value)} /></div>
+      <div className="toolbar">
+        <button className="btn" disabled={busy} onClick={async () => { if (await run("admin_webApplication_decide", { applicationId: a.id, decision: "approve", note }, "Approved: the success email with the fees to pay was sent.")) done(); }}>Approve and email the fees to pay</button>
+        <button className="btn out" disabled={busy || note.trim().length < 5} onClick={async () => { if (await run("admin_webApplication_decide", { applicationId: a.id, decision: "reject", note }, "Rejected: the applicant was emailed.")) done(); }}>Reject</button>
+      </div></>}
+    <Msg />
+  </div>;
+}
+
 function ApplicationDrawer({ id, sa, role, onClose, reload, onEdit }: { id: string; sa: boolean; role: string; onClose: () => void; reload: () => void; onEdit: (a: any) => void }) {
   const [d, setD] = useState<any>(null), [tpls, setTpls] = useState<any[]>([]);
   const [f, setF] = useState<any>({ note: "", message: "", reason: "", templateId: "", negotiated: "", negotiatedReason: "", arrangement: "", pendingReason: "" });
@@ -155,14 +181,15 @@ function ApplicationDrawer({ id, sa, role, onClose, reload, onEdit }: { id: stri
   if (!d) return <Drawer title="Application" onClose={onClose}><p>Loading…</p></Drawer>;
   const a = d.application, reviewing = ["SUBMITTED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(a.status);
   const compliance = sa || role === "compliance", operations = sa || role === "operations";
-  return <Drawer title={a.business.legalName} onClose={onClose}>
+  return <Drawer title={a.business?.legalName || a.personal?.fullName || "Application"} onClose={onClose}>
+    {a.channel === "website" && <WebsiteApplication a={{ ...a, id }} sa={sa} role={role} done={() => { load(); reload(); }} />}
     <p><StatePill s={a.status} /> · territories {a.territoryNames.join(", ")}{a.reservation?.expiresMs ? ` · held until ${day(a.reservation.expiresMs)}` : ""}</p>
     {a.status === "DRAFT" && <p><button className="btn" onClick={() => onEdit({ ...a, id })}>Continue the registration</button></p>}
     {a.channel === "gfcc" && <p style={mute}>Registered from the GFCC by {a.registeredBy?.email} — they can't approve or activate it.</p>}
     {a.flags?.length > 0 && <div className="banner">{a.flags.map((x: string) => <div key={x}>⚑ {x}</div>)}</div>}
     {(a.modules?.length > 0 || a.payoutWallet) && <p>Modules: {(a.modules ?? []).map((m: string) => MODULE_LABEL[m] ?? m).join(", ") || "—"} · payout {a.payoutWallet ?? "—"}{a.business?.tradingName ? ` · trading as ${a.business.tradingName}` : ""}{a.business?.entityType ? ` · ${a.business.entityType.replace("_", " ")}` : ""}</p>}
     <h4>Applicant</h4>
-    <p>{a.personal.fullName} · NRC {a.personal.nationalId} · {a.personal.msisdn ?? "—"} · {a.personal.email || "no email"}</p>
+    <p>{a.personal.fullName}{a.personal.nationalId ? ` · NRC ${a.personal.nationalId}` : ""} · {a.personal.msisdn ?? "—"} · {a.personal.email || "no email"}</p>
     <p>{a.business.legalName} · PACRA {a.business.registrationNumber} · TPIN {a.business.tpin || "—"} · {a.business.address}</p>
     <h4>Documents</h4>
     <Table<any> rows={Object.entries(a.kyc ?? {}).map(([k, p]) => ({ id: k, path: p as string }))} empty="No documents." cols={[{ h: "Document", r: (x) => x.id }, { h: "", r: (x) => <KycLink path={x.path} /> }]} />

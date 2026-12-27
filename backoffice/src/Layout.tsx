@@ -7,7 +7,7 @@ import { useSession } from "./lib/session";
 import { where } from "firebase/firestore";
 
 const NAV: [string, [string, string, string, string?, string?][]][] = [
-  ["MAIN", [["/", "home", "Overview"], ["/users", "users", "Users"], ["/kyc", "idcard", "KYC queue", "kyc"], ["/blue-tick", "idcard", "Blue tick vetting"], ["/restaurants", "box", "Restaurants"], ["/restaurant-ops", "report", "Restaurant operations"], ["/logistics", "box", "Logistics Control Centre"], ["/automotive", "box", "Automotive Control Centre"], ["/realestate", "box", "Real Estate Management Centre"]]],
+  ["MAIN", [["/admin", "home", "Overview"], ["/users", "users", "Users"], ["/kyc", "idcard", "KYC queue", "kyc"], ["/blue-tick", "idcard", "Blue tick vetting"], ["/restaurants", "box", "Restaurants"], ["/restaurant-ops", "report", "Restaurant operations"], ["/logistics", "box", "Logistics Control Centre"], ["/automotive", "box", "Automotive Control Centre"], ["/realestate", "box", "Real Estate Management Centre"]]],
   ["AUTOMOTIVE ECOSYSTEM", [["/car-hire", "box", "Vehicle Rental · overview"], ["/car-hire/bookings", "report", "Rental bookings"], ["/car-hire/operators", "users", "Rental operators"],
     ["/car-hire/vehicles", "box", "Rental vehicles & subscriptions"], ["/car-hire/disputes", "gavel", "Rental disputes"], ["/car-hire/fleet", "sliders", "Fleet Management"],
     ["/car-hire/corporate", "users", "Company fleet accounts"], ["/car-hire/pricing", "coins", "Commercial configuration (prices)"], ["/auto-services", "box", "Automotive Services"],
@@ -50,7 +50,7 @@ export default function Layout() {
       <div className="brandrow"><span className="logo"><Logo /></span>SeloNaChipa Admin</div>
       {NAV.filter(([, items]) => items.some((it) => allowed(it[0]))).map(([g, items]) => <div key={g} style={{ display: "contents" }}>
         <div className="grp">{g}</div>
-        {items.filter((it) => (it[4] !== "super" || admin?.role === "super_admin") && allowed(it[0])).map(([to, icon, label, c]) => <NavLink key={to} to={to} end={to === "/" || to === "/franchise" || to === "/car-hire" || to === "/auto-services"}>
+        {items.filter((it) => (it[4] !== "super" || admin?.role === "super_admin") && allowed(it[0])).map(([to, icon, label, c]) => <NavLink key={to} to={to} end={to === "/admin" || to === "/franchise" || to === "/car-hire" || to === "/auto-services"}>
           <Icon n={icon} />{label}{c && counts[c] ? <span className="cnt">{counts[c]}</span> : null}
         </NavLink>)}
       </div>)}

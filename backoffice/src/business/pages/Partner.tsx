@@ -24,12 +24,19 @@ export function PartnerHome({ onOpen }: { onOpen: (orgId: string) => void }) {
   const [mine, setMine] = useState<any>(null), [apps, setApps] = useState<any[] | null>(null), [applying, setApplying] = useState(false);
   const load = () => Promise.all([call("partner_mine").then(setMine), call("partner_applicationMine").then((r: any) => setApps(r.applications))]).catch(() => { setMine({ orgs: [] }); setApps([]); });
   useEffect(() => { load(); }, []);
+  // On the partner's own address (https://<name>.selonachipa.com) their workspace opens straight away for the owner and staff.
+  useEffect(() => {
+    const h = location.hostname.toLowerCase().split(".");
+    const here = h.length === 3 && !["www", "merchant"].includes(h[0]) && !location.hostname.endsWith(".web.app") ? h[0] : null;
+    const o = here ? mine?.orgs?.find((x: any) => x.slug === here) : null;
+    if (o) onOpen(o.orgId);
+  }, [mine]);
   if (!mine || !apps) return null;
   const open = apps.filter((a) => !CLOSED.includes(a.status));
   return <>
     {(mine.orgs.length > 0 || apps.length > 0) && <h3>Territory Partner</h3>}
     {mine.orgs.map((o: any) => <div className="card row between" key={o.orgId}>
-      <div><b>{o.name}</b><div className="small mute">Territory Partner · {o.role.replace(/_/g, " ")} · {o.status}</div></div>
+      <div><b>{o.name}</b><div className="small mute">Territory Partner · {o.role.replace(/_/g, " ")} · {o.status}{o.slug ? <> · <a href={`https://${o.slug}.selonachipa.com`}>{o.slug}.selonachipa.com</a></> : null}</div></div>
       <button className="btn sm" onClick={() => onOpen(o.orgId)}>Open</button></div>)}
     {apps.map((a) => <Application key={a.id} a={a} reload={load} />)}
     {!open.length && (applying ? <Apply onDone={() => { setApplying(false); load(); }} /> : <button className="btn out" onClick={() => setApplying(true)}>Apply to become a Territory Partner</button>)}

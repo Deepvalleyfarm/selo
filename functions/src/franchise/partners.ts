@@ -194,6 +194,8 @@ export const partner_applicationSubmit = onCall(async (req) => {
 /** The applicant's own applications, without internal review notes. */
 export const partner_applicationMine = onCall(async (req) => {
   const uid = signedIn(req);
+  // An approved website application with this account's phone number joins the account here (selonachipa.com form).
+  await (await import("../site/partnerSite")).claimWebApplications(uid).catch(() => []);
   const s = await APPS().where("applicantUid", "==", uid).get();
   return { applications: s.docs.map((d) => { const x = d.data();
     return { id: d.id, status: x.status, territoryNames: x.territoryNames, reservation: x.reservation, createdAtMs: x.createdAtMs, orgId: x.orgId, agreementId: x.agreementId,
@@ -240,7 +242,10 @@ export const partner_applicationWithdraw = onCall(async (req) => {
 
 /* ------------------------------------------------------------------ admin: review */
 
-const appVisible = async (scope: any, a: any) => scope === null || (await Promise.all((await territoriesById(a.territoryIds)).map((t) => territoryVisible(scope, t)))).some(Boolean);
+const appVisible = async (scope: any, a: any) => scope === null
+  // Website applications may name cities that aren't territories yet: visible to the country's admins.
+  || (a.channel === "website" && Array.isArray(scope) && scope.includes(`country:${a.countryCode}`))
+  || (await Promise.all((await territoriesById(a.territoryIds ?? [])).map((t) => territoryVisible(scope, t)))).some(Boolean);
 
 export const admin_partnerApplications = onCall(async (req) => {
   const { scope } = await requireScopedAdmin(req, "compliance", "operations", "finance", "analyst", "country_director");
@@ -250,7 +255,9 @@ export const admin_partnerApplications = onCall(async (req) => {
     out.push({ id: d.id, status: x.status, applicant: x.personal?.fullName, business: x.business?.legalName, territoryNames: x.territoryNames, createdAtMs: x.createdAtMs,
       checks: Object.fromEntries(Object.entries(x.checks ?? {}).map(([k, v]: [string, any]) => [k, v.result])), reservation: x.reservation,
       channel: x.channel ?? "self_service", registeredBy: x.registeredBy?.email ?? null, modules: x.modules ?? x.selection?.componentIds?.filter(isModuleId) ?? [], flags: x.flags ?? [],
-      countryCode: x.countryCode ?? null, documents: Object.keys(x.kyc ?? {}) }); }
+      countryCode: x.countryCode ?? null, documents: Object.keys(x.kyc ?? {}),
+      ...(x.channel === "website" ? { webRef: x.webRef ?? null, email: x.personal?.email ?? null, phone: x.personal?.msisdn ?? null, cities: x.cityNames ?? [], message: x.message ?? null,
+        webDecision: x.webDecision ?? null, confirmationEmail: x.confirmationEmail ?? null } : {}) }); }
   return { applications: out };
 });
 
@@ -792,10 +799,12 @@ export const admin_partner_activate = onCall(async (req) => {
   await release(ref.id, app.territoryIds);
   // Modules and streams locked from the granted subscription lines, the referral code, and adopted customers (orphan policy).
   const extras = await (await import("./partnerOnboarding")).onPartnerActivated(app.orgId, a.email);
+  // The partner's own web address (https://<name>.selonachipa.com) for them and their staff.
+  const address = await (await import("../site/partnerSlug")).claimPartnerSlug(app.orgId).catch(() => null);
   await notify(app.applicantUid, "Welcome, Territory Partner", "Your partner account is active. Sign in to the partner portal.", "FRANCHISE").catch(() => undefined);
   await (await import("../growth/tpReferral")).tpStageChanged(app.applicantUid, "ACTIVATED", { orgId: app.orgId }).catch(() => undefined);
   await audit(a, "franchise.partner_activate", `orgs/${app.orgId}`, { status: "onboarding" }, { status: "active", paid, arrangement: paid ? null : arrangement }, ip(req));
-  return { ok: true, operatingAccessStartsOnPayment: !paid, handedOverBySuccession: viaSuccession, referralCode: extras?.code ?? null, modules: extras?.modules ?? null };
+  return { ok: true, operatingAccessStartsOnPayment: !paid, handedOverBySuccession: viaSuccession, referralCode: extras?.code ?? null, modules: extras?.modules ?? null, address };
 });
 
 /** Interim (recommendation 8): a Super Admin creates a partner organisation directly. It still needs an accepted agreement and a paid subscription to operate. */
@@ -864,7 +873,7 @@ export const partner_mine = onCall(async (req) => {
   const orgs = [];
   for (const m of ms_.docs.filter((d) => d.get("status") === "active")) {
     const o = (await db.doc(`orgs/${m.get("orgId")}`).get()).data();
-    if (o) orgs.push({ orgId: m.get("orgId"), name: o.name, status: o.status, role: m.get("role"), permissions: permsOf(m.get("role")) });
+    if (o) orgs.push({ orgId: m.get("orgId"), name: o.name, status: o.status, role: m.get("role"), permissions: permsOf(m.get("role")), slug: o.slug ?? null });
   }
   const u = (await db.doc(`users/${uid}`).get()).data();
   return { me: { name: u?.fullName ?? "", msisdn: u?.msisdn ?? "" }, orgs };

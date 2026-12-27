@@ -403,7 +403,7 @@ export const merchant_edge = onRequest({ cors: false, maxInstances: 10 }, async 
   const o = (await org(d.orgId).get()).data();
   if (d.status !== "active" || o?.status !== "active") { res.status(404).json({ error: "unavailable" }); return; }
   // Corporate and courier organisations: the business portal, only while business addresses are switched on.
-  if (["corporate", "courier"].includes(String(o.kind ?? ""))) {
+  if (["corporate", "courier", "territory_partner"].includes(String(o.kind ?? ""))) {
     if ((await db.doc("config/logisticsSubdomains").get()).get("enabled") !== true) { res.status(404).json({ error: "unavailable" }); return; }
     res.json({ kind: "business", orgId: d.orgId, slug, name: o.tradingName ?? o.name }); return;
   }
