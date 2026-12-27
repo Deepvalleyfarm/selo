@@ -75,6 +75,14 @@ export function cleanApplication(d: any, opts: { moduleIds: string[]; countries:
 /** Application reference shown to the applicant: SNP-2026-AB12CD. */
 export const webRef = (id: string, atMs: number) => `SNP-${new Date(atMs).getUTCFullYear()}-${id.slice(0, 6).toUpperCase()}`;
 
+/** "Dr Eunifridah Simuyaba" → "Dr Simuyaba"; "Inonge Imasiku" → "Inonge". Pure. */
+export function greetName(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  const title = /^(dr|mr|mrs|ms|miss|prof|eng|rev|hon|sir|madam)\.?$/i;
+  if (parts.length >= 2 && title.test(parts[0])) return `${parts[0].replace(/\.$/, "")} ${parts[parts.length - 1]}`;
+  return parts[0] ?? "";
+}
+
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 /** The Partnership Team's signature (text and HTML). */
 export const SIGNATURE_TEXT = `Warm regards,\n\nSeloNaChipa Partnership Team\nSeloNaChipa · a Deep Valley Farms Limited company\n${PARTNERSHIP.email} | ${PARTNERSHIP.phone} | ${PARTNERSHIP.web}`;
@@ -112,7 +120,7 @@ ${p(o.greeting)}${o.paragraphs.map(p).join("")}${table}${button}${(o.after ?? []
 }
 
 export function receivedEmail(a: { ref: string; fullName: string; businessName: string | null; countryName: string; cities: string[]; modules: string[] }) {
-  const first = a.fullName.split(" ")[0];
+  const first = greetName(a.fullName);
   return brandedEmail({
     preheader: `We've received your Territory Partner application ${a.ref}.`,
     title: "We've received your application",
@@ -128,7 +136,7 @@ export function receivedEmail(a: { ref: string; fullName: string; businessName: 
 }
 
 export function successEmail(a: { ref: string; fullName: string; phone: string; currency: string | null; lines: [string, string][]; note?: string | null }) {
-  const first = a.fullName.split(" ")[0];
+  const first = greetName(a.fullName);
   return brandedEmail({
     preheader: `Good news: your Territory Partner application ${a.ref} was successful.`,
     title: "Your application was successful",
@@ -148,7 +156,7 @@ export function successEmail(a: { ref: string; fullName: string; phone: string; 
 }
 
 export function rejectEmail(a: { ref: string; fullName: string; reason: string }) {
-  const first = a.fullName.split(" ")[0];
+  const first = greetName(a.fullName);
   return brandedEmail({
     preheader: `An update on your Territory Partner application ${a.ref}.`,
     title: "An update on your application",

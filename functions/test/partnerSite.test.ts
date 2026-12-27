@@ -48,6 +48,15 @@ describe("Partnership Team emails", () => {
   });
 });
 
+describe("greetings", () => {
+  it("use the title and surname when a title is given", async () => {
+    const { greetName } = await import("../src/site/partnerSite");
+    expect(greetName("Dr Eunifridah Simuyaba")).toBe("Dr Simuyaba");
+    expect(greetName("Mrs. Mwila Banda")).toBe("Mrs Banda");
+    expect(greetName("Inonge Imasiku")).toBe("Inonge");
+  });
+});
+
 describe("partner web addresses", () => {
   it("are made from the business name", () => {
     expect(slugFor("Copperbelt Ventures Ltd")).toBe("copperbelt-ventures");
