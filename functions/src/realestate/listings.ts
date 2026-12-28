@@ -263,6 +263,9 @@ export const re_listingStatus = onCall(async (req) => {
   return { status: out };
 });
 
+/** A listing left waiting for the old listing fee is simply not submitted yet. Apps up to 7.59.0 would label it as owing a fee, so it's sent as a draft; submitting works the same. */
+const sellerStatus = (st: string) => (st === "PENDING_PAYMENT" ? "DRAFT" : st);
+
 /** The seller's own listings with private fields. */
 export const re_myListings = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER");
@@ -271,7 +274,7 @@ export const re_myListings = onCall(async (req) => {
   const s = sd.data();
   // The exact map pin (distance, directions, aerial view for buyers) is for verified sellers.
   const canPin = !!s && verifiedTick(String(s.status ?? ""), s.subscription, countryCfg(cfg, String(s.countryCode ?? "ZM")).verified.graceDays).tick;
-  return { canPin, listings: ls.docs.map((d, i) => ({ ...card(d.id, d.data()), raw: { ...d.data(), media: { ...(d.get("media") ?? {}), photos: photosOf(d.data()), videoPath: videoOf(d.data()) }, id: d.id }, private: privs[i].data() ?? {}, flags: (d.get("flags") ?? []).length,
+  return { canPin, listings: ls.docs.map((d, i) => ({ ...card(d.id, d.data()), status: sellerStatus(d.get("status")), raw: { ...d.data(), media: { ...(d.get("media") ?? {}), photos: photosOf(d.data()), videoPath: videoOf(d.data()) }, id: d.id }, private: privs[i].data() ?? {}, flags: (d.get("flags") ?? []).length,
     expiresAtMs: d.get("expiresAtMs") ?? null, docReview: docStatus(d.data()), offersCount: d.get("offersCount") ?? 0, enquiries: d.get("enquiries") ?? 0 })) };
 });
 

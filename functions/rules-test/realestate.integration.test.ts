@@ -410,6 +410,8 @@ describe("free listing: old apps, saved fees, renewal, boosting and money alread
   it("7.59.0 Manage listing: a listing waiting for its fee is submitted by the pay button alone, even with an unusable number", async () => {
     const id = await draft(X.free), calls = providerCalls.length;
     await db.doc(`properties/${id}`).update({ status: "PENDING_PAYMENT" });
+    // Its chip would read "Pay listing fee" there, so the seller's list calls it a draft.
+    expect((await call(L.re_myListings, user(X.free, "SELLER"))).listings.find((x: any) => x.id === id).status).toBe("DRAFT");
     const r = await call(S.re_chargePay, user(X.free, "SELLER", { listingId: id, msisdn: "000000000", featured: false, renewal: false }));
     expect(r).toMatchObject({ status: "FREE", listingStatus: "PENDING_REVIEW" });
     expect(providerCalls.length).toBe(calls);
