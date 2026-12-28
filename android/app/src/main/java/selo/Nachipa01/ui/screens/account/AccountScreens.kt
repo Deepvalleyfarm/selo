@@ -58,6 +58,7 @@ fun AccountScreen(route: String, onBack: () -> Unit, open: (String) -> Unit) {
         route == "addresses" -> AddressesScreen(onBack)
         route == "wallets" -> WalletsScreen(onBack)
         route == "pin" -> ChangePinScreen(onBack)
+        route == "delete" -> DeleteAccountScreen(onBack)
         route == "questions" -> SecurityQuestionsScreen(onBack)
         route == "notifications" -> NotificationPrefsScreen(onBack)
         route.startsWith("menu/") -> MenuScreen(route.removePrefix("menu/"), onBack, open)
@@ -89,7 +90,7 @@ fun AccountSettingsCard(open: (String) -> Unit, extra: List<Triple<ImageVector, 
         Triple(Icons.Outlined.Person, "Account" + if (unread > 0) " · $unread new" else "") { open("menu/account") },
         Triple(Icons.Outlined.Settings, "Settings") { open("menu/settings") },
         Triple(Icons.Outlined.SupportAgent, "Support" + if (replies > 0) " · $replies new" else "") { open("menu/support") },
-    ), subs = listOf("Profile, wallets, addresses, parcels, rides, receipts", "PIN, security questions, notifications, safety", "Help centre, your requests, terms and policies"))
+    ), subs = listOf("Profile, wallets, addresses, parcels, rides, receipts", "PIN, security questions, notifications, delete account", "Help centre, your requests, terms and policies"))
 }
 
 /**
@@ -193,7 +194,8 @@ private fun MenuScreen(which: String, onBack: () -> Unit, open: (String) -> Unit
             Triple(Icons.Outlined.Lock, "Change 5-digit PIN") { open("pin") },
             Triple(Icons.Outlined.Shield, "Security questions") { open("questions") },
             Triple(Icons.Outlined.NotificationsActive, "Notification settings & sounds") { open("notifications") },
-        ) + listOfNotNull(if (g?.on == true) Triple(Icons.Outlined.HealthAndSafety, "Guardian · SOS & trusted contacts", go("guardian")) else null))
+        ) + listOfNotNull(if (g?.on == true) Triple(Icons.Outlined.HealthAndSafety, "Guardian · SOS & trusted contacts", go("guardian")) else null) + listOf(
+            Triple(Icons.Outlined.DeleteForever, "Delete account") { open("delete") }))
         else -> "Support" to listOf<MenuRow>(
             Triple(Icons.Outlined.SupportAgent, "Help centre & FAQ") { open("support") },
             Triple(Icons.Outlined.Edit, "Contact us · new request") { open("support/new") },

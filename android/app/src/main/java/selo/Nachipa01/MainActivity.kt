@@ -10,11 +10,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import selo.Nachipa01.ui.AppState
 import selo.Nachipa01.ui.LocalAppState
+import selo.Nachipa01.ui.UpdateGate
 import selo.Nachipa01.ui.nav.SeloNavHost
 import selo.Nachipa01.ui.theme.SeloTheme
 
@@ -57,7 +61,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             SeloTheme {
                 CompositionLocalProvider(LocalAppState provides state) {
+                    val policy by state.updatePolicy.collectAsState()
+                    LaunchedEffect(policy) { updates.check(policy) }
+                    UpdateGate(policy, BuildConfig.VERSION_CODE.toLong(), updates.ready.value, onUpdate = { updates.openListing() }, onRestart = { updates.restart() }, onLeave = { moveTaskToBack(true) }) {
                     SeloNavHost(onSignedIn = { u -> selo.Nachipa01.domain.GrowthAttribution.clear(); prefs.edit { putString("msisdn", u.msisdn); putString("firstName", u.firstName); putString("fullName", u.fullName); putString("role", u.role.name); putLong("pinLockedUntil", 0L) } })
+                    }
                 }
             }
         }
@@ -99,6 +107,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val updateResult: androidx.activity.result.ActivityResultLauncher<androidx.activity.result.IntentSenderRequest> = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()) { updates.closed() }
+    private val updates: PlayUpdates by lazy { PlayUpdates(this, updateResult) }
+
     private val notificationPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
 
     /** Android 13+: notifications (with sound) are blocked until the person allows them, so ask once on first launch. */
@@ -129,10 +140,11 @@ class MainActivity : ComponentActivity() {
     /** Session start/end events feed session-time KPIs and the daily-minutes guardrail. */
     override fun onStart() {
         super.onStart()
+        updates.start(); updates.check(state.updatePolicy.value)
         selo.Nachipa01.push.JobAlert.appVisible = true
         if (state.session.value != null) state.tracker.sessionStart(android.os.Build.MODEL, BuildConfig.VERSION_NAME)
     }
-    override fun onStop() { selo.Nachipa01.push.JobAlert.appVisible = false; state.tracker.sessionEnd(); super.onStop() }
+    override fun onStop() { updates.stop(); selo.Nachipa01.push.JobAlert.appVisible = false; state.tracker.sessionEnd(); super.onStop() }
 
     /** selonachipa://listing/{id} or https://selonachipa.com/l/{id} */
 

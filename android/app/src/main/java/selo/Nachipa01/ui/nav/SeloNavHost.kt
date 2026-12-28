@@ -108,6 +108,8 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
     LaunchedEffect(req) { if (req != null) { app.navRequest.value = null
         // Switching back to the shop profile: return to the seller dashboard instead of stacking another copy.
         if (req == "sellerHome") { if (!nav.popBackStack(R.SELLER, false)) runCatching { nav.navigate(R.SELLER) { popUpTo(0) } } }
+        // After deleting an account: the welcome screen, with nothing to go back to.
+        else if (req == "welcome") nav.navigate(R.WELCOME) { popUpTo(0) }
         else runCatching { nav.navigate(req) } } }
     val ext = app.openExternal.value
     val uri = androidx.compose.ui.platform.LocalUriHandler.current

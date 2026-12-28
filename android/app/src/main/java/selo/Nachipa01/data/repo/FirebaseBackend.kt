@@ -57,10 +57,10 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override fun currentUser() = session
 
     /** AI and media calls run longer than the 70 s default: wait as long as the server allows them. */
-    private val SLOW_CALLS = mapOf("motion_create" to 60L, "ad_generate" to 150L, "listing_runAiPipeline" to 75L, "studio_start" to 120L, "listing_publish" to 90L)
+    private val SLOW_CALLS = mapOf("motion_create" to 60L, "ad_generate" to 150L, "listing_runAiPipeline" to 75L, "studio_start" to 120L, "listing_publish" to 90L, "account_deletion" to 300L)
 
     private suspend fun call(name: String, data: Map<String, Any?>): Map<*, *> = try {
-        val c = (if (name == "auto_api" || name == "ads_api") autoFunctions.getHttpsCallable(name).apply { setTimeout(120, java.util.concurrent.TimeUnit.SECONDS) }
+        val c = (if (name == "auto_api" || name == "ads_api" || name == "account_deletion") autoFunctions.getHttpsCallable(name).apply { setTimeout(120, java.util.concurrent.TimeUnit.SECONDS) }
             else functions.getHttpsCallable(name)).apply { SLOW_CALLS[name]?.let { setTimeout(it, java.util.concurrent.TimeUnit.SECONDS) } }
         c.call(data).await().getData() as? Map<*, *> ?: emptyMap<String, Any>()
     } catch (e: FirebaseFunctionsException) {
@@ -135,6 +135,18 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         db.collection("platformConfig").document("default").live()
             .map { PlatformConfig.fromMap(it.data ?: emptyMap()) }
             .catch { emit(PlatformConfig()) }
+
+    /**
+     * Only what the server says right now counts: a copy from the phone's cache, no connection, a missing document or a
+     * refused read all mean "no limit", so nobody is locked out because of a setting that can't be checked.
+     */
+    override fun updatePolicy(): Flow<selo.Nachipa01.domain.UpdatePolicy> = kotlinx.coroutines.flow.callbackFlow {
+        val reg = db.collection("platformConfig").document("appVersion")
+            .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { s, _ ->
+                trySend(if (s == null || s.metadata.isFromCache) selo.Nachipa01.domain.UpdatePolicy.NONE else selo.Nachipa01.domain.UpdatePolicy.from(s.data))
+            }
+        awaitClose { reg.remove() }
+    }
 
     override fun adverts(): Flow<List<Advert>> =
         db.collection("contentBlocks").whereEqualTo("type", "advert").whereEqualTo("active", true)
@@ -999,6 +1011,26 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             r["block"] as? String, a?.let { ActiveWithdrawal(it["id"] as String, it["status"] as? String ?: "", (it["amountNgwee"] as? Number)?.toLong() ?: 0, it["message"] as? String) })
     }
     override suspend fun setPayoutWallet(msisdn: String) { call("wallet_setPayout", mapOf("msisdn" to msisdn)) }
+    override suspend fun deletionCheck(): DeletionCheck = call("account_deletion", mapOf("action" to "check")).let { r ->
+        DeletionCheck(deletionBlockers(r["blockers"]), (r["balanceNgwee"] as? Number)?.toLong() ?: 0, r["smallBalance"] == true,
+            (r["creditsNgwee"] as? Number)?.toLong() ?: 0, (r["scheduledForMs"] as? Number)?.toLong(), (r["retainDays"] as? Number)?.toInt() ?: 365)
+    }
+    override suspend fun deleteAccount(pin: String, acceptSmallBalance: Boolean): DeletionResult {
+        val r = call("account_deletion", mapOf("action" to "delete", "pin" to pin, "acceptSmallBalance" to acceptSmallBalance))
+        return when (r["status"]) {
+            "DELETED" -> {
+                // Not logout(): that would write this phone's push settings to an account that no longer exists.
+                selo.Nachipa01.push.RiderOnlineService.stop(appContext); selo.Nachipa01.push.JobAlert.dismiss(appContext)
+                runCatching { com.google.firebase.messaging.FirebaseMessaging.getInstance().deleteToken().await() }
+                auth.signOut(); session = null; selo.Nachipa01.domain.Fees.currency = "ZMW"; selo.Nachipa01.domain.Cities.useCountry(null, null)
+                DeletionResult.Deleted
+            }
+            "SMALL_BALANCE" -> DeletionResult.SmallBalance((r["balanceNgwee"] as? Number)?.toLong() ?: 0)
+            "BLOCKED" -> DeletionResult.Blocked(deletionBlockers(r["blockers"]))
+            else -> throw BackendException("Something went wrong. Please try again.")
+        }
+    }
+    override suspend fun cancelDeletion() { call("account_deletion", mapOf("action" to "cancel")) }
     override suspend fun changePin(currentPin: String, newPin: String) { call("auth_changePin", mapOf("currentPin" to currentPin, "newPin" to newPin)) }
     override suspend fun updateSecurityQuestions(pin: String, answers: List<QuestionAnswer>) {
         call("auth_updateSecurityQuestions", mapOf("pin" to pin, "answers" to answers.map { mapOf("questionId" to it.questionId, "answer" to it.answer) }))

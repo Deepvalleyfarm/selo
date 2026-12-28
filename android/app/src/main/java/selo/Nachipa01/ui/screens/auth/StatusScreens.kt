@@ -89,6 +89,7 @@ fun PendingScreen(onLogout: () -> Unit, onDraftListing: () -> Unit, onUploadDocs
             }
             LockedNote(if (isRider) "Jobs, Route and Earnings stay hidden until you are approved." else "Publishing, orders and payouts unlock after approval.")
             OutlineButton("Log out") { scope.launch { app.backend.logout(); onLogout() } }
+            androidx.compose.material3.TextButton(onClick = { app.navRequest.value = "account?r=delete" }, modifier = Modifier.fillMaxWidth()) { Text("Delete account", color = Selo.Red) }
         }
     }
 }

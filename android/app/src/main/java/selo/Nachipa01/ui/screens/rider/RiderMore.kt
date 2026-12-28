@@ -74,7 +74,7 @@ fun MoreScreens(s: String, profile: RiderProfile?, stats: RiderStats, open: (Str
         s == "claim" -> ClaimFlow(stats, back)
         s == "fundHistory" -> FundHistory(back)
         s == "ambassador" -> AmbassadorScreen(back)
-        s == "questions" || s == "pin" || s.startsWith("support") -> selo.Nachipa01.ui.screens.account.AccountHost(s, back)
+        s == "questions" || s == "pin" || s == "delete" || s.startsWith("support") -> selo.Nachipa01.ui.screens.account.AccountHost(s, back)
         else -> MoreMenu(profile, open, onLogout)
     }
 }
@@ -423,8 +423,9 @@ fun SettingsScreen(profile: RiderProfile?, back: () -> Unit, onLogout: () -> Uni
                 SettingRow(Icons.Outlined.Pin, "Change PIN", "Current PIN required") { sheet = "pin" }
                 SettingRow(Icons.Outlined.Quiz, "Security questions", "View or change · current PIN required") { open("questions") }
                 SettingRow(Icons.Outlined.NotificationsActive, "Notifications", "Job alerts and messages") { open("notifications") }
-                SettingRow(Icons.Outlined.HealthAndSafety, "Safety Centre · SOS", "Emergency help and incident reports", last = app.guardian.value?.on != true) { open("safety") }
-                if (app.guardian.value?.on == true) SettingRow(Icons.Outlined.ContactPhone, "Guardian", "Trusted contacts and distress PIN", last = true) { app.navRequest.value = "guardian" }
+                SettingRow(Icons.Outlined.HealthAndSafety, "Safety Centre · SOS", "Emergency help and incident reports") { open("safety") }
+                if (app.guardian.value?.on == true) SettingRow(Icons.Outlined.ContactPhone, "Guardian", "Trusted contacts and distress PIN") { app.navRequest.value = "guardian" }
+                SettingRow(Icons.Outlined.DeleteForever, "Delete account", "Remove your account and personal data", last = true) { open("delete") }
             }
             if (section == "account") {
             Column(Modifier.background(Color.White, RoundedCornerShape(14.dp))) {
