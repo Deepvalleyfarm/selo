@@ -84,9 +84,9 @@ async function loadApp(id: unknown) {
   if (!app || app.channel !== "website") throw new HttpsError("not-found", "Application not found.");
   return { ref, app };
 }
-async function mail(to: string, subject: string, m: { html: string; text: string }, eventType: string, referenceId: string) {
+async function mail(to: string, subject: string, m: { html: string; text: string }, eventType: string, referenceId: string, attachments?: { filename: string; contentType: string; base64: string }[]) {
   const { sendEmail } = await import("../rails/email");
-  const r = await sendEmail({ to, subject, text: m.text, html: m.html, eventType, referenceId, from: PARTNERSHIP.from, fromName: PARTNERSHIP.fromName, replyTo: PARTNERSHIP.email })
+  const r = await sendEmail({ to, subject, text: m.text, html: m.html, eventType, referenceId, from: PARTNERSHIP.from, fromName: PARTNERSHIP.fromName, replyTo: PARTNERSHIP.email, attachments })
     .catch(() => ({ ok: false }));
   return (r as any).ok === true;
 }
@@ -237,8 +237,13 @@ async function site_pay_start(req: Req) {
   const { ref, app } = await byLink(req.data);
   const wallet = normaliseMsisdn(req.data?.wallet);
   if (!wallet) throw new HttpsError("invalid-argument", "Enter the mobile money number to pay from.");
+  if (app.payment?.expiresMs < Date.now()) throw new HttpsError("failed-precondition", `This payment link has expired. Contact ${PARTNERSHIP.email} for a new one.`);
+  return collectFor(ref, app, wallet);
+}
+
+/** Ask a wallet for the full amount due (Lipila). One request at a time (10 minutes). */
+async function collectFor(ref: FirebaseFirestore.DocumentReference, app: Record<string, any>, wallet: string) {
   if (app.status !== "WEB_APPROVED" || app.payment?.status !== "AWAITING") throw new HttpsError("failed-precondition", "Nothing is due on this application.");
-  if (app.payment.expiresMs < Date.now()) throw new HttpsError("failed-precondition", `This payment link has expired. Contact ${PARTNERSHIP.email} for a new one.`);
   const out = await db.runTransaction(async (tx) => {
     const p = (await tx.get(ref)).get("payment");
     const live = Object.entries(p.pending ?? {}).find(([, x]: [string, any]) => x.status === "PENDING" && Date.now() - Number(x.atMs) < 10 * 60_000);
@@ -440,13 +445,78 @@ async function sendWelcome(app: Record<string, any>, act: Record<string, any>, p
   const m = welcomeEmail({ ref: app.webRef, fullName: app.personal.fullName, amount: money(paid.amountNgwee, app.payment.currency), paymentRef: paid.reference, paidOn: dateOf(paid.atMs),
     msisdn: app.personal.msisdn, tempPin: pin, expiresOn: pin ? dateOf(Date.now() + TEMP_PIN_DAYS * DAY) : null, dashboard: PARTNERSHIP.portal,
     address: act.address ? `https://${act.address}` : null, agreementWaiting: !!act.agreementId });
-  const ok = await mail(app.personal.email, `Welcome to SeloNaChipa: payment received and your partner login (${app.webRef})`, m, "PARTNER_WEB_WELCOME", app.id);
+  const pack = await packFor(app, act);
+  const ok = await mail(app.personal.email, `Welcome to SeloNaChipa: payment received and your partner login (${app.webRef})`, m, "PARTNER_WEB_WELCOME", app.id,
+    [{ filename: "SeloNaChipa-Partner-Onboarding-Pack.pdf", contentType: "application/pdf", base64: pack.toString("base64") }]);
   // The Partnership Team gets a copy without the PIN.
   const { sendEmail } = await import("../rails/email");
   await sendEmail({ to: PARTNERSHIP.email, subject: `Partner activated: ${app.personal.fullName} (${app.webRef})`, eventType: "PARTNER_WEB_WELCOME_TEAM", referenceId: app.id,
     from: PARTNERSHIP.from, fromName: PARTNERSHIP.fromName, text: `Payment ${money(paid.amountNgwee, app.payment.currency)} (${paid.method}, ${paid.reference}) received for ${app.webRef}. ` +
       `The partner was set up and emailed their login details${pin ? " (temporary PIN, reset on first sign-in)" : " (existing account)"}. Welcome email ${ok ? "sent" : "NOT sent"}.` }).catch(() => undefined);
   return ok;
+}
+
+/** The partner's personalised onboarding pack (PDF). */
+export async function packFor(app: Record<string, any>, act: Record<string, any>) {
+  const { onboardingPack } = await import("./onboardingPack");
+  const { MODULES, partnerLink } = await import("../franchise/modules");
+  const org = act.orgId ? (await db.doc(`orgs/${act.orgId}`).get()).data() : null;
+  const code = act.referralCode ?? org?.referral?.code ?? null;
+  return onboardingPack({ partnerName: org?.name ?? app.business?.tradingName ?? app.business?.legalName ?? app.personal.fullName, contactName: greetName(app.personal.fullName),
+    territories: app.approvedTerritoryNames ?? [], modules: (act.modules ?? app.approvedModules ?? []).map((x: string) => MODULES.find((y) => y.id === x)?.label ?? x),
+    dashboard: PARTNERSHIP.portal, address: act.address ? `https://${act.address}` : null, referralCode: code, referralLink: code ? partnerLink("selonachipa.com", code) : null,
+    msisdn: app.personal.msisdn, issuedOn: dateOf(Date.now()), agreementWaiting: !!act.agreementId });
+}
+
+/** Back office: download a partner's onboarding pack. */
+async function admin_webApplication_pack(req: Req) {
+  const { ref, app } = await loadApp(req.data?.applicationId);
+  await reviewer(req, app);
+  if (!app.activation?.orgId) throw new HttpsError("failed-precondition", "The pack is ready once the partner is set up.");
+  return { filename: `SeloNaChipa-Partner-Onboarding-Pack-${app.webRef}.pdf`, base64: (await packFor({ id: ref.id, ...app }, app.activation)).toString("base64") };
+}
+
+/** Partner dashboard (owner and staff): download the onboarding pack. Routed as partner_manage_pack. */
+export async function partner_manage_pack(req: Req) {
+  const { requirePartnerMember } = await import("../franchise/partners");
+  const m = await requirePartnerMember(req as any, req.data?.orgId, "view_territories");
+  const appId = m.org.applicationId as string | undefined;
+  const app = appId ? (await APPS().doc(appId).get()).data() : null;
+  const base = app?.channel === "website" ? { id: appId, ...app } : { personal: { fullName: String((await db.doc(`users/${m.uid}`).get()).get("fullName") ?? ""), msisdn: "" }, approvedTerritoryNames: [] };
+  const act = app?.activation ?? { orgId: m.orgId, modules: m.org.modules ?? [], referralCode: m.org.referral?.code ?? null, address: m.org.slug ? `${m.org.slug}.selonachipa.com` : null };
+  return { filename: "SeloNaChipa-Partner-Onboarding-Pack.pdf", base64: (await packFor(base, { ...act, orgId: m.orgId })).toString("base64") };
+}
+
+/**
+ * Partners screen: approved applications with their payment status (awaiting payment, paid and being set up, paid and
+ * live), what is due, and how it was paid.
+ */
+async function admin_webApplication_payments(req: Req) {
+  const { requireScopedAdmin } = await import("../franchise/scope");
+  const a = await requireScopedAdmin(req as any, "country_director", "compliance", "operations", "finance", "analyst");
+  const q = await APPS().where("status", "in", ["WEB_APPROVED", "WEB_PAID", "WEB_ACTIVATED"]).get();
+  const rows = q.docs.map((d) => ({ id: d.id, ...d.data() } as Record<string, any>))
+    .filter((x) => x.channel === "website" && (a.role === "super_admin" || ["compliance", "operations", "finance", "analyst"].includes(a.role) || (a.scope ?? []).includes(`country:${x.countryCode}`)))
+    .sort((x, y) => Number(y.updatedAtMs ?? 0) - Number(x.updatedAtMs ?? 0)).slice(0, 300);
+  return { rows: rows.map((x) => ({ id: x.id, webRef: x.webRef, name: x.business?.tradingName || x.business?.legalName || x.personal.fullName, contact: x.personal.fullName,
+    email: x.personal.email, phone: x.personal.msisdn, countryCode: x.countryCode, modules: x.approvedModules ?? [], territories: x.approvedTerritoryNames ?? [],
+    paymentStatus: x.status === "WEB_APPROVED" ? (x.payment?.expiresMs < Date.now() ? "LINK_EXPIRED" : "AWAITING_PAYMENT") : x.status === "WEB_PAID" ? "PAID_SETTING_UP" : "PAID",
+    totalNgwee: x.payment?.totalNgwee ?? 0, applicationFeeNgwee: x.payment?.applicationFeeNgwee ?? 0, subscriptionNgwee: x.payment?.subscriptionNgwee ?? 0, currency: x.payment?.currency ?? "ZMW",
+    approvedAtMs: x.webDecision?.atMs ?? null, approvedBy: x.webDecision?.by ?? null, linkExpiresMs: x.payment?.expiresMs ?? null,
+    pendingRequest: Object.values(x.payment?.pending ?? {}).some((p: any) => p.status === "PENDING" && Date.now() - Number(p.atMs) < 10 * 60_000),
+    paid: x.payment?.paid ?? null, orgId: x.activation?.orgId ?? null, address: x.activation?.address ?? null, agreementId: x.activation?.agreementId ?? null,
+    welcomeSent: x.activation?.welcomeSent ?? false, setupError: x.activation?.error ?? null })) };
+}
+
+/** Super Admin: send a mobile money payment request for the full amount to the partner's (or another) wallet. */
+async function admin_webApplication_requestPayment(req: Req) {
+  const a = await superAdmin(req);
+  const { ref, app } = await loadApp(req.data?.applicationId);
+  const wallet = normaliseMsisdn(req.data?.wallet ?? app.personal.msisdn);
+  if (!wallet) throw new HttpsError("invalid-argument", "Enter the mobile money number to request payment from.");
+  const r = await collectFor(ref, app, wallet);
+  await audit(a as any, "franchise.web_application_payment_request", ref.path, null, { wallet, reference: r.reference, alreadyRequested: !!r.alreadyRequested }, ip(req));
+  return r;
 }
 
 /** Super Admin: continue an activation that stopped (shown with its error in the back office). */
@@ -490,4 +560,5 @@ async function admin_webApplication_register(req: Req) {
 export const FLOW_FNS: Record<string, (req: Req) => Promise<unknown>> = {
   site_pay_info, site_pay_start, admin_webApplication_options, admin_webApplication_verifyDoc, admin_webApplication_quote, admin_webApplication_resendPaymentLink,
   admin_webApplication_recordPayment, admin_webApplication_activate, admin_webApplication_resendWelcome, admin_webApplication_register,
+  admin_webApplication_pack, admin_webApplication_payments, admin_webApplication_requestPayment, partner_manage_pack,
 };

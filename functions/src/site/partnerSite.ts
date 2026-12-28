@@ -167,6 +167,7 @@ export function welcomeEmail(a: { ref: string; fullName: string; amount: string;
     paragraphs: [
       `Your application (${a.ref}) has been successful and we've received your payment. Welcome to SeloNaChipa as a Territory Partner!`,
       "Your partner dashboard is ready. From it you and your staff manage your territory, your customers, your team and your earnings.",
+      "Your onboarding pack is attached (PDF). It shows how to set up your support contacts and your staff, and how to bring buyers, sellers, agents and drivers onto SeloNaChipa with your referral code.",
     ],
     tableTitle: "Payment and login details", table: [["Amount received", a.amount], ["Payment reference", a.paymentRef], ["Date", a.paidOn], ["Partner dashboard", a.dashboard],
       ...(a.address ? [["Your own address", a.address] as [string, string]] : []), ["Login (phone number)", a.msisdn],

@@ -130,6 +130,10 @@ describe("2. payment by link, then the partner is set up", () => {
     S.pin = /Temporary PIN: (\d{5})/.exec(w.text)![1];
     const team = sent.slice(before).find((x) => x.to === "admin@selonachipa.com");
     expect(team.text).not.toContain(S.pin);
+    expect(w.attachments?.[0]).toMatchObject({ filename: "SeloNaChipa-Partner-Onboarding-Pack.pdf", type: "application/pdf" });
+    const pdf = Buffer.from(w.attachments[0].content, "base64").toString("latin1");
+    expect(pdf.startsWith("%PDF-1.4")).toBe(true);
+    expect(pdf).toContain("Configure your staff"); expect(pdf).toContain("Onboard your customers with your referral code"); expect(pdf).toContain("admin@selonachipa.com");
   });
   it("the temporary PIN signs in only on the dashboard, only to set a new PIN", async () => {
     const login = (pin: string, surface?: string) => call(AU.auth_loginWithPin, { data: { msisdn: phone(1), pin, surface }, auth: null, rawRequest: { ip: "10.3.3.3", headers: {} } });
@@ -144,6 +148,30 @@ describe("2. payment by link, then the partner is set up", () => {
     expect(again.mustChangePin).toBeUndefined();
     const mine = await call(PT.partner_mine, { data: {}, auth: { uid: S.uid, token: { role: "BUYER" } } });
     expect(mine.orgs.map((o: any) => o.orgId)).toEqual([S.orgId]);
+  });
+});
+
+describe("2b. Partners screen: payments", () => {
+  it("lists approved partners as awaiting payment or paid; only a Super Admin sends a payment request", async () => {
+    const data = { fullName: "Natasha Zulu", email: "natasha@example.com", phone: phone(5), modules: ["logistics"], countryCode: CC, cities: [`Ptown-${T}`], idFile: JPG };
+    const r = await fn("admin_webApplication_register")(SA(data));
+    await fn("admin_webApplication_verifyDoc")(SA({ applicationId: r.id, document: "idDocument", result: "verified" }));
+    await fn("admin_webApplication_decide")(SA({ applicationId: r.id, decision: "approve", modules: ["logistics"], territoryIds: [S.tB] }));
+    const list = await fn("admin_webApplication_payments")(as("finance"));
+    expect(list.rows.find((x: any) => x.id === r.id)).toMatchObject({ paymentStatus: "AWAITING_PAYMENT", totalNgwee: 1_250_000, territories: [`Ptown-${T}`] });
+    expect(list.rows.find((x: any) => x.id === S.id)).toMatchObject({ paymentStatus: "PAID", welcomeSent: true });
+    expect((await errOf(fn("admin_webApplication_requestPayment")(as("finance", { applicationId: r.id, wallet: "0977000222" }))))?.code).toBe("permission-denied");
+    const before = collects.length;
+    const q = await fn("admin_webApplication_requestPayment")(SA({ applicationId: r.id, wallet: "0977000222" }));
+    expect(q.reference).toMatch(new RegExp(`^SELO-WAP-${r.id}-1$`));
+    expect(collects.length).toBe(before + 1);
+    expect((await fn("admin_webApplication_payments")(SA())).rows.find((x: any) => x.id === r.id).pendingRequest).toBe(true);
+    // Cancel this one so Ptown stays free for the manual-payment tests below.
+    await fn("admin_webApplication_decide")(SA({ applicationId: r.id, decision: "reject", note: "Test application withdrawn." }));
+  });
+  it("the partner downloads their onboarding pack from the dashboard", async () => {
+    const r = await (FL.FLOW_FNS as any).partner_manage_pack({ data: { orgId: S.orgId }, auth: { uid: S.uid, token: { role: "BUYER" } } });
+    expect(Buffer.from(r.base64, "base64").toString("latin1")).toContain("Your first days: checklist");
   });
 });
 

@@ -213,8 +213,12 @@ export function PartnerWorkspace({ orgId, onBack }: { orgId: string; onBack: () 
 }
 type Ws = { orgId: string; o: any; perms: Set<string>; reload: () => void };
 
-function Overview({ o }: Ws) {
+function Overview({ o, orgId }: Ws) {
+  const { m, run } = useMsg();
   return <div className="stack"><h2>Overview</h2>
+    <div className="card row between"><div><b>Your onboarding pack</b><div className="small mute">How to set up your support and staff, and onboard buyers, sellers, agents and drivers with your referral code.</div></div>
+      <button className="btn sm" onClick={() => run(async () => { const r: any = await call("partner_manage_pack", { orgId }); saveBase64(r.filename, r.base64, "application/pdf"); }, "")}>Download (PDF)</button></div>
+    <Msg m={m} />
     <div className="card"><b>Territories</b>{o.territories.map((t: any) => <div key={t.id} className="row between"><span>{t.name} <span className="small mute">({t.type}{t.exclusive ? ", exclusive" : ""})</span></span>
       <Pill s={t.operatingAccess ? "Operating" : `Not operating (${t.accessReason.replace(/_/g, " ")})`} />
       {t.operatingAccess && t.streams && <div className="small mute" style={{ flexBasis: "100%" }}>Your subscription covers: {streamList(t.streams) || "nothing yet"}</div>}</div>)}</div>

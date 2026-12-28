@@ -360,6 +360,78 @@ function ApplicationDrawer({ id, sa, role, onClose, reload, onEdit }: { id: stri
 
 const feesOk = (a: any) => !a.fees || ["PAID", "NOT_REQUIRED"].includes(a.fees.status);
 
+/* ------------------------------------------------------------------ approved partners: payments */
+
+const PAY_LABEL: Record<string, string> = { AWAITING_PAYMENT: "Awaiting payment", LINK_EXPIRED: "Awaiting payment (link expired)", PAID_SETTING_UP: "Paid · setting up", PAID: "Paid" };
+
+/**
+ * Approved partners and their payment: awaiting payment (request mobile money, email a new link, or a Super Admin records a
+ * payment made another way) or paid (organisation, territories, agreement, login details and onboarding pack sent).
+ */
+function PartnerPayments({ sa }: { sa: boolean }) {
+  const [rows, setRows] = useState<any[] | null>(null), [filter, setFilter] = useState("awaiting"), [open, setOpen] = useState<any>(null);
+  const [wallet, setWallet] = useState(""), [pay, setPay] = useState({ method: "bank_transfer", reference: "", note: "" });
+  const { busy, run, Msg } = useAction();
+  const load = () => callAdmin("admin_webApplication_payments", {}).then((r: any) => setRows(r.rows)).catch(() => setRows([]));
+  useEffect(() => { load(); }, []);
+  const shown = (rows ?? []).filter((r) => filter === "all" || (filter === "awaiting" ? r.paymentStatus.startsWith("AWAITING") || r.paymentStatus === "LINK_EXPIRED" : r.paymentStatus.startsWith("PAID")));
+  const awaiting = (rows ?? []).filter((r) => !r.paymentStatus.startsWith("PAID"));
+  const pick = (r: any) => { setOpen(r); setWallet(r.phone ?? ""); setPay({ method: "bank_transfer", reference: "", note: "" }); };
+  const after = async (res: unknown) => { if (res) { await load(); setOpen(null); } };
+  return <Panel title="Approved partners: payments" right={<select aria-label="Show" value={filter} onChange={(e) => setFilter(e.target.value)}>
+    <option value="awaiting">Awaiting payment ({awaiting.length})</option><option value="paid">Paid</option><option value="all">All</option></select>}>
+    <p style={mute}>Applications approved in Partner applications. Once paid, the partner is attached to their organisation with the approved territories and agreement, and emailed
+      their login details, the dashboard address and the onboarding pack.</p>
+    <Table<any> rows={shown} onRow={pick} empty={rows ? (filter === "awaiting" ? "Nobody is waiting to pay." : "None yet.") : "Loading…"} cols={[
+      { h: "Partner", r: (r) => <><b>{r.name}</b><div style={mute}>{r.contact} · {r.phone} · {r.webRef}</div></> },
+      { h: "Approved", r: (r) => <>{r.territories.join(", ")}<div style={mute}>{r.modules.map((m: string) => MODULE_LABEL[m] ?? m).join(", ")}</div></> },
+      { h: "Amount", r: (r) => money(r.totalNgwee, r.currency) },
+      { h: "Status", r: (r) => <><StatePill s={PAY_LABEL[r.paymentStatus] ?? r.paymentStatus} />{r.pendingRequest ? <div style={mute}>Payment request on their phone</div> : null}
+        {r.setupError ? <div style={{ color: "var(--er, #b00020)" }}>Setup stopped</div> : null}</> },
+      { h: "", r: (r) => r.paid ? <span style={mute}>{day(r.paid.atMs)} · {String(r.paid.method).replace(/_/g, " ")}</span> : <span style={mute}>approved {day(r.approvedAtMs)}</span> }]} />
+    {open && <Drawer title={open.name} onClose={() => setOpen(null)}>
+      <p><StatePill s={PAY_LABEL[open.paymentStatus] ?? open.paymentStatus} /> · {open.webRef} · approved by {open.approvedBy}</p>
+      <p>{open.contact} · <a href={`mailto:${open.email}`}>{open.email}</a> · {open.phone}</p>
+      <p>Territories: {open.territories.join(", ")} · modules: {open.modules.map((m: string) => MODULE_LABEL[m] ?? m).join(", ")}</p>
+      <p>Application fee {money(open.applicationFeeNgwee, open.currency)} + territory subscription {money(open.subscriptionNgwee, open.currency)} = <b>{money(open.totalNgwee, open.currency)}</b></p>
+      {!open.paymentStatus.startsWith("PAID") && <>
+        {open.linkExpiresMs && <p style={mute}>Payment link {open.linkExpiresMs < Date.now() ? "expired" : "valid until"} {day(open.linkExpiresMs)}.</p>}
+        <button className="btn out" disabled={busy} onClick={async () => after(await run("admin_webApplication_resendPaymentLink", { applicationId: open.id }, "A new payment link was emailed."))}>Email a new payment link</button>
+        {sa && <>
+          <h4>Request payment by mobile money</h4>
+          <p style={mute}>Sends a payment prompt for the full amount to this number. The partner approves it on their phone; the setup and welcome email follow automatically.</p>
+          <div className="toolbar"><div className="field"><label htmlFor="pw">Mobile money number</label><input id="pw" value={wallet} onChange={(e) => setWallet(e.target.value)} /></div>
+            <button className="btn" disabled={busy || !wallet.trim()} onClick={async () => { const r: any = await run("admin_webApplication_requestPayment", { applicationId: open.id, wallet },
+              "Payment request sent. It shows here as paid once they approve it."); if (r) load(); }}>Send payment request</button></div>
+          <h4>Record a payment received another way</h4>
+          <div className="toolbar">
+            <div className="field"><label htmlFor="pm2">Method</label><select id="pm2" value={pay.method} onChange={(e) => setPay({ ...pay, method: e.target.value })}>
+              <option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="mobile_money">Mobile money (company line)</option><option value="cheque">Cheque</option><option value="other">Other</option></select></div>
+            <div className="field"><label htmlFor="pr2">Receipt / bank / transaction reference</label><input id="pr2" value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} /></div>
+            <div className="field"><label htmlFor="pn2">Note</label><input id="pn2" value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} /></div>
+          </div>
+          <button className="btn" disabled={busy || pay.reference.trim().length < 3} onClick={async () => { if (!confirm(`Record ${money(open.totalNgwee, open.currency)} received by ${pay.method.replace(/_/g, " ")} (${pay.reference}) and set the partner up?`)) return;
+            after(await run("admin_webApplication_recordPayment", { applicationId: open.id, amountNgwee: open.totalNgwee, ...pay }, "Payment recorded. The partner is set up and has been emailed their login details and onboarding pack.")); }}>
+            Record payment and set up the partner</button></>}
+        {!sa && <p style={mute}>Only a Super Admin can request or record payments.</p>}
+      </>}
+      {open.paymentStatus.startsWith("PAID") && <>
+        <p>Paid {money(open.paid.amountNgwee, open.currency)} on {day(open.paid.atMs)} · {String(open.paid.method).replace(/_/g, " ")} · {open.paid.reference}</p>
+        <p>Organisation {open.orgId ?? "—"}{open.address ? <> · <a href={`https://${open.address}`} target="_blank" rel="noreferrer">{open.address}</a></> : null} · agreement {open.agreementId ? "issued" : "not issued (no approved template)"} ·
+          login details {open.welcomeSent ? "emailed with the onboarding pack" : "NOT emailed"}</p>
+        {open.setupError && <div className="banner err">Setup stopped: {open.setupError}</div>}
+        <div className="toolbar">
+          {sa && open.paymentStatus === "PAID_SETTING_UP" && <button className="btn" disabled={busy} onClick={async () => after(await run("admin_webApplication_activate", { applicationId: open.id }, "The partner is set up."))}>Finish setting up</button>}
+          {sa && open.paymentStatus === "PAID" && <button className="btn out" disabled={busy} onClick={async () => after(await run("admin_webApplication_resendWelcome", { applicationId: open.id }, "Login details and onboarding pack emailed again."))}>Email login details and pack again</button>}
+          {open.orgId && <button className="btn out" disabled={busy} onClick={async () => { const r: any = await run("admin_webApplication_pack", { applicationId: open.id }, "Onboarding pack downloaded.");
+            if (r) { const bin = atob(r.base64), b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+              const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([b], { type: "application/pdf" })); a.download = r.filename; a.click(); } }}>Download onboarding pack</button>}
+        </div></>}
+      <Msg />
+    </Drawer>}
+  </Panel>;
+}
+
 /* ------------------------------------------------------------------ partner organisations */
 
 export function Partners({ sa, role }: { sa: boolean; role: string }) {
@@ -369,6 +441,7 @@ export function Partners({ sa, role }: { sa: boolean; role: string }) {
   const load = () => callAdmin("admin_partnerOrgs", {}).then((r: any) => setRows(r.orgs));
   useEffect(() => { load(); }, []);
   return <>
+    <PartnerPayments sa={sa} />
     <Programme sa={sa} />
     <Panel title="Territory Partner organisations" right={sa && <button className="btn" onClick={() => setForm({ name: "", legalName: "", ownerMsisdn: "", countryCode: "ZM" })}>Create partner organisation</button>}>
       <p style={mute}>Normally created by approving an application. A Super Admin can create one directly (interim); it still needs an accepted agreement and a paid subscription before it can operate.</p>

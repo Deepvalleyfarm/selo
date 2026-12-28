@@ -40,7 +40,12 @@ Partners apply on selonachipa.com, or a **Super Admin registers them** in the ba
    - **Agreement:** the newest **approved** agreement template for the country is issued, for acceptance in the dashboard. With no approved template, issue one from Agreements; the partner can't operate until an agreement is accepted.
    - **Welcome email:** application successful, payment received (amount, reference, date), the dashboard address `selonachipa.com/business`, their phone number as login, and the temporary PIN (or "your existing PIN"). The Partnership Team gets a copy without the PIN.
    - If a step fails, the application stays `WEB_PAID` with the error shown; **Finish setting up** continues where it stopped (nothing is created twice).
+   - **Onboarding pack** (PDF, SeloNaChipa branding and Partnership Team contacts) attached to the welcome email and downloadable from the partner dashboard Overview and from the back office. It is personalised with the partner's territories, modules, dashboard address and referral code. It covers: the first-days checklist, signing in, configuring support, configuring staff (roles), onboarding buyers, sellers, agents and drivers (and restaurants, dealers or property sellers for those modules) with the referral code, managing customers, and earnings, payouts and subscription.
 5. **First sign-in**: the temporary PIN works only on the partner dashboard (`/business`), only to choose their own 5-digit PIN, and expires after 14 days. "Send the welcome email again" issues a new temporary PIN if they haven't set their own yet.
+
+**Partners screen → Approved partners: payments** lists every approved partner as **Awaiting payment** or **Paid** (with "Paid · setting up" while the setup runs). From there:
+- **Anyone who reviews applications:** email a new payment link.
+- **A Super Admin:** send a mobile money payment request to the partner's phone, record a payment made another way, finish an interrupted setup, re-send the login details and pack, or download the pack.
 
 Applications made in the app (the older full flow with checks, approval in principle and activation) are unchanged.
 
