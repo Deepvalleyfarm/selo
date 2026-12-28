@@ -5,7 +5,7 @@
  *   reConfig/main (+ /versions/{n}, /drafts/{id})   per-country fees, subscriptions, commission, shares, escrow arrangement, document registry
  *   propertySellers/{uid} (+ /private/main)          the Real Estate seller profile on the same account (ID numbers private)
  *   properties/{id} (+ /private/main)                listing · private: exact address, ownership and document paths
- *   propertyCharges/{id}                             listing fee / featured / verified-tick charges (one reference per charge)
+ *   propertyCharges/{id}                             boost (featured) and verified-tick charges, plus listing fees paid before listing was free (one reference per charge)
  *   propertyOffers/{id}                              offers, counters and expiry with a permanent history
  *   propertyTxns/{id} (+ /payments/{ref}, /timeline, /agreements/{v})   sale, rental and service transactions
  *   propertyDisputes · propertyViewings · propertyThreads (+ /messages) · rentalApplications · propertySaves · propertyAlerts
@@ -17,6 +17,7 @@ import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { db } from "../config";
 import { formatMoney } from "../country/commerce";
+import { publicUrl } from "../media/publicUrl";
 import {
   CATEGORY_LABEL, INTEREST_LABEL, RE_DEFAULTS, SELLER_KIND_LABEL, SERVICE_LABEL, countryCfg, entityOf, reWithDefaults, servicePriceText, specSummary, verifiedTick, distanceText, isLatLng, km, roundToArea,
   type Category, type LatLng, type ReConfig, type Service,
@@ -102,12 +103,7 @@ export function timeline(tx: Transaction | FirebaseFirestore.WriteBatch, txnId: 
   (tx as Transaction).set(db.collection(`propertyTxns/${txnId}/timeline`).doc(), { event, by, ...extra, atMs: Date.now(), at: FieldValue.serverTimestamp() });
 }
 
-export function publicUrl(path: string | null | undefined): string | null {
-  if (!path) return null;
-  if (/^https?:\/\//.test(path)) return path;
-  const bucket = process.env.STORAGE_BUCKET || process.env.FIREBASE_STORAGE_BUCKET || `${process.env.GCLOUD_PROJECT ?? "mabala-f2d65"}.appspot.com`;
-  return `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(path.replace(/^\//, ""))}?alt=media`;
-}
+export { publicUrl };
 
 /* ------------------------------------------------------------------ views */
 
@@ -138,7 +134,14 @@ export function docStatus(l: any) {
   return { reviewed: false, label: "Not reviewed", detail: "Property documents haven't been reviewed by SeloNaChipa", limitations: null, reviewedAtMs: null };
 }
 
-export function cover(l: any): string | null { const p = (l.media?.photos ?? [])[0]; return p ? publicUrl(p.path) : null; }
+/** A listing's photos in the seller's order. Older saves left them under a literal "media.photos" key: read both. */
+export function photosOf(l: any): { path: string; src?: string; md5?: string | null; visualisation?: boolean }[] {
+  const p = l?.media?.photos?.length ? l.media.photos : l?.["media.photos"];
+  return Array.isArray(p) ? p.filter((x: any) => x?.path) : [];
+}
+/** The walk-around video, with the same older literal key. */
+export const videoOf = (l: any): string | null => l?.media?.videoPath ?? l?.["media.videoPath"] ?? null;
+export function cover(l: any): string | null { return publicUrl(photosOf(l)[0]?.path); }
 
 /**
  * Public map position. The exact pin only for a verified seller who chose to show it; anything else (including older
@@ -160,8 +163,8 @@ export function card(id: string, l: any, from?: LatLng | null) {
     priceText: money(l.priceMinor, l.currency), pricePeriod: l.purpose === "RENT" ? (l.rent?.period ?? "MONTH") : null, summary: specSummary(cat, l.specs ?? {}),
     town: l.town ?? null, suburb: l.suburb ?? null, province: l.province ?? null, countryCode: l.countryCode, gps: pin.gps, pinned: pin.pinned,
     distanceKm: away, distanceText: away != null ? distanceText(away) : null,
-    coverUrl: cover(l), photos: (l.media?.photos ?? []).map((p: any) => publicUrl(p.path)), photoCount: (l.media?.photos ?? []).length,
-    videoUrl: l.media?.videoPath ? publicUrl(l.media.videoPath) : null, status: l.status, featured: (l.featuredUntilMs ?? 0) > now(),
+    coverUrl: cover(l), photos: photosOf(l).map((p) => publicUrl(p.path)), photoCount: photosOf(l).length,
+    videoUrl: publicUrl(videoOf(l)), status: l.status, featured: (l.featuredUntilMs ?? 0) > now(),
     seller: { uid: l.sellerUid, name: l.sellerName, verified: l.sellerVerified === true }, docsReviewed: l.docReview?.status === "REVIEWED",
     acceptOffers: l.acceptOffers !== false, buyNow: l.purpose === "SALE" && l.buyNow !== false, publishedAtMs: l.publishedAtMs ?? null,
     bedrooms: l.specs?.bedrooms ?? null, bathrooms: l.specs?.bathrooms ?? null, facilities: l.facilities ?? [], developmentName: l.developmentName ?? null,
@@ -178,5 +181,5 @@ export function txnSummary(id: string, t: any) {
   return { id, number: t.number, kind: t.kind, listingId: t.listingId, title: t.listingTitle, status: t.status, priceMinor: t.priceMinor, receivedMinor: t.receivedMinor ?? 0,
     currency: t.currency, priceText: money(t.priceMinor, t.currency), receivedText: money(t.receivedMinor ?? 0, t.currency), balanceText: money(Math.max(0, t.priceMinor - (t.receivedMinor ?? 0)), t.currency),
     pct: t.priceMinor > 0 ? Math.floor(((t.receivedMinor ?? 0) / t.priceMinor) * 100) : 0, buyerName: t.buyerName, sellerName: t.sellerName, createdAtMs: t.createdAtMs,
-    disputeOpen: t.disputeOpen === true, hold: t.hold ?? null, coverUrl: t.coverUrl ?? null, countryCode: t.countryCode };
+    disputeOpen: t.disputeOpen === true, hold: t.hold ?? null, coverUrl: publicUrl(t.coverUrl), countryCode: t.countryCode };
 }

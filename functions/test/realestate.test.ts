@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   COUNTRY_DEFAULTS, RE_DEFAULTS, applySchedule, buildPlan, canMove, cancellationSplit, cleanSpecs, configProblems, countryCfg, depositReturn, fraudSignals, honestyProblems,
-  listingCharges, matches, moveInCharges, offerProblems, parseQuery, partialOutcome, planProblems, releaseProblems, reWithDefaults, saleCommission, serviceProblems, settleSale,
+  boostLine, canBoost, listingLine, tickLine, matches, moveInCharges, offerProblems, parseQuery, partialOutcome, planProblems, releaseProblems, reWithDefaults, saleCommission, serviceProblems, settleSale,
   shareExample, toM2, txnLimit, verifiedTick, pinState, distanceText, isLatLng, renewUntil, affordability, investment, type SearchDoc,
 } from "../src/realestate/core";
+import { renewedUntil } from "../src/realestate/publish";
 import { commissionLines, revenueStreams, type CommissionSchedule } from "../src/franchise/partnerModel";
 import { distribute, contribution, GROWTH_DEFAULTS, configProblems as growthProblems } from "../src/growth/core";
 
@@ -33,27 +34,44 @@ describe("configuration and country isolation", () => {
     expect(p).toMatch(/0–10%/);
   });
   it("a second country keeps its own currency-free settings (no Zambia defaults leak into its document registry)", () => {
-    const c = reWithDefaults({ countries: { ZM: ZM, MW: { enabled: true, listingFee: { saleMinor: 5_000_000 } } } });
-    expect(c.countries.MW.listingFee.saleMinor).toBe(5_000_000);
-    expect(c.countries.MW.listingFee.rentMinor).toBe(COUNTRY_DEFAULTS.listingFee.rentMinor);
+    const c = reWithDefaults({ countries: { ZM: ZM, MW: { enabled: true, listingFee: { saleDays: 30 } } } });
+    expect(c.countries.MW.listingFee.saleDays).toBe(30);
+    expect(c.countries.MW.listingFee.rentDays).toBe(COUNTRY_DEFAULTS.listingFee.rentDays);
     expect(c.countries.MW.docTypes).toEqual([]);
     expect(c.countries.ZM.docTypes.some((d) => d.issuer === "PACRA")).toBe(true);
   });
 });
 
-describe("seller charges (PRD fee table)", () => {
-  it("sale K350 / 90 days, rent K150 / 60 days, featured K200 / 14 days, verified K2,400 individual and K6,000 company", () => {
-    const sale = listingCharges(ZM, { purpose: "SALE", category: "LAND" }, { featured: true, verified: "INDIVIDUAL" });
-    expect(sale.map((l) => [l.kind, l.amountMinor])).toEqual([["listing", K(350)], ["featured", K(200)], ["verified", K(2_400)]]);
-    expect(sale[0].label).toMatch(/90 days/);
-    const rent = listingCharges(ZM, { purpose: "RENT", category: "RESIDENTIAL" }, { verified: "COMPANY" });
-    expect(rent.map((l) => [l.kind, l.amountMinor])).toEqual([["listing", K(150)], ["verified", K(6_000)]]);
-    expect(rent[0].label).toMatch(/60 days/);
+describe("seller charges: listing is free, boosting and the Verified tick are separate", () => {
+  it("listing and renewing cost nothing for sale or rent, and keep their days live (90 / 60)", () => {
+    for (const renewal of [false, true]) {
+      expect(listingLine(ZM, "SALE", renewal)).toEqual({ kind: renewal ? "renewal" : "listing", label: `Free ${renewal ? "renewal" : "listing"} · sale · live for 90 days`, amountMinor: 0 });
+      expect(listingLine(ZM, "RENT", renewal)).toEqual({ kind: renewal ? "renewal" : "listing", label: `Free ${renewal ? "renewal" : "listing"} · rental · live for 60 days`, amountMinor: 0 });
+    }
   });
-  it("per-category fee and promotions are applied from configuration", () => {
-    const c = { ...ZM, listingFee: { ...ZM.listingFee, byCategory: { COMMERCIAL: { saleMinor: K(500) } }, promoPct: 50 } };
-    expect(listingCharges(c, { purpose: "SALE", category: "COMMERCIAL" }, {})[0].amountMinor).toBe(K(250));
-    expect(listingCharges(c, { purpose: "SALE", category: "LAND" }, { renewal: true })[0]).toMatchObject({ kind: "renewal", amountMinor: K(175) });
+  it("fees left in saved settings are dropped in every country; the days live are kept", () => {
+    const saved = { saleMinor: K(350), rentMinor: K(150), renewalSaleMinor: K(350), renewalRentMinor: K(150), promoPct: 10, byCategory: { COMMERCIAL: { saleMinor: K(500) } }, saleDays: 45, rentDays: 30 };
+    const c = reWithDefaults({ countries: { ZM: { ...ZM, listingFee: saved }, MW: { enabled: true, listingFee: saved }, KE: { enabled: true } } });
+    expect(c.countries.ZM.listingFee).toEqual({ saleDays: 45, rentDays: 30 });
+    expect(c.countries.MW.listingFee).toEqual({ saleDays: 45, rentDays: 30 });
+    expect(c.countries.KE.listingFee).toEqual({ saleDays: 90, rentDays: 60 });
+    for (const x of Object.values(c.countries)) for (const p of ["SALE", "RENT"] as const) expect(listingLine(x, p).amountMinor + listingLine(x, p, true).amountMinor).toBe(0);
+  });
+  it("boost K200 / 14 days, only for a live listing; verified K2,400 individual and K6,000 company", () => {
+    expect(boostLine(ZM)).toMatchObject({ kind: "featured", amountMinor: K(200) });
+    expect(boostLine(ZM).label).toMatch(/14 days/);
+    expect(canBoost({ status: "ACTIVE", expiresAtMs: Date.now() + DAY })).toBe(true);
+    expect(canBoost({ status: "ACTIVE", expiresAtMs: Date.now() - 1 })).toBe(false);
+    for (const status of ["DRAFT", "PENDING_PAYMENT", "PENDING_REVIEW", "PAUSED", "EXPIRED", "REJECTED", "SOLD", undefined]) expect(canBoost({ status })).toBe(false);
+    expect(tickLine(ZM, "INDIVIDUAL")).toMatchObject({ kind: "verified", amountMinor: K(2_400) });
+    expect(tickLine(ZM, "COMPANY").amountMinor).toBe(K(6_000));
+  });
+  it("renewing again doesn't add up, and never shortens a period already given", () => {
+    const t = Date.now();
+    const once = renewedUntil(t + 5 * DAY, 90, t);
+    expect(once).toBe(t + 90 * DAY);
+    expect(renewedUntil(once, 90, t)).toBe(once);
+    expect(renewedUntil(t + 120 * DAY, 90, t)).toBe(t + 120 * DAY);
   });
   it("commission bands by price, else the country rate", () => {
     const c = { ...ZM.commission, bands: [{ upToMinor: K(1_000_000), pct: 3 }] };

@@ -8,7 +8,7 @@ Real Estate is an **additional seller category on the existing seller account**.
 2. `ESCROW CONFIRMED`: records the country's authorised escrow partner and arrangement reference. Do this only once the arrangement and the legal requirements are confirmed for that market.
 3. `ENABLE PAYMENTS`: lets the country take property payments. This is impossible until step 2 is done.
 
-Holding money in an ordinary platform wallet is **not** treated as escrow. Until a market's arrangement is confirmed, sellers can list properties, pay listing fees, take viewings, messages and offers, and agree terms. No purchase, deposit or rent money can be collected.
+Holding money in an ordinary platform wallet is **not** treated as escrow. Until a market's arrangement is confirmed, sellers can list properties (free), boost a live listing, take viewings, messages and offers, and agree terms. No purchase, deposit or rent money can be collected.
 
 ## 1. Audit: what the module reuses
 
@@ -16,7 +16,7 @@ Holding money in an ordinary platform wallet is **not** treated as escrow. Until
 |---|---|
 | Seller accounts and auth (`users.role = SELLER`, `requireUser`) | `propertySellers/{uid}` sits beside the account. No second login, wallet or seller identity. |
 | Storage paths and rules (from the Mabala repo, unchanged) | Uploads go to `listing-uploads/{uid}/…`. Functions copy them to `listing-media/properties/{id}/` (public photos and video, at most 5 photos). Seller and property documents stay private in `kyc/{uid}/`. Dispute evidence goes in `incidents/{uid}/`. |
-| Lipila collections (`lipila.collect`, `processLipilaEvent`) | Listing, renewal, featured and Verified-tick fees use the reference `SELO-PRF-…`. Purchase, deposit, rent and service payments use `SELO-RE-{txn}-{seq}`. Callbacks go through the same idempotent path; one pending payment per transaction at a time. |
+| Lipila collections (`lipila.collect`, `processLipilaEvent`) | Boosts and the Verified tick use the reference `SELO-PRF-…`. Listing and renewing are free and never reach the payment provider. Purchase, deposit, rent and service payments use `SELO-RE-{txn}-{seq}`. Callbacks go through the same idempotent path; one pending payment per transaction at a time. |
 | Disbursements and refunds (`disburse`) | Refunds, excess payments and deposit returns. |
 | Escrow ledger (`escrow_ledger`, `writeLedger`, `escrow_releases`) | `kind: "property"`. Payments are `HELD`. At settlement they are `RELEASED` in legs (seller proceeds, commission, third-party service) or `REFUNDED`. The release guard makes each settlement happen exactly once. |
 | Selo Ledger (`sellerStats.earningsNgwee`, `ledgers/{uid}/entries`) | The seller's net is credited only at release (sale) or at move-in (rent). The normal withdrawal flow pays it out. |
@@ -32,20 +32,20 @@ Holding money in an ordinary platform wallet is **not** treated as escrow. Until
 |---|---|
 | `propertySellers/{uid}` (+ `private/main`) | Kinds (owner, agent, agency, developer, landlord, property manager), business details, document paths and per-document status, verification status, Verified-tick subscription. The ID number is private (compliance only); an `idHash` is used for duplicate checks. |
 | `properties/{id}` (+ `private/main`) | Listing: category, purpose (SALE or RENT), price, specs, approximate GPS, photos and video, services, offer and buy-now settings, document review. The exact address and owner name are private. The exact address is released to a buyer only after a confirmed viewing or an agreed transaction. |
-| `propertyCharges` | Listing, renewal, featured and Verified-tick fees. |
+| `propertyCharges` | Boost (`featured`) and Verified-tick fees, plus listing and renewal fees paid before listing became free. `refundDue` marks money to give back. |
 | `propertyOffers` | Offers and counter-offers with expiry and history. Accepting one supersedes the others. |
 | `propertyTxns/{id}` (+ `payments`, `timeline`, `agreements`) | Sale or rental transaction, instalment plan, escrow references, commission snapshot, release blockers, decision, settlement. |
 | `propertyDisputes`, `propertyReviews`, `propertyReports` | Problems (which freeze the money), reviews after completion, and buyer reports on listings. |
 | `propertyViewings`, `propertyThreads` | Viewing requests, and in-app messages with an off-platform payment warning. |
 | `rentalApplications` | Tenant applications with recorded consent. |
 | `propertySaves`, `propertyAlerts` | Saved properties and saved searches. |
-| `propertyPayables` | Third-party service amounts owed (for example a valuer or a lawyer), paid by finance. |
+| `propertyPayables` | Third-party service amounts owed (for example a valuer or a lawyer), and fee refunds due (`kind: FEE_REFUND`), paid by finance. |
 | `reConfig/main` (+ `versions`, `drafts`) | Versioned per-country configuration (maker-checker). |
 
 ### Status lifecycles
 
 - **Seller:** DRAFT → PENDING → APPROVED, INFO_REQUIRED or REJECTED. An approved seller can become RESTRICTED, SUSPENDED or EXPIRED, and can be reinstated. Suspension pauses the seller's live listings; reinstatement restores them.
-- **Listing:** DRAFT → PENDING_PAYMENT (listing fee) → PENDING_REVIEW (moderation) → ACTIVE. From ACTIVE it can become PAUSED, UNDER_OFFER, RESERVED, SOLD or RENTED, EXPIRED, SUSPENDED or ARCHIVED.
+- **Listing:** DRAFT → PENDING_REVIEW (moderation) → ACTIVE, or straight to ACTIVE where the low-risk rule is on. From ACTIVE it can become PAUSED, UNDER_OFFER, RESERVED, SOLD or RENTED, EXPIRED, SUSPENDED or ARCHIVED. PENDING_PAYMENT is an old status, no longer set (see section 3a).
 - **Sale transaction:** AGREED → RESERVED or PART_PAID → FULLY_PAID → COMPLETION_PENDING (the seller marks it complete) → BUYER_CONFIRMED → RELEASE_ELIGIBLE. It ends as SETTLED, PARTLY_REFUNDED or REFUNDED, or as CANCELLED. A DISPUTED transaction can be entered from any holding state and freezes the money.
 - **Rental transaction:** AGREED → paid → ACTIVE_TENANCY at move-in. The first rent goes to the landlord less commission; the deposit stays held. At the end, the deposit return is proposed and accepted, and the transaction becomes ENDED.
 
@@ -62,6 +62,18 @@ Holding money in an ordinary platform wallet is **not** treated as escrow. Until
 - **Country isolation.** Every record carries `countryCode` and `currency`. Fees and limits come from that country's configuration. Reports and totals never mix currencies.
 - **Server-side enforcement.** Access, amounts, state transitions and idempotency are enforced on the server. Firestore rules deny all client writes to the Real Estate collections, and reads are limited to the parties.
 
+## 3a. Listing is free; boosting is optional
+
+- **Free for everyone.** Sellers and agents list and renew any property, for sale or rent, in every country, with no payment step. This is fixed in code (`listingLine` in `core.ts`, and `publish.ts`): amounts left in saved settings are ignored and dropped. Only the days live (`listingFee.saleDays`, `listingFee.rentDays`) can be set.
+- **Submitting** (`re_listingSubmit`) runs the same checks as before, then the listing goes to review, or live where the low-risk rule allows it. Submitting twice changes nothing.
+- **Renewing** (`re_listingStatus` with `action: "renew"`) gives a full period from today. Tapping it again doesn't add more, so listings nobody looks after still expire. An expired listing goes back through moderation.
+- **Boosting** (the `featured` product) is sold only from Manage listing, and `re_chargePay` refuses it unless the listing is live. It can be bought again when the last boost has ended.
+- **The Verified tick** is a separate product and is never part of listing.
+- **Apps up to 7.59.0** still call `re_listingSubmit` and then `re_chargePay`. The server submits (or renews) for free, sends no payment prompt and answers with a message. "Feature it" ticked on the publish step is not charged. The "Feature it" button on a live listing still works.
+- **Listings that were waiting for a fee** (PENDING_PAYMENT) go to review when the seller taps submit, or by themselves on the next 15-minute scheduler run. One with missing details goes back to draft and the seller is told what to add.
+- **A listing fee that arrives late** is recorded, the listing proceeds, and the amount is marked `refundDue` and listed under Payables. It is not booked as revenue and not sent back automatically: finance refunds it and records the reference.
+- **Fees already paid:** Reports → Fees paid (CSV) has `listing_fees`, `refund_due` and `refund_status` columns.
+
 ## 4. API (callables, region and codebase as existing)
 
 - **Seller:** `re_sellerGet`, `re_sellerSave`, `re_sellerSubmit`, `re_fees`, `re_chargePay`, `re_chargeStatus`, `re_listingSave`, `re_listingSubmit`, `re_listingStatus`, `re_myListings`, `re_aiDescribe`, `re_sellerDashboard`, `re_offers`, `re_offerRespond`, `re_viewings`, `re_viewingRespond`, `re_applications`, `re_applicationRespond`, `re_sellerComplete`, `re_growth`.
@@ -76,8 +88,8 @@ All values are per country. Defaults (Zambia, in ngwee):
 | Setting | Default |
 |---|---|
 | Switches | Everything off |
-| Listing fee | Sale K350 for 90 days; rent K150 for 60 days |
-| Featured | K200 for 14 days |
+| Listing and renewing | Free. Sale listings stay live for 90 days, rent for 60 days |
+| Boost (featured) | K200 for 14 days, live listings only |
 | Verified tick | K2,400 per year for individuals; K6,000 per year for companies |
 | Commission | Sale 2%; rental 5% of the first month; services 10% |
 | Territory Partner share of commission | 25% |
@@ -95,12 +107,19 @@ Every approved change is a new version that keeps the full before and after conf
   - deal page (terms, schedule, payments by purpose, escrow steps, confirm completion, dispute, review);
   - rental application, move-in and deposit return;
   - My property (saved items, offers, deals, viewings, messages).
-- **Sellers.** Choose Seller type → Real estate. Setup has three steps (kinds, details and ID with payout number, then documents). The dashboard has six tabs (home, properties, offers, rentals, viewings, ledger). The Add property wizard has four steps (category and specs, location with 5 photos and a video, ownership documents, then publish and pay the fee). There are also listing actions (pause, renew, feature, sold or rented) and the Growth Network page.
+- **Sellers.** Choose Seller type → Real estate. Setup has three steps (kinds, details and ID with payout number, then documents). The dashboard has six tabs (home, properties, offers, rentals, viewings, ledger). The Add property wizard has four steps (category and specs, location with 5 photos and a video, ownership documents, then submit for free). There are also listing actions (pause, renew for free, boost a live listing, sold or rented) and the Growth Network page.
 - **Links.** `selo://property/...` opens the right screen.
 
 ## 6a. Selo AI Studio real estate templates (app 7.34.0)
 
 Sellers make a video ad for a property on the phone: **My properties → a listing → "Video ad · Selo AI Studio"**, or
+**Photos are always seen.** Public addresses are built in one place, `functions/src/media/publicUrl.ts` (property, cars and car hire),
+from the Admin SDK's default bucket, which is where files are written. Never build one from the project ID. Addresses saved earlier with
+the wrong bucket (enquiries, offers, transactions, hire bookings, car enquiries) are corrected when they are read, so no data script is
+needed. Listings with photos under the older literal `"media.photos"` key are read with `photosOf()`. In the app, picked photos are saved
+to the listing as soon as they finish uploading (with **Try again** if the upload or the save fails), an unpublished listing with no photos
+shows **Add photos** (route `propertyEdit/<id>?photos=1`), and a photo that can't load shows "Tap to retry" instead of a blank box.
+
 **"Make a video ad in Selo AI Studio"** on the photos step of the listing form (route `adstudio/property:<id>`).
 
 - **Layouts** (own SeloNaChipa design, in the style of the leading property portals and agencies): listing card with a facts
@@ -157,18 +176,18 @@ The centre has these sections:
 - **Documents:** property document reviews.
 - **Moderation:** pending, flagged and reported listings.
 - **Transactions:** ledger totals, payments (with status checks), bank payments (maker-checker), escrow decisions (maker-checker), holds and timeline.
-- **Disputes, Rentals and Payables.**
+- **Disputes, Rentals and Payables** (service amounts and fee refunds due).
 - **Fees & settings:** drafts, approval with typed confirmations, the document registry and version history.
 - **Reports:** CSV reports and reconciliation.
 
 ## 8. Tests
 
-- **Unit** (`functions/test/realestate.test.ts`): 36 tests covering configuration defaults and validation, fees, commission bands and the sharing split, instalment plans, offer floors, state transitions, partial outcomes and country isolation.
-- **Emulator lifecycle** (`functions/rules-test/realestate.integration.test.ts`): 17 scenarios. They cover:
+- **Unit** (`functions/test/realestate.test.ts`): 42 tests covering configuration defaults and validation, free listing, boost and tick prices, commission bands and the sharing split, instalment plans, offer floors, state transitions, partial outcomes and country isolation.
+- **Emulator lifecycle** (`functions/rules-test/realestate.integration.test.ts`): 33 scenarios. They cover:
   - configuration maker-checker;
   - the same account keeping its car-dealer type;
   - compliance approval;
-  - listing fee and moderation;
+  - free listing and renewal, the 7.59.0 app flow, boosting only when live, listing fees in flight, and moderation;
   - feed and search;
   - viewing that reveals the address;
   - offers and counters;
@@ -180,7 +199,7 @@ The centre has these sections:
   - rental move-in and deposit return;
   - expiry by the scheduler.
 - **Regression:** the full emulator suite (516 tests) and the 708 unit tests pass with Real Estate added.
-- **Android:** screenshot tests RE1 to RE11.
+- **Android:** screenshot tests RE1 to RE11, and `PropertyFreeListingTest` (RE15 to RE17).
 
 See also [MARKET_FEED.md](MARKET_FEED.md) for the combined Cars & Property feed.
 

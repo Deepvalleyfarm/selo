@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import selo.Nachipa01.ui.LocalAppState
 import selo.Nachipa01.ui.components.*
@@ -182,7 +184,8 @@ private fun SellerListings(open: (String) -> Unit) {
     val ls = r["listings"].lm()
     if (ls.isEmpty()) { NoteBox("No properties yet. Tap “Add property” to list land or a building for sale or rent.", Tone.INFO); return }
     ls.forEach { c -> PropertyCard(c, { open("propertySellerListing/${c["id"]}") }) {
-        Column(horizontalAlignment = Alignment.End) { Text("${c["views"].num()} views", fontSize = 11.sp, color = Selo.Mute); Text("${c["offersCount"].num()} offers", fontSize = 11.sp, color = Selo.Mute) } } }
+        Column(horizontalAlignment = Alignment.End) { Text("${c["views"].num()} views", fontSize = 11.sp, color = Selo.Mute); Text("${c["offersCount"].num()} offers", fontSize = 11.sp, color = Selo.Mute) } }
+        if (needsPhotos(c)) PrimaryButton("Add photos", sub = "Buyers can't see this property without photos") { open("propertyEdit/${c["id"]}?photos=1") } }
 }
 
 @Composable
@@ -277,14 +280,14 @@ fun PropertyGrowthScreen(onBack: () -> Unit, open: (String) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit) {
+fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit, atPhotos: Boolean = false) {
     val app = LocalAppState.current
     val scope = rememberCoroutineScope()
     val act = rememberReAct()
     var id by remember { mutableStateOf(idArg.takeIf { it != "new" }) }
     val (loc, locErr, locRetry) = rememberRe("re_locations", mapOf("countryCode" to app.session.value?.countryCode))
     val (mine, _, _) = rememberRe("re_myListings", key = idArg)
-    var step by remember { mutableIntStateOf(1) }
+    var step by remember { mutableIntStateOf(if (atPhotos) 2 else 1) }   // "Add photos" on a draft opens the photo step
     var purpose by remember { mutableStateOf("SALE") }
     var category by remember { mutableStateOf("RESIDENTIAL") }
     val f = remember { mutableStateMapOf<String, String>() }        // simple fields
@@ -294,6 +297,9 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
     val facilities = remember { mutableStateListOf<String>() }
     val photos = remember { mutableStateListOf<String>() }          // storage paths (existing or uploaded)
     val photoUrls = remember { mutableStateMapOf<String, String>() }
+    var photoError by remember { mutableStateOf<String?>(null) }    // why the last upload or save of photos failed
+    var unsent by remember { mutableStateOf<List<Uri>>(emptyList()) } // picked photos that still have to be uploaded
+    var photosSaved by remember { mutableStateOf(false) }
     var videoPath by remember { mutableStateOf<String?>(null) }
     val docs = remember { mutableStateMapOf<String, String>() }
     var acceptOffers by remember { mutableStateOf(false) }; var buyNow by remember { mutableStateOf(true) }; var approximate by remember { mutableStateOf(true) }
@@ -321,12 +327,6 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
         loaded = true }
     val vocab = loc?.get("vocab").mp()
     val fields = vocab["specFields"].mp()[category].lm()
-    val pickPhotos = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
-        val room = 5 - photos.size
-        if (uris.size > room) app.info("Up to 5 photos per property. Added the first $room.")
-        val take = uris.take(room.coerceAtLeast(0)); if (take.isEmpty()) return@rememberLauncherForActivityResult
-        uploading = true
-        scope.launch { runCatching { app.backend.uploadMedia(take) {} }.onSuccess { ps -> ps.forEachIndexed { i, p -> val clean = p.trimStart('/'); photos.add(clean); photoUrls[clean] = take[i].toString() } }.onFailure { app.fail(it.message) }; uploading = false } }
     val pickVideo = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         uploading = true
@@ -355,8 +355,30 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
         put("approximate", if (canPin && gps != null) approximate else true)
         gps?.let { put("gps", mapOf("lat" to it.first, "lng" to it.second)) }
     }
-    fun save(then: (Map<String, Any?>) -> Unit) = act.run("re_listingSave", payload()) { r -> id = r["id"]?.str() ?: id
-        (r["problems"].ls().firstOrNull() ?: r["pinNote"]?.str()?.takeIf { it.isNotBlank() })?.let { app.info(it) }; then(r) }
+    fun save(then: (Map<String, Any?>) -> Unit) = if (uploading) app.info("Your files are still uploading. Try again in a moment.") else act.run("re_listingSave", payload()) { r -> id = r["id"]?.str() ?: id
+        (r["problems"].ls().firstOrNull() ?: r["pinNote"]?.str()?.takeIf { it.isNotBlank() })?.let { app.info(it) }; photosSaved = photos.isNotEmpty(); photoError = null; then(r) }
+    /** Uploads picked photos and saves them to the listing at once, so leaving the page doesn't lose them. Calling it again retries what's left. */
+    fun sendPhotos(uris: List<Uri>) {
+        if (uploading) { app.info("Another upload is still running. Add the photos when it finishes."); return }
+        uploading = true; photoError = null; photosSaved = false; unsent = uris
+        // The app's scope, not the page's: the upload and the save finish even if the seller goes back meanwhile.
+        app.viewModelScope.launch {
+            val sent = if (uris.isEmpty()) Result.success(emptyList()) else runCatching { app.backend.uploadMedia(uris) {} }
+            sent.onSuccess { ps -> ps.forEachIndexed { i, p -> val clean = p.trimStart('/'); photos.add(clean); photoUrls[clean] = uris[i].toString() }; unsent = emptyList()
+                androidx.compose.runtime.snapshotFlow { act.busy }.first { !it }   // a save already on its way carries the older photo list
+                runCatching { app.backend.property("re_listingSave", id?.let { mapOf("id" to it, "photos" to photos.map { p -> mapOf("path" to p) }) } ?: payload()).mp() }
+                    .onSuccess { r -> id = r["id"]?.str() ?: id; photosSaved = true }
+                    .onFailure { photoError = "Your photos are uploaded but not saved yet. ${it.message.orEmpty()}".trim() }
+            }.onFailure { photoError = "Your photos didn't upload. ${it.message.orEmpty()}".trim() }
+            photoError?.let { app.fail(it) }
+            uploading = false
+        }
+    }
+    val pickPhotos = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
+        val room = 5 - photos.size
+        if (uris.size > room) app.info("Up to 5 photos per property. Added the first $room.")
+        val take = uris.take(room.coerceAtLeast(0)); if (take.isEmpty()) return@rememberLauncherForActivityResult
+        sendPhotos(take) }
 
     RePage(if (idArg == "new") "Add property" else "Edit property", "Step $step of 4", { if (step > 1) step-- else onBack() }, steps = step to 4) {
         if (loc == null) { ReLoading(locErr, locRetry); return@RePage }
@@ -410,16 +432,21 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
                 SeloField("Area / neighbourhood (shown to buyers)", f["suburb"] ?: "", { f["suburb"] = it })
                 SeloField("Exact address or plot number (private)", f["exactAddress"] ?: "", { f["exactAddress"] = it }, singleLine = false)
                 PinSection(canPin, gps, approximate, onApproximate = { approximate = it }, onPick = { pinPicker = true }, onClear = { gps = null; approximate = true },
-                    onGetTick = { open("propertySeller/home") }, onHere = { gps = it; approximate = true })
+                    onHere = { gps = it; approximate = true })
                 SeloField("Short description of the area (optional)", f["areaDescription"] ?: "", { f["areaDescription"] = it })
                 H("Photos and video")
                 Sub("Up to 5 genuine photos; the first is the cover. Don't edit out defects. One optional walk-around video.")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     photos.forEachIndexed { i, p -> Box { PropertyImage(photoUrls[p], Modifier.size(96.dp), if (i == 0) "COVER" else "${i + 1}")
-                        IconButton({ photos.removeAt(i) }, Modifier.align(Alignment.TopEnd).size(28.dp)) { Icon(Icons.Outlined.Close, "Remove photo", tint = Color.White) } } }
+                        IconButton({ photos.removeAt(i); photosSaved = false }, Modifier.align(Alignment.TopEnd).size(28.dp)) { Icon(Icons.Outlined.Close, "Remove photo", tint = Color.White) } } }
                     if (photos.size < 5) Box(Modifier.size(96.dp).background(Selo.RedTint, RoundedCornerShape(12.dp)).clickable {
                         pickPhotos.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Outlined.AddAPhoto, null, tint = Selo.Red); Text("${photos.size}/5", color = Selo.Red, fontSize = 12.sp) } }
+                }
+                when {
+                    uploading -> Sub("Uploading and saving…")
+                    photoError != null -> { NoteBox(photoError!!, Tone.WARN); OutlineButton("Try again") { sendPhotos(unsent) } }
+                    photosSaved -> Sub("✓ Photos saved to this listing. You can leave and finish later.")
                 }
                 OutlineButton(if (videoPath != null) "Walk-around video added ✓ · replace" else "Add a walk-around video (optional)") {
                     pickVideo.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.VideoOnly)) }
@@ -452,7 +479,7 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
                 BackNextRow(onBack = { step = 2 }, nextLabel = "Review and publish", loading = act.busy || uploading, nextEnabled = !f["interest"].isNullOrBlank(), whyDisabled = "Choose your interest in the property.",
                     onNext = { save { r -> if (r["problems"].ls().isEmpty()) step = 4 } })
             }
-            else -> PublishStep(id, purpose, category, open)
+            else -> PublishStep(id, purpose, mine?.get("listings").lm()?.firstOrNull { it["id"] == id }?.get("status")?.str(), open)
         }
     }
     if (pinPicker) selo.Nachipa01.ui.components.MapPicker(gps?.let { selo.Nachipa01.data.model.Place("pin", "Property pin", "", it.first, it.second, null, null, null, true) }, null,
@@ -467,7 +494,7 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
  */
 @Composable
 internal fun PinSection(canPin: Boolean, gps: Pair<Double, Double>?, approximate: Boolean, onApproximate: (Boolean) -> Unit, onPick: () -> Unit, onClear: () -> Unit,
-                        onGetTick: () -> Unit, onHere: (Pair<Double, Double>) -> Unit = {}) {
+                        onHere: (Pair<Double, Double>) -> Unit = {}) {
     val app = selo.Nachipa01.ui.LocalAppState.current
     val locator = selo.Nachipa01.ui.components.rememberLocator()
     var locating by remember { mutableStateOf(false) }
@@ -493,34 +520,33 @@ internal fun PinSection(canPin: Boolean, gps: Pair<Double, Double>?, approximate
         if (gps != null) CheckRow(!approximate, { onApproximate(!it) }, "Show the exact pin to buyers (distance, directions and aerial view)")
         if (gps != null && approximate) Sub("Buyers see the approximate area until you switch this on. The pin stays private.")
     } else {
-        NoteBox("Buyers see the approximate area (about 1 km) of your property. With the SeloNaChipa Verified tick you can show the exact pin, and buyers get the distance from them, turn-by-turn directions and an aerial view.", Tone.INFO, Icons.Outlined.Verified)
-        TextButton(onGetTick) { Text("Get the Verified tick", color = Selo.Red, fontWeight = FontWeight.Bold) }
+        NoteBox("Buyers see the approximate area (about 1 km) of your property. The exact address stays private until you confirm a viewing.", Tone.INFO)
     }
 }
 
+/** Statuses a listing can be submitted from (the server decides; anything else only has its changes saved). */
+private val SUBMITTABLE = listOf("DRAFT", "PENDING_PAYMENT", "REJECTED", "EXPIRED")
+
+/** Last step of Add property: listing is free, so there is only a Submit button. Boosting is offered later, on a live listing. */
 @Composable
-private fun PublishStep(id: String?, purpose: String, category: String, open: (String) -> Unit) {
+internal fun PublishStep(id: String?, purpose: String, status: String?, open: (String) -> Unit) {
     val act = rememberReAct()
-    var featured by remember { mutableStateOf(false) }
-    val (fees, err, retry) = rememberRe("re_fees", mapOf("purpose" to purpose, "category" to category, "featured" to featured), key = featured)
-    var submitted by remember { mutableStateOf(false) }
-    var paid by remember { mutableStateOf<String?>(null) }
+    val (info, _, _) = rememberRe("re_fees", mapOf("purpose" to purpose))
+    var done by remember { mutableStateOf<String?>(null) }
     H("Publish")
-    if (fees == null) { ReLoading(err, retry); return }
+    if (status != null && status !in SUBMITTABLE) {
+        NoteBox("Your changes are saved.", Tone.OK); PrimaryButton("Go to my properties") { open("propertySeller/properties") }; return
+    }
     SeloCard {
-        fees["lines"].lm().forEach { l -> Row(Modifier.padding(vertical = 2.dp)) { Text(l["label"].str(), Modifier.weight(1f)); Text(l["amountText"].str(), fontWeight = FontWeight.Bold) } }
-        HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Selo.Line)
-        Row { Text("Total", Modifier.weight(1f), fontWeight = FontWeight.Bold); Text(fees["totalText"].str(), fontWeight = FontWeight.ExtraBold, color = Selo.Red) }
-        Sub("Live for ${fees["listingDays"].num()} days. A commission is charged only if the property sells or lets through SeloNaChipa, as shown in each agreement.")
+        Text("Listing is free", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Selo.Green)
+        Sub("For sellers and agents, for sale or for rent.")
+        info?.get("listingDays")?.num()?.takeIf { it > 0 }?.let { Sub("Live for $it days. You can renew for free.") }
+        Sub("A commission is charged only if the property sells or lets through SeloNaChipa, as shown in each agreement.")
     }
-    CheckRow(featured, { featured = it }, "Feature it for ${fees["featuredDays"].num()} days (shown first in the feed)")
-    NoteBox("After payment a moderator checks the listing (usually within a day) before it goes live.", Tone.INFO)
-    if (paid != null) { NoteBox(paid!!, Tone.OK); PrimaryButton("Go to my properties") { open("propertySeller/properties") }; return }
+    done?.let { NoteBox(it, Tone.OK); PrimaryButton("Go to my properties") { open("propertySeller/properties") }; return }
+    NoteBox("We check the listing before it goes live, usually within a day.", Tone.INFO)
     if (id == null) return
-    MsisdnPay("Pay ${fees["totalText"]} and submit", act.busy) { m ->
-        fun pay() = act.run("re_chargePay", mapOf("listingId" to id, "msisdn" to m, "featured" to featured)) { r -> paid = r["message"]?.str() ?: "Approve the payment on your phone. Your listing goes to review once it's confirmed." }
-        if (submitted) pay() else act.run("re_listingSubmit", mapOf("id" to id)) { submitted = true; pay() }
-    }
+    PrimaryButton("Submit listing", loading = act.busy) { act.run("re_listingSubmit", mapOf("id" to id)) { r -> done = r["message"]?.str()?.takeIf { it.isNotBlank() } ?: "Your listing is submitted." } }
 }
 
 /* ================================================================== manage one listing */
@@ -530,7 +556,7 @@ fun PropertySellerListingScreen(id: String, onBack: () -> Unit, open: (String) -
     val act = rememberReAct()
     var tick by remember { mutableIntStateOf(0) }
     val (r, err, retry) = rememberRe("re_myListings", key = tick)
-    var payFor by remember { mutableStateOf<String?>(null) }
+    var boosting by remember { mutableStateOf(false) }
     RePage("Manage listing", null, onBack) {
         if (r == null) { ReLoading(err, retry); return@RePage }
         val c = r["listings"].lm().firstOrNull { it["id"] == id } ?: run { NoteBox("Listing not found.", Tone.WARN); return@RePage }
@@ -540,12 +566,15 @@ fun PropertySellerListingScreen(id: String, onBack: () -> Unit, open: (String) -
             Sub("${c["views"].num()} views · ${c["saves"].num()} saves · ${c["enquiries"].num()} enquiries · ${c["offersCount"].num()} offers")
             Sub("Documents: ${c["docReview"].mp()["label"].str()}")
             c["raw"].mp()["rejectionReason"]?.str()?.let { NoteBox("Changes needed: $it", Tone.WARN) } }
+        if (needsPhotos(c)) PrimaryButton("Add photos", sub = "Buyers can't see this property without photos") { open("propertyEdit/$id?photos=1") }
         if (st !in listOf("UNDER_OFFER", "RESERVED", "SOLD", "RENTED")) OutlineButton("Edit details, photos and documents") { open("propertyEdit/$id") }
-        if (st in listOf("DRAFT", "PENDING_PAYMENT", "REJECTED")) PrimaryButton("Pay listing fee and submit") { payFor = "fee" }
-        if (st == "ACTIVE") { OutlineButton("Feature it") { payFor = "featured" }; OutlineButton("Pause") { act.run("re_listingStatus", mapOf("id" to id, "action" to "pause"), "Paused.") { tick++ } }
+        if (st in listOf("DRAFT", "PENDING_PAYMENT", "REJECTED")) PrimaryButton("Submit listing", sub = "Listing is free", loading = act.busy) { act.run("re_listingSubmit", mapOf("id" to id)) { tick++ } }
+        if (st == "ACTIVE") { if (c["featured"] == true) Sub("Boosted: shown first on Real Estate home and in the feed.") else OutlineButton("Boost this listing") { boosting = !boosting }
+            if (boosting && c["featured"] != true) BoostPanel(id) { boosting = false; tick++ }
+            OutlineButton("Pause") { act.run("re_listingStatus", mapOf("id" to id, "action" to "pause"), "Paused.") { tick++ } }
             OutlineButton(if (c["purpose"] == "RENT") "Mark as rented elsewhere" else "Mark as sold elsewhere") { act.run("re_listingStatus", mapOf("id" to id, "action" to if (c["purpose"] == "RENT") "rented" else "sold"), "Updated.") { tick++ } } }
         if (st == "PAUSED") OutlineButton("Reactivate") { act.run("re_listingStatus", mapOf("id" to id, "action" to "reactivate"), "Live again.") { tick++ } }
-        if (st in listOf("ACTIVE", "PAUSED", "EXPIRED")) OutlineButton("Renew for another period") { payFor = "renewal" }
+        if (st in listOf("ACTIVE", "PAUSED", "EXPIRED")) OutlineButton("Renew for free") { act.run("re_listingStatus", mapOf("id" to id, "action" to "renew")) { tick++ } }
         if (st !in listOf("ARCHIVED", "SUSPENDED") && c["photoCount"].num() > 0) SeloCard(Modifier.clickable { open("adstudio/property:$id") }) {
             Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Movie, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) { Text("Video ad · Selo AI Studio", fontWeight = FontWeight.Bold)
@@ -553,11 +582,20 @@ fun PropertySellerListingScreen(id: String, onBack: () -> Unit, open: (String) -
                 Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute) } }
         OutlineButton("Offers on this property") { open("propertySeller/offers") }
         if (st in listOf("DRAFT", "ACTIVE", "PAUSED", "SOLD", "RENTED", "EXPIRED", "REJECTED", "PENDING_PAYMENT")) TextButton({ act.run("re_listingStatus", mapOf("id" to id, "action" to "archive"), "Archived.") { onBack() } }) { Text("Archive", color = Selo.Mute) }
-        payFor?.let { what -> SeloCard {
-            SectionLabel(when (what) { "featured" -> "Feature this listing"; "renewal" -> "Renew this listing"; else -> "Listing fee" })
-            MsisdnPay("Pay", act.busy) { m ->
-                val data = mapOf("listingId" to id, "msisdn" to m, "featured" to (what == "featured"), "renewal" to (what == "renewal"))
-                if (what == "fee" && st != "PENDING_PAYMENT") act.run("re_listingSubmit", mapOf("id" to id)) { act.run("re_chargePay", data) { payFor = null; tick++ } }
-                else act.run("re_chargePay", data) { payFor = null; tick++ } } } }
+    }
+}
+
+/** Optional paid boost, only for a live listing (the server refuses any other). */
+@Composable
+private fun BoostPanel(id: String, done: () -> Unit) {
+    val act = rememberReAct()
+    val (fees, err, retry) = rememberRe("re_fees")
+    val boost = fees?.get("boost").mp()
+    SeloCard {
+        SectionLabel("Boost this listing")
+        if (boost["amountText"] == null) { ReLoading(err, retry); return@SeloCard }
+        Text("${boost["amountText"].str()} for ${boost["days"].num()} days", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+        Sub("Optional. Your listing is shown first on Real Estate home and in the feed, marked Featured.")
+        MsisdnPay("Pay ${boost["amountText"].str()} to boost", act.busy) { m -> act.run("re_chargePay", mapOf("listingId" to id, "boost" to true, "msisdn" to m)) { done() } }
     }
 }

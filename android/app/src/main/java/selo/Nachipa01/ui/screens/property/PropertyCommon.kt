@@ -44,9 +44,9 @@ internal val TXN_LABEL = mapOf("AGREED" to "Agreed", "RESERVED" to "Reserved", "
     "PARTLY_REFUNDED" to "Partly refunded", "ACTIVE_TENANCY" to "Tenancy active", "ENDED" to "Tenancy ended")
 internal fun txnTone(s: String) = when (s) { "SETTLED", "ENDED", "ACTIVE_TENANCY" -> Tone.OK; "DISPUTED" -> Tone.WARN; "CANCELLED", "REFUNDED" -> Tone.GREY
     "FULLY_PAID", "COMPLETION_PENDING", "BUYER_CONFIRMED", "RELEASE_ELIGIBLE" -> Tone.FUND; else -> Tone.BRAND }
-internal val LISTING_LABEL = mapOf("DRAFT" to "Draft", "PENDING_PAYMENT" to "Pay listing fee", "PENDING_REVIEW" to "In review", "ACTIVE" to "Live", "UNDER_OFFER" to "Under offer", "RESERVED" to "Reserved",
+internal val LISTING_LABEL = mapOf("DRAFT" to "Draft", "PENDING_PAYMENT" to "Ready to submit", "PENDING_REVIEW" to "In review", "ACTIVE" to "Live", "UNDER_OFFER" to "Under offer", "RESERVED" to "Reserved",
     "SOLD" to "Sold", "RENTED" to "Rented", "PAUSED" to "Paused", "EXPIRED" to "Expired", "REJECTED" to "Changes needed", "SUSPENDED" to "Suspended", "ARCHIVED" to "Archived")
-internal fun listingTone(s: String) = when (s) { "ACTIVE" -> Tone.OK; "PENDING_PAYMENT", "REJECTED", "SUSPENDED", "EXPIRED" -> Tone.WARN; "UNDER_OFFER", "RESERVED" -> Tone.FUND; "SOLD", "RENTED" -> Tone.INFO; else -> Tone.GREY }
+internal fun listingTone(s: String) = when (s) { "ACTIVE" -> Tone.OK; "PENDING_PAYMENT" -> Tone.INFO; "REJECTED", "SUSPENDED", "EXPIRED" -> Tone.WARN; "UNDER_OFFER", "RESERVED" -> Tone.FUND; "SOLD", "RENTED" -> Tone.INFO; else -> Tone.GREY }
 
 /** Loads one re_* callable and re-runs it when [key] changes. */
 @Composable
@@ -89,7 +89,7 @@ internal fun RePage(title: String, sub: String? = null, onBack: () -> Unit, trai
 
 @Composable
 internal fun PropertyImage(url: String?, modifier: Modifier, label: String? = null) = Box(modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF2E3A2F)), contentAlignment = Alignment.Center) {
-    if (!url.isNullOrBlank()) selo.Nachipa01.ui.components.ProductImage(url, label ?: "Property photo", Modifier.fillMaxSize())
+    if (!url.isNullOrBlank()) selo.Nachipa01.ui.components.ProductImage(url, label ?: "Property photo", Modifier.fillMaxSize()) { retry -> selo.Nachipa01.ui.components.PhotoFailed(retry, compact = true) }
     else Icon(Icons.Outlined.HomeWork, null, tint = Color.White.copy(alpha = .5f), modifier = Modifier.size(42.dp))
     if (label != null) Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
         modifier = Modifier.align(Alignment.TopStart).padding(8.dp).background(Color.Black.copy(alpha = .55f), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
@@ -124,6 +124,9 @@ internal fun PropertyCard(c: Map<String, Any?>, onClick: () -> Unit, trailing: (
         trailing?.invoke()
     }
 }
+
+/** A listing that isn't published yet and has no photos: buyers would see an empty box, so the seller is asked for them. */
+internal fun needsPhotos(c: Map<String, Any?>) = c["photoCount"].num() == 0L && c["status"].str() in listOf("DRAFT", "PENDING_PAYMENT", "REJECTED")
 
 /** Escrow progress: the eight steps of a protected transaction, with the current one highlighted. */
 @Composable

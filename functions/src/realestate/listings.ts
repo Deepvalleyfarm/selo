@@ -18,7 +18,9 @@ import {
   SPEC_FIELDS, TENURES, areaBreakdown, areaText, affordability, belowAsking, cleanSpecs, countryCfg, fraudSignals, honestyProblems, investment, km, matches, parseQuery, serviceProblems,
   sizeM2, templateDescription, verifiedTick, isLatLng, pinState, type LatLng, type Category, type Filters, type Purpose, type SearchDoc, type Service,
 } from "./core";
-import { R, card, countryOn, publicPin, currencyFor, docStatus, idOf, interestLabel, money, now, publicUrl, reConfig, sellerPublic, servicesView, shortName, text, txnSummary } from "./store";
+import { withCover } from "../media/publicUrl";
+import { R, card, countryOn, cover, photosOf, videoOf, publicPin, currencyFor, docStatus, idOf, interestLabel, money, now, publicUrl, reConfig, sellerPublic, servicesView, shortName, text, txnSummary } from "./store";
+import { renewListing, submitListing } from "./publish";
 
 const ownsUpload = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`listing-uploads/${uid}/`);
 const ownsKyc = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`kyc/${uid}/`);
@@ -31,7 +33,7 @@ function prevPrice(l: any): number | null {
   return p && l.priceMinor && p > l.priceMinor ? p : null;
 }
 
-async function sellerFor(uid: string) {
+export async function sellerFor(uid: string) {
   const s = (await R.seller(uid).get()).data();
   if (!s) throw new HttpsError("failed-precondition", "Set up your Real Estate seller profile first (Seller profile → Real Estate).");
   if (["SUSPENDED", "RESTRICTED"].includes(s.status)) throw new HttpsError("permission-denied", "Your real estate profile is suspended.");
@@ -134,7 +136,7 @@ export const re_listingSave = onCall(async (req) => {
     if (locked) throw new HttpsError("failed-precondition", "Photos can't be replaced while a transaction is active.");
     const bucket = getStorage().bucket();
     // Earlier saves may have stored photos under a literal "media.photos" key (see nestDots below): read both.
-    const curPhotos: any[] = (cur?.media?.photos?.length ? cur.media.photos : cur?.["media.photos"]) ?? [];
+    const curPhotos: any[] = photosOf(cur);
     const existing = new Map<string, any>();
     curPhotos.forEach((m: any) => { existing.set(m.path, m); if (m.src) existing.set(m.src, m); });
     const photos: { path: string; src?: string; md5: string | null; visualisation: boolean }[] = [];
@@ -230,37 +232,18 @@ export function nestDots(o: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-/** Checks before paying the listing fee: required details, photos, location and the seller's approval. */
+/** Submit for free: checks the details, photos, location and the seller's approval, then review (or live where allowed). */
 export const re_listingSubmit = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER");
-  const id = idOf(req.data?.id, "listing");
-  const s = await sellerFor(uid);
-  const l = (await R.listing(id).get()).data();
-  if (!l || l.sellerUid !== uid) throw new HttpsError("not-found", "Listing not found.");
-  if (s.status !== "APPROVED") throw new HttpsError("failed-precondition", s.status === "PENDING" ? "You can draft listings while compliance reviews your profile; you can publish once you're approved." : "Your seller account must be approved before you publish.");
-  const p: string[] = [];
-  if (!l.title || l.title.length < 8) p.push("Add a title.");
-  if (!(l.priceMinor > 0)) p.push("Enter the price.");
-  if (!(l.media?.photos ?? l["media.photos"] ?? []).length) p.push("Add at least one photo.");
-  if (!l.town) p.push("Add the town or city.");
-  if (!(await R.listingPrivate(id).get()).get("gps")) p.push("Set the property's location on the map (drop a pin, or tap \"I'm at the property\").");
-  if (!l.description || l.description.length < 40) p.push("Write a description (or use the assistant and approve it).");
-  if (!l.interest) p.push("Say what your interest in the property is.");
-  const sp = cleanSpecs(l.category, l.specs ?? {});
-  p.push(...sp.problems);
-  if (["AGENT_MANDATE", "REPRESENTATIVE", "MANAGER"].includes(l.interest) && !(l.docKeys ?? []).includes("mandate")) p.push("Upload your authority to market this property.");
-  if (l.purpose === "RENT" && !l.rent) p.push("Add the rental terms.");
-  if (p.length) throw new HttpsError("failed-precondition", p.join(" "));
-  await R.listing(id).update({ status: l.status === "DRAFT" || l.status === "REJECTED" ? "PENDING_PAYMENT" : l.status, updatedAtMs: now() });
-  await scanListing(id).catch((e) => logger.warn("re scan", String(e)));
-  return { ok: true, next: "PAY" };
+  return { ...(await submitListing(idOf(req.data?.id, "listing"), uid)), next: "DONE" };
 });
 
-/** Pause, reactivate, mark sold or rented (off-platform), archive, change availability. Never during an active transaction. */
+/** Pause, reactivate, renew (free), mark sold or rented (off-platform), archive, change availability. Never during an active transaction. */
 export const re_listingStatus = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER");
   const id = idOf(req.data?.id, "listing");
   const action = String(req.data?.action ?? "");
+  if (action === "renew") return renewListing(id, uid);
   const out = await db.runTransaction(async (tx) => {
     const s = await tx.get(R.listing(id));
     const l = s.data();
@@ -280,6 +263,9 @@ export const re_listingStatus = onCall(async (req) => {
   return { status: out };
 });
 
+/** A listing left waiting for the old listing fee is simply not submitted yet. Apps up to 7.59.0 would label it as owing a fee, so it's sent as a draft; submitting works the same. */
+const sellerStatus = (st: string) => (st === "PENDING_PAYMENT" ? "DRAFT" : st);
+
 /** The seller's own listings with private fields. */
 export const re_myListings = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER");
@@ -288,7 +274,7 @@ export const re_myListings = onCall(async (req) => {
   const s = sd.data();
   // The exact map pin (distance, directions, aerial view for buyers) is for verified sellers.
   const canPin = !!s && verifiedTick(String(s.status ?? ""), s.subscription, countryCfg(cfg, String(s.countryCode ?? "ZM")).verified.graceDays).tick;
-  return { canPin, listings: ls.docs.map((d, i) => ({ ...card(d.id, d.data()), raw: { ...d.data(), id: d.id }, private: privs[i].data() ?? {}, flags: (d.get("flags") ?? []).length,
+  return { canPin, listings: ls.docs.map((d, i) => ({ ...card(d.id, d.data()), status: sellerStatus(d.get("status")), raw: { ...d.data(), media: { ...(d.get("media") ?? {}), photos: photosOf(d.data()), videoPath: videoOf(d.data()) }, id: d.id }, private: privs[i].data() ?? {}, flags: (d.get("flags") ?? []).length,
     expiresAtMs: d.get("expiresAtMs") ?? null, docReview: docStatus(d.data()), offersCount: d.get("offersCount") ?? 0, enquiries: d.get("enquiries") ?? 0 })) };
 });
 
@@ -521,8 +507,8 @@ export const re_listing = onCall(async (req) => {
     ...card(id, l, from), description: l.description ?? "", descriptionAiWritten: l.ai?.source === "AI", specs, areaDescription: l.areaDescription ?? null,
     approximate: l.approximate !== false, exactAddress: entitled ? priv.get("exactAddress") ?? null : null, exactGps: entitled ? priv.get("gps") ?? null : null,
     rent: l.rent ?? null, availableFromMs: l.availableFromMs ?? null, interest: interestLabel(l.interest), tenure: l.tenure ?? l.specs?.tenure ?? null,
-    media: { photos: (l.media?.photos ?? []).map((p: any, i: number) => ({ url: publicUrl(p.path), label: p.visualisation ? "Visualisation (AI staging)" : `${i + 1} / ${(l.media?.photos ?? []).length}`, visualisation: p.visualisation === true })),
-      video: l.media?.videoPath ? { url: publicUrl(l.media.videoPath), label: "Walk-around video" } : null,
+    media: { photos: photosOf(l).map((p, i) => ({ url: publicUrl(p.path), label: p.visualisation ? "Visualisation (AI staging)" : `${i + 1} / ${photosOf(l).length}`, visualisation: p.visualisation === true })),
+      video: videoOf(l) ? { url: publicUrl(videoOf(l)), label: "Walk-around video" } : null,
       promo: l.media?.promo?.videoPath ? { url: publicUrl(l.media.promo.videoPath), poster: l.media.promo.posterPath ? publicUrl(l.media.promo.posterPath) : null,
         label: "Seller's video ad (made with Selo AI Studio from the listing photos)" } : null },
     previousPriceMinor: prevPrice(l), rawSpecs: owner ? l.specs ?? {} : undefined,
@@ -732,7 +718,7 @@ export const re_message = onCall(async (req) => {
     const u = await userOf(uid);
     const ref = R.thread(id);
     if (!(await ref.get()).exists) {
-      await ref.set({ listingId: lid, listingTitle: l.title, buyerUid: uid, sellerUid: l.sellerUid, buyerName: shortName(u.fullName), sellerName: l.sellerName, coverUrl: publicUrl(l.media?.photos?.[0]?.path),
+      await ref.set({ listingId: lid, listingTitle: l.title, buyerUid: uid, sellerUid: l.sellerUid, buyerName: shortName(u.fullName), sellerName: l.sellerName, coverUrl: cover(l),
         unreadBuyer: 0, unreadSeller: 0, createdAtMs: now(), updatedAtMs: now() });
       await R.listing(lid).update({ enquiries: FieldValue.increment(1) });
     }
@@ -760,13 +746,13 @@ export const re_thread = onCall(async (req) => {
   const as = t.buyerUid === uid ? "BUYER" : "SELLER";
   const msgs = await s.ref.collection("messages").orderBy("atMs", "asc").limit(300).get();
   await s.ref.update(as === "BUYER" ? { unreadBuyer: 0 } : { unreadSeller: 0 }).catch(() => undefined);
-  return { thread: { id, ...t }, as, messages: msgs.docs.map((m) => ({ id: m.id, ...m.data() })) };
+  return { thread: { id, ...withCover(t) }, as, messages: msgs.docs.map((m) => ({ id: m.id, ...m.data() })) };
 });
 export const re_threads = onCall(async (req) => {
   const { uid } = requireUser(req);
   const as = req.data?.as === "SELLER" ? "sellerUid" : "buyerUid";
   const q = await R.threads().where(as, "==", uid).orderBy("updatedAtMs", "desc").limit(100).get();
-  return { threads: q.docs.map((d) => ({ id: d.id, ...d.data() })) };
+  return { threads: q.docs.map((d) => ({ id: d.id, ...withCover(d.data()) })) };
 });
 
 void createHash; void belowAsking; void km; void money;

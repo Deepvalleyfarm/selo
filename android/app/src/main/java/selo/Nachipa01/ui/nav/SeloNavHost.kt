@@ -264,7 +264,9 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("propertySellerPublic/{uid}") { e -> selo.Nachipa01.ui.screens.property.PropertySellerPublicScreen(e.arguments?.getString("uid") ?: "", back, go) }
         composable("propertySetup") { selo.Nachipa01.ui.screens.property.PropertySellerSetupScreen(back, go) }
         composable("propertySeller/{tab}") { e -> selo.Nachipa01.ui.screens.property.PropertySellerScreen(e.arguments?.getString("tab") ?: "home", back, go) }
-        composable("propertyEdit/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertyEditScreen(e.arguments?.getString("id") ?: "new", back) { r -> nav.navigate(r) { popUpTo("propertyEdit/{id}") { inclusive = true } } } }
+        composable("propertyEdit/{id}?photos={photos}", arguments = listOf(androidx.navigation.navArgument("photos") { defaultValue = "0" })) { e ->
+            selo.Nachipa01.ui.screens.property.PropertyEditScreen(e.arguments?.getString("id") ?: "new", back, { r ->
+                nav.navigate(r) { popUpTo("propertyEdit/{id}?photos={photos}") { inclusive = true } } }, atPhotos = e.arguments?.getString("photos") == "1") }
         composable("propertySellerListing/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertySellerListingScreen(e.arguments?.getString("id") ?: "", back, go) }
         composable("propertyGrowth") { selo.Nachipa01.ui.screens.property.PropertyGrowthScreen(back, go) }
         composable("riderTrips") { selo.Nachipa01.ui.screens.trips.RiderTripsScreen { nav.popBackStack() } }
