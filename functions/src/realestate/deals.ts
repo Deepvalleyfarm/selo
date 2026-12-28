@@ -29,7 +29,8 @@ import {
   moveInCharges, offerProblems, planProblems, releaseProblems, rentalCommission, saleCommission, settleSale, txnLimit,
   type CountryRe, type Part, type Service, type TxnStatus,
 } from "./core";
-import { R, countryOn, idOf, money, newTxnId, now, publicUrl, reConfig, shortName, text, timeline, txnSummary } from "./store";
+import { withCover } from "../media/publicUrl";
+import { R, countryOn, cover, idOf, money, newTxnId, now, reConfig, shortName, text, timeline, txnSummary } from "./store";
 import { PAY } from "./seller";
 
 const DAY = 86_400_000;
@@ -120,7 +121,7 @@ export const re_offer = onCall(async (req) => {
   const terms = { amountMinor: amount, plan, validityHours: hours, completionByMs, conditions: text(d.conditions, 600), serviceIds: services.map((s) => s.id), note: text(d.note, 300) };
   const ref = R.offers().doc();
   await db.runTransaction(async (tx) => {
-    tx.create(ref, { listingId: id, listingTitle: l.title, coverUrl: publicUrl(l.media?.photos?.[0]?.path), sellerUid: l.sellerUid, sellerName: l.sellerName, buyerUid: uid,
+    tx.create(ref, { listingId: id, listingTitle: l.title, coverUrl: cover(l), sellerUid: l.sellerUid, sellerName: l.sellerName, buyerUid: uid,
       buyerName: shortName(u.fullName), countryCode: l.countryCode, currency: l.currency, askingMinor: l.priceMinor, ...terms, by: "BUYER", status: "OPEN", round: 1,
       expiresAtMs: now() + hours * 3_600_000, createdAtMs: now(), updatedAtMs: now(), history: [{ by: "BUYER", ...terms, atMs: now(), action: "OFFER" }] });
     tx.update(R.listing(id), { offersCount: FieldValue.increment(1), enquiries: FieldValue.increment(1) });
@@ -194,7 +195,7 @@ export const re_buyNow = onCall(async (req) => {
   const u = await userOf(uid);
   const terms = { amountMinor: l.priceMinor, plan, validityHours: 1, completionByMs, conditions: "", serviceIds: services.map((s) => s.id), note: "Buy now at the asking price" };
   const ref = R.offers().doc();
-  await ref.set({ listingId: id, listingTitle: l.title, coverUrl: publicUrl(l.media?.photos?.[0]?.path), sellerUid: l.sellerUid, sellerName: l.sellerName, buyerUid: uid,
+  await ref.set({ listingId: id, listingTitle: l.title, coverUrl: cover(l), sellerUid: l.sellerUid, sellerName: l.sellerName, buyerUid: uid,
     buyerName: shortName(u.fullName), countryCode: l.countryCode, currency: l.currency, askingMinor: l.priceMinor, ...terms, by: "BUYER", status: "OPEN", round: 1, buyNow: true,
     expiresAtMs: now() + 3_600_000, createdAtMs: now(), updatedAtMs: now(), history: [{ by: "BUYER", ...terms, atMs: now(), action: "BUY_NOW" }] });
   const txnId = await acceptOffer(ref.id, "buy_now", {});
@@ -224,7 +225,7 @@ async function acceptOffer(oid: string, by: string, d: any): Promise<string> {
     const resFee = Math.max(0, Math.min(o.plan[0].amountMinor, Math.round(Number(d.reservationFeeMinor ?? o.plan[0].amountMinor))));
     const resDays = Math.max(1, Math.min(c.reservationMaxDays, Math.round(Number(d.reservationDays ?? 14))));
     const t = {
-      id: txnId, number: txnId, kind: "SALE", listingId: o.listingId, listingTitle: l.title, coverUrl: publicUrl(l.media?.photos?.[0]?.path), offerId: oid,
+      id: txnId, number: txnId, kind: "SALE", listingId: o.listingId, listingTitle: l.title, coverUrl: cover(l), offerId: oid,
       sellerUid: o.sellerUid, sellerName: l.sellerName, buyerUid: o.buyerUid, buyerName: o.buyerName, buyerMsisdn: bu.get("msisdn") ?? null,
       countryCode: l.countryCode, currency: l.currency, priceMinor: o.amountMinor, askingMinor: l.priceMinor, plan: o.plan, receivedMinor: 0,
       services, servicesMinor, servicesReceivedMinor: 0, completionByMs: o.completionByMs ?? null, conditions: o.conditions ?? "",
@@ -791,7 +792,7 @@ export const re_applicationRespond = onCall(async (req) => {
     const rent = l.priceMinor, deposit = l.rent?.depositMinor ?? 0, adv = l.rent?.advanceMonths ?? 0;
     const mi = moveInCharges(rent, deposit, adv);
     const plan = buildPlan(mi.totalMinor, [100], [now()]);
-    const t = { id: txnId, number: txnId, kind: "RENTAL", listingId: a.listingId, listingTitle: l.title, coverUrl: publicUrl(l.media?.photos?.[0]?.path), applicationId: id,
+    const t = { id: txnId, number: txnId, kind: "RENTAL", listingId: a.listingId, listingTitle: l.title, coverUrl: cover(l), applicationId: id,
       sellerUid: uid, sellerName: l.sellerName, buyerUid: a.uid, buyerName: a.name, buyerMsisdn: bu.get("msisdn") ?? null, countryCode: l.countryCode, currency: l.currency,
       priceMinor: mi.totalMinor, plan, receivedMinor: 0, moveInLines: mi.lines, rentMinor: rent, depositMinor: deposit, advanceMonths: adv, months: a.months, moveInMs: a.moveInMs,
       services: [], servicesMinor: 0, servicesReceivedMinor: 0, reservation: { feeMinor: 0, days: 0, forfeit: false, untilMs: null },
@@ -895,7 +896,7 @@ export const re_orderServices = onCall(async (req) => {
   const u = await userOf(uid);
   const txnId = newTxnId();
   const total = services.reduce((a, s) => a + s.priceMinor, 0);
-  const t = { id: txnId, number: txnId, kind: "SERVICE", listingId: id, listingTitle: l.title, coverUrl: publicUrl(l.media?.photos?.[0]?.path), sellerUid: l.sellerUid, sellerName: l.sellerName,
+  const t = { id: txnId, number: txnId, kind: "SERVICE", listingId: id, listingTitle: l.title, coverUrl: cover(l), sellerUid: l.sellerUid, sellerName: l.sellerName,
     buyerUid: uid, buyerName: shortName(u.fullName), buyerMsisdn: u.msisdn ?? null, countryCode: l.countryCode, currency: l.currency, priceMinor: 0, plan: [], receivedMinor: 0,
     services, servicesMinor: total, servicesReceivedMinor: 0, reservation: { feeMinor: 0, days: 0, forfeit: false, untilMs: null },
     commission: { pct: 0, fixedMinor: 0, growthPartnerPct: 0, buyerReferrerPct: 0, servicePct: c.commission.servicePct },
@@ -948,7 +949,7 @@ export const re_offers = onCall(async (req) => {
 });
 function offerView(id: string, o: any, me: "SELLER" | "BUYER") {
   const m = (v: number) => money(v, o.currency);
-  return { id, ...o, amountText: m(o.amountMinor), askingText: m(o.askingMinor), belowAskingPct: o.askingMinor ? Math.round(((o.askingMinor - o.amountMinor) / o.askingMinor) * 100) : 0,
+  return { id, ...withCover(o), amountText: m(o.amountMinor), askingText: m(o.askingMinor), belowAskingPct: o.askingMinor ? Math.round(((o.askingMinor - o.amountMinor) / o.askingMinor) * 100) : 0,
     planText: (o.plan as Part[]).map((p) => `${p.pct}%`).join(" / "), myTurn: o.status === "OPEN" && o.by !== me, msLeft: o.status === "OPEN" ? Math.max(0, o.expiresAtMs - now()) : 0,
     history: (o.history ?? []).map((h: any) => ({ ...h, amountText: h.amountMinor ? m(h.amountMinor) : null })) };
 }
@@ -992,7 +993,7 @@ export const re_txn = onCall(async (req) => {
   if (PAYABLE.includes(t.status)) actions.push("CANCEL");
   if (HOLDING.includes(t.status) && !t.disputeOpen) actions.push("REPORT_PROBLEM");
   return {
-    txn: { ...txnSummary(id, t), raw: { ...t, buyerMsisdn: undefined, walletMsisdn: undefined }, help: TXN_HELP[t.status as TxnStatus], me },
+    txn: { ...txnSummary(id, t), raw: { ...withCover(t), buyerMsisdn: undefined, walletMsisdn: undefined }, help: TXN_HELP[t.status as TxnStatus], me },
     held: { propertyMinor: t.receivedMinor ?? 0, servicesMinor: t.servicesReceivedMinor ?? 0, depositMinor: t.depositHeldMinor ?? 0, text: m((t.receivedMinor ?? 0) + (t.servicesReceivedMinor ?? 0) + (t.depositHeldMinor ?? 0)),
       with: t.escrow?.partnerName ? `Held with ${t.escrow.partnerName} under SeloNaChipa's escrow arrangement` : "Held in Selo Escrow" },
     schedule: sched ? { ...sched, schedule: sched.schedule.map((p) => ({ ...p, amountText: m(p.amountMinor), paidText: m(p.paidMinor) })), balanceText: m(sched.balanceMinor) } : null,
@@ -1039,7 +1040,7 @@ export const re_sellerDashboard = onCall(async (req) => {
   viewings.docs.forEach((v) => attention.push({ kind: "VIEWING", text: `${v.get("buyerName")} wants to view ${v.get("listingTitle")}`, link: "selo://property/seller/viewings" }));
   apps.docs.forEach((a) => attention.push({ kind: "APPLICATION", text: `Rental application from ${a.get("name")} for ${a.get("listingTitle")}`, link: "selo://property/seller/rentals" }));
   ls.docs.filter((d) => d.get("status") === "ACTIVE" && (d.get("expiresAtMs") ?? Infinity) - now() < 7 * DAY).forEach((d) => attention.push({ kind: "EXPIRING", text: `${d.get("title")} expires soon — renew`, link: `selo://property/listing/${d.id}` }));
-  ls.docs.filter((d) => d.get("status") === "PENDING_PAYMENT").forEach((d) => attention.push({ kind: "PAY", text: `${d.get("title")} is waiting for its listing fee`, link: `selo://property/listing/${d.id}` }));
+  ls.docs.filter((d) => d.get("status") === "PENDING_PAYMENT").forEach((d) => attention.push({ kind: "SUBMIT", text: `${d.get("title")} is ready to submit — listing is free`, link: `selo://property/listing/${d.id}` }));
   const by = (st: string[]) => ls.docs.filter((d) => st.includes(d.get("status"))).length;
   const { sellerBadges } = await import("./store");
   return { setUp: true, status: sd.status, badges: sellerBadges(sd, cfg), countryCode: sd.countryCode, currency,
@@ -1073,7 +1074,7 @@ export const scheduled_realestate = onSchedule({ schedule: "every 15 minutes", s
 
 export async function reTick(t = now()) {
   const out = { offersExpired: 0, unpaidCancelled: 0, reservationsLapsed: 0, overdue: 0, reminders: 0, paymentsChecked: 0, paymentsTimedOut: 0, chargesChecked: 0,
-    listingsExpired: 0, subscriptionsExpired: 0, subscriptionReminders: 0, releaseReviewed: 0, escalated: 0 };
+    listingsReleased: 0, listingsReturned: 0, listingsExpired: 0, subscriptionsExpired: 0, subscriptionReminders: 0, releaseReviewed: 0, escalated: 0 };
   const cfg = await reConfig(true);
   // Offers past their validity.
   const offers = await R.offers().where("status", "==", "OPEN").where("expiresAtMs", "<", t).limit(300).get();
@@ -1133,7 +1134,7 @@ export async function reTick(t = now()) {
       out.paymentsTimedOut++;
     }
   }
-  // Listing-fee / featured / verified charges awaiting the provider.
+  // Boost and verified-tick charges (and any listing fee from before listing was free) awaiting the provider.
   const charges = await R.charges().where("status", "==", "PENDING").limit(200).get();
   for (const ch of charges.docs) {
     const ref = ch.get("pendingRef");
@@ -1143,7 +1144,10 @@ export async function reTick(t = now()) {
     if (st && (isSuccessful(st.status) || isFailed(st.status))) { await (await import("./seller")).onChargePayment(ref, isSuccessful(st.status), st.status); continue; }
     if (t - (ch.get("updatedAtMs") ?? t) > 2 * 3_600_000) await ch.ref.update({ status: "FAILED", pendingRef: null, failure: "timeout", updatedAtMs: t });
   }
-  // Listings past their paid period.
+  // Listings that were waiting for a listing fee when listing became free: into review, once each.
+  const freed = await (await import("./publish")).releaseUnpaidListings();
+  out.listingsReleased = freed.released; out.listingsReturned = freed.returned;
+  // Listings past their period.
   const exp = await R.listings().where("status", "in", ["ACTIVE", "PAUSED"]).where("expiresAtMs", "<", t).limit(300).get();
   for (const d of exp.docs) {
     if (d.get("activeTxnId")) continue;

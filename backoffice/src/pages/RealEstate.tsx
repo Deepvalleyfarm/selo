@@ -83,7 +83,7 @@ function Overview({ go }: { go: (s: Sub) => void }) {
       <Kpi label="Open disputes" value={d.openDisputes} tone={d.openDisputes ? "wn" : undefined} />
       <Kpi label="Decisions awaiting 2nd approval" value={d.awaitingApproval} tone={d.awaitingApproval ? "wn" : undefined} />
       <Kpi label="Config drafts awaiting approval" value={d.configDraftsPending} />
-      <Kpi label="Service payables owed" value={d.payablesOwed} />
+      <Kpi label="Payables and refunds owed" value={d.payablesOwed} />
     </div>
     <div className="row">
       <button className="btn sm out" onClick={() => go("Sellers")}>Verify sellers</button><button className="btn sm out" onClick={() => go("Moderation")}>Moderate listings</button>
@@ -238,7 +238,8 @@ function Moderation() {
       <div className="row"><S s={open.listing.status} /><Pill tone="grey">{open.card.categoryLabel}</Pill><Pill tone="grey">{open.card.priceText}</Pill><Pill tone={open.docStatus.reviewed ? "ok" : "grey"}>{open.docStatus.label}</Pill>
         <Pill tone={open.card.pinned ? "info" : "grey"}>{open.card.pinned ? "Exact map pin (verified seller)" : open.card.gps ? "Approximate area on the map" : "No map location"}</Pill>
         {open.card.gps && <a className="btn sm out" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${open.card.gps.lat}&mlon=${open.card.gps.lng}#map=${open.card.pinned ? 18 : 14}/${open.card.gps.lat}/${open.card.gps.lng}`}>View on map</a>}</div>
-      <div className="row">{(open.card.photos ?? []).map((u: string, i: number) => <a key={i} href={u} target="_blank" rel="noreferrer"><img src={u} alt={`Photo ${i + 1}`} style={{ width: 120, height: 90, objectFit: "contain", background: "#f4f4f6", borderRadius: 8 }} /></a>)}
+      <div className="row">{(open.card.photos ?? []).map((u: string | null, i: number) => <ListingPhoto key={u ?? i} url={u} n={i + 1} />)}
+        {!(open.card.photos ?? []).length && <div className="banner err">No photos on this listing. Send it back so the seller can add them.</div>}
         {open.card.videoUrl && <a className="btn sm out" href={open.card.videoUrl} target="_blank" rel="noreferrer">Walk-around video</a>}</div>
       <p style={{ whiteSpace: "pre-wrap" }}>{open.listing.description}</p>
       {(open.listing.flags ?? []).length > 0 && <div className="banner err">Automatic checks: {(open.listing.flags ?? []).map((f: any) => `${words(f.type ?? f)}${f.detail ? ` (${f.detail})` : ""}`).join(" · ")}</div>}
@@ -248,6 +249,14 @@ function Moderation() {
       <Table<any> rows={open.reports ?? []} empty="No reports." cols={[{ h: "Reason", r: (r) => words(r.reason) }, { h: "Note", r: (r) => r.note || "—" }, { h: "Status", r: (r) => <S s={r.status} /> }]} />
     </Panel>}
   </>;
+}
+
+/** A listing photo in review. One that can't load says so (never a blank box) and can be tried again. */
+function ListingPhoto({ url, n }: { url: string | null; n: number }) {
+  const [failed, setFailed] = useState(!url);
+  const box = { width: 120, height: 90, objectFit: "contain" as const, background: "#f4f4f6", borderRadius: 8 };
+  if (failed || !url) return <button type="button" className="btn sm out" style={{ ...box, whiteSpace: "normal" }} disabled={!url} onClick={() => setFailed(false)}>Photo {n} didn't load{url ? ". Retry" : ""}</button>;
+  return <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={`Photo ${n}`} onError={() => setFailed(true)} style={box} /></a>;
 }
 
 /* ------------------------------------------------------------------ transactions, escrow decisions, bank payments */
@@ -385,10 +394,10 @@ function Payables() {
   if (!d) return <div className="empty">Loading…</div>;
   return <>
     <Msg />
-    <Panel title="Third-party service payables" right={<select value={st} onChange={(e) => setSt(e.target.value)}>{["OWED", "PAID"].map((s) => <option key={s} value={s}>{words(s)}</option>)}</select>}>
+    <Panel title="Service payables and fee refunds due" right={<select value={st} onChange={(e) => setSt(e.target.value)}>{["OWED", "PAID"].map((s) => <option key={s} value={s}>{words(s)}</option>)}</select>}>
       {d.error && <div className="banner err">Finance only.</div>}
       <Table<any> rows={d.payables ?? []} empty="Nothing owed." cols={[
-        { h: "Provider", r: (r) => r.provider ?? r.name }, { h: "Service", r: (r) => r.label }, { h: "Transaction", r: (r) => r.txnId }, { h: "Amount", r: (r) => km(r.amountMinor, r.currency) },
+        { h: "Owed to", r: (r) => r.provider ?? r.name }, { h: "For", r: (r) => r.label }, { h: "Transaction or payment", r: (r) => r.txnId }, { h: "Amount", r: (r) => km(r.amountMinor, r.currency) },
         { h: "Status", r: (r) => <S s={r.status} /> },
         { h: "", r: (r) => r.status === "OWED" ? <button className="btn sm" disabled={busy} onClick={async () => { const ref = prompt("Payment reference (bank or mobile money):"); if (ref && await run("admin_re_payablePaid", { id: r.id, ref }, "Marked paid.")) load(); }}>Mark paid</button> : r.paidRef ?? null }]} />
     </Panel>
@@ -473,14 +482,13 @@ function Settings() {
       <label className="check"><input type="checkbox" checked={!!country.escrow?.confirmed} disabled={!canDraft || !!was.escrow?.confirmed} onChange={(e) => set("escrow.confirmed", e.target.checked)} /> The authorised escrow arrangement and the legal requirements for this market are confirmed
         {was.escrow?.confirmed && <span className="mute"> · confirmed {when(was.escrow.confirmedAtMs)}</span>}</label>
       <p className="mute">Holding money in an ordinary platform wallet is not treated as escrow. Payments can't be switched on until this is confirmed, and the approver must type ESCROW CONFIRMED.</p>
-      <h4>Fees</h4>
+      <h4>Listing period and optional extras</h4>
+      <p className="mute">Listing and renewing are free for sellers and agents in every country. No listing fee can be set.</p>
       <div className="grid2">
-        {N("Listing fee · sale", "listingFee.saleMinor", { money: true })}{N("Days live · sale", "listingFee.saleDays")}
-        {N("Listing fee · rent", "listingFee.rentMinor", { money: true })}{N("Days live · rent", "listingFee.rentDays")}
-        {N("Renewal · sale", "listingFee.renewalSaleMinor", { money: true })}{N("Renewal · rent", "listingFee.renewalRentMinor", { money: true })}
-        {N("Featured fee", "featured.feeMinor", { money: true })}{N("Featured days", "featured.days")}
+        {N("Days live · sale", "listingFee.saleDays")}{N("Days live · rent", "listingFee.rentDays")}
+        {N("Boost price", "featured.feeMinor", { money: true, help: "Optional. Sellers can buy it only for a listing that is already live." })}{N("Boost days", "featured.days")}
         {N("Verified tick · individual / year", "verified.individualMinor", { money: true })}{N("Verified tick · company / year", "verified.corporateMinor", { money: true })}
-        {N("Tick grace days", "verified.graceDays")}{N("Listing fee promotion (%)", "listingFee.promoPct", { help: "Discount on listing fees, e.g. for a launch." })}
+        {N("Tick grace days", "verified.graceDays")}
       </div>
       <h4>Commission and sharing</h4>
       <div className="grid2">
@@ -534,7 +542,7 @@ function Reports() {
         : <span className="mute">Amounts are in minor units of each row's currency; countries are never mixed in one total.</span>}
     </Panel>
     <Panel title="Reconciliation" right={<button className="btn sm" disabled={busy} onClick={reconcile}>Run now</button>}>
-      <p className="mute">Checks each transaction's escrow ledger against confirmed receipts, that nothing paid out exceeds what was held, that closed transactions have no balance, and that every paid fee has a revenue record.</p>
+      <p className="mute">Checks each transaction's escrow ledger against confirmed receipts, that nothing paid out exceeds what was held, that closed transactions have no balance, and that every paid fee has a revenue record or is marked for refund.</p>
       {rec && <>
         <div className="row"><Pill tone="info">{rec.checked} transactions · {rec.charges} fees checked</Pill><Pill tone={rec.ok ? "ok" : "red"}>{rec.issues.length} issues</Pill><span className="mute">{when(rec.atMs)}</span></div>
         <Table<any> rows={rec.issues.map((m: any, i: number) => ({ id: String(i), ...m }))} empty="Everything reconciles." cols={[{ h: "Record", r: (r) => r.id }, { h: "Issue", r: (r) => words(r.issue) }, { h: "Detail", r: (r) => r.detail }]} />

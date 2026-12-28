@@ -16,6 +16,7 @@ import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { db } from "../config";
 import { formatMoney } from "../country/commerce";
+import { publicUrl } from "../media/publicUrl";
 import { DEFAULT_COMMISSION_PCT, DEFAULT_HIRE, applyPolicy, mergeHire, resolvePolicy, type HireConfig, type Policy, type Stream } from "./model";
 
 export const H = {
@@ -92,12 +93,7 @@ export function idOf(v: unknown, what = "id"): string {
 export const ownsUpload = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`listing-uploads/${uid}/`);
 export const ownsKyc = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`kyc/${uid}/`);
 
-export function publicUrl(path: string | null | undefined): string | null {
-  if (!path) return null;
-  if (/^https?:\/\//.test(path)) return path;
-  const bucket = process.env.STORAGE_BUCKET || process.env.FIREBASE_STORAGE_BUCKET || `${process.env.GCLOUD_PROJECT ?? "mabala-f2d65"}.appspot.com`;
-  return `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(path.replace(/^\//, ""))}?alt=media`;
-}
+export { publicUrl };
 
 export function timeline(tx: Transaction | FirebaseFirestore.WriteBatch, rentalId: string, event: string, by: string, extra: Record<string, unknown> = {}) {
   (tx as Transaction).set(db.collection(`rentals/${rentalId}/timeline`).doc(), { event, by, ...extra, atMs: Date.now(), at: FieldValue.serverTimestamp() });
@@ -154,7 +150,7 @@ export async function actingOperator(uid: string, perm: import("./model").StaffP
 }
 
 export function rentalView(id: string, r: any, as: "customer" | "operator" | "admin") {
-  const base: any = { id, state: r.state, vehicleId: r.vehicleId, vehicleTitle: r.vehicleTitle, coverUrl: r.coverUrl ?? null, categoryName: r.categoryName ?? null,
+  const base: any = { id, state: r.state, vehicleId: r.vehicleId, vehicleTitle: r.vehicleTitle, coverUrl: publicUrl(r.coverUrl), categoryName: r.categoryName ?? null,
     operatorUid: r.operatorUid, operatorName: r.operatorName, customerName: r.customerName, countryCode: r.countryCode, currency: r.currency,
     startMs: r.startMs, endMs: r.endMs, unit: r.unit, chauffeur: !!r.chauffeur, delivery: r.delivery ?? null, note: r.note ?? null,
     estimateMinor: r.estimateMinor, quote: r.quote ?? null, quoteVersion: r.quoteVersion ?? 0, deadlineMs: r.deadlineMs ?? null,

@@ -122,9 +122,8 @@ object DemoProperty {
             "entity" to "INDIVIDUAL", "documents" to listOf(mapOf("key" to "id", "name" to "National ID or passport", "mandatory" to true, "status" to "UPLOAD")),
             "verifiedPrice" to mapOf("individualMinor" to 240_000, "corporateMinor" to 600_000, "graceDays" to 7), "role" to "SELLER",
             "note" to "Two separate checks: this verifies you. Each property's title or lease papers are reviewed separately before it can show Property Documents Reviewed.")
-        "re_fees" -> mapOf("currency" to "ZMW", "lines" to listOf(mapOf("kind" to "listing", "label" to "Listing fee (90 days)", "amountMinor" to 35_000, "amountText" to k(35_000))) +
-            (if (data["featured"] == true) listOf(mapOf("kind" to "featured", "label" to "Featured (14 days)", "amountMinor" to 20_000, "amountText" to k(20_000))) else emptyList()),
-            "totalText" to k(if (data["featured"] == true) 55_000 else 35_000), "listingDays" to 90, "featuredDays" to 14,
+        "re_fees" -> mapOf("free" to true, "currency" to "ZMW", "lines" to listOf(mapOf("kind" to "listing", "label" to "Free listing · sale · live for 90 days", "amountMinor" to 0, "amountText" to "Free")),
+            "totalMinor" to 0, "totalText" to k(0), "listingDays" to (if (data["purpose"] == "RENT") 60 else 90), "featuredDays" to 14, "boost" to mapOf("amountMinor" to 20_000, "amountText" to k(20_000), "days" to 14),
             "verified" to mapOf("individualMinor" to 240_000, "corporateMinor" to 600_000, "state" to "NOT_APPROVED"), "tickNote" to "The tick confirms who you are. It does not confirm title to any property.")
         "re_sellerDashboard" -> mapOf("setUp" to true, "status" to "APPROVED", "badges" to mapOf("verified" to true, "label" to "SeloNaChipa Verified"), "currency" to "ZMW",
             "ledger" to mapOf("availableText" to k(48_210_000), "heldText" to k(77_000_000), "heldCount" to 1),
@@ -141,7 +140,8 @@ object DemoProperty {
             "example" to mapOf("price" to k(250_000_000), "commission" to k(5_000_000), "platform" to k(3_000_000), "growthPartner" to k(1_250_000), "buyerReferrer" to k(750_000)),
             "rules" to listOf("Earned only on a sale that is settled through SeloNaChipa.", "Never on your own purchase or sale, or between connected accounts.", "Reversed if the sale is refunded."), "earnings" to emptyList<Any>())
         "re_applications" -> mapOf("applications" to emptyList<Any>())
-        "re_chargePay" -> mapOf("status" to "PENDING", "ref" to "SELO-PRF-DEMO-1", "totalText" to k(35_000), "message" to "Demo mode — nothing was charged.")
+        "re_listingSubmit" -> mapOf("ok" to true, "status" to "PENDING_REVIEW", "message" to "Your listing is submitted. It goes live after a quick check, usually within a day. Listing is free: nothing was charged.")
+        "re_chargePay" -> mapOf("status" to "PENDING", "ref" to "SELO-PRF-DEMO-1", "totalText" to k(20_000), "message" to "Demo mode — nothing was charged.")
         "re_pay" -> mapOf("ref" to "SELO-RE-REDEMO001-3", "amountText" to k(1_000_000), "message" to "Demo mode — nothing was charged.")
         else -> mapOf("ok" to true, "message" to "Demo mode — nothing was sent.", "id" to "p1", "txnId" to "REDEMO001", "threadId" to "t1")
     }

@@ -132,7 +132,7 @@ private fun FeedProperty(c: Map<String, Any?>, saved: Boolean, onOpen: () -> Uni
         HorizontalPager(pages, Modifier.fillMaxSize()) { p ->
             val url = photos.getOrNull(p)
             Box(Modifier.fillMaxSize().background(Color(0xFF223024)).clickable(onClickLabel = "Open details", onClick = onOpen), contentAlignment = Alignment.Center) {
-                if (url != null) selo.Nachipa01.ui.components.ProductImage(url, "${c["title"].str()} photo ${p + 1}", Modifier.fillMaxSize())
+                if (url != null) selo.Nachipa01.ui.components.ProductImage(url, "${c["title"].str()} photo ${p + 1}", Modifier.fillMaxSize()) { retry -> selo.Nachipa01.ui.components.PhotoFailed(retry) }
                 else Icon(Icons.Outlined.HomeWork, null, tint = Color.White.copy(alpha = .35f), modifier = Modifier.size(96.dp))
             }
         }

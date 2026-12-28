@@ -625,7 +625,7 @@ export function threadSummary(id: string, t: any, as: "BUYER" | "DEALER") {
   const offer = t.offer ? { ...t.offer, expired: t.offer.status === "OPEN" && t.offer.expiresAtMs < now() } : null;
   return { id, vehicleId: t.vehicleId, vehicleTitle: t.vehicleTitle, askingMinor: t.askingMinor, currency: t.currency, buyerName: t.buyerName, dealerName: t.dealerName,
     lastMessage: t.lastMessage ?? "", updatedAtMs: t.updatedAtMs, unread: as === "BUYER" ? t.unreadBuyer ?? 0 : t.unreadDealer ?? 0, offer, round: t.round ?? 0,
-    accepted: t.accepted ? { amountMinor: t.accepted.amountMinor, lockedUntilMs: t.accepted.lockedUntilMs, atMs: t.accepted.atMs } : null, status: t.status, coverUrl: t.coverUrl ?? null };
+    accepted: t.accepted ? { amountMinor: t.accepted.amountMinor, lockedUntilMs: t.accepted.lockedUntilMs, atMs: t.accepted.atMs } : null, status: t.status, coverUrl: publicUrl(t.coverUrl) };
 }
 
 async function openThread(uid: string, vehicleId: string) {
