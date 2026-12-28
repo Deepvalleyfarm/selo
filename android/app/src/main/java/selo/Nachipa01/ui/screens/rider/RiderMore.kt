@@ -453,7 +453,7 @@ fun SettingsScreen(profile: RiderProfile?, back: () -> Unit, onLogout: () -> Uni
                 SettingRow(Icons.Outlined.Gavel, "Terms of Use & policies", "Terms, Rider and Agent Terms, Privacy Policy", last = true) { app.navRequest.value = "legal/terms" }
             }
             Spacer(Modifier.height(32.dp))
-            Text("Version ${selo.Nachipa01.BuildConfig.VERSION_NAME}", color = Selo.Mute, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Text(listOfNotNull("Version ${selo.Nachipa01.BuildConfig.VERSION_NAME}", selo.Nachipa01.StartupTimer.label).joinToString(" · "), color = Selo.Mute, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
     when (sheet) {

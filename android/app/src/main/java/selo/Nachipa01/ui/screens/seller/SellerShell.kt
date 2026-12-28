@@ -61,11 +61,17 @@ fun SellerShell(nav: NavHostController, initialTab: String = "home", onLogout: (
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     val tabRequest = app.sellerTabRequest.value
     LaunchedEffect(tabRequest) { if (tabRequest != null) { tab = tabRequest; app.sellerTabRequest.value = null } }
-    val stats by app.backend.sellerStats().collectAsState(SellerStats(0, 0, 0, 0, 0, 0, 0))
-    val orders by app.backend.sellerOrders().collectAsState(emptyList())
+    val stats by remember { app.backend.sellerStats() }.collectAsState(SellerStats(0, 0, 0, 0, 0, 0, 0))
+    val orders by remember { app.backend.sellerOrders() }.collectAsState(emptyList())
     var dash by remember { mutableStateOf<SellerDashboard?>(null) }
     var reload by remember { mutableIntStateOf(0) }
-    LaunchedEffect(reload) { dash = runCatching { app.backend.sellerDashboard() }.getOrNull() }
+    var dashFailed by remember { mutableStateOf(false) }
+    // Last time's figures show at once; today's replace them. With neither, a message and "Try again" (this used to spin for ever).
+    LaunchedEffect(reload) {
+        dashFailed = false
+        if (dash == null) launch { runCatching { app.backend.savedSellerDashboard() }.getOrNull()?.let { if (dash == null) dash = it } }
+        runCatching { app.backend.sellerDashboard() }.onSuccess { dash = it }.onFailure { dashFailed = true }
+    }
     val scope = rememberCoroutineScope()
     val u = app.session.value
     var withdrawing by remember { mutableStateOf(false) }
@@ -88,16 +94,22 @@ fun SellerShell(nav: NavHostController, initialTab: String = "home", onLogout: (
                             QuickAction(Icons.Outlined.Receipt, "Statement") { nav.navigate("statement") }))
                         GrowRow(onMarketing = { nav.navigate("marketing") }, onAds = { nav.navigate("adgen") }, onReport = { nav.navigate("report") })
                         MyPromotions(onOpen = { nav.navigate("promotion/${it.id}") })
-                        dash?.let { Performance(it) } ?: Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Selo.Red) }
+                        dash?.let { Performance(it) } ?: DashboardWaiting(dashFailed) { reload++ }
                         SellerOrderList(orders.take(2), scope, app)
                     }
-                    "listings" -> dash?.let { ListingManager(it, onPromote = { id, t -> nav.navigate("promote/$id/$t") }) { reload++ } }
+                    "listings" -> dash?.let { ListingManager(it, onPromote = { id, t -> nav.navigate("promote/$id/$t") }) { reload++ } } ?: DashboardWaiting(dashFailed) { reload++ }
                     "orders" -> SellerOrderList(orders, scope, app)
                     "more" -> SellerSettings(onLogout, onRestaurant = { nav.navigate("restaurantHq") })
                 }
             }
         }
     }
+}
+
+@Composable
+private fun DashboardWaiting(failed: Boolean, onRetry: () -> Unit) {
+    if (failed) SeloCard { Text("Couldn't load your sales figures. Check your connection and try again.", fontSize = 13.sp, color = Selo.Mute); OutlineButton("Try again", onClick = onRetry) }
+    else repeat(3) { Box(Modifier.fillMaxWidth().height(72.dp).background(Selo.Line, RoundedCornerShape(14.dp))) }
 }
 
 /** Marketing Centre, AI Ad Generator and the monthly report, one tap from the seller home. */

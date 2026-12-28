@@ -4,6 +4,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.lifecycle.viewModelScope
+import androidx.navigation.NavGraph
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.createGraph
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.clickable
@@ -55,6 +70,9 @@ fun portalFor(u: SessionUser): String = when {
 
 fun NavHostController.goHome(u: SessionUser) = navigate(portalFor(u)) { popUpTo(0) { inclusive = true } }
 
+/** Longest the launch screen waits for the saved session before showing log in (it normally takes a few hundredths of a second). */
+private const val FIRST_SCREEN_WAIT_MS = 1_500L
+
 @Composable
 fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
     val nav = rememberNavController()
@@ -64,8 +82,29 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         val l = androidx.navigation.NavController.OnDestinationChangedListener { _, d, _ -> selo.Nachipa01.data.log.ActivityLog.screen(d.route) }
         nav.addOnDestinationChangedListener(l); onDispose { nav.removeOnDestinationChangedListener(l) }
     }
+    // Which screen to open with: the signed-in person's home, or log in. Saved, so a restored app keeps its back stack.
+    // Known straight away when this phone was left signed out: log in is then part of the very first frame.
+    val opening = remember { booleanArrayOf(false) }
+    var start by rememberSaveable { opening[0] = true; mutableStateOf(if (app.backend.lastSignedOut()) R.WELCOME else null) }
+    val reopened = remember { !opening[0] }
+    if (start != null) app.firstScreenKnown = true
+    // The app has over 100 screens, and preparing all of them took a large part of every start. Only log in, sign-up and the
+    // home screens are prepared before the first one shows; the rest are prepared on another thread right after it.
+    var ready by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        app.backend.restoreSession()?.let { app.signedIn(it); nav.goHome(it) }
+        suspend fun openHome(u: SessionUser?) { if (u == null) return; snapshotFlow { ready }.first { it }; if (app.session.value == null) { app.signedIn(u); nav.goHome(u) } }
+        if (reopened) {   // rotated, or brought back by Android: ask Firebase again, never the answer from when the app started
+            app.firstScreenKnown = true
+            if (app.session.value == null) openHome(app.backend.restoreSession())
+            return@LaunchedEffect
+        }
+        if (start != null) { openHome(app.restored.await()); return@LaunchedEffect }
+        val known = withTimeoutOrNull(FIRST_SCREEN_WAIT_MS) { listOf(app.restored.await()) }
+        val u = known?.first()
+        if (u != null) app.signedIn(u)
+        start = u?.let { portalFor(it) } ?: R.WELCOME
+        app.firstScreenKnown = true
+        if (known == null) openHome(app.restored.await())   // no saved profile yet and a slow network: log in shows meanwhile
     }
     // Signed in on another phone → this phone signs out (one phone per account; web portals are unaffected).
     LaunchedEffect(app.session.value?.uid) {
@@ -81,16 +120,17 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
     val signedIn: (SessionUser) -> Unit = { u -> app.signedIn(u); onSignedIn(u) }
     // selonachipa://listing/{id} and https://…/l/{id} open the listing once a session exists
     val pending = app.pendingListingId.value
-    LaunchedEffect(pending, app.session.value) {
-        if (pending != null && app.session.value != null) { app.pendingListingId.value = null; nav.navigate("listing/$pending") }
+    LaunchedEffect(pending, app.session.value, ready) {
+        if (ready && pending != null && app.session.value != null) { app.pendingListingId.value = null; nav.navigate("listing/$pending") }
     }
     val pendingRoute = app.pendingRoute.value
-    LaunchedEffect(pendingRoute, app.session.value) {
-        if (pendingRoute != null && app.session.value != null) { app.pendingRoute.value = null; runCatching { nav.navigate(pendingRoute) } }
+    LaunchedEffect(pendingRoute, app.session.value, ready) {
+        if (ready && pendingRoute != null && app.session.value != null) { app.pendingRoute.value = null; runCatching { nav.navigate(pendingRoute) } }
     }
     // WhatsApp "Buy now": once logged in or signed up, go straight to checkout for that listing (buyers), else open it.
     val link = app.pendingLink.value
-    LaunchedEffect(link, app.session.value) {
+    LaunchedEffect(link, app.session.value, ready) {
+        if (!ready) return@LaunchedEffect
         val s = app.session.value ?: return@LaunchedEffect
         val p = link ?: return@LaunchedEffect
         app.pendingLink.value = null; app.persistPendingLink(null)
@@ -105,7 +145,7 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
 
     // product buttons and notifications ask for navigation through AppState
     val req = app.navRequest.value
-    LaunchedEffect(req) { if (req != null) { app.navRequest.value = null
+    LaunchedEffect(req, ready) { if (ready && req != null) { app.navRequest.value = null
         // Switching back to the shop profile: return to the seller dashboard instead of stacking another copy.
         if (req == "sellerHome") { if (!nav.popBackStack(R.SELLER, false)) runCatching { nav.navigate(R.SELLER) { popUpTo(0) } } }
         else runCatching { nav.navigate(req) } } }
@@ -117,7 +157,7 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
     androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.White)
         .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing.only(
             androidx.compose.foundation.layout.WindowInsetsSides.Bottom + androidx.compose.foundation.layout.WindowInsetsSides.Horizontal))) {
-    NavHost(nav, startDestination = R.WELCOME) {
+    val firstScreens: NavGraphBuilder.() -> Unit = {
         composable(R.WELCOME) {
             WelcomeScreen(
                 onLoggedIn = { signedIn(it); nav.goHome(it) },
@@ -144,6 +184,11 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable(R.BUYER) {
             BuyerShell(nav = nav, onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } })
         }
+        composable(R.SELLER) { SellerShell(nav = nav, onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }) }
+        composable(R.RIDER) { RiderShell(onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }) }
+        composable(R.AGENT) { AgentHomeScreen(onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }, onAddListing = { nav.navigate(R.ADD_LISTING) }) }
+    }
+    val otherScreens: NavGraphBuilder.() -> Unit = {
         composable(R.CHECKOUT, arguments = listOf(androidx.navigation.navArgument("select") { nullable = true; defaultValue = null })) { e ->
             CheckoutScreen(e.arguments?.getString("listingId") ?: "", select = e.arguments?.getString("select"), onBack = { nav.popBackStack() },
             onPaid = { id -> nav.navigate("escrow/$id") { popUpTo(R.BUYER) } }) }
@@ -178,7 +223,6 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable(R.PROMOTE) { e -> selo.Nachipa01.ui.screens.seller.PromoteScreen(e.arguments?.getString("listingId") ?: "", e.arguments?.getString("type") ?: "boost",
             onBack = { nav.popBackStack() }, onStarted = { id -> nav.navigate("promotion/$id") { popUpTo(R.SELLER) } }) }
         composable(R.PROMOTION) { e -> selo.Nachipa01.ui.screens.seller.PromotionStatusScreen(e.arguments?.getString("promoId") ?: "", onDone = { nav.popBackStack() }) }
-        composable(R.SELLER) { SellerShell(nav = nav, onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }) }
         composable(R.RESTAURANT) { RestaurantHqScreen(onBack = { nav.popBackStack() }) }
         composable(R.ADD_LISTING) { AddListingScreen(onClose = { nav.popBackStack() }, onCamera = { nav.navigate(R.CAMERA) }, onProcess = { nav.navigate(R.AI) },
             onPhotos = { nav.navigate(R.PHOTOS) }) }
@@ -268,8 +312,20 @@ fun SeloNavHost(onSignedIn: (SessionUser) -> Unit) {
         composable("propertySellerListing/{id}") { e -> selo.Nachipa01.ui.screens.property.PropertySellerListingScreen(e.arguments?.getString("id") ?: "", back, go) }
         composable("propertyGrowth") { selo.Nachipa01.ui.screens.property.PropertyGrowthScreen(back, go) }
         composable("riderTrips") { selo.Nachipa01.ui.screens.trips.RiderTripsScreen { nav.popBackStack() } }
-        composable(R.RIDER) { RiderShell(onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }) }
-        composable(R.AGENT) { AgentHomeScreen(onLogout = { nav.navigate(R.WELCOME) { popUpTo(0) } }, onAddListing = { nav.navigate(R.ADD_LISTING) }) }
+    }
+    val first = start
+    if (first != null) {
+        val graph = remember(first) { nav.createGraph(first) { firstScreens(); if (reopened) otherScreens() } }
+        val others = remember(first) { if (reopened) null else app.viewModelScope.async(Dispatchers.Default, kotlinx.coroutines.CoroutineStart.LAZY) { nav.createGraph(R.WELCOME, "others") { otherScreens() } } }
+        fun addOthers(g: NavGraph?) { if (!ready) { if (g != null) graph.addAll(g); ready = true } }
+        LaunchedEffect(first) { repeat(2) { androidx.compose.runtime.withFrameNanos { } }; addOthers(others?.await()) }   // after the first screen is up
+        // A tap in the instant before they are added waits for them, so no button can lead to a screen that isn't there yet.
+        val firstTap = if (ready) androidx.compose.ui.Modifier else androidx.compose.ui.Modifier.pointerInput(first) {
+            awaitPointerEventScope { awaitPointerEvent(PointerEventPass.Initial); if (!ready) addOthers(others?.let { o -> kotlinx.coroutines.runBlocking { o.await() } }) }
+        }
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().then(firstTap)) { NavHost(nav, graph) }
+        androidx.activity.compose.ReportDrawn()
+        LaunchedEffect(first) { repeat(2) { androidx.compose.runtime.withFrameNanos { } }; selo.Nachipa01.StartupTimer.usable() }
     }
     selo.Nachipa01.ui.screens.safety.GuardianHeartbeat()
     ToastHost()

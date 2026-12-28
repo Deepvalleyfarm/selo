@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -43,15 +45,20 @@ private val AUTO_ROUTED = Regex("^(hire|svc|ev)_.*")
 class FirebaseBackend(app: FirebaseApp) : Backend {
     override val isDemo = false
 
-    private val auth = FirebaseAuth.getInstance(app)
-    private val db = FirebaseFirestore.getInstance(app, BuildConfig.FIRESTORE_DB_ID).apply {
+    // Each service is created when first used (at app start: on a background thread), so none of them holds up the first screen.
+    // App Check is installed in SeloApp before any of these exist.
+    private val auth by lazy { FirebaseAuth.getInstance(app) }
+    private val db by lazy { FirebaseFirestore.getInstance(app, BuildConfig.FIRESTORE_DB_ID).apply {
         firestoreSettings = firestoreSettings { setLocalCacheSettings(PersistentCacheSettings.newBuilder().build()) }
-    }
-    private val functions = FirebaseFunctions.getInstance(app, BuildConfig.FUNCTIONS_REGION).also { selo.Nachipa01.data.log.ActivityLog.init(it) }
+    } }
+    private val functions by lazy { FirebaseFunctions.getInstance(app, BuildConfig.FUNCTIONS_REGION) }
+    init { selo.Nachipa01.data.log.ActivityLog.init { functions } }
     /** Automotive (car hire, services, EV) runs in its own region: see functions/src/autoApi.ts. */
-    private val autoFunctions = FirebaseFunctions.getInstance(app, "europe-west1")
-    private val storage = FirebaseStorage.getInstance(app)
-    private val rtdb = FirebaseDatabase.getInstance(app, BuildConfig.RTDB_URL)
+    private val autoFunctions by lazy { FirebaseFunctions.getInstance(app, "europe-west1") }
+    private val storage by lazy { FirebaseStorage.getInstance(app) }
+    private val rtdb by lazy { FirebaseDatabase.getInstance(app, BuildConfig.RTDB_URL) }
+    private val screens = ScreenCache(app.applicationContext)
+    private val savedSession = SavedSession(app.applicationContext)
 
     private var session: SessionUser? = null
     override fun currentUser() = session
@@ -89,10 +96,11 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     ).also { selo.Nachipa01.domain.Fees.currency = it.currency }
 
     private val bg = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    init { bg.launch { runCatching { auth } } }   // the first screen depends on it: started before anything else
 
     /** Opens the session; push registration runs in the background so it never delays the first screen. */
     private suspend fun loadSession(uid: String): SessionUser =
-        db.collection("users").document(uid).get().await().toSession().also { session = it; bg.launch { registerPushToken() }
+        db.collection("users").document(uid).get().await().toSession().also { session = it; savedSession.save(it); bg.launch { registerPushToken() }
             if (it.countryCode == "ZM") selo.Nachipa01.domain.Cities.useCountry(null, null) else bg.launch { loadCountryOptions() } }
 
     /** Outside Zambia: the country's service cities (Zones & cities) and what's switched on there. */
@@ -125,20 +133,33 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
      * App start: use the profile saved on the phone straight away (no network wait), then refresh it from the server
      * in the background. Falls back to the server read the first time.
      */
-    override suspend fun restoreSession(): SessionUser? = auth.currentUser?.uid?.let { uid ->
+    override fun lastSignedOut() = savedSession.signedOut
+    /** Settings and adverts wait (at most 2 s) until the first screen has its answer, so opening the database never competes with it. */
+    private val firstAnswer = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private suspend fun afterFirstAnswer() { kotlinx.coroutines.withTimeoutOrNull(2_000) { firstAnswer.await() } }
+    override suspend fun restoreSession(): SessionUser? = try { readSession() } finally { firstAnswer.complete(Unit) }
+    private suspend fun readSession(): SessionUser? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (auth.currentUser == null) { savedSession.clear(); screens.clear() }   // signed out some other way (e.g. account deleted): keep nothing
+        auth.currentUser?.uid?.let { uid ->
+        // Firebase still decides who is signed in; the saved copy only spares opening the Firestore cache before the first screen.
+        savedSession.load(uid)?.let { s ->
+            session = s; selo.Nachipa01.domain.Fees.currency = s.currency
+            bg.launch { runCatching { loadSession(uid) } }
+            return@withContext s
+        }
         val cached = runCatching { db.collection("users").document(uid).get(com.google.firebase.firestore.Source.CACHE).await() }.getOrNull()
         if (cached?.exists() == true) cached.toSession().also { session = it; bg.launch { runCatching { loadSession(uid) } } }
         else runCatching { loadSession(uid) }.getOrNull()
-    }
+    } }
 
     override fun config(): Flow<PlatformConfig> =
-        db.collection("platformConfig").document("default").live()
+        kotlinx.coroutines.flow.flow { afterFirstAnswer(); emitAll(db.collection("platformConfig").document("default").live()) }.flowOn(kotlinx.coroutines.Dispatchers.IO)
             .map { PlatformConfig.fromMap(it.data ?: emptyMap()) }
             .catch { emit(PlatformConfig()) }
 
     override fun adverts(): Flow<List<Advert>> =
-        db.collection("contentBlocks").whereEqualTo("type", "advert").whereEqualTo("active", true)
-            .orderBy("slot").limit(10).live()
+        kotlinx.coroutines.flow.flow { afterFirstAnswer(); emitAll(db.collection("contentBlocks").whereEqualTo("type", "advert").whereEqualTo("active", true)
+            .orderBy("slot").limit(10).live()) }.flowOn(kotlinx.coroutines.Dispatchers.IO)
             .map { qs ->
                 qs.documents.map { d ->
                     val link = d.get("link") as? Map<*, *>
@@ -315,6 +336,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             val token = com.google.firebase.messaging.FirebaseMessaging.getInstance().token.await()
             functions.getHttpsCallable("user_unregisterFcmToken").call(mapOf("token" to token)).await()
         }
+        savedSession.clear(); screens.clear()
         auth.signOut(); session = null; selo.Nachipa01.domain.Fees.currency = "ZMW"; selo.Nachipa01.domain.Cities.useCountry(null, null)
     }
 
@@ -666,8 +688,20 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     }
 
     @Suppress("UNCHECKED_CAST")
-    override suspend fun homeRails(): List<Rail> = orOffline({ (call("home_rails", emptyMap())["rails"] as? List<Map<*, *>>)
-        ?.map { Rail(it["id"] as String, it["title"] as String, it.listings("items")) } ?: emptyList() }) {
+    private fun rails(r: Map<*, *>) = (r["rails"] as? List<Map<*, *>>)?.map { Rail(it["id"] as String, it["title"] as String, it.listings("items")) } ?: emptyList()
+    /** A main-screen call whose answer is kept for the next start (ScreenCache). */
+    private suspend fun remembered(name: String): Map<*, *> = call(name, emptyMap()).also { r -> uid()?.let { u -> bg.launch { screens.save(u, name, r) } } }
+    private suspend fun <T> saved(name: String, read: (Map<*, *>) -> T): T? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        uid()?.let { screens.load(it, name) }?.let { runCatching { read(it) }.getOrNull() } }
+    override suspend fun savedHomeRails(): List<Rail>? = saved("home_rails", ::rails)
+    override suspend fun savedStories(): List<Story>? = saved("stories_list", ::storiesOf)
+    override suspend fun savedSellerDashboard(): SellerDashboard? = saved("seller_dashboard", ::dashboardOf)
+    override suspend fun savedFeed(count: Int): List<Listing> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        OfflineCatalog.ready(); cachedListings(OfflineCatalog.all().filter { (it["status"] ?: "live") == "live" && it["sellerUid"] != uid() }.take(count)) }
+    override suspend fun savedListing(id: String): Listing? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        OfflineCatalog.ready(); OfflineCatalog.get(id)?.let { r -> runCatching { r.toListing() }.getOrNull() } }
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun homeRails(): List<Rail> = orOffline({ rails(remembered("home_rails")) }) {
         listOf(Rail("offline", "Saved on your phone", cachedListings(OfflineCatalog.all().take(20)))) }
 
     @Suppress("UNCHECKED_CAST")
@@ -734,8 +768,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     }
 
     @Suppress("UNCHECKED_CAST")
-    override suspend fun sellerDashboard(): SellerDashboard {
-        val r = call("seller_dashboard", emptyMap())
+    override suspend fun sellerDashboard(): SellerDashboard = dashboardOf(remembered("seller_dashboard"))
+    @Suppress("UNCHECKED_CAST")
+    private fun dashboardOf(r: Map<*, *>): SellerDashboard {
         fun card(m: Map<*, *>?) = m?.let { SellerListingCard(it["id"] as String, it["title"] as? String ?: "", it["status"] as? String ?: "", it["thumbUrl"] as? String,
             it["mediaType"] as? String ?: "photo", (it["priceNgwee"] as? Number)?.toLong() ?: 0, (it["views"] as? Number)?.toInt() ?: 0,
             (it["likes"] as? Number)?.toInt() ?: 0, (it["shares"] as? Number)?.toInt() ?: 0, (it["enquiries"] as? Number)?.toInt() ?: 0,
@@ -857,7 +892,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     } ?: flowOf(emptyList())
 
     @Suppress("UNCHECKED_CAST")
-    override suspend fun stories(): List<Story> = (call("stories_list", emptyMap())["stories"] as? List<Map<*, *>>)?.map {
+    override suspend fun stories(): List<Story> = storiesOf(remembered("stories_list"))
+    @Suppress("UNCHECKED_CAST")
+    private fun storiesOf(r: Map<*, *>): List<Story> = (r["stories"] as? List<Map<*, *>>)?.map {
         Story(it["promoId"] as String, (it["listing"] as Map<*, *>).toListing(), it["sellerName"] as? String ?: "", it["followed"] == true)
     } ?: emptyList()
 
@@ -1082,6 +1119,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val mine = runCatching { u.getIdToken(false).await().claims["sid"] as? String }.getOrNull()
         if (mine == null) { awaitClose { }; return@callbackFlow } // signed in before this check existed: nothing to compare
         val reg = db.collection("users").document(u.uid).addSnapshotListener { s, _ ->
+            // Keeps the saved copy as fresh as the profile itself (e.g. a seller approved while the app is open).
+            if (s?.exists() == true) savedSession.save(s.toSession())
             val current = (s?.get("phoneSession") as? Map<*, *>)?.get("sid") as? String
             if (current != null && current != mine) trySend(true)
         }
