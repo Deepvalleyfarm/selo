@@ -44,9 +44,9 @@ internal val TXN_LABEL = mapOf("AGREED" to "Agreed", "RESERVED" to "Reserved", "
     "PARTLY_REFUNDED" to "Partly refunded", "ACTIVE_TENANCY" to "Tenancy active", "ENDED" to "Tenancy ended")
 internal fun txnTone(s: String) = when (s) { "SETTLED", "ENDED", "ACTIVE_TENANCY" -> Tone.OK; "DISPUTED" -> Tone.WARN; "CANCELLED", "REFUNDED" -> Tone.GREY
     "FULLY_PAID", "COMPLETION_PENDING", "BUYER_CONFIRMED", "RELEASE_ELIGIBLE" -> Tone.FUND; else -> Tone.BRAND }
-internal val LISTING_LABEL = mapOf("DRAFT" to "Draft", "PENDING_PAYMENT" to "Pay listing fee", "PENDING_REVIEW" to "In review", "ACTIVE" to "Live", "UNDER_OFFER" to "Under offer", "RESERVED" to "Reserved",
+internal val LISTING_LABEL = mapOf("DRAFT" to "Draft", "PENDING_PAYMENT" to "Ready to submit", "PENDING_REVIEW" to "In review", "ACTIVE" to "Live", "UNDER_OFFER" to "Under offer", "RESERVED" to "Reserved",
     "SOLD" to "Sold", "RENTED" to "Rented", "PAUSED" to "Paused", "EXPIRED" to "Expired", "REJECTED" to "Changes needed", "SUSPENDED" to "Suspended", "ARCHIVED" to "Archived")
-internal fun listingTone(s: String) = when (s) { "ACTIVE" -> Tone.OK; "PENDING_PAYMENT", "REJECTED", "SUSPENDED", "EXPIRED" -> Tone.WARN; "UNDER_OFFER", "RESERVED" -> Tone.FUND; "SOLD", "RENTED" -> Tone.INFO; else -> Tone.GREY }
+internal fun listingTone(s: String) = when (s) { "ACTIVE" -> Tone.OK; "PENDING_PAYMENT" -> Tone.INFO; "REJECTED", "SUSPENDED", "EXPIRED" -> Tone.WARN; "UNDER_OFFER", "RESERVED" -> Tone.FUND; "SOLD", "RENTED" -> Tone.INFO; else -> Tone.GREY }
 
 /** Loads one re_* callable and re-runs it when [key] changes. */
 @Composable

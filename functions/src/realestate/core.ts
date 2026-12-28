@@ -179,8 +179,7 @@ export type CountryRe = {
   paymentsEnabled: boolean;         // purchase/rental payments into the escrow ledger (needs the escrow arrangement confirmed)
   escrow: { partnerName: string; arrangementRef: string; confirmed: boolean; confirmedBy: string | null; confirmedAtMs: number | null };
   areaUnit: "m2" | "ft2"; landUnit: LandUnit;
-  listingFee: { saleMinor: number; rentMinor: number; saleDays: number; rentDays: number; renewalSaleMinor: number; renewalRentMinor: number;
-    byCategory: Partial<Record<Category, { saleMinor?: number; rentMinor?: number }>>; promoPct: number };
+  listingFee: { saleDays: number; rentDays: number }; // how long a listing stays live; listing and renewing are always free
   featured: { feeMinor: number; days: number };
   verified: { individualMinor: number; corporateMinor: number; graceDays: number; reminderDays: number[]; promoPct: number; validityDays: number };
   commission: { salePct: number; saleFixedMinor: number; bands: { upToMinor: number; pct: number }[]; rentalPct: number; rentalBasis: "FIRST_MONTH" | "EACH_PAYMENT"; servicePct: number };
@@ -209,7 +208,7 @@ export const COUNTRY_DEFAULTS: CountryRe = {
   enabled: false, paymentsEnabled: false,
   escrow: { partnerName: "", arrangementRef: "", confirmed: false, confirmedBy: null, confirmedAtMs: null },
   areaUnit: "m2", landUnit: "acre",
-  listingFee: { saleMinor: 35_000, rentMinor: 15_000, saleDays: 90, rentDays: 60, renewalSaleMinor: 35_000, renewalRentMinor: 15_000, byCategory: {}, promoPct: 0 },
+  listingFee: { saleDays: 90, rentDays: 60 },
   featured: { feeMinor: 20_000, days: 14 },
   verified: { individualMinor: 240_000, corporateMinor: 600_000, graceDays: 14, reminderDays: [30, 7, 1], promoPct: 0, validityDays: 365 },
   commission: { salePct: 2, saleFixedMinor: 0, bands: [], rentalPct: 5, rentalBasis: "FIRST_MONTH", servicePct: 10 },
@@ -220,13 +219,15 @@ export const COUNTRY_DEFAULTS: CountryRe = {
 };
 export const RE_DEFAULTS: ReConfig = { version: 1, countries: { ZM: { ...COUNTRY_DEFAULTS, docTypes: ZM_DOCS } }, autoApproveLowRisk: false };
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
+/** Only the days are read: settings saved when listing had a fee may still hold amounts, and those are never used. */
+const listingPeriod = (v: unknown): CountryRe["listingFee"] => { const x = isObj(v) ? v : {}; return { saleDays: x.saleDays ?? COUNTRY_DEFAULTS.listingFee.saleDays, rentDays: x.rentDays ?? COUNTRY_DEFAULTS.listingFee.rentDays }; };
 export function reWithDefaults(raw: unknown): ReConfig {
   const s = isObj(raw) ? raw : {};
   const countries: Record<string, CountryRe> = {};
   for (const [cc, v] of Object.entries(isObj(s.countries) ? s.countries : RE_DEFAULTS.countries)) {
     const x = isObj(v) ? v : {};
     countries[cc] = { ...COUNTRY_DEFAULTS, ...x,
-      escrow: { ...COUNTRY_DEFAULTS.escrow, ...(isObj(x.escrow) ? x.escrow : {}) }, listingFee: { ...COUNTRY_DEFAULTS.listingFee, ...(isObj(x.listingFee) ? x.listingFee : {}) },
+      escrow: { ...COUNTRY_DEFAULTS.escrow, ...(isObj(x.escrow) ? x.escrow : {}) }, listingFee: listingPeriod(x.listingFee),
       featured: { ...COUNTRY_DEFAULTS.featured, ...(isObj(x.featured) ? x.featured : {}) }, verified: { ...COUNTRY_DEFAULTS.verified, ...(isObj(x.verified) ? x.verified : {}) },
       commission: { ...COUNTRY_DEFAULTS.commission, ...(isObj(x.commission) ? x.commission : {}) }, share: { ...COUNTRY_DEFAULTS.share, ...(isObj(x.share) ? x.share : {}) },
       docTypes: Array.isArray(x.docTypes) ? x.docTypes : cc === "ZM" ? ZM_DOCS : [] };
@@ -240,7 +241,7 @@ export function configProblems(c: ReConfig): string[] {
   for (const [cc, x] of Object.entries(c.countries)) {
     if (!/^[A-Z]{2}$/.test(cc)) p.push(`${cc}: not a country code.`);
     const nn = (v: number, label: string) => { if (!(Number.isInteger(v) && v >= 0)) p.push(`${cc}: ${label} must be a whole amount, zero or more.`); };
-    nn(x.listingFee.saleMinor, "sale listing fee"); nn(x.listingFee.rentMinor, "rental listing fee"); nn(x.featured.feeMinor, "featured fee");
+    nn(x.featured.feeMinor, "featured fee");
     nn(x.verified.individualMinor, "individual verified fee"); nn(x.verified.corporateMinor, "company verified fee"); nn(x.commission.saleFixedMinor, "fixed commission");
     if (x.listingFee.saleDays < 1 || x.listingFee.saleDays > 365 || x.listingFee.rentDays < 1 || x.listingFee.rentDays > 365) p.push(`${cc}: listings must last 1–365 days.`);
     if (x.verified.graceDays < 0 || x.verified.graceDays > 60) p.push(`${cc}: the verified grace period must be 0–60 days.`);
@@ -265,18 +266,17 @@ export function configProblems(c: ReConfig): string[] {
 /* ------------------------------------------------------------------ fees */
 
 export type FeeLine = { kind: "listing" | "renewal" | "featured" | "verified"; label: string; amountMinor: number };
-/** What the seller pays before a listing goes for review: listing fee, optional featuring and optional verified tick. */
-export function listingCharges(c: CountryRe, l: { purpose: Purpose; category: Category }, o: { featured?: boolean; verified?: "INDIVIDUAL" | "COMPANY" | null; renewal?: boolean }): FeeLine[] {
-  const cat = c.listingFee.byCategory?.[l.category] ?? {};
-  const base = l.purpose === "SALE" ? (o.renewal ? c.listingFee.renewalSaleMinor : cat.saleMinor ?? c.listingFee.saleMinor) : (o.renewal ? c.listingFee.renewalRentMinor : cat.rentMinor ?? c.listingFee.rentMinor);
-  const promo = (v: number, pct: number) => Math.max(0, Math.round(v * (100 - Math.min(100, Math.max(0, pct))) / 100));
-  const days = l.purpose === "SALE" ? c.listingFee.saleDays : c.listingFee.rentDays;
-  const out: FeeLine[] = [{ kind: o.renewal ? "renewal" : "listing", label: `${l.purpose === "SALE" ? "Sale" : "Rental"} listing · live for ${days} days`, amountMinor: promo(base, c.listingFee.promoPct) }];
-  if (o.featured) out.push({ kind: "featured", label: `Feature on Real Estate home · ${c.featured.days} days`, amountMinor: c.featured.feeMinor });
-  if (o.verified) out.push({ kind: "verified", label: `SeloNaChipa Verified tick · ${o.verified === "COMPANY" ? "company" : "individual"} · annual`,
-    amountMinor: promo(o.verified === "COMPANY" ? c.verified.corporateMinor : c.verified.individualMinor, c.verified.promoPct) });
-  return out;
-}
+export const listingDays = (c: CountryRe, purpose: Purpose) => (purpose === "SALE" ? c.listingFee.saleDays : c.listingFee.rentDays);
+/** Listing and renewing are free for every seller, purpose, category and country, whatever a saved configuration says. */
+export const listingLine = (c: CountryRe, purpose: Purpose, renewal = false): FeeLine =>
+  ({ kind: renewal ? "renewal" : "listing", label: `${purpose === "SALE" ? "Sale" : "Rental"} listing · live for ${listingDays(c, purpose)} days`, amountMinor: 0 });
+/** Paid boosting ("featured"): optional, and only for a listing that is already live. */
+export const boostLine = (c: CountryRe): FeeLine => ({ kind: "featured", label: `Feature on Real Estate home · ${c.featured.days} days`, amountMinor: c.featured.feeMinor });
+/** The annual Verified tick: a separate product, never part of listing. */
+export const tickLine = (c: CountryRe, entity: "INDIVIDUAL" | "COMPANY"): FeeLine => ({ kind: "verified", label: `SeloNaChipa Verified tick · ${entity === "COMPANY" ? "company" : "individual"} · annual`,
+  amountMinor: Math.max(0, Math.round((entity === "COMPANY" ? c.verified.corporateMinor : c.verified.individualMinor) * (100 - Math.min(100, Math.max(0, c.verified.promoPct))) / 100)) });
+/** Only a live listing that hasn't run out can be boosted. */
+export const canBoost = (l: { status?: string; expiresAtMs?: number | null }, nowMs = Date.now()) => l.status === "ACTIVE" && Number(l.expiresAtMs ?? Infinity) > nowMs;
 
 /** Commission rate on a sale price: the value band it falls in, else the country rate (fixed amount added on top). */
 export function saleCommission(c: CountryRe["commission"], priceMinor: number) {

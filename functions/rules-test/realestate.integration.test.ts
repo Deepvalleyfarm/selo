@@ -33,6 +33,8 @@ const errOf = async (p: Promise<unknown>) => { try { await p; return null; } cat
 const admin = (role: string, who = role, data: Record<string, unknown> = {}) => ({ data, auth: { uid: `${who}-${T}`, token: { admin: role, email: `${who}@test` } }, rawRequest: { ip: "10.0.0.1", headers: {} } });
 const user = (uid: string, role: string, data: Record<string, unknown> = {}) => ({ data, auth: { uid, token: { role } }, rawRequest: { ip: "10.0.0.2", headers: {} } });
 let n = 0;
+/** Every request to the mobile-money provider: a payment prompt can't reach a phone without one. */
+const providerCalls: string[] = [];
 const msisdn = () => `+26097${String((Date.now() + n++ * 7919) % 1e7).padStart(7, "0")}`;
 
 async function upload(uid: string, count: number) {
@@ -65,8 +67,9 @@ async function buyer(name: string) {
   await db.doc(`users/${uid}`).set({ fullName: `${name} Mwale`, msisdn: msisdn(), role: "BUYER", accountStatus: "ACTIVE", countryCode: "ZM", currency: "ZMW" });
   return uid;
 }
-/** Creates a listing, pays its fee through the callback and has a moderator approve it. */
-async function publish(sellerUid: string, o: { acceptOffers?: boolean; purpose?: "SALE" | "RENT"; priceMinor?: number; rent?: Record<string, unknown>; category?: string; specs?: Record<string, unknown> } = {}) {
+type ListingOpts = { acceptOffers?: boolean; purpose?: "SALE" | "RENT"; priceMinor?: number; rent?: Record<string, unknown>; category?: string; specs?: Record<string, unknown> };
+/** A complete draft, ready to submit. */
+async function draft(sellerUid: string, o: ListingOpts = {}) {
   const photos = (await upload(sellerUid, 3)).map((path) => ({ path }));
   const purpose = o.purpose ?? "SALE";
   const r = await call(L.re_listingSave, user(sellerUid, "SELLER", { purpose, category: o.category ?? "RESIDENTIAL", title: `Family home ${n++} in Kabulonga`,
@@ -74,11 +77,24 @@ async function publish(sellerUid: string, o: { acceptOffers?: boolean; purpose?:
     specs: o.specs ?? { bedrooms: 3, bathrooms: 2, floorArea: { value: 240, unit: "m2" } }, facilities: ["Borehole", "Garden"], priceMinor: o.priceMinor ?? K(300_000),
     town: "Lusaka", suburb: "Kabulonga", province: "Lusaka", exactAddress: "Plot 99, Kabulonga Rd", gps: { lat: -15.41, lng: 28.33 }, approximate: true, interest: "OWNER", photos, ...("acceptOffers" in o ? {} : { acceptOffers: true }),
     rent: o.rent ?? (purpose === "RENT" ? { period: "MONTH", depositMinor: K(16_000), advanceMonths: 0, minMonths: 6 } : undefined) }));
-  await call(L.re_listingSubmit, user(sellerUid, "SELLER", { id: r.id }));
-  const ch = await call(S.re_chargePay, user(sellerUid, "SELLER", { listingId: r.id, msisdn: "0971234567" }));
-  await E.processLipilaEvent(ch.ref, "Successful", "ok", {});
-  await call(AD.admin_re_moderate, admin("moderator", "moderator", { id: r.id, action: "approve" }));
   return r.id as string;
+}
+/** Creates a listing, submits it (free) and has a moderator approve it. */
+async function publish(sellerUid: string, o: ListingOpts = {}) {
+  const id = await draft(sellerUid, o);
+  await call(L.re_listingSubmit, user(sellerUid, "SELLER", { id }));
+  await call(AD.admin_re_moderate, admin("moderator", "moderator", { id, action: "approve" }));
+  return id;
+}
+const chargesOf = async (listingId: string) => (await db.collection("propertyCharges").where("listingId", "==", listingId).get()).docs;
+const notes = async (uid: string, title: string, about = "") => (await db.collection(`notifications/${uid}/items`).get()).docs.map((d) => d.data()).filter((x) => x.title === title && JSON.stringify(x).includes(about));
+/** A listing fee started by the previous release: a pending charge whose prompt is on the seller's phone. */
+async function oldFee(uid: string, listingId: string, o: { kind?: "listing" | "renewal"; featured?: boolean } = {}) {
+  const id = `PC${require("node:crypto").randomBytes(6).toString("hex").toUpperCase()}`, ref = `SELO-PRF-${id}-1`;
+  const lines = [{ kind: o.kind ?? "listing", label: "Sale listing · live for 90 days", amountMinor: K(350) }, ...(o.featured ? [{ kind: "featured", label: "Feature on Real Estate home · 14 days", amountMinor: K(200) }] : [])];
+  await db.doc(`propertyCharges/${id}`).set({ uid, listingId, cycle: o.kind === "renewal" ? 1 : 0, lines, totalMinor: lines.reduce((t, l) => t + l.amountMinor, 0), currency: "ZMW", countryCode: "ZM", status: "PENDING", pendingRef: ref,
+    attempts: 1, msisdn: "+260971234567", createdAtMs: Date.now(), updatedAtMs: Date.now(), refs: [ref] });
+  return { id, ref };
 }
 /** Starts a payment through the real callable and delivers the provider's callback. */
 async function pay(buyerUid: string, txnId: string, outcome: "Successful" | "Failed" | null = "Successful", extra: Record<string, unknown> = {}) {
@@ -99,7 +115,7 @@ beforeAll(async () => {
   M = await import("../src/realestate/map");
   E = await import("../src/escrow");
   const LP = await import("../src/lipila");
-  LP._setLipilaTransport((async () => new Response(JSON.stringify({ status: "Pending", identifier: "LIP-RE" }), { status: 200 })) as unknown as typeof fetch, async () => undefined);
+  LP._setLipilaTransport((async (url: unknown) => { providerCalls.push(String(url)); return new Response(JSON.stringify({ status: "Pending", identifier: "LIP-RE" }), { status: 200 }); }) as unknown as typeof fetch, async () => undefined);
   await db.doc("reConfig/main").delete();
   (await import("../src/realestate/store")).clearReCache();
 });
@@ -198,31 +214,69 @@ describe("listing, fee and moderation (Phase 2)", () => {
     expect(l.status).toBe("DRAFT");
     expect((await errOf(call(L.re_listingSubmit, user(X.seller, "SELLER", { id: r.id }))))?.message).toMatch(/description|interest/);
   });
-  it("listing fee K350 is paid with one reference; a repeated callback does nothing; moderation publishes it", async () => {
-    const fees = await call(S.re_fees, user(X.seller, "SELLER", { purpose: "SALE", category: "RESIDENTIAL", featured: true }));
-    expect(fees.lines.map((l: any) => l.amountMinor)).toEqual([K(350), K(200)]);
-    const photos = (await upload(X.seller, 3)).map((path) => ({ path }));
-    const r = await call(L.re_listingSave, user(X.seller, "SELLER", { purpose: "SALE", category: "RESIDENTIAL", title: "Three bedroom house in Kabulonga",
-      description: "A bright three bedroom family home with a garden, borehole and solar backup, close to schools and shops.",
-      specs: { bedrooms: 3, bathrooms: 2 }, priceMinor: K(300_000), town: "Lusaka", suburb: "Kabulonga", exactAddress: "Plot 99, Kabulonga Rd", gps: { lat: -15.41, lng: 28.33 }, interest: "OWNER", photos, acceptOffers: true }));
-    await call(L.re_listingSubmit, user(X.seller, "SELLER", { id: r.id }));
-    expect((await listing(r.id)).status).toBe("PENDING_PAYMENT");
-    const ch = await call(S.re_chargePay, user(X.seller, "SELLER", { listingId: r.id, msisdn: "0971234567" }));
-    expect(ch).toMatchObject({ status: "PENDING", totalMinor: K(350) });
-    expect(ch.ref).toMatch(/^SELO-PRF-PC[A-Z0-9]{12}-1$/);
-    const again = await call(S.re_chargePay, user(X.seller, "SELLER", { listingId: r.id, msisdn: "0971234567" }));
-    expect(again).toMatchObject({ status: "PENDING", ref: ch.ref });
-    await E.processLipilaEvent(ch.ref, "Successful", "ok", {});
-    await E.processLipilaEvent(ch.ref, "Successful", "ok", {});
-    expect((await listing(r.id)).status).toBe("PENDING_REVIEW");
-    const rev = await db.collection("platformRevenue").where("chargeId", "==", ch.chargeId).get();
-    expect(rev.docs.map((d) => [d.get("source"), d.get("amountNgwee")])).toEqual([["property_listing_fee", K(350)]]);
-    expect((await errOf(call(AD.admin_re_moderate, admin("finance", "finance", { id: r.id, action: "approve" }))))?.code).toBe("permission-denied");
-    await call(AD.admin_re_moderate, admin("moderator", "moderator", { id: r.id, action: "approve" }));
-    const l = await listing(r.id);
+  it("listing is free: submitting goes straight to review once, with no charge and no payment request; moderation publishes it", async () => {
+    const fees = await call(S.re_fees, user(X.seller, "SELLER", { purpose: "SALE", category: "RESIDENTIAL" }));
+    expect(fees).toMatchObject({ free: true, totalMinor: 0, listingDays: 90, boost: { amountMinor: K(200) } });
+    const id = await draft(X.seller);
+    const calls = providerCalls.length;
+    const r = await call(L.re_listingSubmit, user(X.seller, "SELLER", { id }));
+    expect(r).toMatchObject({ ok: true, status: "PENDING_REVIEW", already: false });
+    expect(r.message).toMatch(/submitted.*free: nothing was charged/);
+    const first = await listing(id);
+    // again, twice at the same time: nothing is repeated
+    const again = await Promise.all([1, 2].map(() => call(L.re_listingSubmit, user(X.seller, "SELLER", { id }))));
+    expect(again.every((x) => x.already && x.status === "PENDING_REVIEW")).toBe(true);
+    expect((await listing(id)).submittedAtMs).toBe(first.submittedAtMs);
+    expect((await listing(id)).statusHistory).toHaveLength(1);
+    expect(await notes(X.seller, "Listing submitted", id)).toHaveLength(1);
+    expect(await chargesOf(id)).toHaveLength(0);
+    expect(providerCalls.length).toBe(calls);
+    expect((await errOf(call(AD.admin_re_moderate, admin("finance", "finance", { id, action: "approve" }))))?.code).toBe("permission-denied");
+    await call(AD.admin_re_moderate, admin("moderator", "moderator", { id, action: "approve" }));
+    const l = await listing(id);
     expect(l.status).toBe("ACTIVE");
     expect(l.expiresAtMs - Date.now()).toBeGreaterThan(89 * DAY);
-    X.listing = r.id;
+    X.listing = id;
+  });
+  it("two submits at the same moment make one submission; only the owner can submit; checks still apply", async () => {
+    const id = await draft(X.seller, { purpose: "RENT", priceMinor: K(8_000) });
+    const r = await Promise.all([1, 2, 3].map(() => call(L.re_listingSubmit, user(X.seller, "SELLER", { id }))));
+    expect(r.filter((x) => !x.already)).toHaveLength(1);
+    expect(await notes(X.seller, "Listing submitted", id)).toHaveLength(1);
+    expect((await listing(id)).statusHistory).toHaveLength(1);
+    const other = await seller("Notmine");
+    expect((await errOf(call(L.re_listingSubmit, user(other, "SELLER", { id }))))?.code).toBe("not-found");
+    expect((await errOf(call(S.re_chargePay, user(other, "SELLER", { listingId: id }))))?.code).toBe("not-found");
+    // an agent without the owner's mandate, and a seller who isn't approved, still can't publish — by either call
+    const agent = await draft(X.seller);
+    await call(L.re_listingSave, user(X.seller, "SELLER", { id: agent, interest: "AGENT_MANDATE" }));
+    for (const f of [call(L.re_listingSubmit, user(X.seller, "SELLER", { id: agent })), call(S.re_chargePay, user(X.seller, "SELLER", { listingId: agent, msisdn: "0971234567" }))])
+      expect((await errOf(f))?.message).toMatch(/authority to market/);
+    const waiting = await seller("Waiting", false), wid = await draft(waiting);
+    expect((await errOf(call(S.re_chargePay, user(waiting, "SELLER", { listingId: wid, msisdn: "0971234567" }))))?.message).toMatch(/once you're approved/);
+    expect((await listing(wid)).status).toBe("DRAFT");
+  });
+  it("the low-risk rule still decides: live at once when it is on, review when the listing is flagged", async () => {
+    const { reConfig, clearReCache } = await import("../src/realestate/store");
+    await reConfig(true);
+    await db.doc("reConfig/main").update({ autoApproveLowRisk: true }); clearReCache();
+    try {
+      const id = await draft(X.seller), calls = providerCalls.length;
+      await db.doc(`propertySellers/${X.seller}`).update({ approvedAtMs: Date.now() - 60 * DAY });
+      // unique photos, same map cell as this seller's other listings only → no fraud signals from other sellers' addresses
+      await call(L.re_listingSave, user(X.seller, "SELLER", { id, gps: { lat: -14.5 - Math.random(), lng: 27.1 } }));
+      // the 7.59.0 publish step with "Feature it" ticked: live for free, and no boost is charged although it is live now
+      expect(await call(L.re_listingSubmit, user(X.seller, "SELLER", { id }))).toMatchObject({ status: "ACTIVE", already: false });
+      const r = await call(S.re_chargePay, user(X.seller, "SELLER", { listingId: id, msisdn: "0971234567", featured: true }));
+      expect(r).toMatchObject({ status: "FREE", totalMinor: 0, listingStatus: "ACTIVE" });
+      expect(await listing(id)).toMatchObject({ status: "ACTIVE" });
+      expect((await listing(id)).featuredUntilMs ?? null).toBeNull();
+      expect(await notes(X.seller, "Listing is live", id)).toHaveLength(1);
+      expect(providerCalls.length).toBe(calls);
+      const bad = await draft(X.seller);
+      await call(L.re_listingSave, user(X.seller, "SELLER", { id: bad, description: "Lovely house. Pay direct by Western Union or bank details on WhatsApp only, deposit before viewing please." }));
+      expect((await call(L.re_listingSubmit, user(X.seller, "SELLER", { id: bad }))).status).toBe("PENDING_REVIEW");
+    } finally { await db.doc("reConfig/main").update({ autoApproveLowRisk: false }); clearReCache(); }
   });
   it("buyers see the swipe feed with actions; the exact address and documents stay private", async () => {
     const feed = await call(L.re_feed, user(`anon_${T}`, "BUYER", { countryCode: "ZM", purpose: "SALE" }));
@@ -317,6 +371,166 @@ describe("map pin: exact location, distance and directions for verified sellers 
     expect(await listing(id)).toMatchObject({ pinned: false, sellerVerified: false, gpsPublic: { lat: -15.41, lng: 28.35 } });
     const after = await call(L.re_listing, user(`anon_${T}`, "BUYER", { id, from: here }));
     expect(after).toMatchObject({ pinned: false, distanceKm: null });
+  });
+});
+
+describe("free listing: old apps, saved fees, renewal, boosting and money already on its way", () => {
+  const boost = (uid: string, id: string) => call(S.re_chargePay, user(uid, "SELLER", { listingId: id, boost: true, msisdn: "0971234567" }));
+  beforeAll(async () => {
+    // Settings saved before listing was free still hold the old fees.
+    await db.doc("reConfig/main").set({ countries: { ZM: { listingFee: { saleMinor: K(350), rentMinor: K(150), renewalSaleMinor: K(350), renewalRentMinor: K(150), byCategory: { RESIDENTIAL: { saleMinor: K(900) } } } } } }, { merge: true });
+    (await import("../src/realestate/store")).clearReCache();
+    X.free = await seller("Freelister");
+  });
+
+  it("7.59.0 publish step: re_fees, re_listingSubmit, re_chargePay — listed for free with a clear message, featured or not", async () => {
+    for (const featured of [false, true]) {
+      const calls = providerCalls.length;
+      const fees = await call(S.re_fees, user(X.free, "SELLER", { purpose: "SALE", category: "RESIDENTIAL", featured }));
+      expect(fees).toMatchObject({ totalMinor: 0, featuredDays: expect.any(Number), listingDays: 90 });
+      expect(fees.lines.every((l: any) => l.amountMinor === 0 && l.amountText)).toBe(true);
+      expect(fees.totalText).toMatch(/0\.00/);
+      const id = await draft(X.free);
+      await call(L.re_listingSubmit, user(X.free, "SELLER", { id }));
+      const pay = () => call(S.re_chargePay, user(X.free, "SELLER", { listingId: id, msisdn: "0971234567", featured }));
+      for (const r of [await pay(), await pay()]) {
+        expect(r).toMatchObject({ status: "FREE", totalMinor: 0, listingStatus: "PENDING_REVIEW" });
+        expect(r.ref).toBeUndefined();
+        expect(r.message).toMatch(/submitted.*nothing was charged/);
+        if (featured) expect(r.message).toMatch(/Manage listing once it's live/);
+      }
+      expect((await listing(id)).status).toBe("PENDING_REVIEW");
+      expect((await listing(id)).featuredUntilMs ?? null).toBeNull();
+      expect(await notes(X.free, "Listing submitted", id)).toHaveLength(1);
+      expect(await chargesOf(id)).toHaveLength(0);
+      expect(providerCalls.length).toBe(calls);
+    }
+  });
+  it("7.59.0 Manage listing: a listing waiting for its fee is submitted by the pay button alone, even with an unusable number", async () => {
+    const id = await draft(X.free), calls = providerCalls.length;
+    await db.doc(`properties/${id}`).update({ status: "PENDING_PAYMENT" });
+    const r = await call(S.re_chargePay, user(X.free, "SELLER", { listingId: id, msisdn: "000000000", featured: false, renewal: false }));
+    expect(r).toMatchObject({ status: "FREE", listingStatus: "PENDING_REVIEW" });
+    expect(providerCalls.length).toBe(calls);
+  });
+  it("renewing is free from both apps, gives one full period however often it is tapped, and an expired listing goes back to review once", async () => {
+    const id = await publish(X.free), calls = providerCalls.length;
+    await db.doc(`properties/${id}`).update({ expiresAtMs: Date.now() + 3 * DAY });
+    const old = await call(S.re_chargePay, user(X.free, "SELLER", { listingId: id, msisdn: "0971234567", featured: false, renewal: true }));
+    expect(old).toMatchObject({ status: "FREE", totalMinor: 0 });
+    expect(old.message).toMatch(/Renewed until \d{4}-\d\d-\d\d.*nothing was charged/);
+    for (let i = 0; i < 3; i++) await call(L.re_listingStatus, user(X.free, "SELLER", { id, action: "renew" }));
+    const left = (await listing(id)).expiresAtMs - Date.now();
+    expect(left).toBeGreaterThan(89 * DAY); expect(left).toBeLessThanOrEqual(90 * DAY);
+    // pausing and reactivating is free as well
+    await call(L.re_listingStatus, user(X.free, "SELLER", { id, action: "pause" }));
+    expect((await call(L.re_listingStatus, user(X.free, "SELLER", { id, action: "reactivate" }))).status).toBe("ACTIVE");
+    // left alone it still expires; renewing sends it through moderation again, once
+    await db.doc(`properties/${id}`).update({ expiresAtMs: Date.now() - 1000 });
+    await D.reTick();
+    expect((await listing(id)).status).toBe("EXPIRED");
+    const r = await Promise.all([1, 2].map(() => call(L.re_listingStatus, user(X.free, "SELLER", { id, action: "renew" }))));
+    expect(r.map((x) => x.status)).toEqual(["PENDING_REVIEW", "PENDING_REVIEW"]);
+    expect(r.filter((x) => !x.already)).toHaveLength(1);
+    expect(await chargesOf(id)).toHaveLength(0);
+    expect(providerCalls.filter((u) => /collect/i.test(u)).length).toBe(providerCalls.slice(0, calls).filter((u) => /collect/i.test(u)).length);
+    expect((await errOf(call(L.re_listingStatus, user(X.seller, "SELLER", { id, action: "renew" }))))?.code).toBe("not-found");
+    const d = await draft(X.free);
+    expect((await errOf(call(L.re_listingStatus, user(X.free, "SELLER", { id: d, action: "renew" }))))?.message).toMatch(/Only live, paused or expired/);
+  });
+  it("boosting is refused for anything that isn't live, and paid for once when it is", async () => {
+    const id = await draft(X.free);
+    const calls = providerCalls.length;
+    const refused = async () => { expect((await errOf(boost(X.free, id)))?.message).toMatch(/Only a live listing can be boosted/); };
+    for (const status of ["DRAFT", "PENDING_PAYMENT", "PENDING_REVIEW", "PAUSED", "EXPIRED", "REJECTED", "SOLD", "UNDER_OFFER"]) { await db.doc(`properties/${id}`).update({ status }); await refused(); }
+    await db.doc(`properties/${id}`).update({ status: "ACTIVE", expiresAtMs: Date.now() - 1000 }); await refused();
+    expect((await errOf(boost(X.seller, id)))?.code).toBe("not-found");
+    expect(await chargesOf(id)).toHaveLength(0);
+    expect(providerCalls.length).toBe(calls);
+
+    await db.doc(`properties/${id}`).update({ expiresAtMs: Date.now() + 80 * DAY });
+    // the 7.59.0 "Feature it" button on a live listing keeps working
+    const a = await call(S.re_chargePay, user(X.free, "SELLER", { listingId: id, msisdn: "0971234567", featured: true, renewal: false }));
+    expect(a).toMatchObject({ status: "PENDING", totalMinor: K(200) });
+    expect(await boost(X.free, id)).toMatchObject({ status: "PENDING", ref: a.ref });
+    expect(providerCalls.length).toBe(calls + 1);
+    await E.processLipilaEvent(a.ref, "Successful", "ok", {});
+    await E.processLipilaEvent(a.ref, "Successful", "ok", {});
+    const days = (await call(AD.admin_re_config, admin("finance"))).config.countries.ZM.featured.days;
+    const until = (await listing(id)).featuredUntilMs;
+    expect(Math.round((until - Date.now()) / DAY)).toBe(days);
+    expect((await listing(id)).status).toBe("ACTIVE");
+    const rev = await db.collection("platformRevenue").where("chargeId", "==", a.chargeId).get();
+    expect(rev.docs.map((d) => [d.get("source"), d.get("amountNgwee")])).toEqual([["property_featured_fee", K(200)]]);
+    expect(await boost(X.free, id)).toMatchObject({ status: "PAID", totalMinor: 0 });
+    expect((await listing(id)).featuredUntilMs).toBe(until);
+    // once it has ended, it can be boosted again as a new charge
+    await db.doc(`properties/${id}`).update({ featuredUntilMs: Date.now() - 1000 });
+    const b = await boost(X.free, id);
+    expect(b.status).toBe("PENDING"); expect(b.chargeId).not.toBe(a.chargeId);
+    // sold before the payment arrives: recorded and flagged, not boosted
+    await db.doc(`properties/${id}`).update({ status: "SOLD" });
+    await E.processLipilaEvent(b.ref, "Successful", "ok", {});
+    expect((await db.doc(`propertyCharges/${b.chargeId}`).get()).data()).toMatchObject({ status: "PAID", refundDue: { status: "DUE", amountMinor: K(200), reason: "listing_not_live" } });
+    expect((await listing(id)).featuredUntilMs).toBeLessThan(Date.now());
+  });
+  it("a listing fee in flight at the switch: the listing proceeds, the payment is recorded and flagged for refund, nothing is refunded", async () => {
+    const id = await draft(X.free);
+    await db.doc(`properties/${id}`).update({ status: "PENDING_PAYMENT" });
+    const f = await oldFee(X.free, id, { featured: true });
+    await E.processLipilaEvent(f.ref, "Successful", "ok", {});
+    await E.processLipilaEvent(f.ref, "Successful", "ok", {});
+    expect((await listing(id)).status).toBe("PENDING_REVIEW");
+    expect((await listing(id)).statusHistory).toHaveLength(1);
+    const ch = (await db.doc(`propertyCharges/${f.id}`).get()).data()!;
+    expect(ch).toMatchObject({ status: "PAID", paidRef: f.ref, refundDue: { status: "DUE", amountMinor: K(550), reason: "listing_is_free" } });
+    expect((await db.collection("platformRevenue").where("chargeId", "==", f.id).get()).size).toBe(0);
+    expect((await db.doc(`payouts/SELO-RFD-${f.ref}`).get()).exists).toBe(false);
+    const owed = (await call(AD.admin_re_payables, admin("finance"))).payables.filter((p: any) => p.chargeId === f.id);
+    expect(owed).toHaveLength(1);
+    expect(owed[0]).toMatchObject({ kind: "FEE_REFUND", amountMinor: K(550), currency: "ZMW", status: "OWED" });
+    expect((await call(AD.admin_re_reconcile, admin("finance"))).issues.filter((i: any) => i.id === f.id)).toEqual([]);
+    const csv = (await call(AD.admin_re_report, admin("finance", "finance", { kind: "charges" }))).csv as string;
+    expect(csv.split("\n").find((x) => x.startsWith(f.id))).toMatch(/35000,55000,DUE$/);
+    await call(AD.admin_re_payablePaid, admin("finance", "finance", { id: owed[0].id, ref: "MANUAL-1" }));
+    expect((await db.doc(`propertyCharges/${f.id}`).get()).get("refundDue")).toMatchObject({ status: "REFUNDED", paidRef: "MANUAL-1" });
+  });
+  it("a late fee payment never disturbs a listing that already moved on; a failed one tells the seller there is nothing to pay", async () => {
+    const id = await draft(X.free);
+    await db.doc(`properties/${id}`).update({ status: "PENDING_PAYMENT" });
+    const f = await oldFee(X.free, id), g = await oldFee(X.free, id);
+    await call(L.re_listingSubmit, user(X.free, "SELLER", { id }));
+    await call(AD.admin_re_moderate, admin("moderator", "moderator", { id, action: "reject", note: "Photos are blurred" }));
+    await E.processLipilaEvent(f.ref, "Successful", "ok", {});
+    expect((await listing(id)).status).toBe("REJECTED");
+    expect((await db.doc(`propertyCharges/${f.id}`).get()).get("refundDue.status")).toBe("DUE");
+    await E.processLipilaEvent(g.ref, "Failed", "Insufficient funds", {});
+    expect((await notes(X.free, "Payment didn't go through"))[0]?.body).toMatch(/listing is free now/);
+    const live = await publish(X.free);
+    await db.doc(`properties/${live}`).update({ status: "EXPIRED" });
+    const r = await oldFee(X.free, live, { kind: "renewal" });
+    await E.processLipilaEvent(r.ref, "Successful", "ok", {});
+    expect((await listing(live)).status).toBe("PENDING_REVIEW");
+    expect((await db.doc(`propertyCharges/${r.id}`).get()).get("refundDue.amountMinor")).toBe(K(350));
+  });
+  it("listings waiting for a fee go to review by themselves, once; an incomplete one returns to draft with the reason", async () => {
+    const ok = await draft(X.free), bad = await draft(X.free);
+    await db.doc(`properties/${ok}`).update({ status: "PENDING_PAYMENT" });
+    await db.doc(`properties/${bad}`).update({ status: "PENDING_PAYMENT", town: null });
+    const dash = await call(D.re_sellerDashboard, user(X.free, "SELLER"));
+    expect(dash.attention.filter((a: any) => /fee|pay/i.test(a.text))).toEqual([]);
+    expect(dash.attention.some((a: any) => a.link.endsWith(ok) && /listing is free/.test(a.text))).toBe(true);
+    const f = await oldFee(X.free, ok);
+    await Promise.all([D.reTick(), D.reTick()]);
+    await E.processLipilaEvent(f.ref, "Successful", "ok", {});
+    await D.reTick();
+    expect((await listing(ok)).status).toBe("PENDING_REVIEW");
+    expect((await listing(ok)).statusHistory).toHaveLength(1);
+    expect(await notes(X.free, "Listing submitted", ok)).toHaveLength(1);
+    expect((await db.doc(`propertyCharges/${f.id}`).get()).get("refundDue.status")).toBe("DUE");
+    expect((await listing(bad)).status).toBe("DRAFT");
+    const n1 = await notes(X.free, "Listing is now free", bad);
+    expect(n1).toHaveLength(1); expect(n1[0].body).toMatch(/town/);
   });
 });
 
@@ -584,6 +798,6 @@ describe("Add property in the app's order (details first, photos in step 2)", ()
     await call(L.re_listingSave, user(s, "SELLER", { id: r1.id, description: ai.description, aiApproved: true, interest: "OWNER" }));
     l = await listing(r1.id);
     expect(l.ai?.approved).toBe(true);
-    expect((await call(L.re_listingSubmit, user(s, "SELLER", { id: r1.id }))).next).toBe("PAY");
+    expect((await call(L.re_listingSubmit, user(s, "SELLER", { id: r1.id }))).status).toBe("PENDING_REVIEW");
   }, 60_000);
 });

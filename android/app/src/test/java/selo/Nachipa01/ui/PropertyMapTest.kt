@@ -97,13 +97,15 @@ class PropertyMapTest {
     }
 
     @Test fun sellerPinOnlyForVerified() {
-        render("RE12-seller-pin-unverified") { androidx.compose.foundation.layout.Column { PinSection(false, null, true, {}, {}, {}, {}) } }
-        rule.onNodeWithText("Get the Verified tick").assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithText("Drop a pin on the map").fetchSemanticsNodes().size)
+        render("RE12-seller-pin-unverified") { androidx.compose.foundation.layout.Column { PinSection(false, null, true, {}, {}, {}) } }
+        // Every seller sets the location; adding a property never asks for the paid Verified tick.
+        rule.onNodeWithText("Drop a pin on the map").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("Verified tick", substring = true).fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Show the exact pin", substring = true).fetchSemanticsNodes().size)
     }
 
     @Test fun sellerPinVerified() {
-        render("RE13-seller-pin-verified") { androidx.compose.foundation.layout.Column { PinSection(true, -15.41234 to 28.34567, false, {}, {}, {}, {}) } }
+        render("RE13-seller-pin-verified") { androidx.compose.foundation.layout.Column { PinSection(true, -15.41234 to 28.34567, false, {}, {}, {}) } }
         rule.onNodeWithText("Show the exact pin to buyers (distance, directions and aerial view)").assertIsDisplayed()
         rule.onNodeWithText("-15.41234, 28.34567").assertIsDisplayed()
     }
