@@ -493,6 +493,8 @@ private fun SellerOrderList(orders: List<Order>, scope: CoroutineScope, app: App
  */
 @Composable
 internal fun SellerOrderCard(o: Order, scope: CoroutineScope, app: AppState) {
+    if (o.state == selo.Nachipa01.data.model.OrderState.INITIATED) { selo.Nachipa01.ui.screens.buyer.SellerPartPaidCard(o); return } // still being paid in parts
+    if (o.handoverKind != null) { selo.Nachipa01.ui.screens.buyer.SellerHandoverCard(o); return } // car or property: no rider
     var busy by remember(o.id) { mutableStateOf(false) }
     var error by remember(o.id) { mutableStateOf<String?>(null) }
     // Bridges the moment between the server's answer and the live order update; the order's own fields win after that.

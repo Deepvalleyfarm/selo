@@ -82,7 +82,7 @@ All values are per country. Defaults (Zambia, in ngwee):
 | Commission | Sale 2%; rental 5% of the first month; services 10% |
 | Territory Partner share of commission | 25% |
 | Buyer's referrer share | 15% (Growth credits) |
-| Payments and offers | Up to K100,000 per payment; up to 12 instalments; 7 grace days; cancel after 2 missed; reservations up to 30 days; offer validity 24, 48 or 72 hours |
+| Payments and offers | Up to K10,000 per payment by default (the mobile money limit; a value already saved for a country stays until it is changed); up to 12 instalments; 7 grace days; cancel after 2 missed; reservations up to 30 days; offer validity 24, 48 or 72 hours |
 
 Every approved change is a new version that keeps the full before and after configuration. **Rollback:** draft the previous version's values and approve it.
 

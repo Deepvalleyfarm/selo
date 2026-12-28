@@ -18,6 +18,7 @@ import { canTransition, split } from "../domain";
 import { creditSellerInTx, releaseGuard, writeLedger } from "../ledger";
 import { sellerCutInTx, sellerFeeMode } from "../payouts/withdrawalFees";
 import { sellerCut } from "../deliveryConfirmation";
+import { releaseBuyerFees, releaseJournal } from "../payments/orderPlan";
 import { sendTemplate } from "../sms";
 import { notify, requireUser, str } from "../util";
 import {
@@ -272,6 +273,11 @@ async function releaseCollectionInTx(tx: Transaction, orderId: string, o: Docume
     breakdown: { seller_platform_fee: s.platformFeeNgwee }, override: false, at: FieldValue.serverTimestamp() });
   else if (hold <= 0) back = sellerCutInTx(tx, feeMode, sellerCut(orderId, { ...o, branchId: o.branchId ?? "counter" }, s.sellerNetNgwee, s.platformFeeNgwee));
   if (hold <= 0) now = s.sellerNetNgwee + back;
+  // Paid in parts: the double-entry record closes here, as it does at the door for delivered orders (payments/orderPlan.ts).
+  if (o.payPlan) {
+    releaseBuyerFees(tx, orderId, o, by);
+    releaseJournal(tx, orderId, o, feeMode === "SALE" ? { sellerMinor: s.sellerNetNgwee, sellerFeeMinor: s.platformFeeNgwee } : { sellerMinor: s.sellerNetNgwee + s.platformFeeNgwee, sellerFeeMinor: 0 });
+  }
   tx.create(releaseGuard("order", orderId), { kind: "order", orderId, riderUid: null, collection: true, by, override: false, at: FieldValue.serverTimestamp() });
   moveState(tx, orderId, o.state, "DELIVERED", { deliveredAt: FieldValue.serverTimestamp(), escrowStatus: "RELEASED", riderPayoutStatus: "NONE",
     ...(hold > 0 ? { sellerPayoutStatus: "HELD_DISPUTE_WINDOW", sellerFeeMode: feeMode } : {}), ...(hold > 0 ? { sellerReleaseAt: Timestamp.fromMillis(Date.now() + hold * 3_600_000) } : {}),

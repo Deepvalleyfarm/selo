@@ -44,7 +44,7 @@ Nothing is released on a timer.
 - **Specification sources:** every history fact carries a source label: Document attached, Seller-declared or Not provided.
 - **Offers:** offers expire (24 h by default). Accepting one locks the price (48 h by default).
 - **Optional services:** each service is a separate quotation line with its payee. Third-party money is held, then recorded as a payable to the provider on completion; it is never paid to the dealer.
-- **Installments:** split at the per-transaction limit, e.g. K10,000 in Zambia gives K24,000 = 10,000 + 10,000 + 4,000. The amount of each payment is computed on the server.
+- **Installments:** split at the per-transaction limit, e.g. K10,000 in Zambia gives K24,000 = 10,000 + 10,000 + 4,000. The amount of each payment is computed on the server, and never leaves a balance under K100. Transport is added only when the buyer picks it.
 - **Overpayments:** a late or excess payment is refunded automatically.
 - **Purchase limits:** each buyer can have at most 3 active purchases.
 - **Handover code:** valid for 24 h. It locks after 3 wrong tries and can be issued at most 5 times. Only the buyer can see it; admins see its status only.

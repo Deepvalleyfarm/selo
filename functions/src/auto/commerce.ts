@@ -21,7 +21,7 @@ import { codeSecret } from "../deliveryConfirmation";
 import { hashCode } from "../parcel-rules";
 import { audit, notify, requireUser } from "../util";
 import {
-  RELEASE_HELP, SERVICE_LABEL, buildQuote, canMove, countryCfg, isTrivialCode6, nextInstallment, releaseProblems, settlement, splitInstallments, statusHelp, titleOf, txnLimit,
+  RELEASE_HELP, SERVICE_LABEL, buildQuote, canMove, countryCfg, isTrivialCode6, nextInstallment, nextPayment, planPayments, releaseProblems, settlement, splitInstallments, statusHelp, titleOf, txnLimit,
   vehicleStatusFor, type CountryAuto, type OrderStatus, type QuoteLine, type Service, DISPUTE_REASONS, DISPUTE_LABEL,
 } from "./core";
 import { A, autoConfig, currencyFor, idOf, money, newOrderId, shortName, text, timeline } from "./store";
@@ -50,13 +50,13 @@ export const HANDOVER_CHECKLIST = [
 /* ------------------------------------------------------------------ delivery code storage */
 
 const codeKey = () => createHash("sha256").update(`${codeSecret()}|vehicle-handover-code`).digest();
-function seal(code: string) {
+export function seal(code: string) {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", codeKey(), iv);
   const enc = Buffer.concat([c.update(code, "utf8"), c.final()]);
   return { enc: enc.toString("base64"), iv: iv.toString("base64"), tag: c.getAuthTag().toString("base64") };
 }
-function unseal(s: { enc: string; iv: string; tag: string }): string | null {
+export function unseal(s: { enc: string; iv: string; tag: string }): string | null {
   try {
     const d = createDecipheriv("aes-256-gcm", codeKey(), Buffer.from(s.iv, "base64"));
     d.setAuthTag(Buffer.from(s.tag, "base64"));
@@ -65,7 +65,7 @@ function unseal(s: { enc: string; iv: string; tag: string }): string | null {
 }
 export function newCode6(): string { for (;;) { const c = String(randomInt(0, 1_000_000)).padStart(6, "0"); if (!isTrivialCode6(c)) return c; } }
 const codeHash = (orderId: string, code: string) => hashCode(codeSecret(), `vehicle:${orderId}`, code);
-function sameHash(a: string, b: string) { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); }
+export function sameHash(a: string, b: string) { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); }
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -112,7 +112,7 @@ export const auto_quote = onCall(async (req) => {
   const price = negotiated ? negotiated.amountMinor : v.priceMinor;
   const q = buildQuote({ label: titleOf(v.specs), priceMinor: price }, (v.services ?? []) as Service[], selected);
   const limit = txnLimit(c, msisdn ? network(msisdn) : null);
-  const plan = splitInstallments(q.totalMinor, limit);
+  const plan = planPayments(q.totalMinor, limit);
   if (plan.length > c.maxInstallments) throw new HttpsError("failed-precondition", `This would take ${plan.length} payments; the most allowed is ${c.maxInstallments}. Contact the dealer.`);
   const ref = A.quote(`QT${Date.now().toString(36).toUpperCase()}${randomBytes(2).toString("hex").toUpperCase()}`);
   const lockedUntilMs = negotiated ? negotiated.lockedUntilMs : now() + c.quoteLockHours * 3_600_000;
@@ -123,7 +123,7 @@ export const auto_quote = onCall(async (req) => {
     payeeLabel: l.kind === "vehicle" ? v.dealerName : l.payee === "DEALER" ? `${v.dealerName} (dealer)` : `${l.provider || "Third-party provider"} (third party)` })),
     vehicleMinor: q.vehicleMinor, servicesMinor: q.servicesMinor, totalMinor: q.totalMinor, totalText: money(q.totalMinor, v.currency), currency: v.currency,
     negotiated: !!negotiated, lockedUntilMs, payments: plan.length, perPaymentMaxMinor: limit, perPaymentMaxText: money(limit, v.currency), plan,
-    services: ((v.services ?? []) as Service[]).filter((s) => s.active).map((s) => ({ ...s, priceText: money(s.priceMinor, v.currency), kindLabel: SERVICE_LABEL[s.kind], selected: s.mandatory || selected.includes(s.id) })),
+    services: ((v.services ?? []) as Service[]).filter((s) => s.active).map((s) => ({ ...s, priceText: money(s.priceMinor, v.currency), kindLabel: SERVICE_LABEL[s.kind], selected: (s.mandatory && s.kind !== "delivery") || selected.includes(s.id) })),
     paymentsEnabled: c.paymentsEnabled, reservationHours: c.reservationHours,
     note: "Services are shown separately from the car price. Services from third parties are provided and issued by them, not by SeloNaChipa." };
 });
@@ -155,7 +155,7 @@ export const auto_buy = onCall(PAY, async (req) => {
     if (!qs.negotiated && v.priceMinor !== qs.vehicleMinor) throw new HttpsError("failed-precondition", "The price changed. Get a new quotation.");
     if (mine.size >= 3) throw new HttpsError("resource-exhausted", "You already have 3 car purchases in progress.");
     const limit = c.maxTxnMinor;
-    const plan = splitInstallments(qs.totalMinor, limit);
+    const plan = planPayments(qs.totalMinor, limit);
     tx.create(A.order(id), {
       number: `VO-${id.slice(2)}`, vehicleId: qs.vehicleId, vehicleTitle: titleOf(v.specs), quoteId, dealerUid: qs.dealerUid, dealerName: v.dealerName,
       buyerUid: uid, buyerName: shortName(u.fullName), buyerMsisdn: u.msisdn ?? null, countryCode: qs.countryCode, currency: qs.currency,
@@ -201,8 +201,8 @@ export const auto_pay = onCall(PAY, async (req) => {
     }
     const next = nextInstallment(o.totalMinor, o.receivedMinor, limit);
     if (next <= 0) throw new HttpsError("failed-precondition", "Nothing left to pay.");
-    const amt = asked && asked > 0 ? Math.min(asked, next) : next;
-    if (amt < Math.min(next, 10_000)) throw new HttpsError("invalid-argument", `The smallest payment is ${money(Math.min(next, 10_000), o.currency)}.`);
+    const amt = nextPayment(o.totalMinor, o.receivedMinor, limit, asked);
+    if (asked && asked > 0 && asked < Math.min(next, 10_000)) throw new HttpsError("invalid-argument", `The smallest payment is ${money(Math.min(next, 10_000), o.currency)}.`);
     const seq = Number(o.paySeq ?? 0) + 1;
     if (seq > 999) throw new HttpsError("resource-exhausted", "Too many payment attempts on this order. Contact support.");
     const ref = `SELO-VEH-${id}-${seq}`;

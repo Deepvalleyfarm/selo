@@ -939,7 +939,9 @@ export const delivery_reportIssue = onCall(async (req) => {
   const at = (d.deliveredAt ?? d.failedAt) as Timestamp | undefined;
   if (at && Date.now() - at.toMillis() > cfg.disputeReportHours * 3_600_000) throw new HttpsError("failed-precondition", `Issues can be reported within ${cfg.disputeReportHours} hours of delivery.`);
   const statusField = kind === "parcel" ? "status" : "state";
-  if (!["DELIVERED", "COMPLETED", "DELIVERY_FAILED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"].includes(d[statusField])) throw new HttpsError("failed-precondition", "You can report an issue once the rider has your item.");
+  // A car or property handed over in person: a problem can be reported any time after full payment, which freezes the money.
+  const handover = kind === "order" && d.fulfilment === "handover" && d.state === "ESCROW_LOCKED";
+  if (!handover && !["DELIVERED", "COMPLETED", "DELIVERY_FAILED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"].includes(d[statusField])) throw new HttpsError("failed-precondition", "You can report an issue once the rider has your item.");
   const attempts = await db.collection("deliveryCodeAttempts").where("orderId", "==", id).orderBy("at", "desc").limit(20).get().catch(() => null);
   const disp = db.collection("disputes").doc();
   await disp.set({ kind, orderId: id, raisedBy: uid, parties: [...parties.filter(Boolean), d.riderUid].filter(Boolean), type, reason: type,
@@ -947,7 +949,11 @@ export const delivery_reportIssue = onCall(async (req) => {
     verification: d.verification ?? null, codeSummary: d.codeSummary ?? null, deliveryOverride: d.deliveryOverride ?? false,
     codeAttempts: attempts?.docs.map((a) => ({ result: a.get("result"), lat: a.get("lat"), lng: a.get("lng"), at: a.get("at") })) ?? [],
     riderUid: d.riderUid ?? null, createdAt: FieldValue.serverTimestamp() });
-  await dref.update({ [statusField]: "DISPUTED", [`timeline.DISPUTED`]: FieldValue.serverTimestamp(), disputeId: disp.id, completeAfter: null });
+  if (handover) await db.runTransaction(async (tx) => { // never overtakes a release happening at the same moment
+    if ((await tx.get(dref)).get("state") !== "ESCROW_LOCKED") { tx.delete(disp); throw new HttpsError("failed-precondition", "This order changed. Refresh and try again."); }
+    tx.update(dref, { state: "DISPUTED", "timeline.DISPUTED": FieldValue.serverTimestamp(), disputeId: disp.id });
+  });
+  else await dref.update({ [statusField]: "DISPUTED", [`timeline.DISPUTED`]: FieldValue.serverTimestamp(), disputeId: disp.id, completeAfter: null });
   await notify(uid, "Issue reported", "Our support team will review it and reply within 24 hours. Rider earnings are not reversed automatically.", "DISPUTE_OPENED");
   return { disputeId: disp.id };
 });

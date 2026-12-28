@@ -138,8 +138,30 @@ export function splitInstallments(totalMinor: number, maxMinor: number): number[
   while (left > 0) { const a = Math.min(maxMinor, left); out.push(a); left -= a; }
   return out;
 }
-/** The next payment to ask for: the limit or whatever is left, never more. */
-export const nextInstallment = (totalMinor: number, receivedMinor: number, maxMinor: number) => Math.max(0, Math.min(maxMinor, totalMinor - receivedMinor));
+/**
+ * The amount of the next payment. Never above the provider limit or the balance, and never leaving a balance too small
+ * to pay (below `minMinor`): K10,000.50 at K10,000 → 9,900.50, then 100. `askedMinor` lets the buyer pay less.
+ */
+export function nextPayment(totalMinor: number, receivedMinor: number, maxMinor: number, askedMinor?: number | null, minMinor = 10_000): number {
+  const left = Math.max(0, totalMinor - receivedMinor);
+  if (left <= 0) return 0;
+  const min = Math.min(minMinor, Math.max(1, Math.floor(maxMinor / 2)));
+  let amt = Math.min(left, maxMinor);
+  if (askedMinor && askedMinor > 0) amt = Math.min(amt, Math.max(Math.round(askedMinor), Math.min(min, left)));
+  const rest = left - amt;
+  if (rest > 0 && rest < min) amt = left - min >= min ? left - min : left; // left < 2 × min fits the limit: pay it all
+  return amt;
+}
+/** The next payment to ask for: the limit or whatever is left, never more, and never leaving an unpayable remainder. */
+export const nextInstallment = (totalMinor: number, receivedMinor: number, maxMinor: number) => nextPayment(totalMinor, receivedMinor, maxMinor);
+/** The whole schedule at the limit, with the same rule: K24,000 at K10,000 → 10,000 + 10,000 + 4,000. */
+export function planPayments(totalMinor: number, maxMinor: number, minMinor = 10_000): number[] {
+  if (!Number.isInteger(totalMinor) || totalMinor <= 0) throw new Error("total must be a positive integer");
+  if (!Number.isInteger(maxMinor) || maxMinor <= 0) throw new Error("limit must be a positive integer");
+  const out: number[] = [];
+  for (let paid = 0; paid < totalMinor;) { const a = nextPayment(totalMinor, paid, maxMinor, null, minMinor); out.push(a); paid += a; }
+  return out;
+}
 
 /** Received-so-far from confirmed receipts only (pending and failed attempts never count). */
 export function paymentProgress(totalMinor: number, payments: { amountMinor: number; status: string }[]) {
@@ -196,7 +218,8 @@ export function serviceProblems(s: Partial<Service>): string[] {
 export type QuoteLine = { kind: "vehicle" | ServiceKind; serviceId?: string; label: string; amountMinor: number; payee: "DEALER" | "THIRD_PARTY"; provider?: string };
 /** A quotation: the vehicle price plus only the services the buyer ticked (mandatory ones always included), each on its own line. */
 export function buildQuote(vehicle: { label: string; priceMinor: number }, services: Service[], selectedIds: string[]) {
-  const chosen = services.filter((s) => s.active && (s.mandatory || selectedIds.includes(s.id)));
+  // Transport is only ever added because the buyer chose it, even if the dealer marked it as always included.
+  const chosen = services.filter((s) => s.active && ((s.mandatory && s.kind !== "delivery") || selectedIds.includes(s.id)));
   const lines: QuoteLine[] = [{ kind: "vehicle", label: vehicle.label, amountMinor: vehicle.priceMinor, payee: "DEALER" },
     ...chosen.map((s) => ({ kind: s.kind, serviceId: s.id, label: s.name, amountMinor: s.priceMinor, payee: s.payee, provider: s.provider }))];
   const servicesMinor = chosen.reduce((t, s) => t + s.priceMinor, 0);

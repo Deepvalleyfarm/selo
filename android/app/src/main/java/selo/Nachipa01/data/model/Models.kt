@@ -204,6 +204,21 @@ data class OrderItem(val listingId: String, val title: String, val qty: Int, val
     /** Fashion: the size/colour bought ("Black / M"). */
     val variantId: String? = null, val variantLabel: String? = null)
 
+/** Progress of an order paid in several mobile money payments. The server decides every amount. */
+data class PayPlan(val totalNgwee: Long, val receivedNgwee: Long, val nextNgwee: Long, val limitNgwee: Long?, val minNgwee: Long = 10_000, val status: String = "OPEN",
+    val pendingNgwee: Long? = null, val pendingAtMs: Long = 0, val deadlineMs: Long = 0, val payments: List<Pair<Long, Long>> = emptyList()) {
+    val remainingNgwee: Long get() = (totalNgwee - receivedNgwee).coerceAtLeast(0)
+    val progress: Float get() = if (totalNgwee <= 0) 0f else (receivedNgwee.toFloat() / totalNgwee).coerceIn(0f, 1f)
+    /** A prompt is on the buyer's phone; after 10 minutes another payment can be started (same rule as the server). */
+    fun waiting(nowMs: Long) = pendingNgwee != null && nowMs - pendingAtMs < 10 * 60_000
+    /** What a typed amount will really ask for: never more than the next payment. Null = too small or not a number. */
+    fun amountFor(typed: String): Long? {
+        if (typed.isBlank()) return nextNgwee
+        val v = typed.toBigDecimalOrNull()?.movePointRight(2)?.toLong() ?: return null
+        return if (v < minOf(minNgwee, remainingNgwee)) null else minOf(v, nextNgwee)
+    }
+}
+
 data class Order(
     val id: String, val buyerUid: String, val sellerUid: String, val sellerName: String,
     val riderUid: String? = null, val riderName: String? = null,
@@ -233,7 +248,14 @@ data class Order(
     val packedAt: Long? = null, val sellerConfirmedAt: Long? = null, val createdAtMs: Long? = null,
     /** Pay-at-pickup parcels: PIN checked, the sender is approving the payment — don't set off yet. */
     val awaitingSenderPayment: Boolean = false,
+    /** Orders above the mobile money limit, cars and property: paid in parts, all held until the total is reached. */
+    val payPlan: PayPlan? = null,
+    /** "car" or "property": handed over in person (no rider, no delivery fee), released with the buyer's code. */
+    val handoverKind: String? = null, val handoverStarted: Boolean = false, val handoverCodeState: String? = null,
+    /** The seller is paid when the buyer's code is entered, not when the rider collects. */
+    val paidByBuyerCode: Boolean = false,
 ) {
+    val partPaid: Boolean get() = state == OrderState.INITIATED && (payPlan?.receivedNgwee ?: 0) > 0
     /** Confirmed by the seller, or already past that step (a rider was called / assigned). */
     val sellerConfirmed: Boolean get() = packedAt != null || sellerConfirmedAt != null || state != OrderState.ESCROW_LOCKED
 }

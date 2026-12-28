@@ -25,6 +25,8 @@ export type CountryCommerce = {
   buyerServiceFeePct: number; riderPlatformFeePct: number; socialFundPct: number; paymentProcessingPct: number;
   /** Minimum order value (goods) in minor units; 0 = none. */
   minOrderMinor: number;
+  /** Most one mobile money payment can be (0 = no limit set: every order is one payment), and lower limits per network. */
+  maxPaymentMinor?: number; maxPaymentByProvider?: Record<string, number>;
 };
 
 export const COMMERCE_DEFAULT_PCTS = { buyerServiceFeePct: 0, riderPlatformFeePct: 8, socialFundPct: 5, paymentProcessingPct: 0 };
@@ -38,6 +40,8 @@ export function commerceProblems(c: Partial<CountryCommerce>, countryCurrency: s
   const pcts = ["buyerServiceFeePct", "riderPlatformFeePct", "socialFundPct", "paymentProcessingPct"] as const;
   for (const k of pcts) if (typeof c[k] !== "number" || !Number.isFinite(c[k]) || (c[k] as number) < 0 || (c[k] as number) > 30) p.push(`${k} must be between 0 and 30%.`);
   if ((c.riderPlatformFeePct ?? 0) + (c.socialFundPct ?? 0) >= 100) p.push("Rider platform fee and Social Fund together must leave the rider a share.");
+  if (c.maxPaymentMinor !== undefined && (!Number.isInteger(c.maxPaymentMinor) || c.maxPaymentMinor < 0)) p.push("The mobile money limit must be a whole number of minor units, 0 for none.");
+  for (const [k, v] of Object.entries(c.maxPaymentByProvider ?? {})) if (!/^[a-z]{2,20}$/.test(k) || !Number.isInteger(v) || v <= 0) p.push(`The limit for "${k}" isn't valid.`);
   if (c.enabled && (c.deliveryBaseMinor ?? 0) + (c.deliveryMinMinor ?? 0) <= 0) p.push("Set a delivery base fee or minimum before turning commerce on.");
   return p;
 }
@@ -108,6 +112,7 @@ export const admin_countryCommerce_save = onCall(async (req: CallableRequest) =>
     enabled: d.enabled === true, currency: String(country.currency),
     deliveryBaseMinor: int(d.deliveryBaseMinor), deliveryPerKmMinor: int(d.deliveryPerKmMinor), deliveryMinMinor: int(d.deliveryMinMinor ?? 0),
     sellerPlatformFeeMinor: int(d.sellerPlatformFeeMinor), minOrderMinor: int(d.minOrderMinor ?? 0),
+    maxPaymentMinor: int(d.maxPaymentMinor || 0), maxPaymentByProvider: d.maxPaymentByProvider && typeof d.maxPaymentByProvider === "object" ? Object.fromEntries(Object.entries(d.maxPaymentByProvider).slice(0, 10).map(([k, v]) => [k.toLowerCase(), Number(v)])) : {},
     buyerServiceFeePct: pct(d.buyerServiceFeePct, "buyerServiceFeePct"), riderPlatformFeePct: pct(d.riderPlatformFeePct, "riderPlatformFeePct"),
     socialFundPct: pct(d.socialFundPct, "socialFundPct"), paymentProcessingPct: pct(d.paymentProcessingPct, "paymentProcessingPct"),
   };
@@ -119,7 +124,7 @@ export const admin_countryCommerce_save = onCall(async (req: CallableRequest) =>
   // Opening or closing commerce changes where real money is taken: same explicit confirmation as payment routing.
   if (!!before?.enabled !== cfg.enabled && d.confirmProductionChange !== true)
     throw new HttpsError("failed-precondition", "Turning buying and selling on or off changes real payments in this country. Confirm the production change to continue.");
-  await ref.set({ ...cfg, country: cc, updatedBy: a.email, updatedAtMs: Date.now() }, { merge: true }); // keeps parcels, tariffs and extras
+  await ref.set({ ...cfg, country: cc, updatedBy: a.email, updatedAtMs: Date.now() }, { mergeFields: [...Object.keys(cfg), "country", "updatedBy", "updatedAtMs"] }); // keeps parcels, tariffs and extras; removed network limits really go
   await audit(a, "country.commerce_save", ref.path, before, { ...cfg, reason }, req.rawRequest?.ip);
   return { ok: true };
 });

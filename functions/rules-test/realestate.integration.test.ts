@@ -109,7 +109,9 @@ describe("configuration: versioned, maker-checker, typed confirmations, escrow b
     const cfg = (await call(AD.admin_re_config, admin("finance"))).config;
     expect(cfg.countries.ZM).toMatchObject({ enabled: false, paymentsEnabled: false });
     expect(cfg.countries.ZM.escrow.confirmed).toBe(false);
-    const ZM = { ...cfg.countries.ZM, enabled: true, paymentsEnabled: true, escrow: { ...cfg.countries.ZM.escrow, confirmed: false, partnerName: "Test Escrow Bank", arrangementRef: "TEST-ARR-1" } };
+    expect(cfg.countries.ZM.maxTxnMinor).toBe(K(10_000)); // one mobile money payment, by default
+    // The larger limit keeps the instalment tests below short; "the default K10,000 limit" test puts it back.
+    const ZM = { ...cfg.countries.ZM, maxTxnMinor: K(100_000), enabled: true, paymentsEnabled: true, escrow: { ...cfg.countries.ZM.escrow, confirmed: false, partnerName: "Test Escrow Bank", arrangementRef: "TEST-ARR-1" } };
     expect((await errOf(call(AD.admin_re_configDraft, admin("finance", "fin1", { config: { ...cfg, countries: { ZM } } }))))?.message).toMatch(/escrow arrangement/);
     expect((await errOf(call(AD.admin_re_configDraft, admin("moderator", "mod1", { config: cfg }))))?.code).toBe("permission-denied");
     const ok = { ...ZM, escrow: { ...ZM.escrow, confirmed: true } };
@@ -491,6 +493,26 @@ describe("cancellation, disputes and refunds", () => {
     expect(balance(await ledger(r.txnId))).toBe(0);
     expect((await db.doc(`payouts/SELO-REF-RE-${r.txnId}-1`).get()).get("amountNgwee")).toBe(K(100_000));
     expect((await listing(l)).status).toBe("ACTIVE");
+  });
+  it("the default K10,000 limit: a bigger request is capped, and everything stays held until the full price", async () => {
+    const setLimit = async (m: number) => {
+      const cfg = (await call(AD.admin_re_config, admin("finance"))).config;
+      const dr = await call(AD.admin_re_configDraft, admin("super_admin", "sa1", { config: { ...cfg, countries: { ...cfg.countries, ZM: { ...cfg.countries.ZM, maxTxnMinor: m } } }, note: "limit" }));
+      await call(AD.admin_re_configApprove, admin("super_admin", "sa2", { id: dr.id }));
+      (await import("../src/realestate/store")).clearReCache();
+    };
+    await setLimit(K(10_000));
+    try {
+      const l = await publish(X.seller, { priceMinor: K(25_000) }); const b = await buyer("Limit");
+      const r = await call(D.re_buyNow, user(b, "BUYER", { listingId: l, plan: "FULL" }));
+      const id = r.txnId;
+      await call(D.re_agree, user(b, "BUYER", { txnId: id, accept: true }));
+      const p = await pay(b, id, "Successful", { amountMinor: K(24_950) });
+      expect(p.amountMinor).toBe(K(10_000));
+      expect((await pay(b, id, "Successful", { amountMinor: K(9_950) })).amountMinor).toBe(K(9_950));
+      expect((await pay(b, id, "Successful")).amountMinor).toBe(K(5_050));
+      expect(await txn(id)).toMatchObject({ status: "FULLY_PAID", receivedMinor: K(25_000) });
+    } finally { await setLimit(K(100_000)); }
   });
   it("a dispute freezes the money; a payment arriving during it is refunded; a partial decision needs two approvals", async () => {
     const l = await publish(X.seller, { priceMinor: K(180_000) });

@@ -174,3 +174,27 @@ describe("a seller who also runs a restaurant: other products skip the kitchen",
     expect((await db.doc(`orders/${r.orderId}`).get()).get("orgId")).toBe(orgId);
   });
 });
+
+describe("a catering order above the payment limit, collected at the counter", () => {
+  it("is paid in parts, reaches the kitchen only when fully paid, and closes both ledgers with the pickup code", async () => {
+    const big = `${plain}_big`;
+    await db.doc(`listings/${big}`).set({ ...(await db.doc(`listings/${plain}`).get()).data(), priceNgwee: 1_200_000 });
+    const { orderId: id } = await call(E.order_create, as(buyer, { items: [{ listingId: big, qty: 1 }], walletMsisdn: "0971000002", fulfilment: "collection", partPay: true }, "BUYER"));
+    const get = async () => (await db.doc(`orders/${id}`).get()).data()!;
+    expect(await get()).toMatchObject({ state: "INITIATED", deliveryNgwee: 0, payPlan: { payments: 2 } });
+    await E.processLipilaEvent((await get()).payPlan.pending.ref, "Successful", "ok", {});
+    expect((await get()).kitchen.status).toBe("awaiting_payment");
+    await expect(call(K.merchant_order, as(owner, { orgId, orderId: id, action: "accept", prepMin: 20 }))).rejects.toThrow();
+    const { order_api } = await import("../src/payments/orderPlan");
+    await call(order_api, as(buyer, { action: "pay", orderId: id, walletMsisdn: "0971000002" }, "BUYER"));
+    await E.processLipilaEvent((await get()).payPlan.pending.ref, "Successful", "ok", {});
+    for (const d of [{ action: "accept", prepMin: 20 }, { action: "preparing" }, { action: "item", idx: 0, done: true }, { action: "packed", packed: true }, { action: "ready" }]) await call(K.merchant_order, as(owner, { orgId, orderId: id, ...d }));
+    const code = (await db.doc(`orders/${id}/buyerOnly/pickup`).get()).get("code");
+    await call(K.merchant_order, as(owner, { orgId, orderId: id, action: "collected", code }));
+    const led = (await db.collection("escrow_ledger").where("orderId", "==", id).get()).docs.map((d) => d.data());
+    const sum = (held: boolean) => led.filter((x) => (x.type === "HELD") === held).reduce((n, x) => n + x.amountNgwee, 0);
+    expect(sum(true)).toBe((await get()).totalNgwee); expect(sum(false)).toBe(sum(true));
+    const lines = (await db.collection("ledger_journal").where("ref", "==", id).get()).docs.flatMap((d) => d.get("lines"));
+    expect(lines.filter((l: any) => l.account === "liability:escrow:order").reduce((n: number, l: any) => n + l.creditMinor - l.debitMinor, 0)).toBe(0);
+  });
+});

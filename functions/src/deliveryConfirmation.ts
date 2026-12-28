@@ -25,6 +25,7 @@ import {
 import { sendSms, sendTemplate } from "./sms";
 import { notify, requireAdmin, requireUser, securityEvent, str } from "./util";
 import { sellerCutInTx, sellerFeeMode, type FeeMode } from "./payouts/withdrawalFees";
+import { releaseBuyerFees, releaseJournal } from "./payments/orderPlan";
 
 /* ------------------------------------------------------------------ shared plumbing */
 
@@ -279,6 +280,7 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
 
   let riderEarnings: number, fund: number, riderPending: number, riderPlatformFee: number;
   let seller: ReleasePost["seller"] = null;
+  let sellerPart: { sellerMinor: number; sellerFeeMinor: number } | null = null;
   const revenue: Record<string, number> = {};
   if (kind === "parcel") {
     const f = d.fees;
@@ -295,6 +297,7 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
     const sellerPolicy = d.feeSnapshot?.sellerReleaseOn ?? cfg.sellerReleaseOn;
     if (!d.isParcel && d.sellerPayoutStatus === "HELD") {
       const mode: FeeMode = o.feeMode ?? "SALE";
+      sellerPart = mode === "SALE" ? { sellerMinor: s.sellerNetNgwee, sellerFeeMinor: s.platformFeeNgwee } : { sellerMinor: s.sellerNetNgwee + s.platformFeeNgwee, sellerFeeMinor: 0 };
       // Withdrawal mode: the seller's cut is not taken (or recognised) now; it accrues and is collected on withdrawal.
       if (mode === "SALE") { L("platform_fee", "platform", s.platformFeeNgwee, { note: "seller flat fee" }); revenue.seller_platform_fee = s.platformFeeNgwee; }
       // Normally already credited at pickup; orders collected before that rule (or under a dispute hold) are credited here.
@@ -317,6 +320,12 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
   }
   // Weekly Earnings Target bonus (targetBonus.ts): the week's earnings and the platform's delivery revenue from this job.
   if (!d.deliveryPromo) recordWeekInTx(tx, riderUid, riderEarnings, riderPlatformFee); // promo jobs don't count toward platform-paid weekly bonuses
+  // Orders paid in parts keep a double-entry record: everything held leaves escrow here (payments/orderPlan.ts).
+  if (kind === "order" && d.payPlan && sellerPart) {
+    const s = split(d.goodsNgwee, d.deliveryNgwee, d.feeSnapshot);
+    releaseBuyerFees(tx, id, d, o.by);
+    releaseJournal(tx, id, d, { ...sellerPart, riderMinor: riderEarnings, riderFeeMinor: riderPlatformFee, socialMinor: fund, coverMinor: premium, bonusMinor: riderEarnings + premium - s.riderNetNgwee });
+  }
   const before = w.availableNgwee ?? 0;
   L("rider_earnings", "rider", riderEarnings, { partyUid: riderUid, balanceBefore: before, balanceAfter: before + riderEarnings });
   L("social_fund", "rider_social_fund", fund, { partyUid: riderUid, balanceBefore: w.socialFundNgwee ?? 0, balanceAfter: (w.socialFundNgwee ?? 0) + fund });
@@ -510,6 +519,11 @@ export async function failDelivery(kind: OrderKind, id: string, reason: string) 
 export async function overrideDeliveryCore(kind: OrderKind, id: string, admin: { uid: string; email: string; role: string }, reason: string, evidence: string[]) {
   if (reason.trim().length < 10) throw new HttpsError("invalid-argument", "Give a reason of at least 10 characters.");
   if (!evidence.length) throw new HttpsError("invalid-argument", "Attach evidence: call log, photo or chat reference.");
+  if (kind === "order" && (await docRef(kind, id).get()).get("fulfilment") === "handover") { // car or property bought through the marketplace: no rider
+    await (await import("./payments/orderPlan")).settleByDecision(id, `admin:${admin.email}`, reason);
+    await db.collection("admin_audit_log").add({ action: "handover.override", kind, orderId: id, actorUid: admin.uid, actorEmail: admin.email, actorRole: admin.role, reason, evidence, at: FieldValue.serverTimestamp() });
+    return { riderEarningsNgwee: 0 };
+  }
   const cfg = await loadConfig();
   const feeMode = await sellerFeeMode(); // seller commission at sale time or at withdrawal (payouts/withdrawalFees.ts)
   const out = await db.runTransaction(async (tx) => {

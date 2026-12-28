@@ -1,5 +1,5 @@
 import { OpMark, opOf } from "./Promotions";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { collection, onSnapshot, orderBy, query, limit } from "firebase/firestore";
 import { useEffect } from "react";
 import { useCollection } from "../lib/data";
@@ -25,7 +25,7 @@ export default function Orders() {
       { h: "Buyer", r: (o) => o.buyerName }, { h: "Seller", r: (o) => o.sellerName }, { h: "Rider", r: (o) => o.riderName ?? "—" },
       { h: "Zone", r: (o) => o.zoneName }, { h: "Total", r: (o) => km(o.totalNgwee, o.currency) }, { h: "Country", r: (o) => o.countryCode ?? "ZM" },
       { h: "Payment", r: (o) => <span className="opcell" title={o.paymentFailure ?? ""}><OpMark op={opOf(o.walletMsisdn)} />
-        {o.paymentStatus === "FAILED" ? <Pill tone="red">failed</Pill> : o.state === "INITIATED" ? <Pill tone="warn">awaiting</Pill> : <Pill tone="ok">paid</Pill>}</span> },
+        {o.state === "INITIATED" && o.payPlan?.receivedMinor > 0 ? <Pill tone="warn">part-paid {Math.floor((o.payPlan.receivedMinor / o.payPlan.totalMinor) * 100)}%</Pill> : o.paymentStatus === "FAILED" ? <Pill tone="red">failed</Pill> : o.state === "INITIATED" ? <Pill tone="warn">awaiting</Pill> : <Pill tone="ok">paid</Pill>}</span> },
       { h: "State", r: (o) => <><StatePill s={o.state} /> {o.isInsured && <Pill tone="ok">INSURED</Pill>}</> }, { h: "Created", r: (o) => when(o.createdAt) }]} /></Panel>
     {open && <OrderDrawer o={open} onClose={() => setOpen(null)} />}
   </Page>;
@@ -41,7 +41,12 @@ function OrderDrawer({ o, onClose }: { o: any; onClose: () => void }) {
     <dl className="kv">
       <dt>State</dt><dd><StatePill s={o.state} /></dd><dt>Buyer</dt><dd>{o.buyerName}</dd><dt>Seller</dt><dd>{o.sellerName}</dd>
       <dt>Rider</dt><dd>{o.riderName ?? "—"}</dd><dt>Pickup → drop-off</dt><dd>{o.pickup ?? "—"} → {o.dropoff ?? "—"}</dd>
-      <dt>Goods</dt><dd>{km(o.goodsNgwee, o.currency)}</dd><dt>Delivery</dt><dd>{km(o.deliveryNgwee, o.currency)}</dd><dt>Total collected</dt><dd>{km(o.totalNgwee, o.currency)}</dd>
+      <dt>Goods</dt><dd>{km(o.goodsNgwee, o.currency)}</dd><dt>Delivery</dt><dd>{km(o.deliveryNgwee, o.currency)}</dd><dt>{o.payPlan && o.state === "INITIATED" ? "Total to collect" : "Total collected"}</dt><dd>{km(o.totalNgwee, o.currency)}</dd>
+      {o.payPlan && <><dt>Paid in parts</dt><dd>{km(o.payPlan.receivedMinor, o.currency)} of {km(o.payPlan.totalMinor, o.currency)} in {o.payPlan.confirmed} payment{o.payPlan.confirmed === 1 ? "" : "s"} · {String(o.payPlan.status).toLowerCase()}
+        {o.state === "INITIATED" && <> · pay by {when(o.payPlan.deadlineMs)} · not released</>}</dd>
+        {(o.payPlan.history ?? []).map((h: any) => <Fragment key={h.seq}><dt>Payment {h.seq}</dt><dd>{km(h.amountMinor, o.currency)} · {when(h.atMs)}</dd></Fragment>)}</>}
+      {o.fulfilment === "handover" && <><dt>Handover</dt><dd>{o.handover?.kind === "property" ? "Property" : "Car"} handed over in person · no delivery · release code {o.handover?.code?.state ?? "not sent"}</dd></>}
+      {o.releaseRule === "BUYER_CODE" && <><dt>Seller is paid</dt><dd>when the buyer's code is entered</dd></>}
       <dt>Seller leg</dt><dd><StatePill s={o.sellerPayoutStatus} /></dd><dt>Rider leg</dt><dd><StatePill s={o.riderPayoutStatus} /></dd>
       {o.insuranceId && <><dt>Insurance</dt><dd className="mono">{o.insuranceId} · {k(o.declaredValueNgwee)}</dd></>}
       {o.refundReason && <><dt>Refund reason</dt><dd>{o.refundReason}</dd></>}

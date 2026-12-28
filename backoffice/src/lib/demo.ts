@@ -9,7 +9,7 @@ export const demo: Record<string, Row[]> = {
     minWithdrawal: 50, broadcastTimeoutMin: 5, autoConfirmHours: 48, maxConcurrentDeliveries: 4, dispatchCountdownSec: 15,
     pinMaxAttempts: 5, pinLockMinutes: 30, sqMaxAttempts: 5, sqLockMinutes: 30, referralSharePct: 20, referralFlatBonusKwacha: 0,
     shareLinkExpiryDays: 3, minAppVersion: 1, boostLocalPerDay: 20, boostRegionalPerDay: 45, boostNationalPerDay: 90, storyPrice24h: 10,
-    boostFrequencyCap: 3, boostSlotsPerPage: 2, unpaidOrderCancelMin: 30, version: 42, updatedBy: "chileshe@selonachipa.zm", updatedAt: ago(60 * 24 * 12) }],
+    boostFrequencyCap: 3, boostSlotsPerPage: 2, unpaidOrderCancelMin: 30, maxPaymentKwacha: 10_000, maxPaymentAirtelKwacha: 0, maxPaymentMtnKwacha: 0, maxPaymentZamtelKwacha: 0, partPayHours: 72, partPayGraceHours: 24, version: 42, updatedBy: "chileshe@selonachipa.zm", updatedAt: ago(60 * 24 * 12) }],
   users: [
     { id: "u1", role: "BUYER", fullName: "Mwila Chanda", msisdn: "+260971234512", accountStatus: "ACTIVE", kycStatus: "NOT_REQUIRED", area: "Munali", district: "Lusaka", createdAt: ago(9000) },
     { id: "u2", role: "SELLER", fullName: "Bupe Mwanza", storeName: "Mama Bupe's Veg", msisdn: "+260977654334", accountStatus: "ACTIVE", kycStatus: "VERIFIED", area: "Soweto Market", district: "Lusaka", createdAt: ago(40000) },

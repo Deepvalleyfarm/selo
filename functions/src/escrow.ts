@@ -11,7 +11,8 @@ import { DB_ID, LIPILA_API_KEY, LIPILA_WEBHOOK_SECRET, MAPS_API_KEY, PlatformCon
 import { acceptanceRate, haversineKm, withinWorkingHours, canTransition, collectionFailureReason, network, nextRetryMinutes, normaliseMsisdn, operatorLabel, OrderState, quote, split, deliveryFee } from "./domain";
 import { onPromoCollection } from "./promotions";
 import { chooseVariant, variantLabel } from "./fashion/variants";
-import { creditSellerInTx, writeLedger, type Leg } from "./ledger";
+import { creditSellerInTx, postJournal, releaseGuard, writeLedger, type Leg } from "./ledger";
+import { HANDOVER_PLACE, UPDATE_NEEDED, handoverOf, legsFor, planPreview, refundByWallet } from "./payments/partPay";
 import { sellerCutInTx, sellerFeeMode } from "./payouts/withdrawalFees";
 import { sellerCut } from "./deliveryConfirmation";
 import { isFailed, isSuccessful, lipila } from "./lipila";
@@ -140,14 +141,16 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   if (!items.length || items.length > 20) throw new HttpsError("invalid-argument", "Your cart is empty.");
   const wallet = normaliseMsisdn(req.data?.walletMsisdn);
   if (!wallet) throw new HttpsError("invalid-argument", "Choose a mobile money wallet.");
-  const collection = req.data?.fulfilment === "collection";
-  const dropoff = collection ? "Collection at the restaurant" : str(req.data?.dropoff, "delivery address");
   const cfg = await loadConfig();
   const listings = await Promise.all(items.map((i) => db.doc(`listings/${i.listingId}`).get()));
   if (listings.some((l) => !l.exists || l.get("status") !== "live")) throw new HttpsError("failed-precondition", "An item is no longer available.");
   // Open Network: products from other platforms are bought on that platform's own checkout (SeloNachipa only lists them).
   const ext = listings.find((l) => l.get("origin"));
   if (ext) throw new HttpsError("failed-precondition", `${ext.get("title")} is sold on ${ext.get("origin.partnerName") ?? "another platform"}. Open it there to buy.`);
+  // A whole car or a property, by any route: handed over in person. No delivery fee, address or rider, whatever the client sent.
+  const handover = handoverFor(items, listings);
+  const collection = !!handover || req.data?.fulfilment === "collection";
+  const dropoff = handover ? HANDOVER_PLACE[handover] : collection ? "Collection at the restaurant" : str(req.data?.dropoff, "delivery address");
   const sellerUid = listings[0].get("sellerUid") as string;
   if (listings.some((l) => l.get("sellerUid") !== sellerUid)) throw new HttpsError("invalid-argument", "One seller per order.");
   const seller = (await db.doc(`users/${sellerUid}`).get()).data() ?? {};
@@ -156,11 +159,14 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   const choices = variantChoices(items as any, listings); // sizes and colours: chosen, in stock, priced per variant
   // Listing discounts and Marketing Centre deals (pricing.ts) — the same numbers the checkout quote showed.
   const priced = priceCart(items.map((i, k) => cartLine(i, listings[k], choices[k].unitNgwee)), await sellerCampaigns(sellerUid));
+  const { handoverGate, limitFor, newPlan, holdStockInTx, startPayment } = await import("./payments/orderPlan");
+  const gate = await handoverGate(handover, com.countryCode);
+  if (gate) throw new HttpsError("failed-precondition", gate, { reason: "property_payments_closed" });
   const buyerPoint = buyer.location && Number.isFinite(buyer.location.latitude) ? { lat: buyer.location.latitude, lng: buyer.location.longitude } : buyer.geo ?? null;
-  const dropGeo = isGeo(req.data?.dropoffGeo) ? { lat: Number(req.data.dropoffGeo.lat), lng: Number(req.data.dropoffGeo.lng) } : buyerPoint;
+  const dropGeo = handover ? null : isGeo(req.data?.dropoffGeo) ? { lat: Number(req.data.dropoffGeo.lat), lng: Number(req.data.dropoffGeo.lng) } : buyerPoint;
   // Restaurants (Phases 3–4): availability, server-priced options, delivery or collection, and the branch that makes it.
   const { restaurantCheckout, newPickupCode, initialKitchen } = await import("./restaurants/orders");
-  const rest = await restaurantCheckout(sellerUid, listings, items, { mode: req.data?.fulfilment, branchId: req.data?.branchId, point: dropGeo });
+  const rest = handover ? null : await restaurantCheckout(sellerUid, listings, items, { mode: req.data?.fulfilment, branchId: req.data?.branchId, point: dropGeo });
   if (rest && !(await (await import("./country/local")).extraOn(String(seller.countryCode ?? "ZM"), "restaurants")))
     throw new HttpsError("failed-precondition", "Restaurant ordering isn't open in this country yet.");
   const lines = priced.lines.map((l, k) => {
@@ -203,8 +209,10 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   const ex = await extrasFor(String(seller.countryCode ?? "ZM"), cfg);
   if (!ex.coupons && req.data?.smsCouponCode) throw new HttpsError("failed-precondition", "SMS coupons aren't available in this country yet.");
   const couponCode = ex.pickupSms && ex.coupons && req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
-  const sms = pickupSmsLines(ex.pickupSms && (req.data?.pickupSms === true || !!couponCode), ex.pickupSmsFee, !!couponCode);
+  const sms = pickupSmsLines(!handover && ex.pickupSms && (req.data?.pickupSms === true || !!couponCode), ex.pickupSmsFee, !handover && !!couponCode); // no rider pickup to text about
   const grossNgwee = q.totalNgwee + sms.netNgwee;
+  // Above the per-payment limit: paid in parts. An app that can't do that is told so before anything is reserved or charged.
+  const limit = await limitFor(com.countryCode, wallet, cfg), baseLimit = await limitFor(com.countryCode, null, cfg);
   // Growth Rewards: credits reserved server-side (capped share of the order); the buyer pays the rest by mobile money.
   let growthCredit = 0;
   if (req.data?.useGrowthCredits === true && ex.growth) {
@@ -212,6 +220,14 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
     growthCredit = await reserveCredits(uid, "order", id, rest ? "restaurant" : "product", grossNgwee, undefined, com.currency).catch((e) => { logger.warn("growth reserve failed", id, String(e)); return 0; });
   }
   const totalNgwee = grossNgwee - growthCredit;
+  const parts = limit !== null && totalNgwee > limit;
+  if (parts && req.data?.partPay !== true) {
+    if (growthCredit) await (await import("./growth/store")).releaseRedemption("order", id, "order not created").catch(() => undefined);
+    throw new HttpsError("failed-precondition", UPDATE_NEEDED(fm(totalNgwee, com.currency), fm(limit!, com.currency)), { reason: "part_payment_needs_update" });
+  }
+  const plan = totalNgwee > 0 && (parts || !!handover) ? newPlan(totalNgwee, limit, Math.max(1, Number(cfg.partPayHours ?? 72))) : null;
+  // Large orders and handovers: the seller is credited only when the buyer's code is verified, never at pickup.
+  const buyerCode = parts || !!handover || (baseLimit !== null && grossNgwee > baseLimit);
   // Agency: the listing's agent, the agreement in force and the commissionable value, fixed at purchase. The buyer still pays the seller.
   const agency = await (await import("./agency/engine")).agencyForCheckout(listings, sellerUid, lines, q.goodsNgwee, seller);
   const orderDoc = {
@@ -237,14 +253,18 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
     shareId: shareRef,
     ...(rest ? { orgId: rest.orgId, branchId: rest.branchId, branchName: rest.branchName, fulfilment: rest.mode, kitchen: initialKitchen(rest, pickup?.hash ?? null),
       instructions: typeof req.data?.instructions === "string" ? req.data.instructions.trim().slice(0, 200) || null : null } : {}),
-    sellerPayoutStatus: "HELD", riderPayoutStatus: "HELD", timeline: { INITIATED: FieldValue.serverTimestamp() },
+    ...(plan ? { payPlan: plan } : {}), ...(plan || handover ? { stockHeld: true } : {}), ...(buyerCode ? { releaseRule: "BUYER_CODE" } : {}),
+    ...(handover ? { fulfilment: "handover", handover: { kind: handover, startedAtMs: null, code: null } } : {}),
+    sellerPayoutStatus: "HELD", riderPayoutStatus: handover ? "NONE" : "HELD", timeline: { INITIATED: FieldValue.serverTimestamp() },
     createdAt: FieldValue.serverTimestamp(),
   };
   try {
     await db.runTransaction(async (tx) => {
+      const hold = plan || handover ? await holdStockInTx(tx, id, lines, !!handover) : null; // reads first
       if (couponCode) await redeemCouponTx(tx, couponCode, { uid, msisdn: buyer.msisdn }, "order", id);
       if (promoPre?.promo) await (await import("./deliveryPromos")).redeemDeliveryPromoTx(tx, promoPre.promo.code, promoCtx, id, q0.deliveryNgwee);
       if (sms.optIn && sms.feeNgwee > 0) recordNotificationChargeInTx(tx, "pickup_sms", id, { payerUid: uid, feeNgwee: sms.feeNgwee, discountNgwee: sms.discountNgwee, kind: "order" });
+      hold?.();
       tx.set(orderRef(id), orderDoc);
       if (pickup) tx.set(orderRef(id).collection("buyerOnly").doc("pickup"), { code: pickup.code, createdAt: FieldValue.serverTimestamp() });
       if (shareRef) tx.update(db.doc(`shareLinks/${shareRef}`), { orders: FieldValue.increment(1), lastOrderAt: FieldValue.serverTimestamp() });
@@ -255,9 +275,21 @@ export const order_create = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_KEY, M
   }
   // Fully paid with reward credits: no mobile money prompt — the order is paid straight away.
   if (totalNgwee <= 0) await onCollection(`SELO-GRC-${id}`, true, "Successful", "Paid with Growth Rewards");
-  else await createCollection(id, totalNgwee, wallet, `SeloNaChipa order ${id}`, 0, com.currency);
+  else if (plan) {
+    const asked = Number(req.data?.firstPaymentNgwee);
+    const p = await startPayment(id, uid, wallet, asked > 0 ? Math.max(plan.minMinor, Math.round(asked)) : null, cfg);
+    return { orderId: id, totalNgwee, currency: com.currency, growthCreditNgwee: growthCredit, paid: false, partPay: plan.payments > 1, payingNowNgwee: p.amountMinor, handover };
+  } else await createCollection(id, totalNgwee, wallet, `SeloNaChipa order ${id}`, 0, com.currency);
   return { orderId: id, totalNgwee, currency: com.currency, growthCreditNgwee: growthCredit, paid: totalNgwee <= 0 };
 });
+
+/** Whole car / property in the cart → handover in person ("car" | "property"), or a clear refusal for a mixed cart. */
+function handoverFor(items: { listingId: string; qty: number }[], listings: FirebaseFirestore.DocumentSnapshot[]) {
+  const h = handoverOf(listings.map((l) => ({ id: l.id, title: String(l.get("title") ?? ""), description: String(l.get("description") ?? ""), category: String(l.get("category") ?? ""),
+    subcategory: String(l.get("subcategory") ?? ""), priceNgwee: Number(l.get("priceNgwee") ?? 0) })), items.map((i) => i.qty));
+  if (h.problem) throw new HttpsError("failed-precondition", h.problem, { reason: "handover_alone" });
+  return h.kind;
+}
 
 /** Fashion variants: every line with sizes must name an in-stock variant; its price replaces the product price. */
 function variantChoices(items: { listingId: string; qty: number; variantId?: unknown }[], listings: FirebaseFirestore.DocumentSnapshot[]) {
@@ -285,16 +317,17 @@ export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, a
   (await import("./franchise/buyerFees")).assertNoBuyerAccessFee(req.data); // buyers never pay subscription/membership/access fees
   const items = (req.data?.items ?? []) as { listingId: string; qty: number; mods?: Record<string, string[]> }[];
   if (!items.length) throw new HttpsError("invalid-argument", "Your cart is empty.");
-  const collection = req.data?.fulfilment === "collection";
-  if (!collection && !isGeo(req.data?.dropoffGeo)) throw new HttpsError("invalid-argument", "Choose a delivery address.");
-  const drop = collection ? null : { lat: Number(req.data.dropoffGeo.lat), lng: Number(req.data.dropoffGeo.lng) };
   const cfg = await loadConfig();
   const listings = await Promise.all(items.map((i) => db.doc(`listings/${i.listingId}`).get()));
-  const unavailable = listings.filter((l) => !l.exists || l.get("status") !== "live" || (l.get("stock") ?? 1) <= 0 || !!l.get("origin")).map((l) => l.id);
+  const handover = handoverFor(items, listings); // cars and property: no delivery, no address needed
+  const collection = !!handover || req.data?.fulfilment === "collection";
+  if (!collection && !isGeo(req.data?.dropoffGeo)) throw new HttpsError("invalid-argument", "Choose a delivery address.");
+  const drop = collection ? null : { lat: Number(req.data.dropoffGeo.lat), lng: Number(req.data.dropoffGeo.lng) };
+  const unavailable = listings.filter((l) => !l.exists || (!!handover && !!l.get("escrowHold.orderId")) || l.get("status") !== "live" || (l.get("stock") ?? 1) <= 0 || !!l.get("origin")).map((l) => l.id);
   const choices = variantChoices(items as any, listings);
   const priced = priceCart(items.map((i, k) => cartLine(i, listings[k], choices[k].unitNgwee)), await sellerCampaigns(String(listings[0].get("sellerUid") ?? "")));
   const { restaurantCheckout } = await import("./restaurants/orders");
-  const rest = await restaurantCheckout(String(listings[0].get("sellerUid") ?? ""), listings, items, { mode: req.data?.fulfilment, branchId: req.data?.branchId, point: drop });
+  const rest = handover ? null : await restaurantCheckout(String(listings[0].get("sellerUid") ?? ""), listings, items, { mode: req.data?.fulfilment, branchId: req.data?.branchId, point: drop });
   const modsNgwee = rest ? priced.lines.reduce((a, l, k) => a + rest.extras[k] * Math.max(0, l.qty - (l.freeQty ?? 0)), 0) : 0;
   const goods = priced.goodsNgwee + modsNgwee;
   const seller = (await db.doc(`users/${listings[0].get("sellerUid")}`).get()).data() ?? {};
@@ -312,7 +345,7 @@ export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, a
   const code = req.data?.smsCouponCode ? normaliseCode(req.data.smsCouponCode) : null;
   const ex = await extrasFor(String(seller.countryCode ?? "ZM"), cfg);
   const couponIssue = code ? (!(ex.coupons && ex.pickupSms) ? "SMS coupons aren't available in this country yet." : (await previewCoupon(code, { uid: req.auth!.uid, msisdn: me.msisdn })).problem) : null;
-  const sms = pickupSmsLines(ex.pickupSms && (req.data?.pickupSms === true || (!!code && !couponIssue)), ex.pickupSmsFee, !!code && !couponIssue);
+  const sms = pickupSmsLines(!handover && ex.pickupSms && (req.data?.pickupSms === true || (!!code && !couponIssue)), ex.pickupSmsFee, !handover && !!code && !couponIssue);
   // Delivery promotion code: the same server check order_create runs; the quote shows the promotional fee or why not.
   const promo = req.data?.promoCode ? await (await import("./deliveryPromos")).previewDeliveryPromo(req.data.promoCode,
     { uid: req.auth!.uid, currency: com.currency, countryCode: com.countryCode, collection }) : null;
@@ -321,7 +354,11 @@ export const order_quote = onCall({ secrets: [...SMS_SECRETS, MAPS_API_KEY] }, a
   const q = { ...qp, pickupSmsFeeNgwee: sms.feeNgwee, smsCouponDiscountNgwee: sms.discountNgwee, totalNgwee: qp.totalNgwee + sms.netNgwee };
   const promoOut = promo?.promo ? { code: promo.promo.code, name: promo.promo.name, deliveryNgwee: promo.promo.customerDeliveryNgwee, normalDeliveryNgwee: q0.deliveryNgwee,
     message: PR.PROMO_SUCCESS((await import("./country/commerce")).formatMoney(promo.promo.customerDeliveryNgwee, com.currency)) } : null;
-  return { ...q, currency: com.currency, countryCode: com.countryCode, minOrderNgwee: com.minOrderMinor, localExtras: com.home, extras: { pickupSms: ex.pickupSms, coupons: ex.coupons, growth: ex.growth },
+  // How it will be paid: one payment up to the limit, or several (the server decides each amount when it is made).
+  const PO = await import("./payments/orderPlan");
+  const payFrom = req.data?.walletMsisdn ? normaliseMsisdn(req.data.walletMsisdn) : null;
+  const payment = { ...planPreview(q.totalNgwee, await PO.limitFor(com.countryCode, payFrom, cfg)), hours: Math.max(1, Number(cfg.partPayHours ?? 72)) };
+  return { ...q, handover, handoverProblem: await PO.handoverGate(handover, com.countryCode), payment, currency: com.currency, countryCode: com.countryCode, minOrderNgwee: com.minOrderMinor, localExtras: com.home, extras: { pickupSms: ex.pickupSms, coupons: ex.coupons, growth: ex.growth },
     pickupSmsAvailableFeeNgwee: ex.pickupSms ? ex.pickupSmsFee : 0, smsCouponProblem: couponIssue, promo: promoOut, promoProblem: promo?.problem ?? null, fullGoodsNgwee: priced.fullNgwee, savingsNgwee: priced.savingsNgwee, deals: priced.applied.map((a) => ({ title: a.title, type: a.type, savingNgwee: a.savingNgwee })),
     restaurant: rest ? { branchId: rest.branchId, branchName: rest.branchName, mode: rest.mode, modsNgwee, modLabels: rest.modLabels } : null,
     freeItems: priced.lines.filter((l) => l.freeQty > 0).map((l) => ({ title: l.title, qty: l.freeQty })), distanceKm: route.distanceKm, approximate: route.approximate || !from, etaMin: route.durationMin + 10, unavailable,
@@ -339,7 +376,14 @@ export const order_retryPayment = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_
   const o = (await orderRef(id).get()).data();
   if (!o || o.buyerUid !== uid) throw new HttpsError("not-found", "Order not found.");
   if (o.state !== "INITIATED") throw new HttpsError("failed-precondition", "This order is already paid.");
+  if (o.payPlan) { // paid in parts: the next part, worked out by the server (also what older apps call after a failed payment)
+    const p = await (await import("./payments/orderPlan")).startPayment(id, uid, wallet, null);
+    if (!p.started) throw new HttpsError("unavailable", p.message);
+    return { ok: true, payingNowNgwee: p.amountMinor };
+  }
   if (o.paymentStatus !== "FAILED") throw new HttpsError("failed-precondition", "We're still waiting for the last payment prompt.");
+  const limit = await (await import("./payments/orderPlan")).limitFor(String(o.countryCode ?? "ZM"), wallet);
+  if (limit !== null && o.totalNgwee > limit) throw new HttpsError("failed-precondition", `This number can pay up to ${fm(limit, o.currency)} at a time. Use another number, or place the order again in an up-to-date app to pay in parts.`);
   const attempt = (o.collectionAttempt ?? 0) + 1;
   if (attempt > 5) throw new HttpsError("resource-exhausted", "Too many attempts. Please place the order again.");
   const { parseInternationalMobile } = await import("./phone");
@@ -419,7 +463,7 @@ export async function releaseForPickup(orderId: string, by?: string): Promise<bo
   const cancelMin = (await loadConfig()).unconfirmedCancelMin ?? DEFAULT_UNCONFIRMED_CANCEL_MIN;
   const moved = await db.runTransaction(async (tx) => {
     const s = await tx.get(orderRef(orderId));
-    if (s.get("state") !== "ESCROW_LOCKED" || s.get("orgId")) return false;
+    if (s.get("state") !== "ESCROW_LOCKED" || s.get("orgId") || s.get("fulfilment") === "handover") return false;
     if (shouldAutoCancel(s.data()!, Date.now(), cancelMin)) return false; // past the 60-minute deadline: it is cancelled, not confirmed
     moveFrom(tx, orderId, s.get("state"), "ESCROW_LOCKED", "BROADCASTING", { awaitingPack: false, packedAt: s.get("packedAt") ?? FieldValue.serverTimestamp(),
       sellerConfirmedAt: s.get("sellerConfirmedAt") ?? FieldValue.serverTimestamp(), ...(by ? { packedBy: by } : {}) });
@@ -554,6 +598,7 @@ export async function processLipilaEvent(referenceId: string, status: string, me
     else if (referenceId.startsWith("SELO-FPO-")) { const { onPartnerPayout } = await import("./franchise/commissions"); await onPartnerPayout(referenceId, ok); }
     else if (referenceId.startsWith("SELO-TPR-")) { const { onTpPayout } = await import("./growth/tpReferral"); await onTpPayout(referenceId, ok); }
     else if (referenceId.startsWith("SELO-INV-")) { const { onInvoicePayment } = await import("./logistics/accounts"); await onInvoicePayment(referenceId, ok); }
+    else if (referenceId.startsWith("SELO-ORP-")) { const { onOrderPayment } = await import("./payments/orderPlan"); await onOrderPayment(referenceId, ok, status, message); }
     else if (referenceId.startsWith("SELO-COL-")) await onCollection(referenceId, ok, status, message);
     else if (referenceId.startsWith("SELO-BST-") || referenceId.startsWith("SELO-STY-")) await onPromoCollection(referenceId, ok, status, message);
     else if (referenceId.startsWith("SELO-REG-reg_")) { const { onRegistrationPayment } = await import("./auth"); await onRegistrationPayment(referenceId, ok, status, message); }
@@ -604,21 +649,41 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
   const locked = await db.runTransaction(async (tx) => {
     const cur = (await tx.get(orderRef(orderId))).get("state");
     if (cur !== "INITIATED") return false; // a concurrent delivery of the same approval already locked it
-    moveFrom(tx, orderId, cur, "INITIATED", "ESCROW_LOCKED", { escrowLockedAt: FieldValue.serverTimestamp(), paymentStatus: "PAID", paymentFailure: null, paidRef: reference });
-    if (o.totalNgwee > 0) tx.set(ledger(orderId).doc(), { type: "credit", leg: "collection", party: "escrow", amountNgwee: o.totalNgwee, lipilaRef: reference, at: FieldValue.serverTimestamp() });
+    lockPaidInTx(tx, orderId, { ...o, state: cur }, reference);
+    return true;
+  });
+  if (!locked) return;
+  await afterPaid(orderId, o, reference);
+}
+
+/**
+ * INITIATED → ESCROW_LOCKED with everything the payment records. Part-paid orders (`plan`) reach this once, with the
+ * payment that completes the total: their money was already HELD payment by payment, so only what mobile money didn't
+ * pay (Growth Rewards) is held here.
+ */
+export function lockPaidInTx(tx: Transaction, orderId: string, o: Record<string, any>, reference: string, plan?: Record<string, unknown>) {
+    moveFrom(tx, orderId, o.state, "INITIATED", "ESCROW_LOCKED", { escrowLockedAt: FieldValue.serverTimestamp(), paymentStatus: "PAID", paymentFailure: null, paidRef: reference, ...(plan ?? {}) });
+    if (o.totalNgwee > 0 && !plan) tx.set(ledger(orderId).doc(), { type: "credit", leg: "collection", party: "escrow", amountNgwee: o.totalNgwee, lipilaRef: reference, at: FieldValue.serverTimestamp() });
     // Growth Rewards used at checkout: the platform funds that part of escrow (it settles the rewards liability).
     if (o.growthCreditNgwee > 0) tx.set(ledger(orderId).doc(), { type: "credit", leg: "growth_credit", party: "platform", amountNgwee: o.growthCreditNgwee, ref: `growthRedemptions/order_${orderId}`, at: FieldValue.serverTimestamp() });
     const H = (leg: Leg, amountNgwee: number) => amountNgwee > 0 && writeLedger(tx, { kind: "order", orderId, type: "HELD", leg, party: "escrow", amountNgwee, ref: reference });
     const smsNet = Math.max(0, (o.pickupSmsFeeNgwee ?? 0) - (o.smsCouponDiscountNgwee ?? 0));
-    H("goods", o.goodsNgwee); H("delivery_fee", o.deliveryNgwee); H("service_fee", o.serviceFeeNgwee ?? 0); H("processing_fee", o.processingFeeNgwee ?? 0); H("sms_fee", smsNet);
+    if (plan) {
+      if (o.growthCreditNgwee > 0) {
+        for (const [leg, a] of legsFor(o, o.totalNgwee, o.growthCreditNgwee)) H(leg, a);
+        postJournal(tx, { key: `ogrc_${orderId}`, category: "order_payment", currency: o.currency ?? "ZMW", ref: orderId, lines: [{ account: "liability:growth_rewards", debitMinor: o.growthCreditNgwee }, { account: "liability:escrow:order", creditMinor: o.growthCreditNgwee }] });
+      }
+    } else { H("goods", o.goodsNgwee); H("delivery_fee", o.deliveryNgwee); H("service_fee", o.serviceFeeNgwee ?? 0); H("processing_fee", o.processingFeeNgwee ?? 0); H("sms_fee", smsNet); }
     if ((o.serviceFeeNgwee ?? 0) + (o.processingFeeNgwee ?? 0) + smsNet > 0) tx.set(db.doc(`platformRevenue/rev_${reference}`), { source: "order_fees", orderId,
       countryCode: o.countryCode ?? "ZM", currency: o.currency ?? "ZMW", amountNgwee: (o.serviceFeeNgwee ?? 0) + (o.processingFeeNgwee ?? 0) + smsNet, serviceFeeNgwee: o.serviceFeeNgwee ?? 0, processingFeeNgwee: o.processingFeeNgwee ?? 0, smsFeeNgwee: smsNet,
       operator: operatorLabel(o.walletMsisdn), lipilaRef: reference, at: FieldValue.serverTimestamp() });
-    return true;
-  });
-  if (!locked) return;
-  await notify(o.buyerUid, "Payment successful", "Funds secured in escrow.", "PAYMENT_CONFIRMED", `selo://orders/${orderId}`);
-  {
+}
+
+/** Everything that follows full payment: receipt, stock, notices, and the kitchen, packing, rider or handover step. */
+export async function afterPaid(orderId: string, o: Record<string, any>, reference: string, opt: { plan?: boolean } = {}) {
+  const handover = o.fulfilment === "handover";
+  await notify(o.buyerUid, opt.plan && o.payPlan?.confirmed > 1 ? "Fully paid" : "Payment successful", `Funds secured in escrow.${handover ? " Meet the seller, check everything, then give them your release code." : ""}`, "PAYMENT_CONFIRMED", `selo://orders/${orderId}`);
+  if (!opt.plan) { // part payments each have their own receipt
     const { issueReceipt } = await import("./payments/receipts");
     const agent = o.agentUid ? (await db.doc(`users/${o.agentUid}`).get()).get("fullName") as string | undefined : undefined;
     const seller = o.sellerName || "the seller";
@@ -635,10 +700,16 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
       totalNgwee: o.totalNgwee, walletMsisdn: o.attemptWallets?.[reference] ?? o.walletMsisdn ?? "" }).catch((e) => logger.warn("receipt failed", orderId, String(e)));
   }
   await recordCampaignSales(o.items ?? [], orderId);
-  // Sellers who track a quantity: it goes down with each paid order.
-  await (await import("./listings")).adjustStock((o.items ?? []).map((i: { listingId: string; qty: number; variantId?: string }) => ({ listingId: i.listingId, qty: i.qty, variantId: i.variantId })), -1, orderId);
+  // Sellers who track a quantity: it goes down with each paid order (already held since checkout for part-paid orders).
+  if (o.stockHeld) await Promise.all((o.items ?? []).map((i: { listingId: string }) => db.doc(`listings/${i.listingId}`).update({ "stats.orders": FieldValue.increment(1) }).catch(() => undefined)));
+  else await (await import("./listings")).adjustStock((o.items ?? []).map((i: { listingId: string; qty: number; variantId?: string }) => ({ listingId: i.listingId, qty: i.qty, variantId: i.variantId })), -1, orderId);
   await sendTemplate("ORDER_CONFIRMED", o.buyerMsisdn, [orderId, o.sellerName ?? "your seller"], orderId);
   if (!o.isParcel) await notify(o.sellerUid, "New order", `${o.items.map((i: { title: string; qty: number }) => `${i.title} × ${i.qty}`).join(", ")} · escrow held`, "NEW_ORDER", `selo://seller/orders/${orderId}`);
+  if (opt.plan) await orderRef(orderId).update({ afterPaidAtMs: Date.now() });
+  if (handover) { // no rider and nothing to pack: the seller starts the handover when they are with the buyer
+    await notify(o.sellerUid, "Fully paid: arrange the handover", `Order ${orderId} is fully paid and the money is in escrow. Meet the buyer, tap Start handover, then enter the buyer's release code to be paid.`, "NEW_ORDER", `selo://seller/orders/${orderId}`);
+    return;
+  }
   // Restaurant orders wait for the kitchen to accept; a rider is called on acceptance (delivery) or never (collection).
   if (o.orgId) { const { kitchenOnPaid } = await import("./restaurants/orders"); await kitchenOnPaid(orderId); return; }
   // Seller orders wait for Confirm & pack; riders are called when the parcel is ready (broadcastOnPack, back office config).
@@ -653,7 +724,7 @@ async function onCollection(reference: string, ok: boolean, status: string, mess
       return true;
     });
     if (!flagged) return;
-    await notify(o.sellerUid, "Confirm & pack to call a rider", `Order ${orderId} is paid. Pack it, then tap Confirm & pack within ${cfg.unconfirmedCancelMin ?? DEFAULT_UNCONFIRMED_CANCEL_MIN} minutes of the order: nearby riders get the delivery request straight away.`,
+    await notify(o.sellerUid, "Confirm & pack to call a rider", `Order ${orderId} is paid. Pack it, then tap Confirm & pack within ${cfg.unconfirmedCancelMin ?? DEFAULT_UNCONFIRMED_CANCEL_MIN} minutes: nearby riders get the delivery request straight away.`,
       "NEW_ORDER", `selo://seller/orders/${orderId}`);
     return;
   }
@@ -717,20 +788,36 @@ export async function retryPayout(ref: string) {
  * `onlyIfUnconfirmed` (60-minute auto-cancel) additionally aborts if the seller confirmed in the meantime.
  */
 export async function refund(orderId: string, reason: string, opts: { onlyIfUnconfirmed?: boolean; cancelCode?: string; nowMs?: number; cancelMin?: number } = {}): Promise<boolean> {
+  const PO = await import("./payments/orderPlan");
+  const pre = (await orderRef(orderId).get()).data();
+  const limit = pre?.payPlan ? await PO.limitFor(String(pre.countryCode ?? "ZM"), pre.walletMsisdn ?? null) : null;
+  const queued: Parameters<typeof PO.sendRefunds>[0] = [];
   const o = await db.runTransaction(async (tx) => {
+    queued.length = 0;
     const o = (await tx.get(orderRef(orderId))).data();
-    if (!o || !["ESCROW_LOCKED", "BROADCASTING", "RIDER_ASSIGNED"].includes(o.state)) return null;
+    // Later states can be refunded only while the seller's money is still in escrow (orders released by the buyer's code).
+    const late = o?.releaseRule === "BUYER_CODE" && o.sellerPayoutStatus === "HELD" && ["DISPUTED", "DELIVERY_FAILED"].includes(o.state);
+    if (!o || (!late && !["ESCROW_LOCKED", "BROADCASTING", "RIDER_ASSIGNED"].includes(o.state))) return null;
+    if (late && (await tx.get(releaseGuard("order", orderId))).exists) return null;
     if (opts.onlyIfUnconfirmed && !shouldAutoCancel(o, opts.nowMs ?? Date.now(), opts.cancelMin)) return null;
+    const pays = o.payPlan ? await PO.confirmedPayments(tx, orderId) : null;
     moveFrom(tx, orderId, o.state, o.state as OrderState, "REFUNDED", { refundReason: reason, escrowStatus: "REFUNDED", refundedAt: FieldValue.serverTimestamp(),
       refundTxRef: o.totalNgwee > 0 ? `SELO-REF-${orderId}` : null, awaitingPack: false,
       ...(opts.cancelCode ? { cancelReason: opts.cancelCode, cancelledAt: FieldValue.serverTimestamp(), cancelledBy: "system" } : {}) });
     writeLedger(tx, { kind: "order", orderId, type: "REFUNDED", leg: "refund", party: "payer", partyUid: o.buyerUid, amountNgwee: o.totalNgwee, note: reason });
-    if (o.riderUid) tx.set(db.doc(`riderWallets/${o.riderUid}`), { pendingNgwee: FieldValue.increment(-split(o.goodsNgwee, o.deliveryNgwee, o.feeSnapshot).riderNetNgwee),
+    if (o.fulfilment === "handover") for (const i of o.items ?? []) tx.set(db.doc(`listings/${i.listingId}`), { escrowHold: null }, { merge: true });
+    if (pays) {
+      if (o.growthCreditNgwee > 0) writeLedger(tx, { kind: "order", orderId, type: "REFUNDED", leg: "growth_credit", party: "platform", amountNgwee: o.growthCreditNgwee, note: "rewards returned" });
+      PO.refundJournal(tx, orderId, o, o.totalNgwee, o.growthCreditNgwee ?? 0);
+      queued.push(...PO.queueRefundsInTx(tx, orderId, o, `SELO-REF-${orderId}`, "refund", refundByWallet(o.totalNgwee, pays), limit));
+    }
+    if (o.riderUid && !o.failedAt) tx.set(db.doc(`riderWallets/${o.riderUid}`), { pendingNgwee: FieldValue.increment(-split(o.goodsNgwee, o.deliveryNgwee, o.feeSnapshot).riderNetNgwee),
       activeCount: FieldValue.increment(-1) }, { merge: true });
     return o;
   });
   if (!o) return false;
-  if (o.totalNgwee > 0) await disburse(`SELO-REF-${orderId}`, "refund", o.buyerUid, o.totalNgwee, o.walletMsisdn, orderId, { currency: o.currency ?? "ZMW" });
+  if (o.payPlan) await PO.sendRefunds(queued);
+  else if (o.totalNgwee > 0) await disburse(`SELO-REF-${orderId}`, "refund", o.buyerUid, o.totalNgwee, o.walletMsisdn, orderId, { currency: o.currency ?? "ZMW" });
   await (await import("./listings")).adjustStock((o.items ?? []).map((i: { listingId: string; qty: number; variantId?: string }) => ({ listingId: i.listingId, qty: i.qty, variantId: i.variantId })), 1);
   // Reward credits used on the order go back to the rewards wallet (never paid out as cash) — see growth/engine onGrowthOrder.
   await notify(o.buyerUid, "Order refunded", `${reason}. ${o.totalNgwee > 0 ? `${fm(o.totalNgwee, o.currency)} is on its way back to your wallet.` : ""}${o.growthCreditNgwee ? ` ${fm(o.growthCreditNgwee, o.currency)} in Growth Rewards is back in your rewards wallet.` : ""}`.trim(), "REFUND");
@@ -759,6 +846,10 @@ export async function autoCancelUnconfirmed(orderId: string, nowMs = Date.now(),
 export async function sellerConfirmPack(id: string, uid: string) {
   const o = (await orderRef(id).get()).data();
   if (!o) return { ok: false, state: null, message: "Order not found." };
+  if (o.fulfilment === "handover" && o.state === "ESCROW_LOCKED") {
+    if (!o.sellerConfirmedAt) await orderRef(id).update({ sellerConfirmedAt: FieldValue.serverTimestamp() });
+    return { ok: true, state: o.state, confirmed: true, message: "This is handed over in person, so no rider is called. Update the app, tap Start handover when you're with the buyer, then enter their release code to be paid." };
+  }
   const plan = confirmPlan(o);
   const cancelMin = (await loadConfig()).unconfirmedCancelMin ?? DEFAULT_UNCONFIRMED_CANCEL_MIN;
   try {
@@ -810,7 +901,8 @@ export const order_sellerReject = onCall({ secrets: [...SMS_SECRETS, LIPILA_API_
   const id = str(req.data?.orderId, "order");
   const o = (await orderRef(id).get()).data();
   if (!o || o.sellerUid !== uid) throw new HttpsError("not-found", "Order not found.");
-  await refund(id, "The seller couldn't fulfil this order");
+  if (o.state === "INITIATED" && o.payPlan) await (await import("./payments/orderPlan")).closePlan(id, { by: uid, code: "SELLER_CANCELLED", reason: "The seller couldn't fulfil this order." });
+  else await refund(id, "The seller couldn't fulfil this order");
   return { ok: true };
 });
 
@@ -873,7 +965,8 @@ export const rider_markCollected = onCall({ secrets: [...SMS_SECRETS, LIPILA_API
     if (!o || o.riderUid !== uid) throw new HttpsError("not-found", "Order not found.");
     move(tx, id, "RIDER_ASSIGNED", "PICKED_UP", { collectedAt: FieldValue.serverTimestamp(), collectionPhoto: req.data?.photoPath ?? null });
     const s = split(o.goodsNgwee, o.deliveryNgwee, o.feeSnapshot);
-    const atPickup = !o.isParcel && (o.sellerPayoutStatus ?? "HELD") === "HELD";
+    // Orders above the payment limit (releaseRule BUYER_CODE): the seller is paid with the rider, when the buyer's code is verified.
+    const atPickup = !o.isParcel && o.releaseRule !== "BUYER_CODE" && (o.sellerPayoutStatus ?? "HELD") === "HELD";
     let credited = 0;
     if (atPickup) {
       if (feeMode === "SALE") writeLedger(tx, { kind: "order", orderId: id, type: "RELEASED", leg: "platform_fee", party: "platform", amountNgwee: s.platformFeeNgwee, note: "seller flat fee" });
@@ -884,6 +977,7 @@ export const rider_markCollected = onCall({ secrets: [...SMS_SECRETS, LIPILA_API
     return { ...(o as Record<string, any>), atPickup, credited };
   });
   if (o.atPickup) await notify(o.sellerUid, "Payment released", `Rider collected ${id}. ${fm(o.credited, o.currency)} is now in your Selo Ledger.`, "PAYOUT");
+  else if (o.releaseRule === "BUYER_CODE") await notify(o.sellerUid, "Order collected", `The rider has order ${id}. You're paid when the buyer receives it and gives their delivery code.`, "ORDER_COLLECTED", `selo://seller/orders/${id}`);
   await db.runTransaction(async (tx) => move(tx, id, "PICKED_UP", "IN_TRANSIT"));
   await notify(o.buyerUid, "Your order is on the way!", "You'll get a 5-digit delivery code when the rider arrives. Only share it once you have your order.", "IN_TRANSIT", `selo://orders/${id}`);
   // Pickup SMS only when the buyer opted in (and paid K1.50 or used a coupon); sent once, never blocks the pickup.

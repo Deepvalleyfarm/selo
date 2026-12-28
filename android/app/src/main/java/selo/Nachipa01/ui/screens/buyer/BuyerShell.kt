@@ -113,7 +113,7 @@ private fun BuyerHome(onParcel: () -> Unit, onCategory: (String) -> Unit, onOrde
             }
         }
         selo.Nachipa01.ui.screens.discover.HomeRails(onOpen)
-        Box(Modifier.padding(14.dp)) { PromoBanner("Pay safely with Selo Escrow", "Sellers are paid only after your rider collects.") }
+        Box(Modifier.padding(14.dp)) { PromoBanner("Pay safely with Selo Escrow", "Your money is held until your order is on its way.") }
     }
 }
 
@@ -124,6 +124,14 @@ fun stateLabel(s: OrderState) = when (s) {
     OrderState.CANCELLED -> "Cancelled" to Tone.GREY; OrderState.PAYOUT_PENDING_RETRY -> "Delivered" to Tone.OK
     OrderState.AWAITING_DELIVERY_CODE -> "Rider arrived" to Tone.WARN; OrderState.COMPLETED -> "Completed" to Tone.OK
     OrderState.DELIVERY_FAILED -> "Delivery failed" to Tone.BRAND; OrderState.DISPUTED -> "Under review" to Tone.BRAND
+}
+
+/** The chip for one order: part-paid orders and in-person handovers say what they are waiting for. */
+fun orderLabel(o: selo.Nachipa01.data.model.Order) = when {
+    o.partPaid -> "Part-paid ${(o.payPlan!!.progress * 100).toInt()}%" to Tone.WARN
+    o.handoverKind != null && o.state == OrderState.ESCROW_LOCKED -> (if (o.handoverStarted) "Handover started" else "Paid · arrange handover") to Tone.INFO
+    o.handoverKind != null && o.state == OrderState.DELIVERED -> "Handed over" to Tone.OK
+    else -> stateLabel(o.state)
 }
 
 /** Cart (PRD v6.2): items from one seller; the total is worked out at checkout with delivery and fees. */
@@ -182,7 +190,7 @@ private fun BuyerOrders(onOpen: (Order) -> Unit) {
         FormColumn {
             if (orders.isEmpty()) NoteBox("No orders yet. Find something on Home and pay safely with Selo Escrow.")
             orders.forEach { o ->
-                val (label, tone) = stateLabel(o.state)
+                val (label, tone) = orderLabel(o)
                 SeloCard(Modifier.clickable { onOpen(o) }) {
                     Row { Text(o.id, color = Selo.Mute, fontSize = 12.sp, modifier = Modifier.weight(1f)); StatusChip(label, tone) }
                     Text(o.items.joinToString { "${it.title} × ${it.qty}" }, fontWeight = FontWeight.Bold)

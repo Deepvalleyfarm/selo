@@ -83,8 +83,8 @@ export const scheduled_unconfirmedCancel = onSchedule({ schedule: "every 1 minut
   const cfg = await loadConfig();
   const cancelMin = cfg.unconfirmedCancelMin ?? 60;
   const now = Date.now();
-  const due = await db.collection("orders").where("state", "==", "ESCROW_LOCKED").where("createdAt", "<=", Timestamp.fromMillis(now - cancelMin * 60_000)).limit(100).get();
-  for (const d of due.docs) await autoCancelUnconfirmed(d.id, now, cancelMin).catch((e) => console.error("auto-cancel", d.id, String(e)));
+  const due = await db.collection("orders").where("state", "==", "ESCROW_LOCKED").where("createdAt", "<=", Timestamp.fromMillis(now - cancelMin * 60_000)).limit(500).get();
+  for (const d of due.docs) if (d.get("fulfilment") !== "handover") await autoCancelUnconfirmed(d.id, now, cancelMin).catch((e) => console.error("auto-cancel", d.id, String(e)));
 });
 
 /**
@@ -158,11 +158,18 @@ export const onContentWrite = onDocumentWritten({ document: "contentBlocks/{id}"
 });
 
 /** v6.2: orders whose payment never completed are closed after unpaidOrderCancelMin (default 30 min). */
-export const scheduled_cancelUnpaid = onSchedule({ schedule: "every 10 minutes" }, async () => {
+export const scheduled_cancelUnpaid = onSchedule({ schedule: "every 10 minutes", secrets: [...SMS_SECRETS, LIPILA_API_KEY], timeoutSeconds: 300 }, async () => {
+  const PO = await import("./payments/orderPlan");
+  await PO.orderPlanTick().catch((e) => console.error("part payments", String(e)));
   const cfg = await loadConfig();
   const cutoff = Timestamp.fromMillis(Date.now() - (cfg.unpaidOrderCancelMin ?? 30) * 60_000);
-  const stale = await db.collection("orders").where("state", "==", "INITIATED").where("createdAt", "<", cutoff).limit(200).get();
+  const stale = await db.collection("orders").where("state", "==", "INITIATED").where("createdAt", "<", cutoff).limit(500).get();
   for (const o of stale.docs) {
+    if (o.get("payPlan")) { // paid in parts: only closed here if nothing was ever paid and no payment is being approved
+      if (!(o.get("payPlan.receivedMinor") > 0)) await PO.closePlan(o.id, { by: "system", code: "NOT_PAID", reason: "The payment wasn't completed.",
+        only: (c) => !(c.payPlan.receivedMinor > 0) && !(c.payPlan.pending && Date.now() - c.payPlan.pending.atMs < 10 * 60_000) }).catch((e) => console.error("close unpaid", o.id, String(e)));
+      continue;
+    }
     await o.ref.update({ state: "CANCELLED", "timeline.CANCELLED": Timestamp.now(), cancelReason: "Payment not completed", paymentStatus: o.get("paymentStatus") === "PAID" ? "PAID" : "FAILED" });
     await releaseCoupon(o.get("pickupSms.couponCode"), o.id); // an unpaid order gives its SMS coupon back
     await notify(o.get("buyerUid"), "Order closed", `Order ${o.id} was closed because the payment wasn't completed. Nothing was charged.`, "ORDER_CANCELLED");
