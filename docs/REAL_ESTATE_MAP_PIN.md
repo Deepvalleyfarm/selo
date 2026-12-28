@@ -25,7 +25,7 @@ street address still stays private until a viewing is confirmed, as before.
     map under the pin and confirm. An aerial toggle helps them place the pin on the roof.
   - The pin can go anywhere, not only inside delivery cities.
   - **Show the exact pin to buyers** switches between the exact pin and the area.
-  - Sellers without the tick see an explanation and **Get the Verified tick** instead.
+  - Sellers without the tick are told buyers see the approximate area. Adding a property never asks them to buy the tick (it is on the seller's ledger tab).
 - `re_listingSave` takes `gps {lat, lng}` and `approximate`.
   - The pin is always stored privately (`properties/{id}/private/main.gps`).
   - The public `gpsPublic` is exact only when the seller has the tick and chose to show it.

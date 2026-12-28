@@ -461,7 +461,7 @@ fun SettingsScreen(profile: RiderProfile?, back: () -> Unit, onLogout: () -> Uni
         "pin" -> PinSheet { m -> sheet = null; m?.let { msg = it } }
         "questions" -> QuestionsSheet { m -> sheet = null; m?.let { msg = it } }
         "emergency" -> EmergencySheet(profile) { m -> sheet = null; m?.let { msg = it } }
-        "logout" -> LogoutSheet(onDismiss = { sheet = null }) { scope.launch { runCatching { app.backend.setOnline(false) }; runCatching { app.backend.logout() }; onLogout() } }
+        "logout" -> LogoutSheet(onDismiss = { sheet = null }) { scope.launch { runCatching { kotlinx.coroutines.withTimeoutOrNull(8_000) { app.backend.setOnline(false) } }; runCatching { app.backend.logout() }; onLogout() } }
     }
 }
 

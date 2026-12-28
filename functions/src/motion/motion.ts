@@ -184,7 +184,11 @@ async function runStep(id: string, j: any, step: Step): Promise<Record<string, u
           } else if (["FAILED", "CANCELLED"].includes(t.status) || Date.now() - (s.startedAt ?? 0) > 20 * 60_000) {
             s.status = "fallback"; logger.info("motion clip unfinished", { id, shot: s.index, status: t.failure ?? t.status });
           } else pending++;
-        } catch { pending++; }
+        } catch (e) {
+          // The provider can't be reached: keep trying for 20 minutes, then finish without this clip.
+          if (Date.now() - (s.startedAt ?? 0) > 20 * 60_000) { s.status = "fallback"; logger.warn("motion clip gave up", { id, shot: s.index, err: String((e as Error)?.message ?? e).slice(0, 200) }); }
+          else pending++;
+        }
       }
       await job(id).update({ shots, notes });
       return pending ? "wait" : { shots, notes };
@@ -360,7 +364,7 @@ async function colourwayStep(id: string, j: any, step: Step): Promise<Record<str
             r.videoUrl = up.secureUrl; r.posterUrl = up.secureUrl.replace(/\/upload\//, "/upload/so_1/").replace(/\.mp4$/, ".jpg");
           } else if (["FAILED", "CANCELLED"].includes(t.status) || Date.now() - (r.startedAt ?? 0) > 20 * 60_000) r.videoError = t.failure ?? t.status;
           else pending++;
-        } catch { pending++; }
+        } catch { if (Date.now() - (r.startedAt ?? 0) > 20 * 60_000) r.videoError = "Provider timed out"; else pending++; }
       }
       await job(id).update({ results });
       return pending ? "wait" : { results };

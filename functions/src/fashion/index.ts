@@ -50,8 +50,10 @@ export function cleanFashion(raw: any) {
 
 /** Size systems (built-in plus admin-added) and whether Fashion is switched on. Any signed-in user. */
 export const fashion_sizeSystems = onCall(async (req) => {
-  requireUser(req);
-  const c = await fashionConfig();
+  const { uid, role } = requireUser(req) as { uid: string; role?: string };
+  // Sellers opening the studio: get their drafts written while they choose photos and options (prepare.ts).
+  const opened = role === "SELLER" ? import("./prepare").then((m) => m.studioOpened(uid)).catch(() => undefined) : null;
+  const [c] = await Promise.all([fashionConfig(), opened]);
   const { COLOUR_PALETTE, suggestSystems } = await import("./sizes");
   // Suggested size systems per product type and audience, so the app can offer the right ones first.
   const typeSystems: Record<string, Record<string, string[]>> = {};

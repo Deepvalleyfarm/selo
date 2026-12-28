@@ -23,7 +23,7 @@ beforeAll(async () => {
     config: { baseUrl: "https://mail.test", from: "noreply@provider.test", fromName: "Provider", ops: { send: { path: "/send" } } }, secretsEnc: {} });
   await db.doc("railsConfig/email").set({ active: "test_email", backup: null, autoFailover: false });
   await db.doc("countries/MW").set({ name: "Malawi", operatingStatus: "pilot", callingCode: "265" }, { merge: true });
-  await db.doc(`territories/t-lsk-${T}`).set({ name: "Lusaka", countryCode: "ZM", published: true, status: "active", type: "city" });
+  await db.doc(`territories/t-lsk-${T}`).set({ name: "Lusaka", countryCode: "ZM", published: true, status: "active", type: "city", areaIds: [] });
 });
 
 describe("Become a Territory Partner (website)", () => {
