@@ -419,4 +419,4 @@ The PNGs are written to `app/build/outputs/roborazzi`.
 - **Google Maps:** set `MAPS_API_KEY` for Places autocomplete, road distances and turn-by-turn. Without it the app uses the neighbourhood gazetteer and approximate distances.
 - **SMS gateway:** delivery codes and OTPs need a live SMS provider (`SMS_PROVIDER` + `SMS_API_KEY`) and an approved sender ID.
 - **Open Network:** create `OPEN_API_JWT_SECRET` and `OPEN_API_ENC_KEY`, enable Email/Password sign-in for the developer portal, and set the Mabala connector's `SELONACHIPA_*` server variables (see v7.0 above).
-- **Store and legal:** add the Terms, Privacy and Data Policy texts, the Play Store listing and the release signing keys (CI reads them from `SELO_KEYSTORE*` environment variables).
+- **Store and legal:** add the Terms, Privacy and Data Policy texts, the Play Store listing and the release signing keys (CI reads them from `SELO_KEYSTORE*` environment variables). Google Play releases: see `docs/PLAY_RELEASE.md`.
