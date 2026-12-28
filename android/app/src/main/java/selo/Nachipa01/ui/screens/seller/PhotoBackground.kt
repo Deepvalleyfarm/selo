@@ -144,7 +144,7 @@ fun PhotoBackgroundScreen(onBack: () -> Unit) {
     fun apply() = scope.launch {
         val list = cuts ?: return@launch
         saving = true
-        val out = withContext(Dispatchers.Default) {
+        val out = runCatching { withContext(Dispatchers.Default) {
             list.map { c ->
                 if (!c.usable) c.uri else {
                     val f = File(selo.Nachipa01.data.repo.MediaPrep.mediaDir(ctx), "bg-${UUID.randomUUID()}.jpg")
@@ -152,7 +152,7 @@ fun PhotoBackgroundScreen(onBack: () -> Unit) {
                     Uri.fromFile(f)
                 }
             }
-        }
+        } }.getOrElse { saving = false; app.fail("We couldn't save these photos. Free some space on your phone and try again."); return@launch }
         app.capturedMedia.clear(); app.capturedMedia.addAll(out)
         app.photoBackground.value = bg
         val skipped = list.count { !it.usable }
