@@ -100,6 +100,8 @@ private fun ZoomablePhoto(url: String, description: String?, reset: Boolean, onZ
     var scale by remember(url) { mutableFloatStateOf(1f) }
     var pan by remember(url) { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
+    var broken by remember(url) { mutableStateOf(false) }
+    if (broken) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { PhotoFailed({ broken = false }) }; return }
     LaunchedEffect(reset) { if (reset) { scale = 1f; pan = Offset.Zero } }
     LaunchedEffect(scale) { onZoom(scale > 1.01f) }
     fun set(s: Float, p: Offset) {
@@ -113,7 +115,7 @@ private fun ZoomablePhoto(url: String, description: String?, reset: Boolean, onZ
             detectTransformGestures(panZoomLock = false) { _, p, z, _ -> if (z != 1f || scale > 1.01f) set(scale * z, pan + p) }
         }, contentAlignment = Alignment.Center) {
         coil3.compose.AsyncImage(url, description, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = pan.x; translationY = pan.y },
-            contentScale = ContentScale.Fit)
+            contentScale = ContentScale.Fit, onError = { broken = true })
     }
 }
 

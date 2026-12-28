@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import selo.Nachipa01.ui.LocalAppState
 import selo.Nachipa01.ui.components.*
@@ -182,7 +184,8 @@ private fun SellerListings(open: (String) -> Unit) {
     val ls = r["listings"].lm()
     if (ls.isEmpty()) { NoteBox("No properties yet. Tap “Add property” to list land or a building for sale or rent.", Tone.INFO); return }
     ls.forEach { c -> PropertyCard(c, { open("propertySellerListing/${c["id"]}") }) {
-        Column(horizontalAlignment = Alignment.End) { Text("${c["views"].num()} views", fontSize = 11.sp, color = Selo.Mute); Text("${c["offersCount"].num()} offers", fontSize = 11.sp, color = Selo.Mute) } } }
+        Column(horizontalAlignment = Alignment.End) { Text("${c["views"].num()} views", fontSize = 11.sp, color = Selo.Mute); Text("${c["offersCount"].num()} offers", fontSize = 11.sp, color = Selo.Mute) } }
+        if (needsPhotos(c)) PrimaryButton("Add photos", sub = "Buyers can't see this property without photos") { open("propertyEdit/${c["id"]}?photos=1") } }
 }
 
 @Composable
@@ -277,14 +280,14 @@ fun PropertyGrowthScreen(onBack: () -> Unit, open: (String) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit) {
+fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit, atPhotos: Boolean = false) {
     val app = LocalAppState.current
     val scope = rememberCoroutineScope()
     val act = rememberReAct()
     var id by remember { mutableStateOf(idArg.takeIf { it != "new" }) }
     val (loc, locErr, locRetry) = rememberRe("re_locations", mapOf("countryCode" to app.session.value?.countryCode))
     val (mine, _, _) = rememberRe("re_myListings", key = idArg)
-    var step by remember { mutableIntStateOf(1) }
+    var step by remember { mutableIntStateOf(if (atPhotos) 2 else 1) }   // "Add photos" on a draft opens the photo step
     var purpose by remember { mutableStateOf("SALE") }
     var category by remember { mutableStateOf("RESIDENTIAL") }
     val f = remember { mutableStateMapOf<String, String>() }        // simple fields
@@ -294,6 +297,9 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
     val facilities = remember { mutableStateListOf<String>() }
     val photos = remember { mutableStateListOf<String>() }          // storage paths (existing or uploaded)
     val photoUrls = remember { mutableStateMapOf<String, String>() }
+    var photoError by remember { mutableStateOf<String?>(null) }    // why the last upload or save of photos failed
+    var unsent by remember { mutableStateOf<List<Uri>>(emptyList()) } // picked photos that still have to be uploaded
+    var photosSaved by remember { mutableStateOf(false) }
     var videoPath by remember { mutableStateOf<String?>(null) }
     val docs = remember { mutableStateMapOf<String, String>() }
     var acceptOffers by remember { mutableStateOf(false) }; var buyNow by remember { mutableStateOf(true) }; var approximate by remember { mutableStateOf(true) }
@@ -321,12 +327,6 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
         loaded = true }
     val vocab = loc?.get("vocab").mp()
     val fields = vocab["specFields"].mp()[category].lm()
-    val pickPhotos = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
-        val room = 5 - photos.size
-        if (uris.size > room) app.info("Up to 5 photos per property. Added the first $room.")
-        val take = uris.take(room.coerceAtLeast(0)); if (take.isEmpty()) return@rememberLauncherForActivityResult
-        uploading = true
-        scope.launch { runCatching { app.backend.uploadMedia(take) {} }.onSuccess { ps -> ps.forEachIndexed { i, p -> val clean = p.trimStart('/'); photos.add(clean); photoUrls[clean] = take[i].toString() } }.onFailure { app.fail(it.message) }; uploading = false } }
     val pickVideo = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         uploading = true
@@ -355,8 +355,30 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
         put("approximate", if (canPin && gps != null) approximate else true)
         gps?.let { put("gps", mapOf("lat" to it.first, "lng" to it.second)) }
     }
-    fun save(then: (Map<String, Any?>) -> Unit) = act.run("re_listingSave", payload()) { r -> id = r["id"]?.str() ?: id
-        (r["problems"].ls().firstOrNull() ?: r["pinNote"]?.str()?.takeIf { it.isNotBlank() })?.let { app.info(it) }; then(r) }
+    fun save(then: (Map<String, Any?>) -> Unit) = if (uploading) app.info("Your files are still uploading. Try again in a moment.") else act.run("re_listingSave", payload()) { r -> id = r["id"]?.str() ?: id
+        (r["problems"].ls().firstOrNull() ?: r["pinNote"]?.str()?.takeIf { it.isNotBlank() })?.let { app.info(it) }; photosSaved = photos.isNotEmpty(); photoError = null; then(r) }
+    /** Uploads picked photos and saves them to the listing at once, so leaving the page doesn't lose them. Calling it again retries what's left. */
+    fun sendPhotos(uris: List<Uri>) {
+        if (uploading) { app.info("Another upload is still running. Add the photos when it finishes."); return }
+        uploading = true; photoError = null; photosSaved = false; unsent = uris
+        // The app's scope, not the page's: the upload and the save finish even if the seller goes back meanwhile.
+        app.viewModelScope.launch {
+            val sent = if (uris.isEmpty()) Result.success(emptyList()) else runCatching { app.backend.uploadMedia(uris) {} }
+            sent.onSuccess { ps -> ps.forEachIndexed { i, p -> val clean = p.trimStart('/'); photos.add(clean); photoUrls[clean] = uris[i].toString() }; unsent = emptyList()
+                androidx.compose.runtime.snapshotFlow { act.busy }.first { !it }   // a save already on its way carries the older photo list
+                runCatching { app.backend.property("re_listingSave", id?.let { mapOf("id" to it, "photos" to photos.map { p -> mapOf("path" to p) }) } ?: payload()).mp() }
+                    .onSuccess { r -> id = r["id"]?.str() ?: id; photosSaved = true }
+                    .onFailure { photoError = "Your photos are uploaded but not saved yet. ${it.message.orEmpty()}".trim() }
+            }.onFailure { photoError = "Your photos didn't upload. ${it.message.orEmpty()}".trim() }
+            photoError?.let { app.fail(it) }
+            uploading = false
+        }
+    }
+    val pickPhotos = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
+        val room = 5 - photos.size
+        if (uris.size > room) app.info("Up to 5 photos per property. Added the first $room.")
+        val take = uris.take(room.coerceAtLeast(0)); if (take.isEmpty()) return@rememberLauncherForActivityResult
+        sendPhotos(take) }
 
     RePage(if (idArg == "new") "Add property" else "Edit property", "Step $step of 4", { if (step > 1) step-- else onBack() }, steps = step to 4) {
         if (loc == null) { ReLoading(locErr, locRetry); return@RePage }
@@ -416,10 +438,15 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
                 Sub("Up to 5 genuine photos; the first is the cover. Don't edit out defects. One optional walk-around video.")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     photos.forEachIndexed { i, p -> Box { PropertyImage(photoUrls[p], Modifier.size(96.dp), if (i == 0) "COVER" else "${i + 1}")
-                        IconButton({ photos.removeAt(i) }, Modifier.align(Alignment.TopEnd).size(28.dp)) { Icon(Icons.Outlined.Close, "Remove photo", tint = Color.White) } } }
+                        IconButton({ photos.removeAt(i); photosSaved = false }, Modifier.align(Alignment.TopEnd).size(28.dp)) { Icon(Icons.Outlined.Close, "Remove photo", tint = Color.White) } } }
                     if (photos.size < 5) Box(Modifier.size(96.dp).background(Selo.RedTint, RoundedCornerShape(12.dp)).clickable {
                         pickPhotos.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Outlined.AddAPhoto, null, tint = Selo.Red); Text("${photos.size}/5", color = Selo.Red, fontSize = 12.sp) } }
+                }
+                when {
+                    uploading -> Sub("Uploading and saving…")
+                    photoError != null -> { NoteBox(photoError!!, Tone.WARN); OutlineButton("Try again") { sendPhotos(unsent) } }
+                    photosSaved -> Sub("✓ Photos saved to this listing. You can leave and finish later.")
                 }
                 OutlineButton(if (videoPath != null) "Walk-around video added ✓ · replace" else "Add a walk-around video (optional)") {
                     pickVideo.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.VideoOnly)) }
@@ -540,6 +567,7 @@ fun PropertySellerListingScreen(id: String, onBack: () -> Unit, open: (String) -
             Sub("${c["views"].num()} views · ${c["saves"].num()} saves · ${c["enquiries"].num()} enquiries · ${c["offersCount"].num()} offers")
             Sub("Documents: ${c["docReview"].mp()["label"].str()}")
             c["raw"].mp()["rejectionReason"]?.str()?.let { NoteBox("Changes needed: $it", Tone.WARN) } }
+        if (needsPhotos(c)) PrimaryButton("Add photos", sub = "Buyers can't see this property without photos") { open("propertyEdit/$id?photos=1") }
         if (st !in listOf("UNDER_OFFER", "RESERVED", "SOLD", "RENTED")) OutlineButton("Edit details, photos and documents") { open("propertyEdit/$id") }
         if (st in listOf("DRAFT", "PENDING_PAYMENT", "REJECTED")) PrimaryButton("Pay listing fee and submit") { payFor = "fee" }
         if (st == "ACTIVE") { OutlineButton("Feature it") { payFor = "featured" }; OutlineButton("Pause") { act.run("re_listingStatus", mapOf("id" to id, "action" to "pause"), "Paused.") { tick++ } }

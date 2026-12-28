@@ -101,6 +101,13 @@ Every approved change is a new version that keeps the full before and after conf
 ## 6a. Selo AI Studio real estate templates (app 7.34.0)
 
 Sellers make a video ad for a property on the phone: **My properties → a listing → "Video ad · Selo AI Studio"**, or
+**Photos are always seen.** Public addresses are built in one place, `functions/src/media/publicUrl.ts` (property, cars and car hire),
+from the Admin SDK's default bucket, which is where files are written. Never build one from the project ID. Addresses saved earlier with
+the wrong bucket (enquiries, offers, transactions, hire bookings, car enquiries) are corrected when they are read, so no data script is
+needed. Listings with photos under the older literal `"media.photos"` key are read with `photosOf()`. In the app, picked photos are saved
+to the listing as soon as they finish uploading (with **Try again** if the upload or the save fails), an unpublished listing with no photos
+shows **Add photos** (route `propertyEdit/<id>?photos=1`), and a photo that can't load shows "Tap to retry" instead of a blank box.
+
 **"Make a video ad in Selo AI Studio"** on the photos step of the listing form (route `adstudio/property:<id>`).
 
 - **Layouts** (own SeloNaChipa design, in the style of the leading property portals and agencies): listing card with a facts

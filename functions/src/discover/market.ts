@@ -12,7 +12,7 @@ import { guardrailState } from "../algorithm";
 import { loadGuardrails } from "../discovery";
 import { autoConfig, card as carCard, mediaView } from "../auto/store";
 import { countryCfg as autoCountry } from "../auto/core";
-import { reConfig, card as propCard, money } from "../realestate/store";
+import { reConfig, card as propCard, money, photosOf, videoOf } from "../realestate/store";
 import { countryCfg as reCountry } from "../realestate/core";
 import {
   DEFAULT_MARKET_WEIGHTS, MARKET_EVENTS, SEGMENTS, SEGMENT_LABEL, applyEvents, emptyProfile, isColdStart, marketWeights, propertySegment, rankMarket,
@@ -50,7 +50,7 @@ function carItem(id: string, v: any): MarketItem {
 function propItem(id: string, l: any): MarketItem {
   return { key: `PROPERTY:${id}`, type: "PROPERTY", segment: propertySegment(l.category, l.purpose), category: String(l.category), priceMinor: Number(l.priceMinor ?? 0),
     currency: l.currency, town: l.town ?? null, province: l.province ?? null, sellerUid: l.sellerUid, verified: l.sellerVerified === true,
-    docsReviewed: l.docReview?.status === "REVIEWED", photoCount: (l.media?.photos ?? []).length, hasVideo: !!l.media?.videoPath,
+    docsReviewed: l.docReview?.status === "REVIEWED", photoCount: photosOf(l).length, hasVideo: !!videoOf(l),
     publishedAtMs: Number(l.publishedAtMs ?? 0), featured: Number(l.featuredUntilMs ?? 0) > Date.now(), views: Number(l.views ?? 0), saves: Number(l.saves ?? 0),
     available: l.status === "ACTIVE" };
 }
