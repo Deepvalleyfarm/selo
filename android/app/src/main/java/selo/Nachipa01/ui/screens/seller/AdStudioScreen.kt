@@ -579,7 +579,7 @@ private fun ResultView(r: AdExporter.Result, listingId: String, vehicleId: Strin
                     else if (vehicleId != null) app.backend.auto("auto_vehiclePromo", mapOf("vehicleId" to vehicleId, "videoPath" to paths[0], "posterPath" to paths[1], "design" to d.toJson().toString()))
                     else app.backend.motion("motion_applyLocal", mapOf("listingId" to listingId, "videoPath" to paths[0], "posterPath" to paths[1], "design" to d.toJson().toString(), "apply" to true))
                 }.onSuccess { applied = true; msg = "Buyers now see this ad on your listing. You can come back and edit it any time." }
-                    .onFailure { msg = "Couldn't upload the ad. Check your connection and try again." }
+                    .onFailure { msg = (it as? selo.Nachipa01.data.repo.BackendException)?.message?.takeIf { m -> m.isNotBlank() } ?: "Couldn't add the ad to your $what. Check your connection and try again." }
                 busy = false
             }
         }

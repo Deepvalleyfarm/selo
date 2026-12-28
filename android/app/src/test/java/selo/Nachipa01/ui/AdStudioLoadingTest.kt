@@ -204,7 +204,7 @@ class AdStudioLoadingTest {
         assertTrue("${b.width}x${b.height}", b.width in 1000..1280)
         assertEquals(PhotoFault.MISSING, loadStudioPhoto(ctx, "$at/missing").fault)
         assertEquals(PhotoFault.UNREADABLE, loadStudioPhoto(ctx, "$at/text").fault)
-        s.close()
-        assertEquals(PhotoFault.OFFLINE, loadStudioPhoto(ctx, "$at/other").fault)
+        s.close()   // not reused below: a test running alongside may be given this port next
+        assertEquals(PhotoFault.OFFLINE, loadStudioPhoto(ctx, "http://127.0.0.1:1/photo").fault)
     }
 }
