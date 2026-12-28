@@ -144,6 +144,7 @@ async function locate(r: Record<string, any>): Promise<{ sourceKind: string; sou
     const loc = u.storeLocation?.geo ?? (u.location ? { lat: u.location.latitude, lng: u.location.longitude } : null);
     return { sourceKind: "promotion", sourceId: String(r.promoId), point: isPt(loc) ? { lat: Number(loc.lat), lng: Number(loc.lng) } : null, isRestaurant: false };
   }
+  if (r.rentalId || (r.source === "vehicle_subscription" && r.vehicleId)) return locateHire(r);
   if (!r.orderId) return null;
   const id = String(r.orderId);
   // Rides, carpools and vehicle sales carry no territory stamp (yet): they earn on the referral basis only.
@@ -156,6 +157,31 @@ async function locate(r: Record<string, any>): Promise<{ sourceKind: string; sou
   if (!o) return { sourceKind: "order", sourceId: id, point: null, isRestaurant: false };
   const g = [o.branchGeo, o.pickupGeo, o.dropoffGeo].find(isPt) ?? null;
   return { sourceKind: "order", sourceId: id, point: g, isRestaurant: !!o.branchId || r.source === "order_collection_fees" };
+}
+
+/**
+ * Car hire revenue: a rental (commission, booking or cancellation fee) or a vehicle's listing subscription. Placed by the
+ * vehicle's geofence centre when the operator set one, otherwise by the vehicle's (or operator's) town matched to a city.
+ */
+async function locateHire(r: Record<string, any>): Promise<{ sourceKind: string; sourceId: string; point: Point | null; isRestaurant: boolean }> {
+  const rental = r.rentalId ? (await db.doc(`rentals/${r.rentalId}`).get()).data() : null;
+  const vehicleId = String(rental?.vehicleId ?? r.vehicleId ?? "");
+  const v = vehicleId ? (await db.doc(`fleetVehicles/${vehicleId}`).get()).data() : null;
+  const opUid = rental?.operatorUid ?? r.operatorUid ?? r.ownerUid ?? v?.ownerUid ?? v?.operatorUid;
+  const op = opUid ? (await db.doc(`hireOperators/${opUid}`).get()).data() : null;
+  const g = v?.geofence;
+  const point = isPt(g) ? { lat: Number(g.lat), lng: Number(g.lng) } : await townPoint(v?.town ?? op?.town ?? null);
+  return { sourceKind: r.rentalId ? "rental" : "hire_vehicle", sourceId: String(r.rentalId ?? vehicleId), point, isRestaurant: false };
+}
+/** A town name → its city centre (Zones & cities), for records that only know the town. */
+async function townPoint(town: unknown): Promise<Point | null> {
+  const name = String(town ?? "").trim();
+  if (!name) return null;
+  for (const n of [...new Set([name, name.replace(/\b\w/g, (c) => c.toUpperCase())])]) {
+    const c = (await db.collection("geoCities").where("name", "==", n).limit(1).get()).docs[0]?.data();
+    if (c && isPt(c.centroid)) return { lat: Number(c.centroid.lat), lng: Number(c.centroid.lng) };
+  }
+  return null;
 }
 
 async function operatorOf(territoryId: string | null | undefined, atMs: number) {
@@ -248,6 +274,8 @@ export async function partiesOf(r: Record<string, any>, where: { sourceKind: str
     case "vehicle": { const v = await get(`vehicleOrders/${where.sourceId}`); return { buyer: v.buyerUid ?? null, seller: v.dealerUid ?? null }; }
     case "property": { const t = await get(`propertyTxns/${where.sourceId}`); return { buyer: t.buyerUid ?? null, seller: t.sellerUid ?? null }; }
     case "promotion": { const p = await get(`promotions/${where.sourceId}`); return { seller: r.sellerUid ?? p.sellerUid ?? null }; }
+    case "rental": { const x = await get(`rentals/${where.sourceId}`); return { buyer: x.customerUid ?? null, seller: x.operatorUid ?? r.operatorUid ?? null }; }
+    case "hire_vehicle": { const v = await get(`fleetVehicles/${where.sourceId}`); return { seller: r.ownerUid ?? v.ownerUid ?? v.operatorUid ?? null }; }
     default: return {};
   }
 }
@@ -257,6 +285,7 @@ async function sourceState(kind: string, id: string): Promise<"settled" | "dispu
     const st = String((await db.doc(`${SOURCE_COLL[kind]}/${id}`).get()).get("status") ?? "");
     return st === "DISPUTED" ? "disputed" : ["REFUNDED", "CANCELLED"].includes(st) ? "reversed" : "settled";
   }
+  if (kind === "rental") return String((await db.doc(`rentals/${id}`).get()).get("state") ?? "") === "DISPUTED" ? "disputed" : "settled";
   if (kind === "property") {
     const s = String((await db.doc(`propertyTxns/${id}`).get()).get("status") ?? "");
     return s === "DISPUTED" ? "disputed" : ["REFUNDED", "CANCELLED"].includes(s) ? "reversed" : ["SETTLED", "PARTLY_REFUNDED"].includes(s) ? "settled" : "open";

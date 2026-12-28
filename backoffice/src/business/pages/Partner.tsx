@@ -15,7 +15,7 @@ const APP_STATUS: Record<string, string> = { SUBMITTED: "Submitted", UNDER_REVIE
   AGREEMENT_ACCEPTED: "Agreement accepted — pay the first invoice", ACTIVATED: "Active", REJECTED: "Not approved", WITHDRAWN: "Withdrawn", DECLINED: "Declined by you" };
 const CLOSED = ["ACTIVATED", "REJECTED", "WITHDRAWN", "DECLINED"];
 const STREAM_LABEL: Record<string, string> = { marketplace: "Marketplace", restaurant: "Restaurant orders", restaurant_ops: "Restaurant fees", delivery: "Delivery", parcel: "Parcels", courier: "Courier",
-  mobility: "Rides", automotive: "Vehicle sales", advertising: "Advertising", property: "Property" };
+  mobility: "Rides", automotive: "Vehicle sales and car hire", advertising: "Advertising", property: "Property" };
 const MODULE_LABEL: Record<string, string> = { restaurants: "Restaurants", restaurant_ops: "Restaurant Operations", logistics: "Logistics", automotive: "Automotive", real_estate: "Real Estate" };
 const streamList = (xs: string[]) => xs.map((x) => STREAM_LABEL[x] ?? x).join(", ");
 

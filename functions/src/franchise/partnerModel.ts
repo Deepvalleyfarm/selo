@@ -99,7 +99,7 @@ export function renderAgreement(a: { title: string; version: string; legalEntity
 
 /**
  * restaurant = buyer-side fees on restaurant orders; restaurant_ops = the restaurant's own platform fees (it is the payer);
- * automotive = vehicle sale commission and fees; mobility = passenger trip and carpool platform fees.
+ * automotive = vehicle sale commission and fees, and car hire (listing subscriptions, rental commission, booking and cancellation fees); mobility = passenger trip and carpool platform fees.
  */
 export type CoreStream = "marketplace" | "restaurant" | "restaurant_ops" | "delivery" | "parcel" | "courier" | "mobility" | "automotive" | "advertising";
 /**
@@ -179,6 +179,9 @@ export function revenueStreams(r: { source?: string; amountNgwee?: number; break
     }
     case "trip_fees": case "carpool_fees": return { mobility: amt };
     case "vehicle_sales": return { automotive: amt };
+    // Car hire (Automotive module): listing subscription per vehicle, rental commission, booking fee, cancellation fee.
+    case "vehicle_subscription": case "rental_commission": case "booking_fee": return { automotive: amt };
+    case "cancellation": return (r as any).rentalId ? { automotive: amt } : {};
     case "property_rental_commission": case "property_service_commission": return { property: amt };
     case "parcel_fees": return { parcel: amt - Math.round(Number(b.insurance ?? 0)) };
     case "linehaul_margin": return { courier: amt };

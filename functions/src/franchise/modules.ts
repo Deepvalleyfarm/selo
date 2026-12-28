@@ -21,7 +21,7 @@ export const MODULES: ModuleDef[] = [
     summary: "Run restaurants on the restaurant system (menu, kitchen, staff). Earns on the restaurants' own platform fees." },
   { id: "logistics", label: "Logistics", streams: ["delivery", "parcel", "courier", "mobility"],
     summary: "Recruit riders, drivers, couriers and shippers. Earns on delivery, parcel, courier and passenger trip fees." },
-  { id: "automotive", label: "Automotive", streams: ["automotive"], summary: "Recruit car dealers and sellers. Earns on vehicle sale commission and fees." },
+  { id: "automotive", label: "Automotive", streams: ["automotive"], summary: "Recruit car dealers, sellers and car hire companies. Earns on vehicle sale commission and fees, car hire listing fees and rental commission." },
   { id: "real_estate", label: "Real Estate", streams: ["property"], summary: "Recruit agents and property sellers. Earns on property commission where Real Estate payments are on." },
 ];
 export const MODULE_IDS = MODULES.map((m) => m.id);
@@ -175,6 +175,9 @@ export function payerOf(source: string | undefined, stream: Stream): PayerRole |
     case "parcel_fees": return "rider";
     case "linehaul_margin": return "sender";
     case "trip_fees": case "carpool_fees": return "driver";
+    // Car hire: the operator pays the listing subscription and the rental commission; the renter pays the booking and cancellation fees.
+    case "vehicle_subscription": case "rental_commission": return "seller";
+    case "booking_fee": case "cancellation": return "buyer";
     case "vehicle_sales": case "property_sales": case "property_rental_commission": case "property_service_commission": return "seller";
     case "boost": case "feed_story": return "seller";
     default: return null;

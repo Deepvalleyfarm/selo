@@ -312,7 +312,7 @@ function Quote({ q }: { q: any }) {
 
 /** Revenue streams a business component can cover (operating access and commission follow them). */
 const STREAM_LABEL: Record<string, string> = { marketplace: "Marketplace", restaurant: "Restaurant orders (buyer fees)", restaurant_ops: "Restaurant fees (restaurant pays)", delivery: "Delivery", parcel: "Parcels",
-  courier: "Courier (line-haul)", mobility: "Rides and carpool", automotive: "Vehicle sales", advertising: "Advertising", property: "Property" };
+  courier: "Courier (line-haul)", mobility: "Rides and carpool", automotive: "Vehicle sales and car hire", advertising: "Advertising", property: "Property" };
 /** The five partner business modules: fixed component ids and streams (server: functions/src/franchise/modules.ts). Prices are set here per country. */
 const MODULE_PRESET = [["restaurants", "Restaurants", ["restaurant"]], ["restaurant_ops", "Restaurant Operations", ["restaurant_ops"]], ["logistics", "Logistics", ["delivery", "parcel", "courier", "mobility"]],
   ["automotive", "Automotive", ["automotive"]], ["real_estate", "Real Estate", ["property"]]] as const;
