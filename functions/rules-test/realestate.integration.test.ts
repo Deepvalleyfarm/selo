@@ -566,6 +566,35 @@ describe("Selo AI Studio video ad on a property", () => {
     await call(L.re_listingPromo, user(owner, "SELLER", { listingId: id, remove: true }));
     expect((await call(L.re_listing, user(`anon_${T}`, "BUYER", { id }))).media.promo).toBeNull();
   });
+  it("the whole way, as the app does it: the phone's upload, the deployed function, addresses a buyer can open, and taking it down", async () => {
+    const idx = await import("../src/index") as Record<string, unknown>;
+    const owner = await seller("Whole");
+    const id = await publish(owner);
+    const { initializeTestEnvironment } = await import("@firebase/rules-unit-testing");
+    const { ref, uploadBytes } = await import("firebase/storage");
+    const [host, port] = process.env.FIREBASE_STORAGE_EMULATOR_HOST!.split(":");
+    const env = await initializeTestEnvironment({ projectId: "demo-selo", storage: { host, port: Number(port) } });
+    const bucket = (await import("firebase-admin/storage")).getStorage().bucket().name;
+    const mp4 = Buffer.from(`video-${T}`), jpg = Buffer.from(`poster-${T}`);
+    const [videoPath, posterPath] = [`/listing-uploads/${owner}/ad${T}/0.mp4`, `/listing-uploads/${owner}/ad${T}/1.jpg`];   // the app sends them with the leading slash
+    const phone = env.authenticatedContext(owner, { role: "SELLER" }).storage(`gs://${bucket}`);
+    await uploadBytes(ref(phone as any, videoPath), mp4, { contentType: "video/mp4" });
+    await uploadBytes(ref(phone as any, posterPath), jpg, { contentType: "image/jpeg" });
+    await env.cleanup();
+    /** Opens an address the way a buyer's phone does (no log in), on the emulator instead of Google's host. */
+    const open = async (u: string) => { expect(u).toContain(`/v0/b/${bucket}/o/listing-media%2F`); return fetch(u.replace("https://firebasestorage.googleapis.com", `http://${host}:${port}`)); };
+
+    const r = await call(idx.re_listingPromo, user(owner, "SELLER", { listingId: id, videoPath, posterPath, design: "{}" }));
+    const seen = (await call(idx.re_listing, user(`anon_${T}`, "BUYER", { id }))).media;
+    expect(seen.promo).toMatchObject({ url: r.video, poster: r.poster });
+    const [v, p] = await Promise.all([open(seen.promo.url), open(seen.promo.poster)]);
+    expect([v.status, v.headers.get("content-type"), Buffer.from(await v.arrayBuffer()).equals(mp4)]).toEqual([200, "video/mp4", true]);
+    expect([p.status, p.headers.get("content-type"), Buffer.from(await p.arrayBuffer()).equals(jpg)]).toEqual([200, "image/jpeg", true]);
+
+    await call(idx.re_listingPromo, user(owner, "SELLER", { listingId: id, remove: true }));
+    const after = (await call(idx.re_listing, user(`anon_${T}`, "BUYER", { id }))).media;
+    expect(after.promo).toBeNull(); expect(after.photos).toEqual(seen.photos);
+  });
 });
 
 describe("offers, transaction, instalments and escrow (Phases 3–4)", () => {
