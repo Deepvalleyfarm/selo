@@ -18,7 +18,8 @@ import {
   SPEC_FIELDS, TENURES, areaBreakdown, areaText, affordability, belowAsking, cleanSpecs, countryCfg, fraudSignals, honestyProblems, investment, km, matches, parseQuery, serviceProblems,
   sizeM2, templateDescription, verifiedTick, isLatLng, pinState, type LatLng, type Category, type Filters, type Purpose, type SearchDoc, type Service,
 } from "./core";
-import { R, card, countryOn, publicPin, currencyFor, docStatus, idOf, interestLabel, money, now, publicUrl, reConfig, sellerPublic, servicesView, shortName, text, txnSummary } from "./store";
+import { withCover } from "../media/publicUrl";
+import { R, card, countryOn, cover, photosOf, videoOf, publicPin, currencyFor, docStatus, idOf, interestLabel, money, now, publicUrl, reConfig, sellerPublic, servicesView, shortName, text, txnSummary } from "./store";
 
 const ownsUpload = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`listing-uploads/${uid}/`);
 const ownsKyc = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`kyc/${uid}/`);
@@ -134,7 +135,7 @@ export const re_listingSave = onCall(async (req) => {
     if (locked) throw new HttpsError("failed-precondition", "Photos can't be replaced while a transaction is active.");
     const bucket = getStorage().bucket();
     // Earlier saves may have stored photos under a literal "media.photos" key (see nestDots below): read both.
-    const curPhotos: any[] = (cur?.media?.photos?.length ? cur.media.photos : cur?.["media.photos"]) ?? [];
+    const curPhotos: any[] = photosOf(cur);
     const existing = new Map<string, any>();
     curPhotos.forEach((m: any) => { existing.set(m.path, m); if (m.src) existing.set(m.src, m); });
     const photos: { path: string; src?: string; md5: string | null; visualisation: boolean }[] = [];
@@ -241,7 +242,7 @@ export const re_listingSubmit = onCall(async (req) => {
   const p: string[] = [];
   if (!l.title || l.title.length < 8) p.push("Add a title.");
   if (!(l.priceMinor > 0)) p.push("Enter the price.");
-  if (!(l.media?.photos ?? l["media.photos"] ?? []).length) p.push("Add at least one photo.");
+  if (!photosOf(l).length) p.push("Add at least one photo.");
   if (!l.town) p.push("Add the town or city.");
   if (!(await R.listingPrivate(id).get()).get("gps")) p.push("Set the property's location on the map (drop a pin, or tap \"I'm at the property\").");
   if (!l.description || l.description.length < 40) p.push("Write a description (or use the assistant and approve it).");
@@ -288,7 +289,7 @@ export const re_myListings = onCall(async (req) => {
   const s = sd.data();
   // The exact map pin (distance, directions, aerial view for buyers) is for verified sellers.
   const canPin = !!s && verifiedTick(String(s.status ?? ""), s.subscription, countryCfg(cfg, String(s.countryCode ?? "ZM")).verified.graceDays).tick;
-  return { canPin, listings: ls.docs.map((d, i) => ({ ...card(d.id, d.data()), raw: { ...d.data(), id: d.id }, private: privs[i].data() ?? {}, flags: (d.get("flags") ?? []).length,
+  return { canPin, listings: ls.docs.map((d, i) => ({ ...card(d.id, d.data()), raw: { ...d.data(), media: { ...(d.get("media") ?? {}), photos: photosOf(d.data()), videoPath: videoOf(d.data()) }, id: d.id }, private: privs[i].data() ?? {}, flags: (d.get("flags") ?? []).length,
     expiresAtMs: d.get("expiresAtMs") ?? null, docReview: docStatus(d.data()), offersCount: d.get("offersCount") ?? 0, enquiries: d.get("enquiries") ?? 0 })) };
 });
 
@@ -521,8 +522,8 @@ export const re_listing = onCall(async (req) => {
     ...card(id, l, from), description: l.description ?? "", descriptionAiWritten: l.ai?.source === "AI", specs, areaDescription: l.areaDescription ?? null,
     approximate: l.approximate !== false, exactAddress: entitled ? priv.get("exactAddress") ?? null : null, exactGps: entitled ? priv.get("gps") ?? null : null,
     rent: l.rent ?? null, availableFromMs: l.availableFromMs ?? null, interest: interestLabel(l.interest), tenure: l.tenure ?? l.specs?.tenure ?? null,
-    media: { photos: (l.media?.photos ?? []).map((p: any, i: number) => ({ url: publicUrl(p.path), label: p.visualisation ? "Visualisation (AI staging)" : `${i + 1} / ${(l.media?.photos ?? []).length}`, visualisation: p.visualisation === true })),
-      video: l.media?.videoPath ? { url: publicUrl(l.media.videoPath), label: "Walk-around video" } : null,
+    media: { photos: photosOf(l).map((p, i) => ({ url: publicUrl(p.path), label: p.visualisation ? "Visualisation (AI staging)" : `${i + 1} / ${photosOf(l).length}`, visualisation: p.visualisation === true })),
+      video: videoOf(l) ? { url: publicUrl(videoOf(l)), label: "Walk-around video" } : null,
       promo: l.media?.promo?.videoPath ? { url: publicUrl(l.media.promo.videoPath), poster: l.media.promo.posterPath ? publicUrl(l.media.promo.posterPath) : null,
         label: "Seller's video ad (made with Selo AI Studio from the listing photos)" } : null },
     previousPriceMinor: prevPrice(l), rawSpecs: owner ? l.specs ?? {} : undefined,
@@ -732,7 +733,7 @@ export const re_message = onCall(async (req) => {
     const u = await userOf(uid);
     const ref = R.thread(id);
     if (!(await ref.get()).exists) {
-      await ref.set({ listingId: lid, listingTitle: l.title, buyerUid: uid, sellerUid: l.sellerUid, buyerName: shortName(u.fullName), sellerName: l.sellerName, coverUrl: publicUrl(l.media?.photos?.[0]?.path),
+      await ref.set({ listingId: lid, listingTitle: l.title, buyerUid: uid, sellerUid: l.sellerUid, buyerName: shortName(u.fullName), sellerName: l.sellerName, coverUrl: cover(l),
         unreadBuyer: 0, unreadSeller: 0, createdAtMs: now(), updatedAtMs: now() });
       await R.listing(lid).update({ enquiries: FieldValue.increment(1) });
     }
@@ -760,13 +761,13 @@ export const re_thread = onCall(async (req) => {
   const as = t.buyerUid === uid ? "BUYER" : "SELLER";
   const msgs = await s.ref.collection("messages").orderBy("atMs", "asc").limit(300).get();
   await s.ref.update(as === "BUYER" ? { unreadBuyer: 0 } : { unreadSeller: 0 }).catch(() => undefined);
-  return { thread: { id, ...t }, as, messages: msgs.docs.map((m) => ({ id: m.id, ...m.data() })) };
+  return { thread: { id, ...withCover(t) }, as, messages: msgs.docs.map((m) => ({ id: m.id, ...m.data() })) };
 });
 export const re_threads = onCall(async (req) => {
   const { uid } = requireUser(req);
   const as = req.data?.as === "SELLER" ? "sellerUid" : "buyerUid";
   const q = await R.threads().where(as, "==", uid).orderBy("updatedAtMs", "desc").limit(100).get();
-  return { threads: q.docs.map((d) => ({ id: d.id, ...d.data() })) };
+  return { threads: q.docs.map((d) => ({ id: d.id, ...withCover(d.data()) })) };
 });
 
 void createHash; void belowAsking; void km; void money;
