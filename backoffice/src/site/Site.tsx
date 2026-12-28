@@ -250,7 +250,7 @@ function Footer({ contact }: { contact: Landing["contact"] }) {
     <div className="foot-cta"><h2>Claim your territory. Launch your business.</h2><a className="btn light" href="#apply">Apply now</a></div>
     <div className="foot-grid">
       <div><b>Inonge Imasiku</b>, CEO<br /><a href={`mailto:${contact.email}`}>{contact.email}</a><br />{contact.phone}<br /><a href={`https://${contact.web}`}>{contact.web}</a></div>
-      <div><b>Partners</b><br /><a href="#apply">Apply to become a partner</a><br /><a href="#coverage">Where we operate</a><br /><a href="/developers">Developers</a></div>
+      <div><b>Partners</b><br /><a href="#apply">Apply to become a partner</a><br /><a href="#coverage">Where we operate</a><br /><a href="/developers">Developers</a><br /><a href="/delete-account">Delete your account</a></div>
       <div className="mute">Partnership is subject to applicable terms and conditions. SeloNaChipa is a service of Deep Valley Farms Limited, Lusaka, Zambia. Map data: Natural Earth.</div>
     </div>
   </div></footer>;
