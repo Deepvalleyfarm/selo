@@ -73,7 +73,9 @@ export async function prepareSeller(uid: string) {
   return ready;
 }
 
-const OPTS = { database: DB_ID, secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 300, maxInstances: 3 };
+// europe-west1, like ads_api: us-central1 is at its Cloud Run quota for this project. These run in the background, so
+// the distance doesn't matter; fashion_analyze stays in us-central1, where the app calls it.
+const OPTS = { region: "europe-west1", database: DB_ID, secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 300, maxInstances: 3 };
 
 /** A fashion listing got its photos, or they changed. Other listing edits (stock, price, views) stop at the first line. */
 export const onFashionListing = onDocumentWritten({ ...OPTS, document: "listings/{id}", memory: "512MiB" }, async (e) => {
