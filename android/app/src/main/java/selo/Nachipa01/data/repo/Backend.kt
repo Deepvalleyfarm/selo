@@ -197,6 +197,8 @@ interface Backend {
     suspend fun updateListing(id: String, changes: Map<String, Any?>)
     /** Fashion: whether sizes/colours are switched on, and the size systems (built-in plus admin-added). */
     suspend fun fashionSizeSystems(): Pair<Boolean, List<selo.Nachipa01.domain.SizeSystem>> = false to emptyList()
+    /** Size systems, product types, preset colours and suggested size systems per product type. */
+    suspend fun fashionCatalogue(): selo.Nachipa01.domain.FashionCatalogue = fashionSizeSystems().let { (on, list) -> selo.Nachipa01.domain.FashionCatalogue(on, list) }
     /** Fashion settings from the back office (switch, product types, templates switched off). */
     suspend fun fashionSettings(): selo.Nachipa01.domain.FashionSettings = selo.Nachipa01.domain.FashionSettings()
     /** Seller collections: the seller's own (seller app), and the newest in the buyer's country (Fashion hub). */

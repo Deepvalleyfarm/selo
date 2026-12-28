@@ -10,6 +10,25 @@ data class ListingVariant(val id: String, val colour: String, val sizeSystem: St
 
 data class SizeSystem(val id: String, val label: String, val kind: String, val audiences: List<String>, val sizes: List<String>, val footCm: Map<String, Double> = emptyMap())
 
+/** A preset colour sellers tick when listing; hex is null for patterns and mixes (Floral, Striped…). */
+data class FashionColour(val name: String, val hex: String?)
+
+/** What the seller picks from: size systems, product types, preset colours and the size systems suggested per product type. */
+data class FashionCatalogue(val enabled: Boolean, val systems: List<SizeSystem>, val productTypes: Map<String, List<String>> = emptyMap(),
+                            val colours: List<FashionColour> = Fashion.PALETTE, val typeSystems: Map<String, Map<String, List<String>>> = emptyMap()) {
+    /** Size systems to offer first: the server's suggestion for the product type and audience, else by department. */
+    fun suggested(productType: String?, audience: String?, department: String?): List<SizeSystem> {
+        val fits = { s: SizeSystem -> audience == null || s.audiences.isEmpty() || audience in s.audiences || (audience == "unisex" && s.audiences.any { it == "men" || it == "women" }) }
+        val ids = productType?.let { typeSystems[it]?.get(audience ?: "any") ?: typeSystems[it]?.get("any") }
+        if (!ids.isNullOrEmpty()) return ids.mapNotNull { id -> systems.firstOrNull { it.id == id } }
+        return when (department) {
+            "footwear" -> systems.filter { it.kind == "shoe" && fits(it) }
+            "accessories" -> systems.filter { it.kind == "one_size" || it.kind == "custom" }
+            else -> systems.filter { it.kind != "shoe" && fits(it) }.take(8)
+        }
+    }
+}
+
 /** One row of the seller's own size chart ("M" → chest 96 cm, waist 80 cm). */
 data class SizeChartRow(val size: String, val measurements: Map<String, String>)
 
@@ -20,6 +39,26 @@ object Fashion {
     val AUDIENCES = listOf("men" to "Men", "women" to "Women", "unisex" to "Unisex", "boys" to "Boys", "girls" to "Girls", "children" to "Children",
         "babies" to "Babies", "newborns" to "Newborns")
     val DEPARTMENTS = listOf("clothing" to "Clothing", "footwear" to "Shoes & footwear", "accessories" to "Accessories")
+
+    /** Built-in palette (the server sends the same list; this covers older servers and the demo). */
+    val PALETTE: List<FashionColour> = listOf(
+        "Black" to "#111111", "White" to "#F7F7F5", "Off white" to "#F2EFE6", "Cream" to "#F1E6CF", "Ivory" to "#F4EEDC", "Beige" to "#D9C7A7", "Nude" to "#D8B49A",
+        "Camel" to "#B8875A", "Tan" to "#C19A6B", "Brown" to "#6B4426", "Chocolate" to "#4A2C1A", "Khaki" to "#B5A475", "Olive" to "#6B6B2E", "Grey" to "#8A8A8A",
+        "Light grey" to "#C9C9C9", "Charcoal" to "#36383B", "Silver" to "#C0C0C0", "Gold" to "#C9A227", "Red" to "#C1121F", "Maroon" to "#6D1A2A", "Burgundy" to "#6E1F2F",
+        "Wine" to "#6A1B2D", "Pink" to "#F2A1B6", "Hot pink" to "#E2417A", "Fuchsia" to "#C21E86", "Coral" to "#F27360", "Peach" to "#F6B99A", "Orange" to "#E8772E",
+        "Mustard" to "#D2A21C", "Yellow" to "#F2CF1D", "Lime" to "#A4C639", "Green" to "#2E8B47", "Forest green" to "#1F4D2B", "Emerald" to "#11845B", "Mint" to "#9ED9BE",
+        "Sage" to "#9CAF88", "Teal" to "#0E7C7B", "Turquoise" to "#2EC4C0", "Sky blue" to "#87C4E8", "Light blue" to "#A9CCE8", "Blue" to "#1E5AA8", "Royal blue" to "#2340A8",
+        "Navy" to "#1B2A4A", "Denim" to "#3B5A7F", "Lilac" to "#C3A6D8", "Lavender" to "#B9A7DA", "Purple" to "#6A3D9A", "Plum" to "#5E2B52",
+        "Multicolour" to null, "Printed" to null, "Floral" to null, "Striped" to null, "Checked" to null, "Polka dot" to null, "Animal print" to null, "Camouflage" to null,
+        "Chitenge print" to null, "Tie-dye" to null).map { (n, h) -> FashionColour(n, h) }
+
+    @Suppress("UNCHECKED_CAST")
+    fun parseCatalogue(r: Map<*, *>): FashionCatalogue {
+        val colours = (r["colours"] as? List<*>).orEmpty().mapNotNull { c -> (c as? Map<*, *>)?.let { m -> (m["name"] as? String)?.let { FashionColour(it, m["hex"] as? String) } } }
+        val types = (r["productTypes"] as? Map<*, *>).orEmpty().map { (k, v) -> k.toString() to (v as? List<*>).orEmpty().map { it.toString() } }.toMap()
+        val ts = (r["typeSystems"] as? Map<*, *>).orEmpty().map { (k, v) -> k.toString() to (v as? Map<*, *>).orEmpty().map { (a, l) -> a.toString() to (l as? List<*>).orEmpty().map { it.toString() } }.toMap() }.toMap()
+        return FashionCatalogue(r["enabled"] == true, parseSystems(r["systems"]), types, colours.ifEmpty { PALETTE }, ts)
+    }
 
     @Suppress("UNCHECKED_CAST")
     fun parseVariants(raw: Any?): List<ListingVariant> = (raw as? List<*>).orEmpty().mapNotNull { r ->

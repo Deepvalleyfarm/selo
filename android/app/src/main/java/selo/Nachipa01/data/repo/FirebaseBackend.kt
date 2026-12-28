@@ -782,6 +782,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         return (r["enabled"] == true) to selo.Nachipa01.domain.Fashion.parseSystems(r["systems"])
     }
     override suspend fun fashionSettings() = selo.Nachipa01.domain.FashionSettings.parse(call("fashion_sizeSystems", emptyMap()))
+    override suspend fun fashionCatalogue() = selo.Nachipa01.domain.Fashion.parseCatalogue(call("fashion_sizeSystems", emptyMap()))
     override suspend fun sellerCollections() = selo.Nachipa01.domain.FashionCollection.parse(call("seller_collections", emptyMap())["collections"])
     override suspend fun saveCollection(id: String?, name: String, listingIds: List<String>): selo.Nachipa01.domain.FashionCollection {
         val r = call("seller_collection_save", mapOf("id" to id, "name" to name, "listingIds" to listingIds))

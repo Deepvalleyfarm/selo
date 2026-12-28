@@ -52,7 +52,12 @@ export function cleanFashion(raw: any) {
 export const fashion_sizeSystems = onCall(async (req) => {
   requireUser(req);
   const c = await fashionConfig();
-  return { enabled: c.enabled, systems: c.systems, productTypes: c.productTypes, disabledTemplates: c.disabledTemplates, maxPhotos: c.maxPhotos };
+  const { COLOUR_PALETTE, suggestSystems } = await import("./sizes");
+  // Suggested size systems per product type and audience, so the app can offer the right ones first.
+  const typeSystems: Record<string, Record<string, string[]>> = {};
+  for (const [dept, types] of Object.entries(c.productTypes)) for (const t of types)
+    typeSystems[t] = Object.fromEntries(["", ...AUDIENCES].map((a) => [a || "any", suggestSystems(c.systems, t, a || null, dept)]));
+  return { enabled: c.enabled, systems: c.systems, productTypes: c.productTypes, disabledTemplates: c.disabledTemplates, maxPhotos: c.maxPhotos, colours: COLOUR_PALETTE, typeSystems };
 });
 
 /** Seller (or the listing's agent) sets the sizes, colours, stock, SKUs and prices, and the fashion attributes. */
