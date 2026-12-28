@@ -2,6 +2,9 @@ package selo.Nachipa01.ui.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -9,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import selo.Nachipa01.data.model.Listing
@@ -32,18 +36,31 @@ fun rememberBuyerPoint(): Pair<Double, Double>? {
     return (saved.firstOrNull { it.isDefault } ?: saved.firstOrNull())?.place?.let { it.lat to it.lng }
 }
 
-/** "Chanda Styles ✓ · 2.3 km from you": tap the name for the seller's shop with all their other products. */
+/**
+ * "Chanda Styles ✓  📍 2.3 km from you": tap the name for the seller's shop with all their other products. A long name is
+ * shortened with "…" (the tick always stays) and the distance moves to its own line when both don't fit.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SellerLine(l: Listing, color: Color = Selo.Ink, modifier: Modifier = Modifier) {
+fun SellerLine(l: Listing, color: Color = Selo.Ink, modifier: Modifier = Modifier, distance: Boolean = true) {
     val app = LocalAppState.current
-    val me = rememberBuyerPoint()
-    val km = if (me != null && l.sellerLat != null && l.sellerLng != null) kmBetween(me.first, me.second, l.sellerLat, l.sellerLng) else null
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(l.sellerName.ifBlank { "SeloNaChipa shop" } + if (l.sellerVerified) " ✓" else "", color = color, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp,
-            textDecoration = TextDecoration.Underline,
-            modifier = Modifier.clickable(onClickLabel = "See all products from this seller") { app.navRequest.value = "shop/${l.sellerUid}" })
-        km?.let { Text("  ·  📍 ${distanceText(it)}", color = color.copy(alpha = .85f), fontSize = 13.sp) }
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(l.sellerName.ifBlank { "SeloNaChipa shop" }, color = color, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp,
+                textDecoration = TextDecoration.Underline, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).clickable(onClickLabel = "See all products from this seller") { app.navRequest.value = "shop/${l.sellerUid}" })
+            if (l.sellerVerified) Icon(Icons.Filled.Verified, "Verified seller", tint = if (color == Color.White) Color(0xFF4FC3F7) else Color(0xFF1D9BF0), modifier = Modifier.padding(start = 4.dp).size(16.dp))
+        }
+        if (distance) SellerDistance(l, color)
     }
+}
+
+/** "📍 2.3 km from you", once the buyer has saved an address and the seller has a pin. */
+@Composable
+fun SellerDistance(l: Listing, color: Color = Selo.Ink) {
+    val me = rememberBuyerPoint() ?: return
+    if (l.sellerLat == null || l.sellerLng == null) return
+    Text("📍 ${distanceText(kmBetween(me.first, me.second, l.sellerLat, l.sellerLng))}", color = color.copy(alpha = .85f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 /** Fashion: the sizes and colours in stock, as the seller listed them. */
