@@ -49,7 +49,7 @@ export default function Fashion() {
           <div className="kpi" key={l as string}><span>{l}</span><b>{v}</b></div>)}
       </div>
       <h3>Failed generations</h3>
-      <Table<any> rows={o.failures} empty="No failures." cols={[{ h: "When", r: (f) => when(f.at) }, { h: "Kind", r: (f) => f.kind === "analyse" ? "AI draft" : "Catalogue photos" },
+      <Table<any> rows={o.failures} empty="No failures." cols={[{ h: "When", r: (f) => when(f.at) }, { h: "Kind", r: (f) => f.kind === "analyse" ? "AI draft" : f.kind === "prepare" ? "AI draft (ahead of time)" : "Catalogue photos" },
         { h: "Seller", r: (f) => f.uid }, { h: "Listing", r: (f) => f.listingId ? <code>{f.listingId}</code> : "—" }, { h: "Error", r: (f) => <span className="mute">{f.error}</span> }]} />
     </Panel>
     <Panel title="Stock shortfalls">
