@@ -99,7 +99,9 @@ describe("car hire: setup", () => {
     expect((await db.doc(`commercialPolicies/${id}`).get()).get("status")).toBe("RETIRED");
     expect((await St.policyFor("vehicle_subscription", "ZM", "ZMW", cat, "MONTHLY", Date.now(), true))?.fixedMinor).toBe(25000);
     await policy({ stream: "booking_fee", fixedMinor: 1500 });
-    await policy({ stream: "rental_commission", pct: 10 });
+    // The commission isn't finance's to set: a Super Admin proposes it, a second admin approves.
+    await expect(call(A.admin_hire_policySave, "fin1", FIN1, { stream: "rental_commission", countryCode: "ZM", currency: "ZMW", pct: 10 })).rejects.toThrow(/Super Admin/);
+    await expect(call(A.admin_hire_policySave, "sup", SUPER, { stream: "rental_commission", countryCode: "ZM", currency: "ZMW", pct: 10 })).rejects.toThrow(/Automotive commission/);
     const audits = await db.collection("auditLogs").where("target", "==", `commercialPolicies/${id}`).get();
     expect(audits.size).toBeGreaterThanOrEqual(3);
   });

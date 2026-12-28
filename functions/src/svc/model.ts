@@ -4,6 +4,7 @@
  * priced), the customer pays into escrow, the provider keeps a job card, the customer confirms completion, then the
  * money is settled (commission to SeloNaChipa from the commercial policies; the rest to the provider's Selo Ledger).
  */
+import { DEFAULT_COMMISSION_PCT } from "../hire/model";
 
 /** Default categories (Super Admin can hide or rename them in config). */
 export const SERVICE_CATEGORIES = [
@@ -37,7 +38,7 @@ export const canMoveJob = (a: JobState, b: JobState) => NEXT[a]?.includes(b) ?? 
  * What SeloNaChipa earns on a car service: 10% of the price before tax, taken from the provider's share, unless finance
  * has approved another "Automotive service commission" policy. The partner's and referrer's shares come out of this 10%.
  */
-export const SERVICE_COMMISSION_PCT = 10;
+export const SERVICE_COMMISSION_PCT = DEFAULT_COMMISSION_PCT;
 export type CommissionTerms = { fixedMinor: number; pct: number; minMinor: number | null; maxMinor: number | null };
 export const DEFAULT_SERVICE_COMMISSION: CommissionTerms = { fixedMinor: 0, pct: SERVICE_COMMISSION_PCT, minMinor: null, maxMinor: null };
 /**

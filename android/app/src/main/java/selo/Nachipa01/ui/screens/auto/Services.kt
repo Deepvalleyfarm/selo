@@ -214,7 +214,7 @@ private fun CardEntry(id: String, act: Act, done: (Map<String, Any?>) -> Unit) {
     }
 }
 
-private fun wdPct(v: Any?): String = (v as? Number)?.toDouble()?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "10"
+internal fun wdPct(v: Any?): String = (v as? Number)?.toDouble()?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "10"
 
 @Composable
 fun ServiceProviderSetupScreen(onBack: () -> Unit, go: (String) -> Unit) {

@@ -20,7 +20,7 @@ import { lipila } from "../lipila";
 import { audit, notify, requireAdmin, requireUser } from "../util";
 import { applyPolicy, distanceKm, subscriptionWindow, SUB_PERIODS, type SubPeriod } from "../hire/model";
 import { activePolicies, idOf, localOf, money, newId, now, ownsKyc, ownsUpload, policyFor, publicUrl, text } from "../hire/store";
-import { CATEGORY_IDS, EV_ONLY, JOB_LABEL, MODES, SERVICE_CATEGORIES, SERVICE_COMMISSION_PCT, buildSvcQuote, canMoveJob, commissionTerms, nearestProviders, settleSvc, type JobState, type Mode } from "./model";
+import { CATEGORY_IDS, EV_ONLY, JOB_LABEL, MODES, SERVICE_CATEGORIES, buildSvcQuote, canMoveJob, commissionTerms, nearestProviders, settleSvc, type JobState, type Mode } from "./model";
 
 const PAY = { secrets: [...SMS_SECRETS, LIPILA_API_KEY] };
 const S = {
@@ -555,11 +555,7 @@ export const scheduled_svc = onSchedule({ schedule: "every 10 minutes", timeoutS
 /* ------------------------------------------------------------------ admin */
 
 export const admin_svc_config = onCall(async (req) => { requireAdmin(req, "operations", "finance", "analyst");
-  // Approved policies replace the built-in 10%; the back office shows every one that isn't a plain 10%.
-  const policies = (await activePolicies(true)).filter((p) => p.stream === "service_commission").map((p) => ({ id: p.id, countryCode: p.countryCode ?? null, categoryId: p.categoryId ?? null, fixedMinor: p.fixedMinor,
-    pct: p.pct, minMinor: p.minMinor ?? null, maxMinor: p.maxMinor ?? null, effectiveFromMs: p.effectiveFromMs ?? null, effectiveToMs: p.effectiveToMs ?? null }));
-  return { config: await cfg(), categories: SERVICE_CATEGORIES.map(([id, name]) => ({ id, name })), defaultCommissionPct: SERVICE_COMMISSION_PCT, commissionPolicies: policies,
-    commissionDiffers: policies.filter((p) => p.pct !== SERVICE_COMMISSION_PCT || p.fixedMinor > 0 || p.minMinor != null || p.maxMinor != null).map((p) => p.id) };
+  return { config: await cfg(), categories: SERVICE_CATEGORIES.map(([id, name]) => ({ id, name })) };
 });
 export const admin_svc_configSave = onCall(async (req) => {
   const a = requireAdmin(req);

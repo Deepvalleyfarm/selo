@@ -74,13 +74,14 @@ object DemoAuto {
                 mapOf("key" to "paid", "label" to "Pay in full into Selo Escrow", "done" to false), mapOf("key" to "handover", "label" to "Dealer starts the handover", "done" to false),
                 mapOf("key" to "accept", "label" to "Accept the car in the app", "done" to false), mapOf("key" to "code", "label" to "Give your code to the dealer", "done" to false))),
             "releaseChecks" to listOf(mapOf("key" to "not_fully_paid", "text" to "The full price hasn't been received yet.")),
-            "settlement" to mapOf("vehicleMinor" to 27_500_000, "dealerServicesMinor" to 150_000, "thirdPartyMinor" to 320_000, "commissionMinor" to 825_000, "serviceCommissionMinor" to 0,
-                "platformFeeMinor" to 10_000, "netMinor" to 27_135_000, "platformMinor" to 835_000, "preview" to true, "thirdParty" to listOf(mapOf("label" to "Comprehensive insurance", "provider" to "Insurer Ltd", "amountMinor" to 320_000))))
+            "settlement" to mapOf("vehicleMinor" to 27_500_000, "dealerServicesMinor" to 150_000, "thirdPartyMinor" to 320_000, "commissionMinor" to 2_750_000, "serviceCommissionMinor" to 15_000,
+                "platformFeeMinor" to 0, "netMinor" to 24_885_000, "platformMinor" to 2_765_000, "preview" to true, "thirdParty" to listOf(mapOf("label" to "Comprehensive insurance", "provider" to "Insurer Ltd", "amountMinor" to 320_000))))
         "auto_orders" -> mapOf("orders" to listOf(order))
-        "auto_dealerGet" -> mapOf("dealer" to null, "countryCode" to "ZM", "countryOpen" to true, "requirements" to mapOf("DEALERSHIP" to listOf("registration_certificate", "rep_id", "yard_photo"), "PRIVATE" to listOf("owner_id")), "sellerType" to "GENERAL", "role" to "SELLER")
+        "auto_dealerGet" -> mapOf("dealer" to null, "countryCode" to "ZM", "countryOpen" to true, "requirements" to mapOf("DEALERSHIP" to listOf("registration_certificate", "rep_id", "yard_photo"), "PRIVATE" to listOf("owner_id")), "sellerType" to "GENERAL", "role" to "SELLER",
+            "fees" to mapOf("commissionPct" to 10, "platformFeeMinor" to 0, "servicePct" to 10, "note" to "SeloNaChipa takes 10% of the car price when a sale completes. Example: on K185,000.00 you receive K166,500.00. Services you add pay 10%. Listing is free."))
         "auto_dealerDashboard" -> mapOf("dealer" to mapOf("status" to "VERIFIED", "kind" to "DEALERSHIP", "name" to "Kabwe Motors", "rating" to mapOf("sum" to 108, "count" to 23)), "currency" to "ZMW",
             "ledgerBalanceMinor" to 48_210_000, "inEscrowMinor" to 18_000_000, "counts" to mapOf("active" to 14, "reserved" to 2, "awaitingDelivery" to 1, "drafts" to 1, "paused" to 0, "soldThisMonth" to 3,
-                "enquiries" to 5, "openOffers" to 2, "disputes" to 0, "views" to 1_284), "salesThisMonthMinor" to 81_000_000, "commissionThisMonthMinor" to 2_460_000, "netThisMonthMinor" to 78_510_000,
+                "enquiries" to 5, "openOffers" to 2, "disputes" to 0, "views" to 1_284), "salesThisMonthMinor" to 81_000_000, "commissionThisMonthMinor" to 8_100_000, "netThisMonthMinor" to 72_900_000,
             "attention" to listOf(mapOf("kind" to "offer", "threadId" to "demo1_b", "text" to "2017 Toyota Fortuner: offer K255,000.00 waiting"), mapOf("kind" to "handover", "orderId" to "VODEMO001", "text" to "2018 Toyota Hilux: fully paid — start the handover")),
             "recentOrders" to listOf(order))
         "auto_myVehicles" -> mapOf("vehicles" to cars.map { it + mapOf("adStatus" to "APPROVED", "views" to 120, "saves" to 8, "flags" to 0, "publishRequested" to false) })
@@ -100,7 +101,7 @@ object DemoAuto {
         "hire_bookings" -> mapOf("bookings" to emptyList<Any>())
         "hire_operatorGet" -> mapOf("operator" to null, "countryCode" to "ZM", "open" to true, "requiredDocs" to mapOf("INDIVIDUAL" to listOf("idFront", "idBack", "proofOfAddress"),
             "COMPANY" to listOf("idFront", "idBack", "registration", "proofOfAddress")))
-        "hire_myVehicles" -> mapOf("vehicles" to emptyList<Any>())
+        "hire_myVehicles" -> mapOf("vehicles" to emptyList<Any>(), "feeNote" to "SeloNaChipa takes 10% of the hire charges when a hire completes. Example: on K3,000.00 you receive K2,700.00. The deposit isn't charged.")
         "hire_subscriptionQuote" -> mapOf("currency" to "ZMW", "options" to emptyList<Any>(), "message" to "Demo mode: subscription prices are set by SeloNaChipa in the back office.")
         else -> mapOf("ok" to true, "message" to "Demo mode — nothing was sent.", "id" to "demo1", "threadId" to "demo1_b", "status" to "AVAILABLE")
     }

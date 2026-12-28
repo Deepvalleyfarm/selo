@@ -26,7 +26,7 @@ const K = (n: number, cur = "ZMW") => moneyText(n, cur);
 
 export interface Party { actor: Actor; uid: string; role: GrowthRole }
 export interface Source {
-  calcId: string; sourceKind: "order" | "parcel" | "promotion" | "property" | "service" | "vehicle"; sourceId: string; category: Category; parties: Party[];
+  calcId: string; sourceKind: "order" | "parcel" | "promotion" | "property" | "service" | "vehicle" | "hire"; sourceId: string; category: Category; parties: Party[];
   /**
    * Real Estate sales: the referrer's share is a fixed percentage of SeloNaChipa's commission, set in the Real Estate fees and
    * locked when the offer was accepted. It replaces the category rate and the pool cap for this one source, and the commission
@@ -397,12 +397,12 @@ export const onGrowthParcel = onDocumentWritten({ document: "parcels/{id}", data
   } catch (err) { logger.error("growth parcel", id, err); throw err; }
 });
 
-/** Car services: the commission on a settled job, or on the services a dealer provided with a car sale. */
+/** Cars: the commission on a completed sale, hire or service job, or on the services a dealer provided with a sale. */
 export function serviceSource(r: Record<string, any>): Source | null {
-  const id = r.jobId ?? r.orderId, amount = Number(r.amountNgwee ?? 0);
-  if (r.source !== "service_commission" || !id || !(amount > 0) || !r.providerUid || !r.customerUid) return null;
+  const id = r.jobId ?? r.rentalId ?? r.orderId, amount = Number(r.amountNgwee ?? 0);
+  if (!["service_commission", "vehicle_sales", "rental_commission"].includes(r.source) || !id || !(amount > 0) || !r.providerUid || !r.customerUid) return null;
   const gross = Number(r.grossNgwee ?? 0);
-  return { calcId: `service_${id}`, sourceKind: r.jobId ? "service" : "vehicle", sourceId: String(id), category: "service", currency: String(r.currency ?? "ZMW"), countryCode: String(r.countryCode ?? "ZM"),
+  return { calcId: `${r.source === "vehicle_sales" ? "carsale" : r.rentalId ? "hire" : "service"}_${id}`, sourceKind: r.jobId ? "service" : r.rentalId ? "hire" : "vehicle", sourceId: String(id), category: "service", currency: String(r.currency ?? "ZMW"), countryCode: String(r.countryCode ?? "ZM"),
     parties: [{ actor: "customer", uid: r.customerUid, role: "BUYER" }, { actor: "merchant", uid: r.providerUid, role: "SELLER" }],
     revenueNgwee: amount, collectedNgwee: gross, creditFundedNgwee: 0, grossNgwee: gross };
 }
@@ -427,6 +427,7 @@ export const onGrowthRevenue = onDocumentCreated({ document: "platformRevenue/{i
 /** Is the source still settled (not refunded / disputed) at approval time? */
 async function stillSettled(kind: string, id: string) {
   if (kind === "property") { const t = (await db.doc(`propertyTxns/${id}`).get()).data(); return !!t && ["SETTLED", "PARTLY_REFUNDED"].includes(String(t.status)); }
+  if (kind === "hire") return (await db.doc(`rentals/${id}`).get()).get("state") === "COMPLETED";
   if (kind === "service") return (await db.doc(`svcJobs/${id}`).get()).get("state") === "SETTLED";
   if (kind === "vehicle") return ["COMPLETED", "PARTLY_REFUNDED"].includes(String((await db.doc(`vehicleOrders/${id}`).get()).get("status")));
   if (kind === "promotion") { const p = (await db.doc(`promotions/${id}`).get()).data(); return !!p && !["REFUNDED", "CANCELLED"].includes(String(p.status)); }

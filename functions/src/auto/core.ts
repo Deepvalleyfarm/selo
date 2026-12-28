@@ -5,6 +5,7 @@
  * payment providers or AI; the callables in ./index.ts and ./admin.ts use these rules so the same numbers appear
  * in the app, the back office, the ledger and the tests.
  */
+import { DEFAULT_COMMISSION_PCT, MAX_COMMISSION_PCT } from "../hire/model";
 
 /* ------------------------------------------------------------------ vocabularies */
 
@@ -62,7 +63,6 @@ export type CountryAuto = {
   maxTxnByProvider: Record<string, number>; // e.g. { airtel: 1_000_000, mtn: 1_000_000 }
   commissionPct: number;          // of the agreed vehicle price
   platformFeeMinor: number;       // per completed sale
-  serviceCommissionPct: Record<string, number>; // on dealer-provided services: "default" for every kind, or per kind
   reservationHours: number;       // to pay in full after starting a purchase
   offerExpiryHours: number;
   quoteLockHours: number;         // accepted price stays valid
@@ -81,8 +81,8 @@ export type AutoConfig = {
   priceIntelMinComparables: number;
 };
 export const COUNTRY_DEFAULTS: CountryAuto = {
-  enabled: false, paymentsEnabled: false, maxTxnMinor: 1_000_000, maxTxnByProvider: {}, commissionPct: 3, platformFeeMinor: 10_000,
-  serviceCommissionPct: { default: 10 }, reservationHours: 72, offerExpiryHours: 24, quoteLockHours: 48, codeExpiryHours: 24, codeMaxAttempts: 3, codeMaxIssues: 5,
+  enabled: false, paymentsEnabled: false, maxTxnMinor: 1_000_000, maxTxnByProvider: {}, commissionPct: DEFAULT_COMMISSION_PCT, platformFeeMinor: 0,
+  reservationHours: 72, offerExpiryHours: 24, quoteLockHours: 48, codeExpiryHours: 24, codeMaxAttempts: 3, codeMaxIssues: 5,
   acceptanceWindowDays: 7, maxDiscountPct: 30, maxInstallments: 60,
 };
 export const AUTO_DEFAULTS: AutoConfig = {
@@ -95,8 +95,7 @@ export function autoWithDefaults(raw: unknown): AutoConfig {
   const countries: Record<string, CountryAuto> = {};
   for (const [cc, v] of Object.entries(isObj(s.countries) ? s.countries : AUTO_DEFAULTS.countries)) {
     const x = isObj(v) ? v : {};
-    // A country saved before the 10% rule has an empty table: it gets the default. A rate saved for a kind still wins.
-    countries[cc] = { ...COUNTRY_DEFAULTS, ...x, serviceCommissionPct: { ...COUNTRY_DEFAULTS.serviceCommissionPct, ...(isObj(x.serviceCommissionPct) ? x.serviceCommissionPct : {}) } };
+    countries[cc] = { ...COUNTRY_DEFAULTS, ...x };
   }
   return { ...AUTO_DEFAULTS, ...s, countries, verification: { ...AUTO_DEFAULTS.verification, ...(isObj(s.verification) ? s.verification : {}) } };
 }
@@ -108,9 +107,8 @@ export function autoConfigProblems(c: AutoConfig): string[] {
     if (!/^[A-Z]{2}$/.test(cc)) p.push(`${cc}: not a country code.`);
     if (!(x.maxTxnMinor > 0)) p.push(`${cc}: the per-transaction limit must be above zero.`);
     for (const [prov, v] of Object.entries(x.maxTxnByProvider ?? {})) if (!(Number(v) > 0)) p.push(`${cc}: the ${prov} limit must be above zero.`);
-    if (x.commissionPct < 0 || x.commissionPct > 20) p.push(`${cc}: commission must be between 0% and 20%.`);
+    if (!(x.commissionPct >= 0 && x.commissionPct <= MAX_COMMISSION_PCT.sales)) p.push(`${cc}: commission must be between 0% and ${MAX_COMMISSION_PCT.sales}%.`);
     if (x.platformFeeMinor < 0) p.push(`${cc}: the platform fee can't be negative.`);
-    for (const [k, v] of Object.entries(x.serviceCommissionPct ?? {})) if (!Number.isFinite(Number(v)) || v < 0 || v > 50) p.push(`${cc}: ${k} service commission must be between 0% and 50%.`);
     if (x.reservationHours < 1 || x.reservationHours > 720) p.push(`${cc}: the reservation period must be 1–720 hours.`);
     if (x.offerExpiryHours < 1 || x.offerExpiryHours > 168) p.push(`${cc}: offers must expire within 1–168 hours.`);
     if (x.quoteLockHours < 1 || x.quoteLockHours > 336) p.push(`${cc}: the price lock must be 1–336 hours.`);
@@ -219,7 +217,14 @@ export const serviceRate = (t: Record<string, number> | null | undefined, kind: 
  * commission (on the vehicle price), any service commissions and the platform fee; third-party services are owed to
  * their providers and never reach the dealer. Every minor unit received is accounted for exactly once.
  */
-export function settlement(lines: QuoteLine[], c: Pick<CountryAuto, "commissionPct" | "platformFeeMinor" | "serviceCommissionPct">) {
+export type SaleTerms = Pick<CountryAuto, "commissionPct" | "platformFeeMinor">;
+/** What an order keeps for life. serviceCommissionPct: rate on the dealer's services ("default", or per kind on older orders). */
+export type FeeSnapshot = SaleTerms & { serviceCommissionPct?: Record<string, number> | null };
+/** The terms before the 10% rule, for offers and quotations made then that didn't store their own. */
+export const LEGACY_SALE_TERMS: SaleTerms = { commissionPct: 3, platformFeeMinor: 10_000 };
+/** What the seller keeps of a car price alone. */
+export const saleSplit = (priceMinor: number, t: SaleTerms) => settlement([{ kind: "vehicle", label: "", amountMinor: priceMinor, payee: "DEALER" } as QuoteLine], t);
+export function settlement(lines: QuoteLine[], c: FeeSnapshot) {
   const vehicle = lines.filter((l) => l.kind === "vehicle").reduce((s, l) => s + l.amountMinor, 0);
   const dealerSvc = lines.filter((l) => l.kind !== "vehicle" && l.payee === "DEALER");
   const thirdParty = lines.filter((l) => l.kind !== "vehicle" && l.payee === "THIRD_PARTY");

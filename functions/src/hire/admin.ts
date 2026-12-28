@@ -9,7 +9,7 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
 import { db } from "../config";
 import { audit, notify, requireAdmin } from "../util";
-import { BOOKING_STATES, STREAMS, STREAM_LABEL, SUGGESTED_CATEGORIES, approvalProblem, categoryId, cleanCategory, cleanPolicy, mergeHire, type Policy } from "./model";
+import { BOOKING_STATES, STREAMS, STREAM_LABEL, SUGGESTED_CATEGORIES, approvalProblem, categoryId, cleanCategory, cleanPolicy, isCommission, mergeHire, type Policy } from "./model";
 import { H, clearHireCache, hireConfig, idOf, isListed, now, operatorPublic, rentalView, text, vehiclePublic } from "./store";
 import { markFleet } from "./market";
 
@@ -78,6 +78,11 @@ export const admin_hire_policySave = onCall(async (req) => {
   const a = requireAdmin(req, "finance");
   const p = cleanPolicy(req.data, now());
   if (typeof p === "string") throw new HttpsError("invalid-argument", p);
+  if (isCommission(p.stream)) {
+    // The country's rate is changed under Automotive commission. Only a different rate for one category or rental type is made here.
+    if (a.role !== "super_admin") throw new HttpsError("permission-denied", "Only a Super Admin can change commissions.");
+    if (!p.categoryId && !p.period) throw new HttpsError("failed-precondition", "Set this country's rate under Automotive commission. Here you can only add a different rate for one category or rental type.");
+  }
   if (p.categoryId && !(await H.category(p.categoryId).get()).exists) throw new HttpsError("invalid-argument", "Unknown category.");
   const supersedes = req.data?.supersedes ? idOf(req.data.supersedes, "policy") : null;
   let version = 1;
@@ -88,7 +93,7 @@ export const admin_hire_policySave = onCall(async (req) => {
     version = Number(old.version ?? 1) + 1;
   }
   const ref = H.policies().doc();
-  await ref.set({ ...p, status: "DRAFT", version, supersedes, createdBy: a.uid, createdByEmail: a.email, approvedBy: null, createdAtMs: now(), updatedAtMs: now(),
+  await ref.set({ ...p, status: "DRAFT", version, supersedes, createdBy: a.uid, createdByEmail: a.email, createdByRole: a.role, approvedBy: null, createdAtMs: now(), updatedAtMs: now(),
     history: [{ status: "DRAFT", by: a.uid, atMs: now() }] });
   await audit(a, "hire.policy.draft", `commercialPolicies/${ref.id}`, null, { ...p, version, supersedes }, ip(req));
   return { id: ref.id, version };
@@ -99,6 +104,7 @@ export const admin_hire_policySubmit = onCall(async (req) => {
   const ref = H.policy(idOf(req.data?.id, "policy"));
   const p = (await ref.get()).data();
   if (!p) throw new HttpsError("not-found", "Policy not found.");
+  if (isCommission(p.stream) && a.role !== "super_admin") throw new HttpsError("permission-denied", "Only a Super Admin can change commissions.");
   if (p.status !== "DRAFT") throw new HttpsError("failed-precondition", "Only a draft can be sent for approval.");
   await ref.update({ status: "PENDING_APPROVAL", submittedBy: a.uid, updatedAtMs: now(), history: FieldValue.arrayUnion({ status: "PENDING_APPROVAL", by: a.uid, atMs: now() }) });
   await audit(a, "hire.policy.submit", ref.path, { status: p.status }, { status: "PENDING_APPROVAL" }, ip(req));
@@ -113,10 +119,12 @@ export const admin_hire_policyDecide = onCall(async (req) => {
   const c = await hireConfig(true);
   const out = await db.runTransaction(async (tx) => {
     const ref = H.policy(id);
-    const p = (await tx.get(ref)).data() as (Policy & { supersedes?: string | null; createdBy: string }) | undefined;
+    const p = (await tx.get(ref)).data() as (Policy & { supersedes?: string | null; createdBy: string; createdByRole?: string }) | undefined;
     if (!p) throw new HttpsError("not-found", "Policy not found.");
     const prob = approvalProblem(p, a.uid, c.makerChecker);
     if (prob) throw new HttpsError("failed-precondition", prob);
+    // Finance may be the second person on a commission, but only for a change a Super Admin proposed.
+    if (isCommission(p.stream) && a.role !== "super_admin" && p.createdByRole !== "super_admin") throw new HttpsError("permission-denied", "Only a Super Admin can approve this commission.");
     if (!approve) {
       tx.update(ref, { status: "REJECTED", rejectedBy: a.uid, rejectNote: text(req.data?.note ?? "", 200), updatedAtMs: now(), history: FieldValue.arrayUnion({ status: "REJECTED", by: a.uid, atMs: now() }) });
       return { status: "REJECTED", p };
@@ -138,6 +146,10 @@ export const admin_hire_policyRetire = onCall(async (req) => {
   const ref = H.policy(idOf(req.data?.id, "policy"));
   const p = (await ref.get()).data();
   if (!p) throw new HttpsError("not-found", "Policy not found.");
+  if (isCommission(p.stream)) {
+    if (a.role !== "super_admin") throw new HttpsError("permission-denied", "Only a Super Admin can change commissions.");
+    if (p.status === "ACTIVE" && !p.categoryId && !p.period) throw new HttpsError("failed-precondition", "Set a new rate under Automotive commission instead of retiring this one.");
+  }
   if (!["ACTIVE", "DRAFT"].includes(p.status)) throw new HttpsError("failed-precondition", "This policy can't be retired.");
   await ref.update({ status: "RETIRED", retiredBy: a.uid, retiredAtMs: now(), updatedAtMs: now(), history: FieldValue.arrayUnion({ status: "RETIRED", by: a.uid, atMs: now() }) });
   clearHireCache();

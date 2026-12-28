@@ -26,7 +26,7 @@ export default function Services() {
   return <>
     <h2 style={{ margin: "4px 0 10px" }}>{sub === "EV stations" ? "Electrification · EV charging" : "Automotive Services & Electrification"}</h2>
     <div className="banner"><div>Automotive services stay <b>off</b> per country until a Super Admin opens them; online payments have a separate switch. Customer money is held until they confirm the work.
-      SeloNaChipa earns <b>10%</b> of the price before tax, taken from the provider. Partner and referrer shares come out of it. A policy approved in <b>Car Hire &amp; Fleet → Pricing</b> (Automotive service commission) replaces the 10%.</div></div>
+      SeloNaChipa's commission comes out of the provider's share. A Super Admin sets it under <b>Automotive → Commission</b>.</div></div>
     <div className="tabs" role="tablist">{SUB.map((t) => <button key={t} role="tab" aria-selected={sub === t} className={sub === t ? "on" : ""} onClick={() => setSub(t)}>{t}</button>)}</div>
     {sub === "Providers" && <Providers />}
     {sub === "Jobs" && <Jobs disputes={false} />}
@@ -116,14 +116,6 @@ function Settings() {
         { h: "Online payments", r: (r) => <label style={{ display: "inline-flex", gap: 6 }}><input type="checkbox" disabled={!isSuper || busy} checked={c.payments?.[r.id] === true} onChange={(e) => confirm(`${e.target.checked ? "Take" : "Stop"} online service payments in ${r.id}?`) && save({ payments: { [r.id]: e.target.checked } })} />{c.payments?.[r.id] ? "on" : "off"}</label> }]} />
       <div className="row"><input placeholder="Add country (e.g. MW)" value={cc} maxLength={2} onChange={(e) => setCc(e.target.value.toUpperCase())} />
         <button className="btn sm out" disabled={!isSuper || busy || !/^[A-Z]{2}$/.test(cc)} onClick={() => save({ countries: { [cc]: false } })}>Add (off)</button></div>
-    </Panel>
-    <Panel title="Commission">
-      <p>{d.defaultCommissionPct ?? 10}% of the price before tax on every quotation, unless a policy below applies. Jobs already quoted keep their terms.</p>
-      {(d.commissionDiffers ?? []).length > 0 && <div className="banner"><div>{d.commissionDiffers.length === 1 ? "One approved policy differs" : `${d.commissionDiffers.length} approved policies differ`} from {d.defaultCommissionPct}%. Retire {d.commissionDiffers.length === 1 ? "it" : "them"} in Car Hire &amp; Fleet → Pricing to charge {d.defaultCommissionPct}%.</div></div>}
-      <Table<any> rows={d.commissionPolicies ?? []} empty="No policy. The 10% applies everywhere." cols={[
-        { h: "Country", r: (r) => r.countryCode ?? "all" }, { h: "Service", r: (r) => r.categoryId ? words(r.categoryId) : "all" },
-        { h: "Commission", r: (r) => `${r.pct}%${r.fixedMinor ? ` + ${km(r.fixedMinor, null)}` : ""}${r.minMinor != null ? `, at least ${km(r.minMinor, null)}` : ""}${r.maxMinor != null ? `, at most ${km(r.maxMinor, null)}` : ""}` },
-        { h: "From", r: (r) => when(r.effectiveFromMs) }]} />
     </Panel>
     <Panel title="Categories shown to customers">
       <div className="row" style={{ flexWrap: "wrap" }}>{d.categories.map((x: any) => <label key={x.id} style={{ display: "inline-flex", gap: 4, marginRight: 12 }}>

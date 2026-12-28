@@ -15,7 +15,7 @@ import {
   FLEET_LOCKED, FUELS, MAX_PERIODS, OPERATOR_DOCS, fleetAccess, OPERATOR_KINDS, OWNERSHIP, SUB_PERIODS, TRANSMISSIONS, cleanRates, daysBetween, regKey, subscriptionWindow,
   type OperatorKind, type RentalUnit, type SubPeriod,
 } from "./model";
-import { H, hireConfig, idOf, isListed, localOf, money, newId, now, operatorPublic, ownsKyc, ownsUpload, policyFor, publicUrl, text, vehiclePublic } from "./store";
+import { H, hireConfig, hireFeeNote, idOf, isListed, localOf, money, newId, now, operatorPublic, ownsKyc, ownsUpload, policyFor, publicUrl, text, vehiclePublic } from "./store";
 
 const PAY = { secrets: [...SMS_SECRETS, LIPILA_API_KEY] };
 const MAX_PHOTOS = 8;
@@ -48,7 +48,7 @@ export const hire_operatorGet = onCall(async (req) => {
   const staffOp = sd?.active === true && sd.operatorUid ? (await H.operator(String(sd.operatorUid)).get()).data() : undefined;
   const access = fleetAccess(x, sd ? { active: sd.active, role: sd.role, operatorStatus: staffOp?.status } : null);
   return { operator: x ? { ...x, logoUrl: publicUrl(x.logoPath) } : null, countryCode: u.countryCode, open: c.countries[u.countryCode] === true,
-    requiredDocs: OPERATOR_DOCS, kinds: OPERATOR_KINDS,
+    feeNote: await hireFeeNote(String(u.countryCode ?? "ZM")), requiredDocs: OPERATOR_DOCS, kinds: OPERATOR_KINDS,
     access: { ...access, operatorName: access.role && access.role !== "owner" ? (staffOp?.businessName || staffOp?.contactName || null) : null } };
 });
 
@@ -234,7 +234,8 @@ export const hire_myVehicles = onCall(async (req) => {
   const { uid } = requireUser(req);
   const s = await H.vehicles().where("ownerUid", "==", uid).limit(300).get();
   const t = now();
-  return { vehicles: s.docs.map((d) => { const v = d.data(); return { ...vehiclePublic(d.id, v, t), registration: v.registration, status: v.status, reviewNote: v.reviewNote ?? null,
+  const u = await userOf(uid);
+  return { feeNote: await hireFeeNote(String(u.countryCode ?? "ZM")), vehicles: s.docs.map((d) => { const v = d.data(); return { ...vehiclePublic(d.id, v, t), registration: v.registration, status: v.status, reviewNote: v.reviewNote ?? null,
     sub: v.sub ?? null, docs: Object.keys(v.docs ?? {}), photoPaths: (v.photos ?? []).map((p: any) => p.path) }; }).sort((a, b) => a.title.localeCompare(b.title)) };
 });
 

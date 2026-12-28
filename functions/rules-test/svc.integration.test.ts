@@ -112,7 +112,7 @@ describe("services: 10% with no policy, and agreed terms", () => {
     expect(await extra(b.id)).toBe(0);
     await pol.update({ status: "ACTIVE", pct: 25 }); (await H()).clearHireCache();
     expect(await extra(a.id)).toBe(5_000);
-    const cfg = await call(V.admin_svc_config, "o", {}, OPS); expect(cfg.commissionDiffers).toContain(`svccom_${run}`);
+    expect(await call(V.admin_svc_config, "o", {}, OPS)).not.toHaveProperty("commissionPolicies"); // the rate has one screen: Automotive commission
     await pol.update({ pct: 10 }); (await H()).clearHireCache();
   });
 });

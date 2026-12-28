@@ -16,7 +16,7 @@ import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { db } from "../config";
 import { formatMoney } from "../country/commerce";
-import { DEFAULT_HIRE, mergeHire, resolvePolicy, type HireConfig, type Policy, type Stream } from "./model";
+import { DEFAULT_COMMISSION_PCT, DEFAULT_HIRE, applyPolicy, mergeHire, resolvePolicy, type HireConfig, type Policy, type Stream } from "./model";
 
 export const H = {
   config: () => db.doc("hireConfig/main"),
@@ -66,6 +66,15 @@ export async function activePolicies(force = false): Promise<Policy[]> {
 }
 export async function policyFor(stream: Stream, cc: string, currency: string, categoryId: string | null, period: string | null, atMs = Date.now(), force = false) {
   return resolvePolicy(await activePolicies(force), { stream, countryCode: cc, currency, categoryId, period }, atMs);
+}
+
+/** What the operator is told before listing a vehicle or sending a quotation. */
+export async function hireFeeNote(cc: string, categoryId: string | null = null, unit: string | null = null): Promise<string | null> {
+  const local = await localOf(cc).catch(() => null);
+  if (!local) return null;
+  const p = await policyFor("rental_commission", cc, local.currency, categoryId, unit) ?? { fixedMinor: 0, pct: DEFAULT_COMMISSION_PCT, minMinor: null, maxMinor: null };
+  const fee = Math.min(300_000, applyPolicy(p, 300_000));
+  return `SeloNaChipa takes ${p.pct}%${p.fixedMinor ? ` plus ${money(p.fixedMinor, local.currency)}` : ""} of the hire charges when a hire completes. Example: on ${money(300_000, local.currency)} you receive ${money(300_000 - fee, local.currency)}. The deposit isn't charged.`;
 }
 
 export const money = (minor: number, currency: string) => formatMoney(Math.round(minor), currency);

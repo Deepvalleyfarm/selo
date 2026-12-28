@@ -10,14 +10,14 @@ Account → *Car hire* and *Rent out your cars*).
 |---|---|
 | Country switch | Off in every country until a Super Admin opens it. Online booking payments have their own switch (also off). |
 | Categories | Managed in the back office (suggested names offered, no prices). Hidden categories aren't offered to operators. |
-| Commercial Configuration Centre | Prices for 12 revenue streams (Phase 1 uses vehicle subscription, booking fee and rental commission). Fixed, %, or both, with min/max, country, currency, category, period and dates. Draft → sent for approval → approved by a **different** finance admin (maker-checker, on by default) → active. A new version keeps the old one running until approved, then retires it. Every step is audited. Nothing is priced until a policy is approved. |
+| Commercial Configuration Centre | Prices for 12 revenue streams (Phase 1 uses vehicle subscription, booking fee and rental commission). Fixed, %, or both, with min/max, country, currency, category, period and dates. Draft → sent for approval → approved by a **different** finance admin (maker-checker, on by default) → active. A new version keeps the old one running until approved, then retires it. Every step is audited. Nothing is priced until a policy is approved, except the rental commission: 10% by default, set by a Super Admin under Automotive → Commission (`docs/CAR_SERVICE_COMMISSION.md`). |
 | Operators | Individual or company. Documents go to private `kyc/{uid}/…`; staff review them with 10-minute links. Verify / ask for information / reject / suspend, each with a reason the operator sees. Changing identity documents after verification sends the profile back for review and takes the fleet out of search. |
 | Vehicles | Category, identity (registration, VIN, engine no.), specs, rates per hour/day/week/month, deposit, mileage, self-drive/chauffeur/delivery, EV range and connector, 3–8 photos (copied to public `listing-media/hire/…`), documents (ownership, insurance, plus authority letter when the operator isn't the owner). One listing per registration number per country. Review: approve / reject / suspend. Operator can pause or mark maintenance. |
 | Per-vehicle subscription | Price from the active policy for the vehicle's category and period (monthly, quarterly, annual). Paid by mobile money (`SELO-HSB-…`). The vehicle appears in search only while operator verified + vehicle approved + subscription paid. Early renewal extends from the current expiry. Reminder 3 days before; after expiry a grace status (still no new bookings), then expired. Existing paid bookings are never affected. |
 | Search | Category, town, text, dates (hides cars already held), rental type, chauffeur, transmission, fuel/EV, seats; sort by price. No registration numbers, documents or owner details are exposed. |
 | Booking request | Locks every local calendar day the hire touches (`fleetVehicles/{id}/calendar/{YYYYMMDD}`) in the same transaction that creates the booking: two customers can't hold the same day (tested with concurrent requests). Max 3 open requests per customer. |
 | Operator confirmation | Default 24 h (configurable). Not confirmed or quoted in time → released automatically, both sides notified. |
-| Quotation | Built on the server: operator's rate × units + driver, delivery, out-of-town, additional driver, extras − discount, tax %, then the platform booking fee (policy) and the refundable deposit kept apart. The commission (policy) is previewed to the operator only. Revisions create a new version; the customer must accept the current version. |
+| Quotation | Built on the server: operator's rate × units + driver, delivery, out-of-town, additional driver, extras − discount, tax %, then the platform booking fee (policy) and the refundable deposit kept apart. The commission (10% unless a policy says otherwise; set under Automotive → Commission) is previewed to the operator only. Revisions create a new version; the customer must accept the current version. |
 | Payment | Customer accepts, then pays by mobile money (`SELO-HRP-…`) within the pay window. The verified callback marks the booking paid exactly once and records the money as **held**: escrow ledger HELD entries (rental, booking fee, deposit) and a balanced double-entry journal posting (`ledger_journal`). A payment that lands after the booking was cancelled, or a second payment, goes to **Payment exceptions** for finance. |
 | Cancellation | Customer can cancel before paying (no charge). Paid bookings: through support in Phase 1. |
 
@@ -102,8 +102,8 @@ Firestore rules deny direct client access to every new collection (tested). Reco
 
 1. Deploy (functions, rules, indexes, hosting).
 2. Back office → Car Hire & Fleet → **Categories**: add the categories you'll use.
-3. **Pricing**: a finance admin drafts the subscription prices per category/period (and, if wanted, booking fee and
-   commission); a second finance admin approves them.
+3. **Pricing**: a finance admin drafts the subscription prices per category/period (and, if wanted, a booking
+   fee); a second finance admin approves them. Check the commission under **Automotive → Commission** (10% by default).
 4. **Settings**: a Super Admin opens car hire for Zambia, then switches on online booking payments when ready.
 5. Operators sign up in the app, add vehicles; compliance reviews them; operators pay the subscription.
 

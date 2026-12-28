@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { applyPolicy } from "../src/hire/model";
+import { applyPolicy, cleanPolicy } from "../src/hire/model";
 import { buildSvcQuote, commissionTerms, DEFAULT_SERVICE_COMMISSION, settleSvc, type SvcQuote } from "../src/svc/model";
-import { autoConfigProblems, autoWithDefaults, COUNTRY_DEFAULTS, countryCfg, settlement, type QuoteLine } from "../src/auto/core";
+import { autoConfigProblems, autoWithDefaults, COUNTRY_DEFAULTS, countryCfg, saleSplit, settlement, type QuoteLine } from "../src/auto/core";
+import { ratePctProblem } from "../src/auto/commission";
 import { capShares, revenueStreams } from "../src/franchise/partnerModel";
 import { applyPrecedence, payerOf } from "../src/franchise/modules";
 import { serviceSource } from "../src/growth/engine";
@@ -34,17 +35,35 @@ describe("car services: the 10%", () => {
 describe("services a dealer provides with a car", () => {
   const lines: QuoteLine[] = [{ kind: "vehicle", label: "Car", amountMinor: 2_400_000, payee: "DEALER" }, { kind: "delivery", label: "Transport", amountMinor: 150_000, payee: "DEALER" },
     { kind: "insurance", label: "Insurance", amountMinor: 80_000, payee: "THIRD_PARTY", provider: "Insurer" }] as QuoteLine[];
-  it("10% on the dealer's services, none on third-party services, car commission unchanged", () => {
-    const s = settlement(lines, COUNTRY_DEFAULTS);
-    expect(s).toMatchObject({ commissionMinor: 72_000, serviceCommissionMinor: 15_000, platformFeeMinor: 10_000, thirdPartyMinor: 80_000, netMinor: 2_400_000 + 150_000 - 72_000 - 15_000 - 10_000 });
+  const ten = { default: 10 };
+  it("10% on the car and on the dealer's services, none on third-party services", () => {
+    const s = settlement(lines, { ...COUNTRY_DEFAULTS, serviceCommissionPct: ten });
+    expect(s).toMatchObject({ commissionMinor: 240_000, serviceCommissionMinor: 15_000, platformFeeMinor: 0, thirdPartyMinor: 80_000, netMinor: 2_160_000 + 135_000 });
     expect(s.netMinor + s.platformMinor + s.thirdPartyMinor).toBe(s.totalMinor);
   });
-  it("orders made before the change keep no service commission; saved empty tables become 10%; saved rates stay", () => {
-    expect(settlement(lines, { ...COUNTRY_DEFAULTS, serviceCommissionPct: {} }).serviceCommissionMinor).toBe(0);
-    const c = (t: unknown) => countryCfg(autoWithDefaults({ countries: { ZM: { serviceCommissionPct: t } } }), "ZM").serviceCommissionPct;
-    expect(c({})).toEqual({ default: 10 }); expect(c(undefined)).toEqual({ default: 10 }); expect(c({ delivery: 0 })).toEqual({ default: 10, delivery: 0 });
-    expect(settlement(lines, { ...COUNTRY_DEFAULTS, serviceCommissionPct: c({ delivery: 0 }) }).serviceCommissionMinor).toBe(0);
-    expect(autoConfigProblems(autoWithDefaults({ countries: { ZM: { serviceCommissionPct: { default: 60 } } } })).join()).toMatch(/service commission/);
+  it("orders made before the change keep their own terms", () => {
+    expect(settlement(lines, { commissionPct: 3, platformFeeMinor: 10_000, serviceCommissionPct: {} })).toMatchObject({ commissionMinor: 72_000, serviceCommissionMinor: 0, platformFeeMinor: 10_000 });
+    expect(settlement(lines, { commissionPct: 3, platformFeeMinor: 10_000, serviceCommissionPct: { delivery: 5 } }).serviceCommissionMinor).toBe(7_500);
+  });
+});
+
+describe("Automotive commission: rates", () => {
+  it("K185,000 car: K18,500 to SeloNaChipa, K166,500 to the seller", () => {
+    expect(saleSplit(18_500_000, COUNTRY_DEFAULTS)).toMatchObject({ commissionMinor: 1_850_000, platformMinor: 1_850_000, netMinor: 16_650_000 });
+  });
+  it("every price and rate splits to the last ngwee; a fee never takes the seller below zero", () => {
+    for (const price of [1, 5, 99, 101, 333_333, 18_500_001]) for (const commissionPct of [0, 2.5, 3, 10, 12.75, 20]) for (const platformFeeMinor of [0, 10_000]) {
+      const s = saleSplit(price, { commissionPct, platformFeeMinor }); expect(s.netMinor + s.platformMinor).toBe(price); expect(s.netMinor).toBeGreaterThanOrEqual(0); }
+  });
+  it("a saved country keeps its rate; the range is checked", () => {
+    expect(countryCfg(autoWithDefaults({ countries: { ZM: { commissionPct: 3, platformFeeMinor: 10_000 } } }), "ZM")).toMatchObject({ commissionPct: 3, platformFeeMinor: 10_000 });
+    expect(countryCfg(autoWithDefaults({ countries: { ZM: {} } }), "ZM")).toMatchObject({ commissionPct: 10, platformFeeMinor: 0 });
+    expect(autoConfigProblems(autoWithDefaults({ countries: { ZM: { commissionPct: 21 } } })).join()).toMatch(/20%/);
+    expect([0, 10, 12.5, 20].map((p) => ratePctProblem("sales", p))).toEqual([null, null, null, null]);
+    for (const p of [-1, 20.01, NaN]) expect(ratePctProblem("sales", p)).toMatch(/between 0% and 20%/);
+    expect(ratePctProblem("hire", 30)).toBeNull(); expect(ratePctProblem("services", 31)).toMatch(/30%/); expect(ratePctProblem("sales", 10.123)).toMatch(/two decimals/);
+    expect(cleanPolicy({ stream: "rental_commission", countryCode: "ZM", currency: "ZMW", period: "DAY", pct: 40 }, 1)).toMatch(/at most 30%/);
+    expect(cleanPolicy({ stream: "rental_commission", countryCode: "ZM", currency: "ZMW", period: "DAY", pct: 0 }, 1)).toMatchObject({ pct: 0 });
   });
 });
 
@@ -64,10 +83,12 @@ describe("sharing the 10%", () => {
     expect(capShares(l, 8_000).reduce((a, x) => a + x.amountNgwee, 0)).toBeLessThanOrEqual(8_000);
     expect(capShares(l, 25_000)).toBe(l); expect(capShares(l, 0)).toEqual([]);
   });
-  it("referrers: one source per job or car sale, only from service commission", () => {
+  it("referrers: one source per job, hire or car sale, only from the commission", () => {
     const r = { source: "service_commission", jobId: "SJ1", providerUid: "p", customerUid: "c", amountNgwee: 10_000, grossNgwee: 100_000, countryCode: "ZM", currency: "ZMW" };
     expect(serviceSource(r)).toMatchObject({ calcId: "service_SJ1", sourceKind: "service", revenueNgwee: 10_000 });
     expect(serviceSource({ ...r, jobId: undefined, orderId: "VO1" })).toMatchObject({ calcId: "service_VO1", sourceKind: "vehicle" });
-    expect(serviceSource({ ...r, source: "vehicle_sales" })).toBeNull(); expect(serviceSource({ ...r, amountNgwee: 0 })).toBeNull();
+    expect(serviceSource({ ...r, source: "vehicle_sales", jobId: undefined, orderId: "VO1" })).toMatchObject({ calcId: "carsale_VO1", sourceKind: "vehicle" });
+    expect(serviceSource({ ...r, source: "rental_commission", jobId: undefined, rentalId: "HR1" })).toMatchObject({ calcId: "hire_HR1", sourceKind: "hire" });
+    expect(serviceSource({ ...r, source: "booking_fee" })).toBeNull(); expect(serviceSource({ ...r, amountNgwee: 0 })).toBeNull();
   });
 });

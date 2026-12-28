@@ -23,7 +23,9 @@ const EXCLUSIVE = ["rules-test/guardian.integration.test.ts", "rules-test/mobili
   // switches automotive services on (svcConfig/main) and adds a commission policy
   "rules-test/svc.integration.test.ts",
   // switches Growth rewards on (growthConfig/main) for car services
-  "rules-test/svcCommission.integration.test.ts"];
+  "rules-test/svcCommission.integration.test.ts",
+  // sets the car sale, hire and service commissions (autoConfig/main, hireConfig/main, commercialPolicies)
+  "rules-test/autoCommission.integration.test.ts"];
 export default defineConfig({
   test: {
     testTimeout: 20000,

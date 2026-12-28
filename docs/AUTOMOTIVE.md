@@ -42,6 +42,7 @@ Nothing is released on a timer.
 - **Discounts:** a "was" price shows only within the country's maximum discount. A "was" price the car was never listed at is labelled "Original price stated by the seller".
 - **Minimum price:** the seller's lowest acceptable price is private. It is used only to suggest counter-offers to the dealer.
 - **Specification sources:** every history fact carries a source label: Document attached, Seller-declared or Not provided.
+- **Commission:** 10% of the car price by default, from the seller's share, with no extra fee per sale. A Super Admin sets it under Automotive → Commission. Accepted offers, quotations and orders keep the rate they were made with. See `docs/CAR_SERVICE_COMMISSION.md`.
 - **Offers:** offers expire (24 h by default). Accepting one locks the price (48 h by default).
 - **Optional services:** each service is a separate quotation line with its payee. Third-party money is held, then recorded as a payable to the provider on completion; it is never paid to the dealer.
 - **Installments:** split at the per-transaction limit, e.g. K10,000 in Zambia gives K24,000 = 10,000 + 10,000 + 4,000. The amount of each payment is computed on the server.
