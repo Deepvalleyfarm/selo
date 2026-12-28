@@ -4,11 +4,11 @@ import { applyPolicy, distanceKm } from "../src/hire/model";
 
 describe("services marketplace rules", () => {
   it("21 core categories + 2 EV categories, unique", () => { expect(SERVICE_CATEGORIES).toHaveLength(23); expect(new Set(SERVICE_CATEGORIES.map(([id]) => id)).size).toBe(23); });
-  it("quotes are built on the server; commission from policy; nothing invented without a policy", () => {
+  it("quotes are built on the server; commission is on the price before tax", () => {
     const q = buildSvcQuote({ lines: [{ kind: "labour", label: "Brake pads fit", amountMinor: 30_000 }, { kind: "parts", label: "Pads", amountMinor: 45_000 }], taxPct: 16, warrantyDays: 90 },
       null, { fixedMinor: 0, pct: 10, minMinor: null, maxMinor: null }, applyPolicy);
     if (typeof q === "string") throw new Error(q);
-    expect(q).toMatchObject({ subtotalMinor: 75_000, taxMinor: 12_000, totalMinor: 87_000, payableMinor: 87_000, commissionPreviewMinor: 8_700, providerNetPreviewMinor: 78_300, warrantyDays: 90 });
+    expect(q).toMatchObject({ subtotalMinor: 75_000, taxMinor: 12_000, totalMinor: 87_000, payableMinor: 87_000, commissionPreviewMinor: 7_500, providerNetPreviewMinor: 79_500, warrantyDays: 90 });
     expect((buildSvcQuote({ lines: [{ kind: "labour", label: "x", amountMinor: 100 }] }, null, null, applyPolicy) as any).commissionPreviewMinor).toBe(0);
     expect(buildSvcQuote({ lines: [] }, null, null, applyPolicy)).toMatch(/at least one line/);
     expect(buildSvcQuote({ lines: [{ kind: "magic", label: "x", amountMinor: 1 }] }, null, null, applyPolicy)).toMatch(/Check each line/);

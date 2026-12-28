@@ -118,7 +118,7 @@ export const auto_quote = onCall(async (req) => {
   const lockedUntilMs = negotiated ? negotiated.lockedUntilMs : now() + c.quoteLockHours * 3_600_000;
   await ref.set({ vehicleId, buyerUid: uid, dealerUid: v.dealerUid, lines: q.lines, vehicleMinor: q.vehicleMinor, servicesMinor: q.servicesMinor, totalMinor: q.totalMinor,
     thirdPartyMinor: q.thirdPartyMinor, currency: v.currency, countryCode: v.countryCode, negotiated: !!negotiated, listPriceMinor: v.priceMinor, lockedUntilMs,
-    status: "OPEN", createdAtMs: now() });
+    serviceCommissionPct: c.serviceCommissionPct, status: "OPEN", createdAtMs: now() });
   return { quoteId: ref.id, number: `QT-${new Date().getFullYear()}-${ref.id.slice(-5)}`, lines: q.lines.map((l) => ({ ...l, amountText: money(l.amountMinor, v.currency),
     payeeLabel: l.kind === "vehicle" ? v.dealerName : l.payee === "DEALER" ? `${v.dealerName} (dealer)` : `${l.provider || "Third-party provider"} (third party)` })),
     vehicleMinor: q.vehicleMinor, servicesMinor: q.servicesMinor, totalMinor: q.totalMinor, totalText: money(q.totalMinor, v.currency), currency: v.currency,
@@ -160,7 +160,7 @@ export const auto_buy = onCall(PAY, async (req) => {
       number: `VO-${id.slice(2)}`, vehicleId: qs.vehicleId, vehicleTitle: titleOf(v.specs), quoteId, dealerUid: qs.dealerUid, dealerName: v.dealerName,
       buyerUid: uid, buyerName: shortName(u.fullName), buyerMsisdn: u.msisdn ?? null, countryCode: qs.countryCode, currency: qs.currency,
       lines: qs.lines, vehicleMinor: qs.vehicleMinor, servicesMinor: qs.servicesMinor, thirdPartyMinor: qs.thirdPartyMinor, totalMinor: qs.totalMinor, negotiated: qs.negotiated,
-      feeSnapshot: { commissionPct: c.commissionPct, platformFeeMinor: c.platformFeeMinor, serviceCommissionPct: c.serviceCommissionPct ?? {} },
+      feeSnapshot: { commissionPct: c.commissionPct, platformFeeMinor: c.platformFeeMinor, serviceCommissionPct: qs.serviceCommissionPct ?? {} },
       receivedMinor: 0, refundedMinor: 0, paymentsConfirmed: 0, paySeq: 0, pendingRef: null, plannedPayments: plan.length, maxTxnMinor: limit,
       status: "RESERVED", escrowStatus: "NONE", reservationUntilMs: now() + c.reservationHours * 3_600_000, disputeOpen: false, hold: null,
       handoverStartedAtMs: null, acceptedAtMs: null, createdAtMs: now(), updatedAtMs: now(), statusAt: { RESERVED: now() },
@@ -441,7 +441,10 @@ function settleInTx(tx: Transaction, id: string, o: any, by: string, lines: Quot
     commissionDeferredMinor: deferred ? s.platformMinor : 0, item: o.vehicleTitle, currency: o.currency, note: `${o.number} · vehicle sale`, at: FieldValue.serverTimestamp() });
   sellerCutInTx(tx, feeMode, { sellerUid: o.dealerUid, kind: "vehicle", orderId: id, key: id, creditedMinor: s.netMinor, cutMinor: s.platformMinor, currency: o.currency, countryCode: o.countryCode,
     note: "vehicle commission + platform fee", revenues: [{ id: `rev_release_vehicle_${id}`, data: { source: "vehicle_sales", kind: "vehicle", orderId: id, countryCode: o.countryCode, currency: o.currency,
-      amountNgwee: s.platformMinor, breakdown: { commission: s.commissionMinor, service_commission: s.serviceCommissionMinor, platform_fee: s.platformFeeMinor } } }] });
+      amountNgwee: s.platformMinor - s.serviceCommissionMinor, breakdown: { commission: s.commissionMinor, platform_fee: s.platformFeeMinor } } },
+      // The dealer's services are car services: their own line, shared with the partner and referrer like any other service.
+      { id: `rev_release_vehicle_svc_${id}`, data: { source: "service_commission", kind: "vehicle", orderId: id, countryCode: o.countryCode, currency: o.currency, providerUid: o.dealerUid, customerUid: o.buyerUid,
+        amountNgwee: s.serviceCommissionMinor, grossNgwee: s.dealerServicesMinor, breakdown: { service_commission: s.serviceCommissionMinor } } }] });
   tx.create(db.doc(`escrow_releases/vehicle_${id}`), { kind: "vehicle", orderId: id, dealerUid: o.dealerUid, netMinor: credited, by, at: FieldValue.serverTimestamp() });
   moveOrder(tx, id, o.status, to, { escrowStatus: to === "PARTLY_REFUNDED" ? "PARTLY_REFUNDED" : "RELEASED", settlement: out, settledAtMs: now(), closedAtMs: now(), disputeOpen: false, ...extra }, by, force ? "ESCROW_RELEASED_BY_SELONACHIPA" : "ESCROW_RELEASED", force);
   setVehicle(tx, o.vehicleId, to, id);

@@ -95,6 +95,28 @@ describe("services: workshop job end to end", () => {
   });
 });
 
+describe("services: 10% with no policy, and agreed terms", () => {
+  const H = () => import("../src/hire/store");
+  it("new quotations earn 10% by default; extra work keeps the job's terms; older jobs stay as they were", async () => {
+    const pol = db.doc(`commercialPolicies/svccom_${run}`);
+    await pol.update({ status: "RETIRED" }); (await H()).clearHireCache();
+    const start = async () => { const id = (await call(V.svc_request, cust, { providerUid: prov, category: "brakes", mode: "WORKSHOP", description: "Default rate" })).id;
+      const { quote } = await call(V.svc_quote, prov, { id, quote: { lines: [{ kind: "labour", label: "Work", amountMinor: 100_000 }], taxPct: 16 } });
+      await call(V.svc_accept, cust, { id, version: 1 }); await pay(id); await call(V.svc_start, prov, { id }); return { id, quote }; };
+    const extra = async (id: string) => (await call(V.svc_quote, prov, { id, reason: "More work needed", quote: { lines: [{ kind: "labour", label: "More", amountMinor: 50_000 }] } })).quote.commissionPreviewMinor;
+    const a = await start(), b = await start();
+    expect(a.quote).toMatchObject({ totalMinor: 116_000, commissionPreviewMinor: 10_000, providerNetPreviewMinor: 106_000 });
+    expect((await call(V.svc_job, cust, { id: a.id })).job.quote.commissionTerms).toBeUndefined();
+    const { FieldValue } = await import("firebase-admin/firestore");
+    await db.doc(`svcJobs/${b.id}`).update({ "quote.commissionTerms": FieldValue.delete() }); // quoted before the rule
+    expect(await extra(b.id)).toBe(0);
+    await pol.update({ status: "ACTIVE", pct: 25 }); (await H()).clearHireCache();
+    expect(await extra(a.id)).toBe(5_000);
+    const cfg = await call(V.admin_svc_config, "o", {}, OPS); expect(cfg.commissionDiffers).toContain(`svccom_${run}`);
+    await pol.update({ pct: 10 }); (await H()).clearHireCache();
+  });
+});
+
 describe("services: roadside, EV guard, disputes, cancellation, expiry", () => {
   it("roadside request goes to nearby providers; the first to accept gets it, the other can't", async () => {
     const { id, offered } = await call(V.svc_request, cust, { mode: "ROADSIDE", description: "Flat battery on Great East Road", location: { ...lusaka, address: "Great East Rd" } });

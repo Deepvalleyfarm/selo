@@ -8,8 +8,8 @@
 
 export type GrowthRole = "BUYER" | "SELLER" | "RIDER" | "RESTAURANT";
 export const GROWTH_ROLES: GrowthRole[] = ["BUYER", "SELLER", "RIDER", "RESTAURANT"];
-export type Category = "product" | "restaurant" | "parcel" | "delivery" | "promotion" | "subscription" | "property";
-export const CATEGORIES: Category[] = ["product", "restaurant", "parcel", "delivery", "promotion", "subscription", "property"];
+export type Category = "product" | "restaurant" | "parcel" | "delivery" | "promotion" | "subscription" | "property" | "service";
+export const CATEGORIES: Category[] = ["product", "restaurant", "parcel", "delivery", "promotion", "subscription", "property", "service"];
 export type Actor = "customer" | "merchant" | "rider";
 
 export interface CategoryRule { enabled: boolean; l1Pct: number; l2Pct: number; actors: Actor[] }
@@ -67,6 +67,8 @@ export const GROWTH_DEFAULTS: GrowthConfig = {
     // Real Estate: the buyer's direct referrer earns a share of SeloNaChipa's commission on a settled sale. The share itself is
     // set per country in the Real Estate fees (re.share.buyer_referrer_pct) and passed with each sale; this switch turns it on or off.
     property: cat(15, 0, ["customer"]),
+    // Car services: a share of SeloNaChipa's 10%, for whoever invited the customer or the provider. Same rates as products.
+    service: cat(5, 2, ["customer", "merchant"]),
   },
   costs: { vatPct: 16, vatInclusive: true, collectionCostPct: 2.5, variableCostNgwee: 50 },
   settlementDelayHours: 72,
@@ -79,7 +81,7 @@ export const GROWTH_DEFAULTS: GrowthConfig = {
   autoApprove: true,
   manualReviewAboveNgwee: 2_000,
   qualification: { BUYER: 1, SELLER: 1, RIDER: 5, RESTAURANT: 1, inactiveDays: 60 },
-  redemption: { enabled: true, maxPctOfOrder: 50, categories: { product: true, restaurant: true, parcel: true, delivery: true, promotion: true, subscription: false, property: false } },
+  redemption: { enabled: true, maxPctOfOrder: 50, categories: { product: true, restaurant: true, parcel: true, delivery: true, promotion: true, subscription: false, property: false, service: false } },
   risk: { maxSignupsPerSponsorPerDay: 10, pairTxPerWeek: 5, holdLevels: ["high", "suspicious", "under_investigation"] },
   tiers: [
     { name: "Starter", minRevenueClients: 0, minContributionNgwee: 0 },

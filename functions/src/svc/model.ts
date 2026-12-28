@@ -33,13 +33,33 @@ const NEXT: Record<JobState, JobState[]> = {
 };
 export const canMoveJob = (a: JobState, b: JobState) => NEXT[a]?.includes(b) ?? false;
 
+/**
+ * What SeloNaChipa earns on a car service: 10% of the price before tax, taken from the provider's share, unless finance
+ * has approved another "Automotive service commission" policy. The partner's and referrer's shares come out of this 10%.
+ */
+export const SERVICE_COMMISSION_PCT = 10;
+export type CommissionTerms = { fixedMinor: number; pct: number; minMinor: number | null; maxMinor: number | null };
+export const DEFAULT_SERVICE_COMMISSION: CommissionTerms = { fixedMinor: 0, pct: SERVICE_COMMISSION_PCT, minMinor: null, maxMinor: null };
+/**
+ * Terms for a new quotation. Extra work on an accepted job keeps that job's terms: those saved with its quotation, or,
+ * for a job quoted before the 10% default (nothing saved), the approved policy or no commission.
+ */
+export function commissionTerms(policy: (CommissionTerms & { id?: string; version?: number }) | null, agreed: { terms?: CommissionTerms | null } | null): CommissionTerms | null {
+  const pick = (p: CommissionTerms): CommissionTerms => ({ fixedMinor: p.fixedMinor ?? 0, pct: p.pct ?? 0, minMinor: p.minMinor ?? null, maxMinor: p.maxMinor ?? null });
+  if (agreed) return agreed.terms ? pick(agreed.terms) : policy ? pick(policy) : null;
+  return policy ? pick(policy) : DEFAULT_SERVICE_COMMISSION;
+}
+
 export interface SvcLine { kind: "labour" | "parts" | "callout" | "other"; label: string; amountMinor: number }
 export interface SvcQuote { lines: SvcLine[]; subtotalMinor: number; taxPct: number; taxMinor: number; totalMinor: number; bookingFeeMinor: number; payableMinor: number;
-  commissionPreviewMinor: number; providerNetPreviewMinor: number; warrantyDays: number | null; note: string | null }
+  commissionPreviewMinor: number; providerNetPreviewMinor: number; commissionTerms: CommissionTerms | null; warrantyDays: number | null; note: string | null }
 
-/** Build a quotation on the server from the provider's lines; booking fee and commission from policies (or none). */
+/**
+ * Build a quotation on the server from the provider's lines. The commission is on the price before tax (labour, parts,
+ * call-out and other lines): tax is the provider's to pay on and is passed to them in full.
+ */
 export function buildSvcQuote(input: any, fee: { fixedMinor: number; pct: number; minMinor: number | null; maxMinor: number | null } | null,
-  com: { fixedMinor: number; pct: number; minMinor: number | null; maxMinor: number | null } | null, apply: (p: any, base: number) => number): SvcQuote | string {
+  com: CommissionTerms | null, apply: (p: any, base: number) => number): SvcQuote | string {
   const lines: SvcLine[] = [];
   for (const l of (Array.isArray(input?.lines) ? input.lines : []).slice(0, 30)) {
     const kind = ["labour", "parts", "callout", "other"].includes(l?.kind) ? l.kind : null;
@@ -55,10 +75,10 @@ export function buildSvcQuote(input: any, fee: { fixedMinor: number; pct: number
   const taxMinor = Math.round((subtotalMinor * taxPct) / 100);
   const totalMinor = subtotalMinor + taxMinor;
   const bookingFeeMinor = fee ? apply(fee, totalMinor) : 0;
-  const commissionPreviewMinor = com ? Math.min(totalMinor, apply(com, totalMinor)) : 0;
+  const commissionPreviewMinor = com ? Math.min(subtotalMinor, apply(com, subtotalMinor)) : 0;
   const wd = input?.warrantyDays == null || input.warrantyDays === "" ? null : Math.round(Number(input.warrantyDays));
   return { lines, subtotalMinor, taxPct: Math.round(taxPct * 100) / 100, taxMinor, totalMinor, bookingFeeMinor, payableMinor: totalMinor + bookingFeeMinor,
-    commissionPreviewMinor, providerNetPreviewMinor: totalMinor - commissionPreviewMinor, warrantyDays: wd != null && Number.isFinite(wd) && wd >= 0 && wd <= 3650 ? wd : null,
+    commissionPreviewMinor, providerNetPreviewMinor: totalMinor - commissionPreviewMinor, commissionTerms: com, warrantyDays: wd != null && Number.isFinite(wd) && wd >= 0 && wd <= 3650 ? wd : null,
     note: input?.note ? String(input.note).slice(0, 500) : null };
 }
 

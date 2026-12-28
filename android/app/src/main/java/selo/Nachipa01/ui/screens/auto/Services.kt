@@ -214,6 +214,8 @@ private fun CardEntry(id: String, act: Act, done: (Map<String, Any?>) -> Unit) {
     }
 }
 
+private fun wdPct(v: Any?): String = (v as? Number)?.toDouble()?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "10"
+
 @Composable
 fun ServiceProviderSetupScreen(onBack: () -> Unit, go: (String) -> Unit) {
     val app = LocalAppState.current
@@ -233,6 +235,7 @@ fun ServiceProviderSetupScreen(onBack: () -> Unit, go: (String) -> Unit) {
     val pick = rememberPhotoSource("Document") { u -> val k = docKey; uploading = true; scope.launch { runCatching { app.backend.uploadPrivate("kyc", u) }.onSuccess { docs[k] = it }.onFailure { app.fail(it.message) }; uploading = false } }
     AutoPage("Offer car services", p["status"]?.s()?.let { "Status: ${wd(it)}" }, onBack, trailing = { TextButton({ go("svcJobs/provider") }) { Text("Jobs", color = Selo.Red) } }) {
         if (d["open"] == false) { NoteBox("Car services aren't open in your country yet."); return@AutoPage }
+        if (d["commissionPct"] != null) NoteBox("SeloNaChipa keeps ${wdPct(d["commissionPct"])}% of the price before tax when a job is completed. The rest goes to your Selo Ledger.")
         SeloCard {
             CheckRow(company, { company = it }, "We're a registered company"); SeloField("Business name", name, { name = it }); SeloField("Town", town, { town = it })
             SeloField("Opening hours", hours, { hours = it }); SeloField("About your services", about, { about = it }, singleLine = false)

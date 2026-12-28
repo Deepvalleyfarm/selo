@@ -74,7 +74,7 @@ function OwnerPicker({ countryCode, value, onPick }: { countryCode: string; valu
 
 const MODULE_LABEL: Record<string, string> = { restaurants: "Restaurants", restaurant_ops: "Restaurant Operations", logistics: "Logistics", automotive: "Automotive", real_estate: "Real Estate" };
 const MODULE_HELP: Record<string, string> = { restaurants: "restaurant orders (buyer fees)", restaurant_ops: "restaurants' own fees; needs Restaurants", logistics: "delivery, parcels, courier, rides",
-  automotive: "vehicle sales and car hire (listing fees, rental commission)", real_estate: "property commission where payments are on" };
+  automotive: "vehicle sales, car services (10% commission) and car hire (listing fees, rental commission)", real_estate: "property commission where payments are on" };
 
 /** GFCC registration: a draft saved as often as needed, then submitted (the same checks, quote and territory hold as a self-service application). */
 function RegisterDrawer({ draft, onClose, reload }: { draft: any; onClose: () => void; reload: () => void }) {

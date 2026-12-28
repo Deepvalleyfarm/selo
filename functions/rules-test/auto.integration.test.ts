@@ -368,7 +368,7 @@ describe("optional services, disputes, code lock", () => {
     expect(q.plan).toEqual([K(10_000), K(10_000), K(8_700)]);
     const code = await fundAndAccept(b, d, orderId);
     const r = await call(C.auto_confirmDelivery, user(d, "SELLER", { orderId, code }));
-    expect(r.settlement).toMatchObject({ vehicleMinor: K(24_000), dealerServicesMinor: K(1_500), thirdPartyMinor: K(3_200), netMinor: K(24_000) + K(1_500) - K(720) - K(100) });
+    expect(r.settlement).toMatchObject({ vehicleMinor: K(24_000), dealerServicesMinor: K(1_500), thirdPartyMinor: K(3_200), serviceCommissionMinor: K(150), netMinor: K(24_000) + K(1_500) - K(720) - K(150) - K(100) });
     const pay = (await db.collection("vehicleServicePayables").where("orderId", "==", orderId).get()).docs.map((x) => x.data());
     expect(pay).toEqual([expect.objectContaining({ provider: "Insurer Ltd", amountMinor: K(3_200), status: "OWED" })]);
   });

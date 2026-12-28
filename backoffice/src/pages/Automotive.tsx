@@ -319,6 +319,8 @@ function Settings() {
       <div className="grid2">
         {F("Max per mobile money payment", "maxTxnMinor", "Installments are split at this amount (e.g. K10,000 → K24,000 = 10k + 10k + 4k). Confirm with the provider before enabling payments.", true)}
         {F("Commission on the car price (%)", "commissionPct")}
+        <Field label="Commission on the dealer's services (%)" help="Transport, inspection and other services the dealer provides with a car. Taken from the dealer. Third-party services pay none.">
+          <input type="number" min={0} max={50} disabled={!sa} value={country.serviceCommissionPct?.default ?? 10} onChange={(e) => setCountry({ serviceCommissionPct: { ...country.serviceCommissionPct, default: num(e.target.value) } })} /></Field>
         {F("Platform fee per sale", "platformFeeMinor", undefined, true)}
         {F("Reservation (hours)", "reservationHours", "How long the buyer has to pay in full.")}
         {F("Offer expiry (hours)", "offerExpiryHours")}
