@@ -177,8 +177,8 @@ describe("a seller who also runs a restaurant: other products skip the kitchen",
 
 describe("a catering order above the payment limit, collected at the counter", () => {
   it("is paid in parts, reaches the kitchen only when fully paid, and closes both ledgers with the pickup code", async () => {
-    const big = `${plain}_big`;
-    await db.doc(`listings/${big}`).set({ ...(await db.doc(`listings/${plain}`).get()).data(), priceNgwee: 1_200_000 });
+    const big = `catering-${Date.now()}`;
+    await db.doc(`listings/${big}`).set({ sellerUid: owner, title: "Wedding catering", category: "Fast food", priceNgwee: 1_200_000, status: "live", stock: 20 });
     const { orderId: id } = await call(E.order_create, as(buyer, { items: [{ listingId: big, qty: 1 }], walletMsisdn: "0971000002", fulfilment: "collection", partPay: true }, "BUYER"));
     const get = async () => (await db.doc(`orders/${id}`).get()).data()!;
     expect(await get()).toMatchObject({ state: "INITIATED", deliveryNgwee: 0, payPlan: { payments: 2 } });
