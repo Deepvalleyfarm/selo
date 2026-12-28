@@ -269,7 +269,7 @@ export type FeeLine = { kind: "listing" | "renewal" | "featured" | "verified"; l
 export const listingDays = (c: CountryRe, purpose: Purpose) => (purpose === "SALE" ? c.listingFee.saleDays : c.listingFee.rentDays);
 /** Listing and renewing are free for every seller, purpose, category and country, whatever a saved configuration says. */
 export const listingLine = (c: CountryRe, purpose: Purpose, renewal = false): FeeLine =>
-  ({ kind: renewal ? "renewal" : "listing", label: `${purpose === "SALE" ? "Sale" : "Rental"} listing · live for ${listingDays(c, purpose)} days`, amountMinor: 0 });
+  ({ kind: renewal ? "renewal" : "listing", label: `Free ${renewal ? "renewal" : "listing"} · ${purpose === "SALE" ? "sale" : "rental"} · live for ${listingDays(c, purpose)} days`, amountMinor: 0 });
 /** Paid boosting ("featured"): optional, and only for a listing that is already live. */
 export const boostLine = (c: CountryRe): FeeLine => ({ kind: "featured", label: `Feature on Real Estate home · ${c.featured.days} days`, amountMinor: c.featured.feeMinor });
 /** The annual Verified tick: a separate product, never part of listing. */

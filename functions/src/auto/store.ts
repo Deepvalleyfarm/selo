@@ -17,6 +17,7 @@ import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { db } from "../config";
 import { formatMoney } from "../country/commerce";
+import { publicUrl } from "../media/publicUrl";
 import { AUTO_DEFAULTS, autoWithDefaults, countryCfg, discountOf, LISTED, PHOTO_LABEL, SOURCE_LABEL, titleOf, type AutoConfig, type Source } from "./core";
 
 export const A = {
@@ -91,12 +92,7 @@ export function timeline(tx: Transaction | FirebaseFirestore.WriteBatch, orderId
 }
 
 /** Public URL for a published file (listing-media is public-read; everything else is never exposed by URL). */
-export function publicUrl(path: string | null | undefined): string | null {
-  if (!path) return null;
-  if (/^https?:\/\//.test(path)) return path;
-  const bucket = process.env.STORAGE_BUCKET || process.env.FIREBASE_STORAGE_BUCKET || `${process.env.GCLOUD_PROJECT ?? "mabala-f2d65"}.appspot.com`;
-  return `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(path.replace(/^\//, ""))}?alt=media`;
-}
+export { publicUrl };
 
 /* ------------------------------------------------------------------ views */
 

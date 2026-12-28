@@ -238,7 +238,8 @@ function Moderation() {
       <div className="row"><S s={open.listing.status} /><Pill tone="grey">{open.card.categoryLabel}</Pill><Pill tone="grey">{open.card.priceText}</Pill><Pill tone={open.docStatus.reviewed ? "ok" : "grey"}>{open.docStatus.label}</Pill>
         <Pill tone={open.card.pinned ? "info" : "grey"}>{open.card.pinned ? "Exact map pin (verified seller)" : open.card.gps ? "Approximate area on the map" : "No map location"}</Pill>
         {open.card.gps && <a className="btn sm out" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${open.card.gps.lat}&mlon=${open.card.gps.lng}#map=${open.card.pinned ? 18 : 14}/${open.card.gps.lat}/${open.card.gps.lng}`}>View on map</a>}</div>
-      <div className="row">{(open.card.photos ?? []).map((u: string, i: number) => <a key={i} href={u} target="_blank" rel="noreferrer"><img src={u} alt={`Photo ${i + 1}`} style={{ width: 120, height: 90, objectFit: "contain", background: "#f4f4f6", borderRadius: 8 }} /></a>)}
+      <div className="row">{(open.card.photos ?? []).map((u: string | null, i: number) => <ListingPhoto key={u ?? i} url={u} n={i + 1} />)}
+        {!(open.card.photos ?? []).length && <div className="banner err">No photos on this listing. Send it back so the seller can add them.</div>}
         {open.card.videoUrl && <a className="btn sm out" href={open.card.videoUrl} target="_blank" rel="noreferrer">Walk-around video</a>}</div>
       <p style={{ whiteSpace: "pre-wrap" }}>{open.listing.description}</p>
       {(open.listing.flags ?? []).length > 0 && <div className="banner err">Automatic checks: {(open.listing.flags ?? []).map((f: any) => `${words(f.type ?? f)}${f.detail ? ` (${f.detail})` : ""}`).join(" · ")}</div>}
@@ -248,6 +249,14 @@ function Moderation() {
       <Table<any> rows={open.reports ?? []} empty="No reports." cols={[{ h: "Reason", r: (r) => words(r.reason) }, { h: "Note", r: (r) => r.note || "—" }, { h: "Status", r: (r) => <S s={r.status} /> }]} />
     </Panel>}
   </>;
+}
+
+/** A listing photo in review. One that can't load says so (never a blank box) and can be tried again. */
+function ListingPhoto({ url, n }: { url: string | null; n: number }) {
+  const [failed, setFailed] = useState(!url);
+  const box = { width: 120, height: 90, objectFit: "contain" as const, background: "#f4f4f6", borderRadius: 8 };
+  if (failed || !url) return <button type="button" className="btn sm out" style={{ ...box, whiteSpace: "normal" }} disabled={!url} onClick={() => setFailed(false)}>Photo {n} didn't load{url ? ". Retry" : ""}</button>;
+  return <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={`Photo ${n}`} onError={() => setFailed(true)} style={box} /></a>;
 }
 
 /* ------------------------------------------------------------------ transactions, escrow decisions, bank payments */

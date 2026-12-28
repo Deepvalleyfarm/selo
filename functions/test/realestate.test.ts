@@ -45,8 +45,8 @@ describe("configuration and country isolation", () => {
 describe("seller charges: listing is free, boosting and the Verified tick are separate", () => {
   it("listing and renewing cost nothing for sale or rent, and keep their days live (90 / 60)", () => {
     for (const renewal of [false, true]) {
-      expect(listingLine(ZM, "SALE", renewal)).toEqual({ kind: renewal ? "renewal" : "listing", label: "Sale listing · live for 90 days", amountMinor: 0 });
-      expect(listingLine(ZM, "RENT", renewal)).toEqual({ kind: renewal ? "renewal" : "listing", label: "Rental listing · live for 60 days", amountMinor: 0 });
+      expect(listingLine(ZM, "SALE", renewal)).toEqual({ kind: renewal ? "renewal" : "listing", label: `Free ${renewal ? "renewal" : "listing"} · sale · live for 90 days`, amountMinor: 0 });
+      expect(listingLine(ZM, "RENT", renewal)).toEqual({ kind: renewal ? "renewal" : "listing", label: `Free ${renewal ? "renewal" : "listing"} · rental · live for 60 days`, amountMinor: 0 });
     }
   });
   it("fees left in saved settings are dropped in every country; the days live are kept", () => {

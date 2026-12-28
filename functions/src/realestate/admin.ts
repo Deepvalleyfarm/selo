@@ -16,6 +16,7 @@ import { db } from "../config";
 import { isFailed, isSuccessful, lipila } from "../lipila";
 import { audit, notify, requireAdmin } from "../util";
 import { HOLDING, RE_DEFAULTS, RELEASE_HELP, configProblems, countryCfg, listingDays, reWithDefaults, shareExample, type ReConfig } from "./core";
+import { withCover } from "../media/publicUrl";
 import { R, card, clearReCache, currencyFor, docStatus, idOf, money, now, reConfig, text, txnSummary } from "./store";
 import { PAY } from "./seller";
 import { onPropertyPayment, refundTxn, settleTxn } from "./deals";
@@ -252,7 +253,7 @@ export const admin_re_txn = onCall(async (req) => {
   const dis = x.disputeId ? (await R.dispute(x.disputeId).get()).data() : null;
   const l = ledger.docs.filter((e) => e.get("kind") === "property").map((e) => ({ id: e.id, ...e.data(), at: e.get("at")?.toMillis?.() ?? null }));
   const sum = (type: string) => l.filter((e: any) => e.type === type).reduce((s, e: any) => s + e.amountNgwee, 0);
-  return { txn: { id, ...x }, payments: pays.docs.map((p) => ({ ref: p.id, ...p.data() })), timeline: tl.docs.map((e) => e.data()), ledger: l,
+  return { txn: { id, ...withCover(x) }, payments: pays.docs.map((p) => ({ ref: p.id, ...p.data() })), timeline: tl.docs.map((e) => e.data()), ledger: l,
     ledgerTotals: { held: sum("HELD"), released: sum("RELEASED"), refunded: sum("REFUNDED"), balance: sum("HELD") - sum("RELEASED") - sum("REFUNDED") }, agreement: ag.data() ?? null,
     dispute: dis ? { id: x.disputeId, ...dis } : null, releaseHelp: RELEASE_HELP };
 });

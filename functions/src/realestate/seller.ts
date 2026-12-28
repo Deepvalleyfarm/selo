@@ -162,7 +162,7 @@ export const re_fees = onCall(async (req) => {
   const listing = listingLine(c, purpose, req.data?.renewal === true), boost = boostLine(c);
   const lines = [{ ...listing, amountText: "Free" },
     ...(req.data?.featured === true ? [{ kind: "featured", label: "Boosting isn't included. Choose it in Manage listing once your listing is live.", amountMinor: 0, amountText: "Not charged" }] : [])];
-  return { free: true, currency, lines, totalMinor: 0, totalText: money(0, currency), featuredDays: c.featured.days, listingDays: listingDays(c, purpose),
+  return { free: true, currency, lines, totalMinor: 0, totalText: `${money(0, currency)} (free)`, featuredDays: c.featured.days, listingDays: listingDays(c, purpose),
     boost: { amountMinor: boost.amountMinor, amountText: money(boost.amountMinor, currency), days: c.featured.days },
     verified: { individualMinor: c.verified.individualMinor, corporateMinor: c.verified.corporateMinor, state: tick?.state ?? "NOT_APPROVED", daysLeft: tick?.daysLeft ?? 0 },
     tickNote: "The tick confirms who you are. It does not confirm title to any property, and it never buys reviews or ranking." };

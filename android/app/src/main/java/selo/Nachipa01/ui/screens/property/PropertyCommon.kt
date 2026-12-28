@@ -89,7 +89,7 @@ internal fun RePage(title: String, sub: String? = null, onBack: () -> Unit, trai
 
 @Composable
 internal fun PropertyImage(url: String?, modifier: Modifier, label: String? = null) = Box(modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF2E3A2F)), contentAlignment = Alignment.Center) {
-    if (!url.isNullOrBlank()) selo.Nachipa01.ui.components.ProductImage(url, label ?: "Property photo", Modifier.fillMaxSize())
+    if (!url.isNullOrBlank()) selo.Nachipa01.ui.components.ProductImage(url, label ?: "Property photo", Modifier.fillMaxSize()) { retry -> selo.Nachipa01.ui.components.PhotoFailed(retry, compact = true) }
     else Icon(Icons.Outlined.HomeWork, null, tint = Color.White.copy(alpha = .5f), modifier = Modifier.size(42.dp))
     if (label != null) Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
         modifier = Modifier.align(Alignment.TopStart).padding(8.dp).background(Color.Black.copy(alpha = .55f), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
@@ -124,6 +124,9 @@ internal fun PropertyCard(c: Map<String, Any?>, onClick: () -> Unit, trailing: (
         trailing?.invoke()
     }
 }
+
+/** A listing that isn't published yet and has no photos: buyers would see an empty box, so the seller is asked for them. */
+internal fun needsPhotos(c: Map<String, Any?>) = c["photoCount"].num() == 0L && c["status"].str() in listOf("DRAFT", "PENDING_PAYMENT", "REJECTED")
 
 /** Escrow progress: the eight steps of a protected transaction, with the current one highlighted. */
 @Composable

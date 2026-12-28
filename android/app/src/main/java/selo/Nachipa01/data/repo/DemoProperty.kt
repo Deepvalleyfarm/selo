@@ -122,7 +122,7 @@ object DemoProperty {
             "entity" to "INDIVIDUAL", "documents" to listOf(mapOf("key" to "id", "name" to "National ID or passport", "mandatory" to true, "status" to "UPLOAD")),
             "verifiedPrice" to mapOf("individualMinor" to 240_000, "corporateMinor" to 600_000, "graceDays" to 7), "role" to "SELLER",
             "note" to "Two separate checks: this verifies you. Each property's title or lease papers are reviewed separately before it can show Property Documents Reviewed.")
-        "re_fees" -> mapOf("free" to true, "currency" to "ZMW", "lines" to listOf(mapOf("kind" to "listing", "label" to "Sale listing · live for 90 days", "amountMinor" to 0, "amountText" to "Free")),
+        "re_fees" -> mapOf("free" to true, "currency" to "ZMW", "lines" to listOf(mapOf("kind" to "listing", "label" to "Free listing · sale · live for 90 days", "amountMinor" to 0, "amountText" to "Free")),
             "totalMinor" to 0, "totalText" to k(0), "listingDays" to (if (data["purpose"] == "RENT") 60 else 90), "featuredDays" to 14, "boost" to mapOf("amountMinor" to 20_000, "amountText" to k(20_000), "days" to 14),
             "verified" to mapOf("individualMinor" to 240_000, "corporateMinor" to 600_000, "state" to "NOT_APPROVED"), "tickNote" to "The tick confirms who you are. It does not confirm title to any property.")
         "re_sellerDashboard" -> mapOf("setUp" to true, "status" to "APPROVED", "badges" to mapOf("verified" to true, "label" to "SeloNaChipa Verified"), "currency" to "ZMW",

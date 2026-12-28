@@ -389,7 +389,8 @@ describe("free listing: old apps, saved fees, renewal, boosting and money alread
       const fees = await call(S.re_fees, user(X.free, "SELLER", { purpose: "SALE", category: "RESIDENTIAL", featured }));
       expect(fees).toMatchObject({ totalMinor: 0, featuredDays: expect.any(Number), listingDays: 90 });
       expect(fees.lines.every((l: any) => l.amountMinor === 0 && l.amountText)).toBe(true);
-      expect(fees.totalText).toMatch(/0\.00/);
+      expect(fees.totalText).toMatch(/0\.00 \(free\)$/); // 7.59.0 shows "Pay K0.00 (free) and submit"
+      expect(fees.lines[0].label).toMatch(/^Free listing/);
       const id = await draft(X.free);
       await call(L.re_listingSubmit, user(X.free, "SELLER", { id }));
       const pay = () => call(S.re_chargePay, user(X.free, "SELLER", { listingId: id, msisdn: "0971234567", featured }));

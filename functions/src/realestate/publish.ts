@@ -9,7 +9,7 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
 import { notify } from "../util";
 import { cleanSpecs, countryCfg, listingDays, type CountryRe, type ReConfig } from "./core";
-import { R, countryOn, now, reConfig } from "./store";
+import { R, countryOn, now, photosOf, reConfig } from "./store";
 import { db } from "../config";
 
 const DAY = 86_400_000;
@@ -23,7 +23,7 @@ export async function publishProblems(id: string, l: any): Promise<string[]> {
   const p: string[] = [];
   if (!l.title || l.title.length < 8) p.push("Add a title.");
   if (!(l.priceMinor > 0)) p.push("Enter the price.");
-  if (!(l.media?.photos ?? l["media.photos"] ?? []).length) p.push("Add at least one photo.");
+  if (!photosOf(l).length) p.push("Add at least one photo.");
   if (!l.town) p.push("Add the town or city.");
   if (!(await R.listingPrivate(id).get()).get("gps")) p.push("Set the property's location on the map (drop a pin, or tap \"I'm at the property\").");
   if (!l.description || l.description.length < 40) p.push("Write a description (or use the assistant and approve it).");
