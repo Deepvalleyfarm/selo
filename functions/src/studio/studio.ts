@@ -76,7 +76,7 @@ Listing title: ${j.title}\nCategory: ${j.category}\nDescription: ${j.description
 ${transcript ? `What the seller says in the video: "${transcript.slice(0, 1200)}"` : ""}`;
   try {
     const r = await (await import("../gemini")).generate({ contents: [{ role: "user", parts: [{ text: prompt }] }],
-      config: { responseMimeType: "application/json", temperature: 0.6 } });
+      config: { responseMimeType: "application/json", temperature: 0.6 } }, { budgetMs: 180_000 });
     return cleanScript(JSON.parse(r.text ?? "{}"), j.title);
   } catch (e) {
     logger.warn("studio brief fell back", String(e));

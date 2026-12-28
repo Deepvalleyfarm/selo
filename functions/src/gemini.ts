@@ -4,6 +4,8 @@
  * - If Google retires a model ("no longer available … use models/<new>"), the replacement it names is used at once and
  *   remembered for this server instance, so features keep working until the config is updated.
  * - Overloaded / rate-limited / network errors are retried with back-off.
+ * - Everything together (tries and pauses) ends within `budgetMs`. The default fits a person waiting on a button: most
+ *   callables are cut off at 60 s, after which the app could only show a spinner. Background jobs pass a longer one.
  */
 import { GoogleGenAI } from "@google/genai";
 import { logger } from "firebase-functions/v2";
@@ -20,7 +22,16 @@ export const suggestedModel = (e: unknown) => /use (?:models\/)?(gemini-[a-z0-9.
 
 export function configuredModel() { try { return GEMINI_MODEL.value() || "gemini-3.8-flash"; } catch { return "gemini-3.8-flash"; } }
 
-export async function generate(params: Params, opts: { retries?: number; model?: string; fallbacks?: string[] } = {}) {
+/** Rejects after [ms] whatever the client library does. */
+async function within<T>(ms: number, p: Promise<T>): Promise<T> {
+  let t: NodeJS.Timeout | undefined;
+  try { return await Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error("AI request timed out")), ms); })]); }
+  finally { clearTimeout(t); }
+}
+
+export const BACKGROUND_BUDGET_MS = 180_000;
+export async function generate(params: Params, opts: { retries?: number; model?: string; fallbacks?: string[]; budgetMs?: number } = {}) {
+  const deadline = Date.now() + (opts.budgetMs ?? 45_000);
   const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY.value() });
   const tried = new Set<string>();
   // A specific model (e.g. an image model) keeps its own fallback chain and never changes the shared text model.
@@ -30,7 +41,10 @@ export async function generate(params: Params, opts: { retries?: number; model?:
   for (let hop = 0; hop < 4; hop++) {
     tried.add(model);
     for (let attempt = 0; attempt <= (opts.retries ?? 2); attempt++) {
-      try { return await ai.models.generateContent({ ...params, model }); }
+      const left = deadline - Date.now();
+      if (left < 1000) throw last ?? new Error("AI request timed out");
+      const timeout = Math.min(left, params.config?.httpOptions?.timeout ?? left);
+      try { return await within(timeout, ai.models.generateContent({ ...params, model, config: { ...params.config, httpOptions: { ...params.config?.httpOptions, timeout } } })); }
       catch (e) {
         last = e;
         if (isRetired(e)) break;
