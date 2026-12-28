@@ -48,7 +48,7 @@ const parseJson = (t: string) => { const m = /\{[\s\S]*\}/.exec(t); try { return
 
 /** Product brief from the first photo (or a video's poster) + the seller's words. */
 export async function productBrief(image: { data: Buffer; type: string } | null, context: { title?: string; description?: string; category?: string }): Promise<Brief> {
-  const { generate } = await import("../gemini");
+  const { generate, BACKGROUND_BUDGET_MS } = await import("../gemini");
   const prompt = `You are an advertising creative director for an African marketplace (Zambia). Look at the product${image ? " in the image" : ""}.
 Title: ${context.title ?? ""}. Category: ${context.category ?? ""}. Notes: ${String(context.description ?? "").slice(0, 400)}.
 Reply with JSON only: {"product": short product name, "category": one word, "headline": max 4 punchy words, "subheadline": max 6 words,
@@ -60,7 +60,7 @@ Reply with JSON only: {"product": short product name, "category": one word, "hea
 "hashtags": 4 hashtags without #}`;
   const parts: any[] = [{ text: prompt }];
   if (image) parts.unshift({ inlineData: { mimeType: image.type.startsWith("image/") ? image.type : "image/jpeg", data: image.data.toString("base64") } });
-  const r = await generate({ contents: [{ role: "user", parts }], config: { temperature: 0.7 } as any });
+  const r = await generate({ contents: [{ role: "user", parts }], config: { temperature: 0.7 } as any }, { budgetMs: BACKGROUND_BUDGET_MS });
   const j = parseJson((r as any).text ?? "");
   const s = (x: unknown, n: number) => (typeof x === "string" ? x.trim().slice(0, n) : undefined);
   return { product: s(j.product, 60), category: s(j.category, 30), headline: s(j.headline, 40), subheadline: s(j.subheadline, 60), cta: s(j.cta, 40),
@@ -78,11 +78,11 @@ export function _setRestyleImage(f: Restyle | null) { restyleOverride = f; }
 
 export async function restyleImage(image: { data: Buffer; type: string }, prompt: string): Promise<{ data: Buffer; type: string }> {
   if (restyleOverride) return restyleOverride(image, prompt);
-  const { generate } = await import("../gemini");
+  const { generate, BACKGROUND_BUDGET_MS } = await import("../gemini");
   const model = v(MOTION_IMAGE_MODEL, "MOTION_IMAGE_MODEL", "gemini-2.5-flash-image");
   const fallbacks = v(MOTION_IMAGE_FALLBACKS, "MOTION_IMAGE_FALLBACKS", "").split(",").map((x) => x.trim()).filter(Boolean);
   const r = await generate({ contents: [{ role: "user", parts: [{ inlineData: { mimeType: image.type.startsWith("image/") ? image.type : "image/jpeg", data: image.data.toString("base64") } }, { text: prompt }] }],
-    config: { responseModalities: ["IMAGE", "TEXT"] } as any }, { model, fallbacks, retries: 1 });
+    config: { responseModalities: ["IMAGE", "TEXT"] } as any }, { model, fallbacks, retries: 1, budgetMs: BACKGROUND_BUDGET_MS });
   const parts = ((r as any).candidates?.[0]?.content?.parts ?? []) as any[];
   const img = parts.find((p) => p.inlineData?.data);
   if (!img) throw new Error("The image model returned no picture.");

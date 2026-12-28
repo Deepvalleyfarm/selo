@@ -102,3 +102,10 @@ Phases 2 to 4 change the app screens, so they ship in new APKs. Phase 1 and the 
 - The app follows the admin settings: extra product types appear in the Fashion Studio; switched-off templates are hidden in the Ad Studio.
 - Tests: 4 emulator tests (admin settings and permissions, overview, collection ownership, buyer browsing by collection), 2 app unit tests, a seller Collections screen test and a hub collections check.
 - New indexes: `fashionAiRuns (ok, at)` and `sellerCollections (countryCode, updatedAt)`. They deploy with `firestore:indexes`.
+
+## Instant drafts (server only, no new APK)
+- `onFashionListing` writes the AI draft when a fashion listing gets or changes its photos: one version without an instruction and one for each quick prompt. `onFashionStudioOpen` does the same for older listings when their seller opens the studio.
+- `fashion_analyze` returns the prepared draft when the photos, audience, type and prompt match. A seller's own instruction, other photos, a different audience or type, or "Create again" within 10 minutes is written live (low thinking, 25-second limit per try).
+- The quick prompts are matched by their text: when `FashionStudio.PROMPTS` in the app changes, change `QUICK_PROMPTS` in `prepare-rules.ts` too (a unit test compares them).
+- `fashion_analyze` keeps one instance warm. `fashionAiRuns.prepared` shows which answers were instant, and `ms` how long they took on the server.
+- Collections `fashionDrafts` and `fashionPrepare` are server only.
