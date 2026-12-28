@@ -20,8 +20,8 @@ const EXCLUSIVE = ["rules-test/guardian.integration.test.ts", "rules-test/mobili
   "rules-test/fashionVariants.integration.test.ts", "rules-test/fashionAi.integration.test.ts", "rules-test/fashionAdmin.integration.test.ts", "rules-test/fashionPrepare.integration.test.ts",
   // both rewrite the car hire settings (hireConfig/main) and the active commercial policies
   "rules-test/hire.integration.test.ts", "rules-test/hireOps.integration.test.ts",
-  // resets the property settings (reConfig/main), which the realestate suite sets up step by step
-  "rules-test/propertyPhotos.integration.test.ts",
+  // both reset the property settings (reConfig/main), which the market suite also writes
+  "rules-test/propertyPhotos.integration.test.ts", "rules-test/realestate.integration.test.ts",
   // switches automotive services on (svcConfig/main) and adds a commission policy
   "rules-test/svc.integration.test.ts"];
 export default defineConfig({

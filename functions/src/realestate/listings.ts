@@ -20,6 +20,7 @@ import {
 } from "./core";
 import { withCover } from "../media/publicUrl";
 import { R, card, countryOn, cover, photosOf, videoOf, publicPin, currencyFor, docStatus, idOf, interestLabel, money, now, publicUrl, reConfig, sellerPublic, servicesView, shortName, text, txnSummary } from "./store";
+import { renewListing, submitListing } from "./publish";
 
 const ownsUpload = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`listing-uploads/${uid}/`);
 const ownsKyc = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`kyc/${uid}/`);
@@ -32,7 +33,7 @@ function prevPrice(l: any): number | null {
   return p && l.priceMinor && p > l.priceMinor ? p : null;
 }
 
-async function sellerFor(uid: string) {
+export async function sellerFor(uid: string) {
   const s = (await R.seller(uid).get()).data();
   if (!s) throw new HttpsError("failed-precondition", "Set up your Real Estate seller profile first (Seller profile → Real Estate).");
   if (["SUSPENDED", "RESTRICTED"].includes(s.status)) throw new HttpsError("permission-denied", "Your real estate profile is suspended.");
@@ -231,37 +232,18 @@ export function nestDots(o: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-/** Checks before paying the listing fee: required details, photos, location and the seller's approval. */
+/** Submit for free: checks the details, photos, location and the seller's approval, then review (or live where allowed). */
 export const re_listingSubmit = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER");
-  const id = idOf(req.data?.id, "listing");
-  const s = await sellerFor(uid);
-  const l = (await R.listing(id).get()).data();
-  if (!l || l.sellerUid !== uid) throw new HttpsError("not-found", "Listing not found.");
-  if (s.status !== "APPROVED") throw new HttpsError("failed-precondition", s.status === "PENDING" ? "You can draft listings while compliance reviews your profile; you can publish once you're approved." : "Your seller account must be approved before you publish.");
-  const p: string[] = [];
-  if (!l.title || l.title.length < 8) p.push("Add a title.");
-  if (!(l.priceMinor > 0)) p.push("Enter the price.");
-  if (!photosOf(l).length) p.push("Add at least one photo.");
-  if (!l.town) p.push("Add the town or city.");
-  if (!(await R.listingPrivate(id).get()).get("gps")) p.push("Set the property's location on the map (drop a pin, or tap \"I'm at the property\").");
-  if (!l.description || l.description.length < 40) p.push("Write a description (or use the assistant and approve it).");
-  if (!l.interest) p.push("Say what your interest in the property is.");
-  const sp = cleanSpecs(l.category, l.specs ?? {});
-  p.push(...sp.problems);
-  if (["AGENT_MANDATE", "REPRESENTATIVE", "MANAGER"].includes(l.interest) && !(l.docKeys ?? []).includes("mandate")) p.push("Upload your authority to market this property.");
-  if (l.purpose === "RENT" && !l.rent) p.push("Add the rental terms.");
-  if (p.length) throw new HttpsError("failed-precondition", p.join(" "));
-  await R.listing(id).update({ status: l.status === "DRAFT" || l.status === "REJECTED" ? "PENDING_PAYMENT" : l.status, updatedAtMs: now() });
-  await scanListing(id).catch((e) => logger.warn("re scan", String(e)));
-  return { ok: true, next: "PAY" };
+  return { ...(await submitListing(idOf(req.data?.id, "listing"), uid)), next: "DONE" };
 });
 
-/** Pause, reactivate, mark sold or rented (off-platform), archive, change availability. Never during an active transaction. */
+/** Pause, reactivate, renew (free), mark sold or rented (off-platform), archive, change availability. Never during an active transaction. */
 export const re_listingStatus = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER");
   const id = idOf(req.data?.id, "listing");
   const action = String(req.data?.action ?? "");
+  if (action === "renew") return renewListing(id, uid);
   const out = await db.runTransaction(async (tx) => {
     const s = await tx.get(R.listing(id));
     const l = s.data();
@@ -281,6 +263,9 @@ export const re_listingStatus = onCall(async (req) => {
   return { status: out };
 });
 
+/** A listing left waiting for the old listing fee is simply not submitted yet. Apps up to 7.59.0 would label it as owing a fee, so it's sent as a draft; submitting works the same. */
+const sellerStatus = (st: string) => (st === "PENDING_PAYMENT" ? "DRAFT" : st);
+
 /** The seller's own listings with private fields. */
 export const re_myListings = onCall(async (req) => {
   const { uid } = requireUser(req, "SELLER");
@@ -289,7 +274,7 @@ export const re_myListings = onCall(async (req) => {
   const s = sd.data();
   // The exact map pin (distance, directions, aerial view for buyers) is for verified sellers.
   const canPin = !!s && verifiedTick(String(s.status ?? ""), s.subscription, countryCfg(cfg, String(s.countryCode ?? "ZM")).verified.graceDays).tick;
-  return { canPin, listings: ls.docs.map((d, i) => ({ ...card(d.id, d.data()), raw: { ...d.data(), media: { ...(d.get("media") ?? {}), photos: photosOf(d.data()), videoPath: videoOf(d.data()) }, id: d.id }, private: privs[i].data() ?? {}, flags: (d.get("flags") ?? []).length,
+  return { canPin, listings: ls.docs.map((d, i) => ({ ...card(d.id, d.data()), status: sellerStatus(d.get("status")), raw: { ...d.data(), media: { ...(d.get("media") ?? {}), photos: photosOf(d.data()), videoPath: videoOf(d.data()) }, id: d.id }, private: privs[i].data() ?? {}, flags: (d.get("flags") ?? []).length,
     expiresAtMs: d.get("expiresAtMs") ?? null, docReview: docStatus(d.data()), offersCount: d.get("offersCount") ?? 0, enquiries: d.get("enquiries") ?? 0 })) };
 });
 

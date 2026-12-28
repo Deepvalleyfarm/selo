@@ -1040,7 +1040,7 @@ export const re_sellerDashboard = onCall(async (req) => {
   viewings.docs.forEach((v) => attention.push({ kind: "VIEWING", text: `${v.get("buyerName")} wants to view ${v.get("listingTitle")}`, link: "selo://property/seller/viewings" }));
   apps.docs.forEach((a) => attention.push({ kind: "APPLICATION", text: `Rental application from ${a.get("name")} for ${a.get("listingTitle")}`, link: "selo://property/seller/rentals" }));
   ls.docs.filter((d) => d.get("status") === "ACTIVE" && (d.get("expiresAtMs") ?? Infinity) - now() < 7 * DAY).forEach((d) => attention.push({ kind: "EXPIRING", text: `${d.get("title")} expires soon — renew`, link: `selo://property/listing/${d.id}` }));
-  ls.docs.filter((d) => d.get("status") === "PENDING_PAYMENT").forEach((d) => attention.push({ kind: "PAY", text: `${d.get("title")} is waiting for its listing fee`, link: `selo://property/listing/${d.id}` }));
+  ls.docs.filter((d) => d.get("status") === "PENDING_PAYMENT").forEach((d) => attention.push({ kind: "SUBMIT", text: `${d.get("title")} is ready to submit — listing is free`, link: `selo://property/listing/${d.id}` }));
   const by = (st: string[]) => ls.docs.filter((d) => st.includes(d.get("status"))).length;
   const { sellerBadges } = await import("./store");
   return { setUp: true, status: sd.status, badges: sellerBadges(sd, cfg), countryCode: sd.countryCode, currency,
@@ -1074,7 +1074,7 @@ export const scheduled_realestate = onSchedule({ schedule: "every 15 minutes", s
 
 export async function reTick(t = now()) {
   const out = { offersExpired: 0, unpaidCancelled: 0, reservationsLapsed: 0, overdue: 0, reminders: 0, paymentsChecked: 0, paymentsTimedOut: 0, chargesChecked: 0,
-    listingsExpired: 0, subscriptionsExpired: 0, subscriptionReminders: 0, releaseReviewed: 0, escalated: 0 };
+    listingsReleased: 0, listingsReturned: 0, listingsExpired: 0, subscriptionsExpired: 0, subscriptionReminders: 0, releaseReviewed: 0, escalated: 0 };
   const cfg = await reConfig(true);
   // Offers past their validity.
   const offers = await R.offers().where("status", "==", "OPEN").where("expiresAtMs", "<", t).limit(300).get();
@@ -1134,7 +1134,7 @@ export async function reTick(t = now()) {
       out.paymentsTimedOut++;
     }
   }
-  // Listing-fee / featured / verified charges awaiting the provider.
+  // Boost and verified-tick charges (and any listing fee from before listing was free) awaiting the provider.
   const charges = await R.charges().where("status", "==", "PENDING").limit(200).get();
   for (const ch of charges.docs) {
     const ref = ch.get("pendingRef");
@@ -1144,7 +1144,10 @@ export async function reTick(t = now()) {
     if (st && (isSuccessful(st.status) || isFailed(st.status))) { await (await import("./seller")).onChargePayment(ref, isSuccessful(st.status), st.status); continue; }
     if (t - (ch.get("updatedAtMs") ?? t) > 2 * 3_600_000) await ch.ref.update({ status: "FAILED", pendingRef: null, failure: "timeout", updatedAtMs: t });
   }
-  // Listings past their paid period.
+  // Listings that were waiting for a listing fee when listing became free: into review, once each.
+  const freed = await (await import("./publish")).releaseUnpaidListings();
+  out.listingsReleased = freed.released; out.listingsReturned = freed.returned;
+  // Listings past their period.
   const exp = await R.listings().where("status", "in", ["ACTIVE", "PAUSED"]).where("expiresAtMs", "<", t).limit(300).get();
   for (const d of exp.docs) {
     if (d.get("activeTxnId")) continue;

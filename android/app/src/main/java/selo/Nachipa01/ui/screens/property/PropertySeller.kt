@@ -432,7 +432,7 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
                 SeloField("Area / neighbourhood (shown to buyers)", f["suburb"] ?: "", { f["suburb"] = it })
                 SeloField("Exact address or plot number (private)", f["exactAddress"] ?: "", { f["exactAddress"] = it }, singleLine = false)
                 PinSection(canPin, gps, approximate, onApproximate = { approximate = it }, onPick = { pinPicker = true }, onClear = { gps = null; approximate = true },
-                    onGetTick = { open("propertySeller/home") }, onHere = { gps = it; approximate = true })
+                    onHere = { gps = it; approximate = true })
                 SeloField("Short description of the area (optional)", f["areaDescription"] ?: "", { f["areaDescription"] = it })
                 H("Photos and video")
                 Sub("Up to 5 genuine photos; the first is the cover. Don't edit out defects. One optional walk-around video.")
@@ -479,7 +479,7 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
                 BackNextRow(onBack = { step = 2 }, nextLabel = "Review and publish", loading = act.busy || uploading, nextEnabled = !f["interest"].isNullOrBlank(), whyDisabled = "Choose your interest in the property.",
                     onNext = { save { r -> if (r["problems"].ls().isEmpty()) step = 4 } })
             }
-            else -> PublishStep(id, purpose, category, open)
+            else -> PublishStep(id, purpose, mine?.get("listings").lm()?.firstOrNull { it["id"] == id }?.get("status")?.str(), open)
         }
     }
     if (pinPicker) selo.Nachipa01.ui.components.MapPicker(gps?.let { selo.Nachipa01.data.model.Place("pin", "Property pin", "", it.first, it.second, null, null, null, true) }, null,
@@ -494,7 +494,7 @@ fun PropertyEditScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit
  */
 @Composable
 internal fun PinSection(canPin: Boolean, gps: Pair<Double, Double>?, approximate: Boolean, onApproximate: (Boolean) -> Unit, onPick: () -> Unit, onClear: () -> Unit,
-                        onGetTick: () -> Unit, onHere: (Pair<Double, Double>) -> Unit = {}) {
+                        onHere: (Pair<Double, Double>) -> Unit = {}) {
     val app = selo.Nachipa01.ui.LocalAppState.current
     val locator = selo.Nachipa01.ui.components.rememberLocator()
     var locating by remember { mutableStateOf(false) }
@@ -520,34 +520,33 @@ internal fun PinSection(canPin: Boolean, gps: Pair<Double, Double>?, approximate
         if (gps != null) CheckRow(!approximate, { onApproximate(!it) }, "Show the exact pin to buyers (distance, directions and aerial view)")
         if (gps != null && approximate) Sub("Buyers see the approximate area until you switch this on. The pin stays private.")
     } else {
-        NoteBox("Buyers see the approximate area (about 1 km) of your property. With the SeloNaChipa Verified tick you can show the exact pin, and buyers get the distance from them, turn-by-turn directions and an aerial view.", Tone.INFO, Icons.Outlined.Verified)
-        TextButton(onGetTick) { Text("Get the Verified tick", color = Selo.Red, fontWeight = FontWeight.Bold) }
+        NoteBox("Buyers see the approximate area (about 1 km) of your property. The exact address stays private until you confirm a viewing.", Tone.INFO)
     }
 }
 
+/** Statuses a listing can be submitted from (the server decides; anything else only has its changes saved). */
+private val SUBMITTABLE = listOf("DRAFT", "PENDING_PAYMENT", "REJECTED", "EXPIRED")
+
+/** Last step of Add property: listing is free, so there is only a Submit button. Boosting is offered later, on a live listing. */
 @Composable
-private fun PublishStep(id: String?, purpose: String, category: String, open: (String) -> Unit) {
+internal fun PublishStep(id: String?, purpose: String, status: String?, open: (String) -> Unit) {
     val act = rememberReAct()
-    var featured by remember { mutableStateOf(false) }
-    val (fees, err, retry) = rememberRe("re_fees", mapOf("purpose" to purpose, "category" to category, "featured" to featured), key = featured)
-    var submitted by remember { mutableStateOf(false) }
-    var paid by remember { mutableStateOf<String?>(null) }
+    val (info, _, _) = rememberRe("re_fees", mapOf("purpose" to purpose))
+    var done by remember { mutableStateOf<String?>(null) }
     H("Publish")
-    if (fees == null) { ReLoading(err, retry); return }
+    if (status != null && status !in SUBMITTABLE) {
+        NoteBox("Your changes are saved.", Tone.OK); PrimaryButton("Go to my properties") { open("propertySeller/properties") }; return
+    }
     SeloCard {
-        fees["lines"].lm().forEach { l -> Row(Modifier.padding(vertical = 2.dp)) { Text(l["label"].str(), Modifier.weight(1f)); Text(l["amountText"].str(), fontWeight = FontWeight.Bold) } }
-        HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Selo.Line)
-        Row { Text("Total", Modifier.weight(1f), fontWeight = FontWeight.Bold); Text(fees["totalText"].str(), fontWeight = FontWeight.ExtraBold, color = Selo.Red) }
-        Sub("Live for ${fees["listingDays"].num()} days. A commission is charged only if the property sells or lets through SeloNaChipa, as shown in each agreement.")
+        Text("Listing is free", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Selo.Green)
+        Sub("For sellers and agents, for sale or for rent.")
+        info?.get("listingDays")?.num()?.takeIf { it > 0 }?.let { Sub("Live for $it days. You can renew for free.") }
+        Sub("A commission is charged only if the property sells or lets through SeloNaChipa, as shown in each agreement.")
     }
-    CheckRow(featured, { featured = it }, "Feature it for ${fees["featuredDays"].num()} days (shown first in the feed)")
-    NoteBox("After payment a moderator checks the listing (usually within a day) before it goes live.", Tone.INFO)
-    if (paid != null) { NoteBox(paid!!, Tone.OK); PrimaryButton("Go to my properties") { open("propertySeller/properties") }; return }
+    done?.let { NoteBox(it, Tone.OK); PrimaryButton("Go to my properties") { open("propertySeller/properties") }; return }
+    NoteBox("We check the listing before it goes live, usually within a day.", Tone.INFO)
     if (id == null) return
-    MsisdnPay("Pay ${fees["totalText"]} and submit", act.busy) { m ->
-        fun pay() = act.run("re_chargePay", mapOf("listingId" to id, "msisdn" to m, "featured" to featured)) { r -> paid = r["message"]?.str() ?: "Approve the payment on your phone. Your listing goes to review once it's confirmed." }
-        if (submitted) pay() else act.run("re_listingSubmit", mapOf("id" to id)) { submitted = true; pay() }
-    }
+    PrimaryButton("Submit listing", loading = act.busy) { act.run("re_listingSubmit", mapOf("id" to id)) { r -> done = r["message"]?.str()?.takeIf { it.isNotBlank() } ?: "Your listing is submitted." } }
 }
 
 /* ================================================================== manage one listing */
@@ -557,7 +556,7 @@ fun PropertySellerListingScreen(id: String, onBack: () -> Unit, open: (String) -
     val act = rememberReAct()
     var tick by remember { mutableIntStateOf(0) }
     val (r, err, retry) = rememberRe("re_myListings", key = tick)
-    var payFor by remember { mutableStateOf<String?>(null) }
+    var boosting by remember { mutableStateOf(false) }
     RePage("Manage listing", null, onBack) {
         if (r == null) { ReLoading(err, retry); return@RePage }
         val c = r["listings"].lm().firstOrNull { it["id"] == id } ?: run { NoteBox("Listing not found.", Tone.WARN); return@RePage }
@@ -569,11 +568,13 @@ fun PropertySellerListingScreen(id: String, onBack: () -> Unit, open: (String) -
             c["raw"].mp()["rejectionReason"]?.str()?.let { NoteBox("Changes needed: $it", Tone.WARN) } }
         if (needsPhotos(c)) PrimaryButton("Add photos", sub = "Buyers can't see this property without photos") { open("propertyEdit/$id?photos=1") }
         if (st !in listOf("UNDER_OFFER", "RESERVED", "SOLD", "RENTED")) OutlineButton("Edit details, photos and documents") { open("propertyEdit/$id") }
-        if (st in listOf("DRAFT", "PENDING_PAYMENT", "REJECTED")) PrimaryButton("Pay listing fee and submit") { payFor = "fee" }
-        if (st == "ACTIVE") { OutlineButton("Feature it") { payFor = "featured" }; OutlineButton("Pause") { act.run("re_listingStatus", mapOf("id" to id, "action" to "pause"), "Paused.") { tick++ } }
+        if (st in listOf("DRAFT", "PENDING_PAYMENT", "REJECTED")) PrimaryButton("Submit listing", sub = "Listing is free", loading = act.busy) { act.run("re_listingSubmit", mapOf("id" to id)) { tick++ } }
+        if (st == "ACTIVE") { if (c["featured"] == true) Sub("Boosted: shown first on Real Estate home and in the feed.") else OutlineButton("Boost this listing") { boosting = !boosting }
+            if (boosting && c["featured"] != true) BoostPanel(id) { boosting = false; tick++ }
+            OutlineButton("Pause") { act.run("re_listingStatus", mapOf("id" to id, "action" to "pause"), "Paused.") { tick++ } }
             OutlineButton(if (c["purpose"] == "RENT") "Mark as rented elsewhere" else "Mark as sold elsewhere") { act.run("re_listingStatus", mapOf("id" to id, "action" to if (c["purpose"] == "RENT") "rented" else "sold"), "Updated.") { tick++ } } }
         if (st == "PAUSED") OutlineButton("Reactivate") { act.run("re_listingStatus", mapOf("id" to id, "action" to "reactivate"), "Live again.") { tick++ } }
-        if (st in listOf("ACTIVE", "PAUSED", "EXPIRED")) OutlineButton("Renew for another period") { payFor = "renewal" }
+        if (st in listOf("ACTIVE", "PAUSED", "EXPIRED")) OutlineButton("Renew for free") { act.run("re_listingStatus", mapOf("id" to id, "action" to "renew")) { tick++ } }
         if (st !in listOf("ARCHIVED", "SUSPENDED") && c["photoCount"].num() > 0) SeloCard(Modifier.clickable { open("adstudio/property:$id") }) {
             Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Movie, null, tint = Selo.Red); Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) { Text("Video ad · Selo AI Studio", fontWeight = FontWeight.Bold)
@@ -581,11 +582,20 @@ fun PropertySellerListingScreen(id: String, onBack: () -> Unit, open: (String) -
                 Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute) } }
         OutlineButton("Offers on this property") { open("propertySeller/offers") }
         if (st in listOf("DRAFT", "ACTIVE", "PAUSED", "SOLD", "RENTED", "EXPIRED", "REJECTED", "PENDING_PAYMENT")) TextButton({ act.run("re_listingStatus", mapOf("id" to id, "action" to "archive"), "Archived.") { onBack() } }) { Text("Archive", color = Selo.Mute) }
-        payFor?.let { what -> SeloCard {
-            SectionLabel(when (what) { "featured" -> "Feature this listing"; "renewal" -> "Renew this listing"; else -> "Listing fee" })
-            MsisdnPay("Pay", act.busy) { m ->
-                val data = mapOf("listingId" to id, "msisdn" to m, "featured" to (what == "featured"), "renewal" to (what == "renewal"))
-                if (what == "fee" && st != "PENDING_PAYMENT") act.run("re_listingSubmit", mapOf("id" to id)) { act.run("re_chargePay", data) { payFor = null; tick++ } }
-                else act.run("re_chargePay", data) { payFor = null; tick++ } } } }
+    }
+}
+
+/** Optional paid boost, only for a live listing (the server refuses any other). */
+@Composable
+private fun BoostPanel(id: String, done: () -> Unit) {
+    val act = rememberReAct()
+    val (fees, err, retry) = rememberRe("re_fees")
+    val boost = fees?.get("boost").mp()
+    SeloCard {
+        SectionLabel("Boost this listing")
+        if (boost["amountText"] == null) { ReLoading(err, retry); return@SeloCard }
+        Text("${boost["amountText"].str()} for ${boost["days"].num()} days", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+        Sub("Optional. Your listing is shown first on Real Estate home and in the feed, marked Featured.")
+        MsisdnPay("Pay ${boost["amountText"].str()} to boost", act.busy) { m -> act.run("re_chargePay", mapOf("listingId" to id, "boost" to true, "msisdn" to m)) { done() } }
     }
 }

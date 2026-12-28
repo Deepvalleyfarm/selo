@@ -5,7 +5,7 @@
  *   reConfig/main (+ /versions/{n}, /drafts/{id})   per-country fees, subscriptions, commission, shares, escrow arrangement, document registry
  *   propertySellers/{uid} (+ /private/main)          the Real Estate seller profile on the same account (ID numbers private)
  *   properties/{id} (+ /private/main)                listing · private: exact address, ownership and document paths
- *   propertyCharges/{id}                             listing fee / featured / verified-tick charges (one reference per charge)
+ *   propertyCharges/{id}                             boost (featured) and verified-tick charges, plus listing fees paid before listing was free (one reference per charge)
  *   propertyOffers/{id}                              offers, counters and expiry with a permanent history
  *   propertyTxns/{id} (+ /payments/{ref}, /timeline, /agreements/{v})   sale, rental and service transactions
  *   propertyDisputes · propertyViewings · propertyThreads (+ /messages) · rentalApplications · propertySaves · propertyAlerts

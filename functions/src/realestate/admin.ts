@@ -15,7 +15,7 @@ import { onCall } from "../activity";
 import { db } from "../config";
 import { isFailed, isSuccessful, lipila } from "../lipila";
 import { audit, notify, requireAdmin } from "../util";
-import { HOLDING, RE_DEFAULTS, RELEASE_HELP, configProblems, countryCfg, reWithDefaults, shareExample, type ReConfig } from "./core";
+import { HOLDING, RE_DEFAULTS, RELEASE_HELP, configProblems, countryCfg, listingDays, reWithDefaults, shareExample, type ReConfig } from "./core";
 import { withCover } from "../media/publicUrl";
 import { R, card, clearReCache, currencyFor, docStatus, idOf, money, now, reConfig, text, txnSummary } from "./store";
 import { PAY } from "./seller";
@@ -193,7 +193,7 @@ export const admin_re_moderate = onCall(async (req) => {
     const l = s.data();
     if (!l) throw new HttpsError("not-found", "Listing not found.");
     const c = countryCfg(cfg, l.countryCode);
-    const days = l.listingFee?.days ?? (l.purpose === "SALE" ? c.listingFee.saleDays : c.listingFee.rentDays);
+    const days = l.listingFee?.days ?? listingDays(c, l.purpose);
     const upd: Record<string, unknown> = { updatedAtMs: now(), moderation: FieldValue.arrayUnion({ action, by: a.uid, note: note || null, atMs: now() }) };
     if (action === "approve") {
       if (l.status !== "PENDING_REVIEW") throw new HttpsError("failed-precondition", "Only listings waiting for review can be approved.");
@@ -445,6 +445,7 @@ export const admin_re_payablePaid = onCall(async (req) => {
   const p = await R.payable(id).get();
   if (!p.exists || p.get("status") !== "OWED") throw new HttpsError("failed-precondition", "Not owed.");
   await p.ref.update({ status: "PAID", paidRef: ref, paidBy: a.uid, paidAtMs: now() });
+  if (p.get("kind") === "FEE_REFUND") await R.charge(p.get("chargeId")).update({ "refundDue.status": "REFUNDED", "refundDue.paidRef": ref, "refundDue.paidAtMs": now() });
   await audit(a, "re_payable_paid", `propertyPayables/${id}`, { status: "OWED" }, { status: "PAID", ref });
   return { ok: true };
 });
@@ -601,7 +602,7 @@ export const admin_re_reconcile = onCall({ timeoutSeconds: 300 }, async (req) =>
   }
   const charges = await scope(R.charges(), cc).where("status", "==", "PAID").limit(1000).get();
   for (const ch of charges.docs) for (const l of ch.get("lines") ?? []) {
-    if (!(l.amountMinor > 0)) continue;
+    if (!(l.amountMinor > 0) || (ch.get("refundDue.kinds") ?? []).includes(l.kind)) continue; // owed back, so never booked as revenue
     if (!(await db.doc(`platformRevenue/rev_property_${l.kind}_${ch.id}`).get()).exists) issues.push({ id: ch.id, issue: "charge_without_revenue", detail: `${l.kind} ${l.amountMinor}` });
   }
   return { checked, charges: charges.size, issues, ok: issues.length === 0, atMs: now() };
@@ -622,9 +623,10 @@ export const admin_re_report = onCall(async (req) => {
       t.settlement?.commissionMinor ?? 0, t.settlement?.sellerNetTotalMinor ?? 0, t.refundedMinor ?? 0, date(t.createdAtMs), date(t.settledAtMs)]; });
   } else if (kind === "charges") {
     const s = await scope(R.charges(), cc).where("status", "==", "PAID").limit(5000).get();
-    header = ["id", "country", "currency", "seller", "listing", "lines", "total", "paid"];
+    header = ["id", "country", "currency", "seller", "listing", "lines", "total", "paid", "listing_fees", "refund_due", "refund_status"];
     rows = s.docs.filter((d) => (d.get("paidAtMs") ?? 0) >= from && (d.get("paidAtMs") ?? 0) <= to).map((d) => [d.id, d.get("countryCode"), d.get("currency"), d.get("uid"), d.get("listingId") ?? "",
-      (d.get("lines") ?? []).map((l: any) => `${l.kind}:${l.amountMinor}`).join(" "), d.get("totalMinor"), date(d.get("paidAtMs"))]);
+      (d.get("lines") ?? []).map((l: any) => `${l.kind}:${l.amountMinor}`).join(" "), d.get("totalMinor"), date(d.get("paidAtMs")),
+      (d.get("lines") ?? []).filter((l: any) => ["listing", "renewal"].includes(l.kind)).reduce((t: number, l: any) => t + l.amountMinor, 0), d.get("refundDue.amountMinor") ?? 0, d.get("refundDue.status") ?? ""]);
   } else if (kind === "listings") {
     const s = await scope(R.listings(), cc).limit(10000).get();
     header = ["id", "country", "status", "purpose", "category", "town", "price", "seller", "verified", "docs_reviewed", "views", "saves", "offers", "published"];
