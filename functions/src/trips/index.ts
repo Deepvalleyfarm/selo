@@ -1211,13 +1211,19 @@ export async function releaseTrip(id: string, by: string) {
 /* ------------------------------------------------------------------ public trip link */
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+/** /r/{token}: a shared trip or, when no trip has that token, a payment receipt (the app shares both under /r/). */
 export const trip_view = onRequest(async (req, res) => {
   const token = String(req.path.split("/").pop() ?? "").slice(0, 40);
   const q = token ? await db.collection("trips").where("shareToken", "==", token).limit(1).get() : null;
   const t = q?.docs[0]?.data();
+  if (!t) {
+    const receipt = await (await import("../payments/receipts")).receiptPage(token);
+    if (receipt) { res.set("Cache-Control", "private, max-age=300").set("X-Robots-Tag", "noindex").send(receipt); return; }
+    res.status(404).set("Cache-Control", "no-store").send("This link has expired or isn't valid."); return;
+  }
   const ended = t && ["COMPLETED", "CANCELLED", "NO_DRIVER"].includes(t.status);
   const endedMs = t?.timeline?.[t.status]?.toMillis?.() ?? 0;
-  if (!t || (ended && Date.now() - endedMs > 6 * 3_600_000)) { res.status(404).set("Cache-Control", "no-store").send("This trip link has expired."); return; }
+  if (ended && Date.now() - endedMs > 6 * 3_600_000) { res.status(404).set("Cache-Control", "no-store").send("This trip link has expired."); return; }
   const live = t.riderUid && !ended ? (await db.doc(`riderLocations/${t.riderUid}`).get()).data() : null;
   const M = await import("../guardian/model"), G = await import("../guardian");
   const emergency = M.numbersLine(M.numbersFor(await G.loadGuardian(), t.countryCode));
