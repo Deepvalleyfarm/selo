@@ -80,9 +80,9 @@
         }
       },
       {
-        "source": "/r/**",
+        "source": "/t{,/**}",
         "function": {
-          "functionId": "receipt_view",
+          "functionId": "parcel_track",
           "region": "us-central1"
         }
       },

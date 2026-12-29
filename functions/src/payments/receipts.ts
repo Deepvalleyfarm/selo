@@ -76,12 +76,16 @@ ${(r.lines ?? []).map((l: any) => `<div class="r"><span>${esc(l.label)}${l.onBeh
 <p class="m">Questions? WhatsApp +260 978 070 734.</p></div></body></html>`;
 }
 
+/** The receipt page for a share token, or null when there is no such receipt. */
+export async function receiptPage(token: string): Promise<string | null> {
+  const r = token ? (await db.collection("receipts").where("token", "==", token).limit(1).get()).docs[0]?.data() : null;
+  return r ? receiptHtml(r) : null;
+}
+/** Direct function address. On selonachipa.com, /r/{token} is shared with trip links and served by trip_view. */
 export const receipt_view = onRequest(async (req, res) => {
-  const token = String(req.path.split("/").pop() ?? "").slice(0, 40);
-  const q = token ? await db.collection("receipts").where("token", "==", token).limit(1).get() : null;
-  const r = q?.docs[0]?.data();
-  if (!r) { res.status(404).send("Receipt not found."); return; }
-  res.set("Cache-Control", "private, max-age=300").send(receiptHtml(r));
+  const html = await receiptPage(String(req.path.split("/").pop() ?? "").slice(0, 40));
+  if (!html) { res.status(404).send("Receipt not found."); return; }
+  res.set("Cache-Control", "private, max-age=300").send(html);
 });
 
 /** The payer's (or the on-behalf party's) receipts. */
