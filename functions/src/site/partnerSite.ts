@@ -97,9 +97,8 @@ export function brandedEmail(o: { preheader: string; title: string; greeting: st
 <span style="display:none;max-height:0;overflow:hidden">${esc(o.preheader)}</span>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F4F4F7;padding:24px 0"><tr><td align="center">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:14px;overflow:hidden;font-family:Arial,Helvetica,sans-serif">
-<tr><td style="background:#1A1A2E;padding:22px 28px"><span style="font-size:24px;font-weight:bold;color:#ffffff">Selo</span><span style="font-size:24px;font-weight:bold;color:#FF4D67">NaChipa</span>
-<div style="color:#FF8A9C;font-size:11px;letter-spacing:2px;margin-top:4px">TERRITORY PARTNERSHIPS</div></td></tr>
-<tr><td style="height:5px;background:#CC0023"></td></tr>
+<tr><td style="background:#CC0023;padding:22px 28px"><span style="font-size:24px;font-weight:bold;color:#ffffff;font-family:'Plus Jakarta Sans',Arial,Helvetica,sans-serif">SeloNachipa</span>
+<div style="color:#ffffff;font-size:11px;letter-spacing:2px;margin-top:4px">TERRITORY PARTNERSHIPS</div></td></tr>
 <tr><td style="padding:28px">
 <h1 style="margin:0 0 16px;font-size:21px;color:#1A1A2E">${esc(o.title)}</h1>
 ${p(o.greeting)}${o.paragraphs.map(p).join("")}${table}${button}${(o.after ?? []).map(p).join("")}

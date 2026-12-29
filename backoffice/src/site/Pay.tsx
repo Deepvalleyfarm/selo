@@ -2,6 +2,7 @@
  * selonachipa.com/?pay=SNP-…&t=… — the personal payment link in an approved partner's email: what is due (application fee
  * and territory subscription, from the fee rule) and a mobile money payment. The page polls until the payment is confirmed.
  */
+import { Wordmark } from "../lib/Wordmark";
 import { useEffect, useState } from "react";
 import { httpsCallable } from "firebase/functions";
 import { autoFns, isDemo } from "../lib/firebase";
@@ -20,7 +21,7 @@ export default function Pay({ code, token }: { code: string; token: string }) {
   useEffect(() => { if (!sent || d?.status !== "AWAITING") return; const t = setInterval(load, 5000); return () => clearInterval(t); }, [sent, d?.status]);
   const done = d && (d.status === "PAID");
   return <>
-    <header className="top"><a className="brand" href="/">Selo<b>NaChipa</b></a></header>
+    <header className="top"><a className="brand" href="/"><Wordmark height={24} /></a></header>
     <section className="sec"><div className="wrap narrow">
       <span className="eyebrow">Territory Partner payment</span>
       {err && <><h2>Payment link</h2><div className="err">{err}</div><p className="mute">Contact the Partnership Team at <a href="mailto:admin@selonachipa.com">admin@selonachipa.com</a> or +260 978 070 734.</p></>}

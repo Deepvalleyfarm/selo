@@ -38,14 +38,6 @@ import selo.Nachipa01.ui.theme.Selo
 
 /* ------------------------------------------------------------------ headers */
 
-@Composable
-fun LogoTile(size: Dp = 40.dp) {
-    Box(Modifier.size(size).shadow(3.dp, RoundedCornerShape(10.dp)).background(Color.White, RoundedCornerShape(10.dp)),
-        contentAlignment = Alignment.Center) {
-        Icon(Icons.Filled.ShoppingBag, null, tint = Selo.Red, modifier = Modifier.size(size * 0.62f))
-    }
-}
-
 /** Red band with back arrow, title, subtitle and optional step bar ("Step 2 of 6"). */
 @Composable
 fun SeloHeader(

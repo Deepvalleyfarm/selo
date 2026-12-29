@@ -4,6 +4,7 @@
  * (shown once), configure webhooks, run sandbox calls from the test console (executed server-side — no secret in the
  * browser), see usage and request production access.
  */
+import { Wordmark } from "../lib/Wordmark";
 import { useEffect, useState } from "react";
 import { createUserWithEmailAndPassword, onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
@@ -21,7 +22,7 @@ export default function Portal() {
   useEffect(() => (auth ? onAuthStateChanged(auth, setUser) : undefined), []);
   return <div className="dp">
     <header className="dp-top">
-      <b style={{ color: "#C8102E", fontSize: 20 }}>SeloNachipa</b><span>Developers</span>
+      <Wordmark height={22} /><span>Developers</span>
       <nav><a href="#start">Get started</a><a href="#platforms">My platforms</a><a href="#console">Test console</a><a href="#reference">API reference</a><a href="#guides">Guides</a>
         {user && <a href="#" onClick={(e) => { e.preventDefault(); if (auth) void signOut(auth); }}>Sign out</a>}</nav>
     </header>

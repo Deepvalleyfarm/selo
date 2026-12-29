@@ -37,10 +37,13 @@ fun HomeBand(title: String, subtitle: String, badge: (@Composable () -> Unit)? =
     val bell = onBell ?: { app.navRequest.value = "account?r=inbox" }
     Row(Modifier.fillMaxWidth().background(Selo.Red).statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomPad.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        LogoTile(); Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-            Text(subtitle, color = Color.White.copy(alpha = .88f), fontSize = 12.sp)
+            // Logo and one line of greeting: the same height as before, so the PIN pad still fits under it on short phones.
+            Wordmark(onRed = true, height = 18.dp); Spacer(Modifier.height(5.dp))
+            Text(androidx.compose.ui.text.buildAnnotatedString {
+                pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.ExtraBold)); append(title); pop()
+                if (subtitle.isNotBlank()) append((if (title.isBlank()) "" else " · ") + subtitle)
+            }, color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         if (badge != null) badge() else IconButton(bell) { Icon(Icons.Outlined.Notifications, "Notifications", tint = Color.White) }
     }

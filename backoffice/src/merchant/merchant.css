@@ -21,7 +21,7 @@ label.inline { flex-direction: row; align-items: center; gap: 6px; }
 .center { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
 .narrow { width: 100%; max-width: 420px; }
-.bar { width: 44px; height: 6px; border-radius: 3px; background: var(--red); margin-bottom: 14px; }
+.logo { display: inline-block; background: #CC0023; border-radius: 10px; padding: 11px 14px; margin-bottom: 14px; }
 .stack { display: flex; flex-direction: column; gap: 12px; margin: 14px 0; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .row.between, .between { justify-content: space-between; }
 .btn { background: var(--red); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; min-height: 44px; font-weight: 600; cursor: pointer; }
