@@ -234,4 +234,4 @@ button.k.pick.on { border-color: var(--side); box-shadow: 0 0 0 2px var(--side) 
 .chip:hover { border-color: var(--side); }
 @media (max-width: 900px) { .studio { grid-template-columns: 1fr !important; } }
 /* Narrow screens: the menu is a row, so the logo band is a small plate in it. */
-@media (max-width: 900px) { .brandrow { margin: 0; padding: 10px 12px; border-radius: 8px; align-self: center; flex: none; } }
+@media (max-width: 760px) { .brandrow { margin: 0; padding: 10px 12px; border-radius: 8px; align-self: center; flex: none; } }
