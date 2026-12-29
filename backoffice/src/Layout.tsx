@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Icon, Logo } from "./lib/icons";
+import { Icon } from "./lib/icons";
+import { Wordmark } from "./lib/Wordmark";
 import { useCollection } from "./lib/data";
 import { isDemo } from "./lib/firebase";
 import { useSession } from "./lib/session";
@@ -47,7 +48,7 @@ export default function Layout() {
   if (!allowed(loc.pathname)) return <Navigate to={admin?.scoped ? "/franchise" : "/riders"} replace />;
   return <div className="app">
     <nav className="side" aria-label="Back office">
-      <div className="brandrow"><span className="logo"><Logo /></span>SeloNaChipa Admin</div>
+      <div className="brandrow"><Wordmark tone="white" height={18} /><span>Admin</span></div>
       {NAV.filter(([, items]) => items.some((it) => allowed(it[0]))).map(([g, items]) => <div key={g} style={{ display: "contents" }}>
         <div className="grp">{g}</div>
         {items.filter((it) => (it[4] !== "super" || admin?.role === "super_admin") && allowed(it[0])).map(([to, icon, label, c]) => <NavLink key={to} to={to} end={to === "/admin" || to === "/franchise" || to === "/car-hire" || to === "/auto-services"}>

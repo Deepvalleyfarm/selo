@@ -1,3 +1,4 @@
+import { Wordmark } from "../lib/Wordmark";
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { call, STATUS, when } from "./api";
@@ -33,7 +34,7 @@ export function Labels({ items, orgName, onClose }: { items: any[]; orgName: str
     <div className="row noprint"><button className="btn" onClick={() => print()}>Print labels</button><button className="btn out" onClick={onClose}>Close</button>
       <span className="mute small">Prints one label per page section; cut along the lines. The QR code opens the tracking page.</span></div>
     <div className="label-grid">{items.map((s) => <div className="label" key={s.parcelId}>
-      <div className="row between"><b>SeloNaChipa</b><span className="small">{orgName}</span></div>
+      <div className="row between"><Wordmark height={14} /><span className="small">{orgName}</span></div>
       <div className="trk">{s.parcelId}</div>
       {qr[s.parcelId] && <img src={qr[s.parcelId]} alt={`QR for ${s.parcelId}`} />}
       <div className="small">To: <b>{s.receiver?.name}</b> · …{s.receiver?.phoneEnd}</div>

@@ -1,0 +1,9 @@
+<resources>
+    <!-- Android 12+ always shows its own start screen first: keep it plain red, so the animated logo follows without an icon before it. -->
+    <style name="Theme.Selo" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#CC0023</item>
+        <item name="android:windowBackground">@color/selo_red</item>
+        <item name="android:windowSplashScreenBackground">@color/selo_red</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
+    </style>
+</resources>

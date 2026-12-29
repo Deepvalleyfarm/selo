@@ -10,6 +10,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -29,7 +33,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        askNotificationPermission()
+        // The opening animation plays when the app is started from its icon. Notifications, job alerts and links go straight
+        // to their screen, and so does a restored app.
+        val opening = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN && intent?.data == null && intent?.hasExtra("deepLink") != true
+        if (!opening) askNotificationPermission()
         val prefs = getSharedPreferences("selo", Context.MODE_PRIVATE)
         if (state.rememberedMsisdn.value == null) {
             state.rememberedMsisdn.value = prefs.getString("msisdn", null)
@@ -55,9 +62,12 @@ class MainActivity : ComponentActivity() {
         takeLink(intent)
         checkInstallReferrer(prefs)
         setContent {
+            var splash by remember { mutableStateOf(opening) }
             SeloTheme {
                 CompositionLocalProvider(LocalAppState provides state) {
                     SeloNavHost(onSignedIn = { u -> selo.Nachipa01.domain.GrowthAttribution.clear(); prefs.edit { putString("msisdn", u.msisdn); putString("firstName", u.firstName); putString("fullName", u.fullName); putString("role", u.role.name); putLong("pinLockedUntil", 0L) } })
+                    // Over the app, which restores the session meanwhile. The notification question waits so it doesn't cover the logo.
+                    if (splash) selo.Nachipa01.ui.components.SplashScreen { splash = false; askNotificationPermission() }
                 }
             }
         }

@@ -23,10 +23,3 @@ const P: Record<string, string> = {
 export const Icon = ({ n, size = 16 }: { n: string; size?: number }) => (
   <svg className="ico" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true"><path d={P[n] ?? ""} /></svg>
 );
-export const Logo = () => (
-  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-    <path d="M5 7h14l-1.4 11.2a2 2 0 0 1-2 1.8H8.4a2 2 0 0 1-2-1.8z" fill="#CC0023" />
-    <path d="M9 7V5.5a3 3 0 0 1 6 0V7" stroke="#CC0023" strokeWidth="2" fill="none" />
-    <path d="M8.5 12.5l2.4 2.4 4.6-4.6" stroke="#fff" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);

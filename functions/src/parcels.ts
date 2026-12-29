@@ -3,6 +3,7 @@
  * Money: sender pays delivery fee + sending (service) fee (+ insurance) into escrow; the rider's share is released only by
  * a verified 5-digit delivery code (deliveryConfirmation.ts). Only Cloud Functions change `status`.
  */
+import { wordmarkSvg } from "./brand";
 import { pickupDescription, roadFromAddress } from "./shop-location";
 import { normaliseCode, pickupSmsLines, previewCoupon, redeemCouponTx, releaseCoupon, sendPickupSms } from "./pickupSms";
 import { createHash, randomBytes } from "node:crypto";
@@ -977,7 +978,7 @@ function trackPage(id: string, p: Record<string, any>, events: { label: string |
   const geo = live && p.riderGeo && RIDER_ACTIVE.includes(p.status) ? p.riderGeo : null;
   const eta = p.status === "IN_TRANSIT" && p.etaMin ? `About ${p.etaMin} min` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30"><title>Track parcel ${esc(id)}</title>${TRACK_CSS}</head><body><header><b>SeloNaChipa</b> · Parcel ${esc(id)}</header><main>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30"><title>Track parcel ${esc(id)}</title>${TRACK_CSS}</head><body><header>${wordmarkSvg("white")} · Parcel ${esc(id)}</header><main>
 <div class="card"><div class="s">${esc(LABEL[p.status] ?? p.status)}</div><div class="m">${esc(eta)}</div></div>
 <div class="card"><div class="m">From</div><b>${esc(p.pickup?.neighbourhood)}, ${esc(p.cityName)}</b><div class="m" style="margin-top:8px">To</div><b>${esc((p.finalDropoff ?? p.dropoff)?.neighbourhood)}</b></div>
 ${live && p.riderName ? `<div class="card"><div class="m">Rider</div><b>${esc(p.riderName)}</b> · ${esc(p.riderPlate)}</div>` : ""}
@@ -992,7 +993,7 @@ input{width:100%;box-sizing:border-box;padding:12px;border:1px solid #ccc;border
 .err{color:#CC0023;font-weight:700}</style>`;
 function lookupForm(message = "", n = "") {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Track a parcel</title>${TRACK_CSS}</head>
-<body><header><b>SeloNaChipa</b> · Track a parcel</header><main><form class="card" method="get" action="">
+<body><header>${wordmarkSvg("white")} · Track a parcel</header><main><form class="card" method="get" action="">
 ${message ? `<p class="err">${esc(message)}</p>` : ""}<label>Tracking number<input name="n" value="${esc(n)}" placeholder="PCL-XXXXXXX" autocomplete="off" required></label>
 <label>Last 4 digits of the sender's or receiver's phone<input name="p" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required></label>
 <button>Track</button></form><p class="m">No account needed. You'll see the status and history, not names or phone numbers.</p></main></body></html>`;

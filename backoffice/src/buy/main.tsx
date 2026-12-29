@@ -6,6 +6,7 @@
  * order_quote / order_create the app uses. The money is held in escrow and released to the seller only after delivery,
  * when the buyer gives the rider the delivery code sent by SMS. Order progress updates live on this page.
  */
+import { Wordmark } from "../lib/Wordmark";
 import { StrictMode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { httpsCallable } from "firebase/functions";
@@ -140,4 +141,4 @@ function App() {
   </main>;
 }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><header>🛡️ Selo Escrow · SeloNaChipa</header><App /></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode><header><Wordmark tone="white" height={20} /><span>· Selo Escrow</span></header><App /></StrictMode>);

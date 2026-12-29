@@ -11,8 +11,7 @@ button, input, select, textarea { font: inherit; }
 .mono { font-family: var(--mono); font-size: 11.5px; }
 .app { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
 .side { background: var(--side); color: var(--side-ink); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
-.brandrow { display: flex; align-items: center; gap: 9px; padding: 4px 8px 16px; color: #fff; font-weight: 800; font-size: 14px; }
-.logo { width: 30px; height: 30px; border-radius: 8px; background: #fff; display: grid; place-items: center; flex: none; }
+.brandrow { display: flex; align-items: center; gap: 10px; margin: -14px -10px 10px; padding: 16px 18px; background: var(--brand); color: #fff; font-weight: 600; font-size: 13px; }
 .grp { font-size: 10px; letter-spacing: 1px; color: #7d7887; padding: 12px 10px 4px; font-weight: 700; }
 .side a { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 8px; color: var(--side-ink); text-decoration: none; }
 .side a:hover { background: #2a2733; }
