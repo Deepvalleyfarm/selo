@@ -136,16 +136,17 @@ fun FeedCard(l: Listing, active: Boolean, liked: Boolean, saved: Boolean, follow
         // bottom-left: seller, title, price, details
         Column(Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, end = 84.dp, bottom = 92.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             DealBadge(l)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                selo.Nachipa01.ui.components.SellerLine(l, Color.White)
-                if (l.sellerVerified) Icon(Icons.Filled.Verified, "Verified seller", tint = Color(0xFF4FC3F7), modifier = Modifier.padding(start = 4.dp).size(16.dp))
+            // The seller gives way, never the button: "Follow" keeps its width on one line, level with the seller's name.
+            Row {
+                selo.Nachipa01.ui.components.SellerLine(l, Color.White, Modifier.weight(1f, fill = false).alignByBaseline(), distance = false)
                 Spacer(Modifier.width(8.dp))
-                Text(if (following) "Following" else "Follow", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.border(1.dp, Color.White, RoundedCornerShape(50)).clickable { actions.onFollow() }.padding(horizontal = 10.dp, vertical = 3.dp))
+                Text(if (following) "Following" else "Follow", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                    modifier = Modifier.alignByBaseline().border(1.dp, Color.White, RoundedCornerShape(50)).clickable { actions.onFollow() }.padding(horizontal = 10.dp, vertical = 3.dp))
             }
+            selo.Nachipa01.ui.components.SellerDistance(l, Color.White)
             if (l.postedByAgent) Row(verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.background(Color.Black.copy(.45f), RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp)) {
-                Text(postedByLabel(l), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text(postedByLabel(l), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (l.agentVerified) Icon(Icons.Filled.Verified, "Verified agent", tint = Color(0xFF4FC3F7), modifier = Modifier.padding(start = 3.dp).size(13.dp))
             }
             Text(l.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp)
