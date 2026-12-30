@@ -63,6 +63,8 @@ describe("Fashion Creation Studio", () => {
     expect(r.variants[0].url).toMatch(new RegExp(`^https://res.cloudinary.com/democloud/image/upload/.*/selo/fashion/${seller}/`));
   });
   it("the daily limit applies", async () => {
+    // Failed tries are given back, so the day is filled up here.
+    await db.doc(`adgenUsage/fashion_${seller}_${new Date().toISOString().slice(0, 10)}`).set({ n: 3 }, { merge: true });
     await expect(call(A.fashion_enhance, as(seller, { listingId: listing, photo }))).rejects.toThrow(/3 times today/);
   });
   it("Apply saves the seller-approved text; brand/material only when confirmed; the enhanced photo leads and originals are kept", async () => {

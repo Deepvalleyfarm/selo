@@ -101,6 +101,8 @@ object DemoAuto {
         "hire_operatorGet" -> mapOf("operator" to null, "countryCode" to "ZM", "open" to true, "requiredDocs" to mapOf("INDIVIDUAL" to listOf("idFront", "idBack", "proofOfAddress"),
             "COMPANY" to listOf("idFront", "idBack", "registration", "proofOfAddress")))
         "hire_myVehicles" -> mapOf("vehicles" to emptyList<Any>())
+        "hire_aiDescribe" -> mapOf("description" to "${listOf(data["colour"], data["year"], data["make"], data["model"]).filterNotNull().joinToString(" ")} for hire. Self-drive hire.", "source" to "TEMPLATE", "note" to null)
+        "svc_aiDescribe" -> mapOf("description" to "${data["businessName"]} offers car services in ${data["town"]}.", "source" to "TEMPLATE", "note" to null)
         "hire_subscriptionQuote" -> mapOf("currency" to "ZMW", "options" to emptyList<Any>(), "message" to "Demo mode: subscription prices are set by SeloNaChipa in the back office.")
         else -> mapOf("ok" to true, "message" to "Demo mode — nothing was sent.", "id" to "demo1", "threadId" to "demo1_b", "status" to "AVAILABLE")
     }

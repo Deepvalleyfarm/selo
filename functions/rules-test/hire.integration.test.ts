@@ -129,6 +129,12 @@ describe("car hire: operator and vehicle", () => {
     // another operator can't list the same registration
     await call(M.hire_operatorSave, op2, U, { kind: "INDIVIDUAL", town: "Ndola" });
     // fleet management stays locked until the Rent out your cars application is approved
+    // "Write it for me" with the AI unreachable (no key here): a true description from the details, never an error.
+    const w = await call(M.hire_aiDescribe, op, U, { make: "Toyota", model: "Fortuner", year: 2021, colour: "White", seats: 7, fuel: "Diesel", transmission: "Automatic", town: "Lusaka", selfDrive: true, chauffeur: true, minDriverAge: 25 });
+    expect(w).toMatchObject({ source: "TEMPLATE", description: "White 2021 Toyota Fortuner for hire in Lusaka. 7 seats, automatic, diesel. Hire it to drive yourself or with a driver. Drivers must be at least 25." });
+    await expect(call(M.hire_aiDescribe, op, U, { model: "Fortuner" })).rejects.toThrow(/make and model/);
+    const day = new Date().toISOString().slice(0, 10);
+    expect((await db.doc(`adgenUsage/hire_${op}_${day}`).get()).get("n")).toBe(0); // a failed try isn't counted
     await expect(call(M.hire_vehicleSave, op2, U, { categoryId: cat, make: "Toyota", model: "Axio", year: 2018, registration: `ZZ-${run.slice(-4)}ZM`, seats: 5, fuel: "Petrol",
       transmission: "Automatic", rates: { DAY: 1 } })).rejects.toThrow(/application is approved/);
     expect((await call(M.hire_operatorGet, op2, U, {})).access).toMatchObject({ fleet: false, role: null });

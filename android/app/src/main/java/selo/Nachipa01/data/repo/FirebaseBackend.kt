@@ -70,7 +70,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override fun currentUser() = session
 
     /** AI and media calls run longer than the 70 s default: wait as long as the server allows them. */
-    private val SLOW_CALLS = mapOf("motion_create" to 60L, "ad_generate" to 150L, "listing_runAiPipeline" to 75L, "studio_start" to 120L, "listing_publish" to 90L)
+    private val SLOW_CALLS = mapOf("motion_create" to 60L, "ad_generate" to 150L, "listing_runAiPipeline" to 75L, "studio_start" to 120L, "listing_publish" to 90L,
+        "auto_generateAd" to 180L, "fashion_enhance" to 120L, "motion_applyLocal" to 120L, "auto_vehiclePromo" to 120L, "re_listingPromo" to 120L)
 
     private suspend fun call(name: String, data: Map<String, Any?>): Map<*, *> = try {
         val c = (if (name == "auto_api" || name == "ads_api") autoFunctions.getHttpsCallable(name).apply { setTimeout(120, java.util.concurrent.TimeUnit.SECONDS) }
@@ -81,7 +82,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         throw BackendException(when {
             // A timeout is not a lost connection: say so, so people don't keep checking their data.
             e.code == FirebaseFunctionsException.Code.DEADLINE_EXCEEDED -> "This is taking longer than usual. Please try again in a moment."
-            e.code == FirebaseFunctionsException.Code.UNAVAILABLE || e.cause is java.io.IOException -> NETWORK_ERROR
+            e.cause is java.io.IOException -> NETWORK_ERROR
+            // The server answered "busy, try again" in its own words: that isn't a lost connection either.
+            e.code == FirebaseFunctionsException.Code.UNAVAILABLE -> e.message?.takeIf { it.contains(' ') } ?: NETWORK_ERROR
             else -> e.message ?: "Something went wrong. Please try again."
         })
     } catch (e: java.io.IOException) { throw BackendException(NETWORK_ERROR) }

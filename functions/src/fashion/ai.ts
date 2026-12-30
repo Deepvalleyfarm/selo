@@ -12,7 +12,7 @@ import { onCall } from "../activity";
 import { GEMINI_API_KEY, SMS_SECRETS, db } from "../config";
 import { CLOUDINARY_URL, cloudinaryCreds, cloudinaryUpload } from "../studio/providers";
 import { requireUser, str } from "../util";
-import { cleanFashionDraft, enhancedVariants, fashionPrompt, stripClaims } from "./ai-rules";
+import { cleanFashionDraft, fillDraft, enhancedVariants, fashionPrompt, stripClaims } from "./ai-rules";
 import { MAX_BYTES, askAi, logRun, photoBytes, photosFor } from "./draft";
 import { cleanFashion, fashionConfig } from "./index";
 import { MAX_PHOTOS, listingPhotos, pickPrepared } from "./prepare-rules";
@@ -57,17 +57,19 @@ export const fashion_analyze = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY
   }
 
   await quota(uid, cfg.aiDailyLimit);
+  const { adQuotaReturn } = await import("../adgen");
   try {
     const [images, seller] = await Promise.all([photosFor(uid, sources), db.doc(`users/${uid}`).get()]);
     const prompt = fashionPrompt({ audience: req.data?.audience, productType: req.data?.productType, instruction: req.data?.instruction, title: l?.title, shop: seller.get("storeName") ?? seller.get("fullName") });
     // The app stops waiting at 70 seconds: answer or say "busy" well before that.
-    const draft = cleanFashionDraft(await askAi(images, prompt, { timeoutMs: 25_000, budgetMs: 40_000, retries: 1 }), l?.title ?? "");
+    const draft = fillDraft(cleanFashionDraft(await askAi(images, prompt, { timeoutMs: 25_000, budgetMs: 40_000, retries: 1 }), l?.title ?? "", String(req.data?.instruction ?? "").slice(0, 200)));
     // The seller's own choices win over the AI's guess.
     if (typeof req.data?.audience === "string" && req.data.audience) draft.audience = req.data.audience;
     if (typeof req.data?.productType === "string" && req.data.productType) draft.productType = req.data.productType;
     await logRun(uid, "analyse", listingId, true, Date.now() - t0);
     return { draft, photosUsed: sources.length };
   } catch (e) {
+    await adQuotaReturn(`fashion_${uid}`);
     await logRun(uid, "analyse", listingId, false, Date.now() - t0, String((e as Error)?.message ?? e).slice(0, 300));
     if (e instanceof HttpsError) throw e;
     throw new HttpsError("unavailable", "The AI is busy. Try again in a minute.");

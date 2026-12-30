@@ -12,7 +12,9 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions/v2";
 import { onCall } from "../activity";
-import { LIPILA_API_KEY, SMS_SECRETS, db } from "../config";
+import { GEMINI_API_KEY, LIPILA_API_KEY, SMS_SECRETS, db } from "../config";
+import { shopFacts, shopPrompt, shopTemplate, trustedText, type ServiceShop } from "../describe";
+import { untrue } from "../truth";
 import { operatorLabel } from "../domain";
 import { disburse } from "../escrow";
 import { postJournal, writeLedger } from "../ledger";
@@ -88,6 +90,28 @@ export const svc_providerSave = onCall(async (req) => {
   const identity = cur && JSON.stringify(cur.docs ?? {}) !== JSON.stringify(docs);
   await S.provider(uid).set({ ...upd, ...(identity && cur?.status === "VERIFIED" ? { status: "PENDING", reviewReason: "Documents changed" } : {}) }, { merge: true });
   return { ok: true };
+});
+
+/** "Write it for me" on the car services profile, from what's on the screen. Runs inside auto_api (no new deployed function). */
+export const svc_aiDescribe = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 60 }, async (req) => {
+  const { uid } = requireUser(req);
+  const d = req.data ?? {};
+  const names = new Map<string, string>(SERVICE_CATEGORIES.map(([id, name]) => [id, name]));
+  const shop: ServiceShop = { businessName: text(d.businessName ?? "", 80), town: text(d.town ?? "", 60), hours: text(d.hours ?? "", 120), mobile: d.mobile === true, roadside: d.roadside === true, notes: text(d.notes ?? "", 600),
+    services: (Array.isArray(d.categories) ? d.categories : []).map((x: unknown) => names.get(String(x))).filter((x: string | undefined): x is string => !!x).slice(0, 23) };
+  if (!shop.services.length) throw new HttpsError("invalid-argument", "Choose your services first.");
+  const tpl = shopTemplate(shop), facts = shopFacts(shop);
+  const { adQuota, adQuotaReturn } = await import("../adgen");
+  if (!(await adQuota(`svc_${uid}`, 30))) return { description: tpl, source: "TEMPLATE", note: "You've used the writing assistant 30 times today, so here's a factual description from your details." };
+  try {
+    const r = await (await import("../aiwriter")).writeChecked({ feature: "services", parts: [], prompt: shopPrompt(shop), budgetMs: 40_000,
+      check: (j) => (String(j?.description ?? "").trim() ? untrue(j.description, facts) : ["The description is empty."]) });
+    const t = trustedText(r.answer.description, facts, tpl, 800);
+    return { description: t.text, source: t.source, note: t.source === "AI" ? null : "The assistant's text included something not in your details, so a factual version is shown." };
+  } catch (e) {
+    logger.info("svc ai", String((e as Error)?.message ?? e).slice(0, 160)); await adQuotaReturn(`svc_${uid}`);
+    return { description: tpl, source: "TEMPLATE", note: "The writing assistant isn't available right now, so here's a factual description from your details." };
+  }
 });
 
 export const svc_providerSubmit = onCall(async (req) => {

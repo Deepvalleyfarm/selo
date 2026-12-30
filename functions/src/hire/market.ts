@@ -6,7 +6,9 @@ import { getStorage } from "firebase-admin/storage";
 import { HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
 import { onCall } from "../activity";
-import { LIPILA_API_KEY, SMS_SECRETS, db } from "../config";
+import { GEMINI_API_KEY, LIPILA_API_KEY, SMS_SECRETS, db } from "../config";
+import { cleanHireCar, hireFacts, hirePrompt, hireTemplate, trustedText } from "../describe";
+import { untrue } from "../truth";
 import { operatorLabel } from "../domain";
 import { lipila } from "../lipila";
 import { postJournal } from "../ledger";
@@ -200,6 +202,30 @@ export const hire_vehicleSave = onCall(async (req) => {
     else tx.update(ref, { ...v, ...(identityChanged && cur.status === "APPROVED" ? { status: "PENDING_REVIEW", reviewReason: "Details changed after approval" } : {}) });
   });
   return { id, status: !cur ? "DRAFT" : identityChanged && cur.status === "APPROVED" ? "PENDING_REVIEW" : cur.status };
+});
+
+/**
+ * "Write it for me" on the hire vehicle form: a description from the details on the screen (saved or not). The operator
+ * checks it and saves it with the vehicle. Runs inside auto_api, so it needs no new deployed function.
+ */
+export const hire_aiDescribe = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 60 }, async (req) => {
+  const { uid } = requireUser(req);
+  const op = (await H.operator(uid).get()).data();
+  if (!op) throw new HttpsError("failed-precondition", "Set up your car hire operator profile first.");
+  const car = cleanHireCar(req.data);
+  if (!car.make || !car.model) throw new HttpsError("invalid-argument", "Enter the make and model first.");
+  const tpl = hireTemplate(car), facts = hireFacts(car);
+  const { adQuota, adQuotaReturn } = await import("../adgen");
+  if (!(await adQuota(`hire_${uid}`, 30))) return { description: tpl, source: "TEMPLATE", note: "You've used the writing assistant 30 times today, so here's a factual description from your details." };
+  try {
+    const r = await (await import("../aiwriter")).writeChecked({ feature: "hire", parts: [], prompt: hirePrompt(car), budgetMs: 40_000,
+      check: (j) => (String(j?.description ?? "").trim() ? untrue(j.description, facts) : ["The description is empty."]) });
+    const t = trustedText(r.answer.description, facts, tpl, 1000);
+    return { description: t.text, source: t.source, note: t.source === "AI" ? null : "The assistant's text included something not in your details, so a factual version is shown." };
+  } catch (e) {
+    logger.info("hire ai", String((e as Error)?.message ?? e).slice(0, 160)); await adQuotaReturn(`hire_${uid}`);
+    return { description: tpl, source: "TEMPLATE", note: "The writing assistant isn't available right now, so here's a factual description from your details." };
+  }
 });
 
 export const hire_vehicleSubmit = onCall(async (req) => {

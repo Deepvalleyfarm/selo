@@ -6,6 +6,7 @@
  *   Cloudinary        – stable hosting of sources and results (via studio/providers)
  * Model names are params so a provider's model change needs no code.
  */
+import { fit, keepTrue } from "../truth";
 import { defineString } from "firebase-functions/params";
 import { RUNWAY_API_KEY } from "../studio/providers";
 import type { Brief } from "./core";
@@ -57,14 +58,18 @@ Reply with JSON only: {"product": short product name, "category": one word, "hea
 "lifestyleScenes": 2 short settings where a customer would use it (e.g. "family dinner table at home"),
 "suggestedEffects": up to 3 of [flames, embers, smoke, steam, sizzle, ingredients, splash, droplets, ice, bokeh, light_leaks, lens_flare, god_rays, neon, confetti, petals, leaves, glitter, rain],
 "suggestedCamera": one of [dolly_in, dolly_out, push_in, arc_left, arc_right, orbit, crane_up, crane_down, float, handheld],
-"hashtags": 4 hashtags without #}`;
+"hashtags": 4 hashtags without #}
+Never invent prices, discounts, free items, brands, materials, warranties, stock levels or health claims: use only the title, notes and what the image plainly shows.`;
   const parts: any[] = [{ text: prompt }];
   if (image) parts.unshift({ inlineData: { mimeType: image.type.startsWith("image/") ? image.type : "image/jpeg", data: image.data.toString("base64") } });
   const r = await generate({ contents: [{ role: "user", parts }], config: { temperature: 0.7 } as any }, { budgetMs: BACKGROUND_BUDGET_MS });
   const j = parseJson((r as any).text ?? "");
-  const s = (x: unknown, n: number) => (typeof x === "string" ? x.trim().slice(0, n) : undefined);
-  return { product: s(j.product, 60), category: s(j.category, 30), headline: s(j.headline, 40), subheadline: s(j.subheadline, 60), cta: s(j.cta, 40),
-    voiceover: s(j.voiceover, 240), posterHasText: j.posterHasText === true,
+  const s = (x: unknown, n: number) => (typeof x === "string" ? fit(x, n) : undefined);
+  // Words shown or spoken in the ad: a claim the listing doesn't make is left out.
+  const facts = { said: `${context.title ?? ""} . ${context.category ?? ""} . ${context.description ?? ""}` };
+  const t = (x: unknown, n: number) => { const k = typeof x === "string" ? fit(keepTrue(x, facts), n) : ""; return k || undefined; };
+  return { product: s(j.product, 60), category: s(j.category, 30), headline: t(j.headline, 40), subheadline: t(j.subheadline, 60), cta: t(j.cta, 40),
+    voiceover: t(j.voiceover, 240), posterHasText: j.posterHasText === true,
     lifestyleScenes: Array.isArray(j.lifestyleScenes) ? j.lifestyleScenes.map((x: unknown) => s(x, 80)).filter(Boolean).slice(0, 2) as string[] : [],
     suggestedEffects: Array.isArray(j.suggestedEffects) ? j.suggestedEffects.filter((x: unknown) => typeof x === "string").slice(0, 3) : [],
     suggestedCamera: s(j.suggestedCamera, 20), hashtags: Array.isArray(j.hashtags) ? j.hashtags.map((x: unknown) => s(x, 30)).filter(Boolean).slice(0, 6) as string[] : [] };

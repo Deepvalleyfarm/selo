@@ -144,24 +144,25 @@ object SeloAiDirector {
                      val headline: String? = null, val description: String? = null, val details: String? = null, val cta: String? = null,
                      val textColour: String? = null, val anim: String? = null)
 
-    /** Promo templates (buy-one-get-one, day deal, combo + drinks, menu board). Unbranded; also served by motion_localDesign. */
+    /** Promo templates (buy-one-get-one, day deal, menu board). Unbranded; also served by motion_localDesign.
+     *  Only the deal templates name a deal, and the studio warns if the listing doesn't have it ([AdTruth]). */
     private val PROMO = listOf(
         Style("bogo_black_friday", "Black Friday · BOGO", "spotlight", "#2B2B2E", "#0B0B0C", listOf("god_rays", "sparkle"), listOf("push_in", "dolly_in", "arc_left"), "flash", "cinematic", "poster", "condensed", "#FACC15",
-            headline = "Buy one, get one free", details = "Black Friday · App-only deal · T&Cs apply", cta = "Order now", anim = "pop"),
+            headline = "Buy one, get one free", details = "Black Friday", cta = "Order now", anim = "pop"),
         Style("day_bogo", "Day deal · Buy 1 Get 1", "spotlight", "#141414", "#000000", listOf("embers"), listOf("dolly_in", "float"), "dip", "moody", "poster", "condensed", "#FFFFFF",
-            headline = "Buy 1 Get 1 Free", details = "Today only · Limited to 1 per customer", cta = "Order now"),
-        Style("saving_spree", "Saving spree combo", "poster", "#B3121F", "#1A0505", listOf("sparkle", "confetti"), listOf("push_in", "float", "arc_right"), "flash", "vivid", "promo", "bold", "#FFFFFF",
-            headline = "Time for your saving spree", details = "+ 2 free drinks · while stocks last", cta = "Order now", anim = "pop"),
-        Style("combo_sunset", "Combo & drinks", "gradient", "#6D28D9", "#F97316", listOf("bubbles", "sparkle"), listOf("float", "dolly_in"), "zoom", "vivid", "poster", "rounded", "#FACC15",
-            headline = "Combo deal", description = "& 2 cold drinks", details = "Combo deal · while stocks last", cta = "Order now", anim = "pop"),
+            headline = "Buy 1 Get 1 Free", details = "Order on SeloNaChipa", cta = "Order now"),
+        Style("saving_spree", "Bold deal poster", "poster", "#B3121F", "#1A0505", listOf("sparkle", "confetti"), listOf("push_in", "float", "arc_right"), "flash", "vivid", "promo", "bold", "#FFFFFF",
+            details = "Order on SeloNaChipa", cta = "Order now", anim = "pop"),
+        Style("combo_sunset", "Sunset poster", "gradient", "#6D28D9", "#F97316", listOf("bubbles", "sparkle"), listOf("float", "dolly_in"), "zoom", "vivid", "poster", "rounded", "#FACC15",
+            details = "Order on SeloNaChipa", cta = "Order now", anim = "pop"),
         Style("menu_board", "Menu board", "studio", "#FFF7ED", "#FDE68A", listOf("light_leaks"), listOf("dolly_in", "pan_left", "pan_right", "push_in"), "slide_left", "bright", "split", "bold", "#B3121F",
             headline = "What's your favourite?", description = "Tell us in the comments", details = "", cta = "Order now", textColour = "#111827", anim = "slide"))
     /** Building & hardware: size/price-list poster and a "new stock · limited offer" product hero. Unbranded; also served by motion_localDesign. */
     private val HARDWARE = listOf(
         Style("price_list", "Price list · Sizes", "gradient", "#1E3A8A", "#0B1B45", listOf("god_rays"), listOf("push_in", "pan_left", "pan_right", "dolly_in"), "slide_up", "vivid", "poster", "condensed", "#FFFFFF",
-            description = "Strong & durable for stronger builds", details = "All sizes in stock · Transport & installation available", cta = "Order now", anim = "slide"),
-        Style("new_stock_offer", "New stock · Limited offer", "studio", "#F1F5F9", "#94A3B8", listOf("light_leaks"), listOf("dolly_in", "orbit", "crane_down"), "wipe", "natural", "lower_third", "bold", "#B3121F",
-            description = "New stock · Limited offer", details = "Durable · Transport & installation available", cta = "Buy now", textColour = "#FFFFFF"))
+            details = "Ask us about sizes and delivery", cta = "Order now", anim = "slide"),
+        Style("new_stock_offer", "Product hero", "studio", "#F1F5F9", "#94A3B8", listOf("light_leaks"), listOf("dolly_in", "orbit", "crane_down"), "wipe", "natural", "lower_third", "bold", "#B3121F",
+            details = "Ask us about delivery", cta = "Buy now", textColour = "#FFFFFF"))
 
     private val FOOD = listOf(
         Style("fiery", "Fiery & crispy", "poster", "#B3121F", "#2A0606", listOf("flames", "embers"), listOf("push_in", "arc_left", "dolly_in"), "flash", "vivid", "poster", "bold", "#FACC15"),
@@ -215,14 +216,14 @@ object SeloAiDirector {
         Style("fx_mens", "Men's collection", "gradient", "#1F2937", "#0B1220", listOf("lens_flare"), listOf("pan_left", "dolly_in"), "wipe", "moody", "split", "condensed", "#60A5FA", details = "Men's collection"),
         Style("fx_womens", "Women's collection", "gradient", "#FCE7F3", "#F5D0FE", listOf("petals", "bokeh"), listOf("float", "arc_left"), "fade", "warm", "minimal", "script", "#BE185D", textColour = "#3B0A2A", details = "Women's collection"),
         Style("fx_kids", "Children's catalogue", "party", "#38BDF8", "#A78BFA", listOf("confetti", "bubbles"), listOf("float", "spin"), "circle", "bright", "poster", "rounded", "#FACC15", details = "For little ones"),
-        Style("fx_baby", "Baby clothing collection", "gradient", "#E0F2FE", "#FCE7F3", listOf("bubbles", "sparkle"), listOf("float", "dolly_in"), "fade", "bright", "minimal", "rounded", "#0EA5E9", textColour = "#0F172A", details = "Soft & gentle"),
+        Style("fx_baby", "Baby clothing collection", "gradient", "#E0F2FE", "#FCE7F3", listOf("bubbles", "sparkle"), listOf("float", "dolly_in"), "fade", "bright", "minimal", "rounded", "#0EA5E9", textColour = "#0F172A", details = "For little ones"),
         Style("fx_sneakers", "Sneakers & footwear showcase", "neon_night", "#0F172A", "#020617", listOf("neon", "lens_flare"), listOf("orbit", "push_in"), "glitch", "cinematic", "split", "condensed", "#22D3EE"),
         Style("fx_office", "Formal & office wear", "marble", "#F5F5F4", "#D6D3D1", listOf("light_leaks"), listOf("dolly_in", "pan_right"), "wipe", "natural", "lower_third", "elegant", "#1E3A8A", textColour = "#111827", details = "Office ready"),
         Style("fx_street", "Casual & streetwear", "neon_night", "#18181B", "#3F3F46", listOf("bokeh", "lens_flare"), listOf("handheld", "arc_right"), "glitch", "moody", "split", "condensed", "#FACC15"),
         Style("fx_active", "Sportswear & activewear", "gradient", "#16A34A", "#052E16", listOf("splash", "lens_flare"), listOf("push_in", "arc_left"), "whip", "vivid", "poster", "bold", "#FACC15", details = "Move freely"),
-        Style("fx_african", "Traditional & African fashion", "golden", "#B45309", "#451A03", listOf("god_rays", "bokeh"), listOf("dolly_out", "pan_right"), "fade", "warm", "poster", "bold", "#FACC15", details = "Proudly African"),
+        Style("fx_african", "Traditional & African fashion", "golden", "#B45309", "#451A03", listOf("god_rays", "bokeh"), listOf("dolly_out", "pan_right"), "fade", "warm", "poster", "bold", "#FACC15", details = "African style"),
         Style("fx_occasion", "Wedding & special occasion", "spotlight", "#FFF7ED", "#FDE68A", listOf("sparkle", "petals"), listOf("crane_down", "orbit"), "dip", "bright", "minimal", "script", "#B45309", textColour = "#3F2A0A", details = "For your special day"),
-        Style("fx_seasonal", "Seasonal promotion", "sunburst", "#F97316", "#B91C1C", listOf("leaves", "sparkle"), listOf("float", "push_in"), "zoom", "vivid", "promo", "bold", "#FFFFFF", details = "New season · New styles"),
+        Style("fx_seasonal", "Seasonal promotion", "sunburst", "#F97316", "#B91C1C", listOf("leaves", "sparkle"), listOf("float", "push_in"), "zoom", "vivid", "promo", "bold", "#FFFFFF", details = "This season"),
         Style("fx_sale", "Fashion sale & discount", "poster", "#E11D48", "#4C0519", listOf("confetti", "sparkle"), listOf("push_in", "float"), "flash", "vivid", "promo", "bold", "#FACC15", headline = "Fashion sale", cta = "Shop now", anim = "pop"),
         Style("fx_sets", "Matching outfits & sets", "studio", "#F1F5F9", "#CBD5E1", listOf("light_leaks"), listOf("pan_left", "pan_right"), "slide_left", "natural", "split", "bold", "#7C3AED", textColour = "#111827", details = "Complete the look"))
     private val FASHION_RX = Regex("fashion|cloth|dress|skirt|blouse|shirt|t-shirt|tee\\b|top\\b|trouser|pants|jeans|denim|shorts|jacket|coat|hoodie|sweater|suit\\b|tracksuit|legging|lingerie|underwear|pyjama|swimwear|uniform|chitenge|kitenge|sneaker|shoe|sandal|slipper|boot|heels|loafer|handbag|backpack|wallet|belt|\\bcap\\b|\\bhat\\b|sunglasses|watch|jewel|necklace|earring|scarf|socks|romper|onesie|baby wear")
@@ -345,5 +346,28 @@ object SeloAiDirector {
     private fun oldPrice(priceK: String, offerPct: Double): String {
         val v = priceK.filter { it.isDigit() || it == '.' }.toDoubleOrNull() ?: return ""
         return "K%,.0f".format(v / (1 - offerPct / 100))
+    }
+}
+
+/** Checks an advert's words against the listing: a deal, price cut or promise buyers can hold the seller to must be real. */
+object AdTruth {
+    private class Claim(val rx: Regex, val backed: Regex)
+    private fun rx(p: String) = Regex(p, RegexOption.IGNORE_CASE)
+    private val CLAIMS = listOf(
+        Claim(rx("\\b(buy (one|1)[ ,]+get (one|1)( free)?|bogo|2 for 1)\\b"), rx("buy (one|1)|bogo|2 for 1")),
+        Claim(rx("\\bblack friday\\b"), rx("black friday")),
+        Claim(rx("\\b(free (delivery|shipping|installation|gift|drinks?|samples?)|same[- ]day delivery)\\b"), rx("free|same[- ]day")),
+        Claim(rx("\\b((fashion |big |on )sale|half[- ]price|clearance|\\d{1,2} ?% off|limited offer|today only)\\b"), rx("sale|half[- ]price|clearance|% ?off|limited|today only|offer")),
+        Claim(rx("\\b(warranty|guarantee[ds]?|genuine|authentic|certified)\\b"), rx("warranty|guarantee|genuine|authentic|original|certified")),
+        Claim(rx("\\bwhile stocks? lasts?\\b"), rx("stocks? lasts?")))
+
+    /** The words in the ad that the listing doesn't back up. [discounted]: the listing itself has a lower price now. */
+    fun unbacked(t: AdText, listing: String, discounted: Boolean): List<String> {
+        val ad = listOf(t.headline, t.description, t.details, t.tag).joinToString(" . ")
+        val said = listing + if (discounted) " sale % off offer" else ""
+        val out = CLAIMS.mapNotNull { c -> c.rx.find(ad)?.value?.takeIf { !c.backed.containsMatchIn(said) } }.toMutableList()
+        if (!discounted && t.showPrice && t.oldPrice.isNotBlank()) out += "Was ${t.oldPrice}"
+        if (!discounted && t.offer.any { it.isDigit() } && !said.contains(t.offer.filter { it.isDigit() } + "%")) out += t.offer
+        return out.distinct()
     }
 }

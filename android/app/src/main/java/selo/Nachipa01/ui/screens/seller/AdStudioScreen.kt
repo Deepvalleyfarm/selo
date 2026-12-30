@@ -330,6 +330,16 @@ internal fun AdStudioScreen(listingId: String, onBack: () -> Unit, loadPhoto: su
                 }
             }
             note?.let { Text(it, color = Selo.Mute, fontSize = 12.sp) }
+            // A template can say "Buy one get one free": buyers would expect it, so it must be true.
+            listing?.let { l ->
+                val cut = l.offerPriceNgwee < l.priceNgwee
+                val claims = remember(d.text, l) { AdTruth.unbacked(d.text, "${l.title} ${l.description}", cut) }
+                if (claims.isNotEmpty()) {
+                    NoteBox("Your ad says ${claims.joinToString(" and ") { "“$it”" }}, but your listing doesn't. Keep it only if buyers will really get it.", Tone.WARN)
+                    OutlineButton("Use my listing's own words") { update(0.2f) { val own = l.directed(1, text.brand, autoFamily).text
+                        copy(text = text.copy(headline = SeloAiDirector.headline(l.title, l.category), description = SeloAiDirector.shortDescription(l.description, l.title), details = l.locationLabel.take(60), tag = "", price = own.price, oldPrice = own.oldPrice, offer = own.offer)) } }
+                }
+            }
             exportProgress?.let { p ->
                 Text("Selo AI is making your video… ${(p * 100).toInt()}%", fontWeight = FontWeight.SemiBold); LinearProgressIndicator({ p }, Modifier.fillMaxWidth(), color = Selo.Red)
             } ?: PrimaryButton("Create video (%.0f s)".format(live.totalSeconds), enabled = photos.pending == 0, whyDisabled = "Your photos are still loading.") {
@@ -351,7 +361,9 @@ internal fun AdStudioScreen(listingId: String, onBack: () -> Unit, loadPhoto: su
 private fun selo.Nachipa01.data.model.Listing?.directed(sources: Int, brand: String, family: SeloAiDirector.Family): AdDesign {
     val l = this
     val priceK = l?.let { Fees.formatK(it.offerPriceNgwee).replace(" ", "") } ?: ""
-    return SeloAiDirector.design(l?.category ?: "", l?.title ?: "", l?.description ?: "", priceK, l?.discountPct ?: 0.0, brand, sources, l?.locationLabel ?: "", family = family)
+    val d = SeloAiDirector.design(l?.category ?: "", l?.title ?: "", l?.description ?: "", priceK, l?.discountPct ?: 0.0, brand, sources, l?.locationLabel ?: "", family = family)
+    // The "was" price is the listing's real one, not worked back from a percentage; a fixed amount off shows it too.
+    return if (l != null && l.offerPriceNgwee < l.priceNgwee) d.copy(text = d.text.copy(oldPrice = Fees.formatK(l.priceNgwee).replace(" ", ""))) else d.copy(text = d.text.copy(oldPrice = "", offer = ""))
 }
 
 /* ---------------------------------------------------------------- preview */

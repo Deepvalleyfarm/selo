@@ -288,25 +288,31 @@ export const re_aiDescribe = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY],
   const l = (await R.listing(id).get()).data();
   if (!l || l.sellerUid !== uid) throw new HttpsError("not-found", "Listing not found.");
   const tpl = templateDescription({ purpose: l.purpose, category: l.category, specs: l.specs ?? {}, town: l.town, suburb: l.suburb, facilities: l.facilities ?? [] });
-  const nums: (number | string)[] = [l.priceMinor / 100, ...Object.values(l.specs ?? {}).flatMap((v: any) => (v && typeof v === "object" ? [v.value, v.m2] : [v])).filter((v) => typeof v === "number"),
-    ...(String(l.specs?.dimensions ?? "").match(/\d+(\.\d+)?/g) ?? []), l.rent?.depositMinor ? l.rent.depositMinor / 100 : null, l.rent?.minMonths ?? null].filter((x) => x != null) as (number | string)[];
   const missing = SPEC_FIELDS[l.category as Category].filter((f) => !f.required && (l.specs?.[f.key] === undefined)).slice(0, 6).map((f) => f.label);
+  const { propertyFacts, trustedText } = await import("../describe");
+  const { fit, untrue } = await import("../truth");
+  const facts = propertyFacts(l);
   let ai: any = null, note: string | null = null;
-  try {
-    const { adQuota } = await import("../adgen");
-    if (!(await adQuota(`re_${uid}`, 30))) throw new Error("quota");
-    const r = await (await import("../gemini")).generate({ config: { responseMimeType: "application/json", temperature: 0.4 }, contents: [{ role: "user", parts: [{ text:
-      `You write honest property listings for SeloNaChipa. Use ONLY these facts (JSON): ${JSON.stringify({ purpose: l.purpose, category: l.category, specs: l.specs, facilities: l.facilities, town: l.town, suburb: l.suburb, rent: l.rent ? { period: l.rent.period, furnishing: l.rent.furnishing } : null })}.
-Never invent features, sizes, distances, title status, approvals, valuations or returns. Don't say verified, guaranteed, certified or "best investment". Plain English.
-Return JSON only: {"headline": "max 60 chars", "description": "70-130 words", "tags": ["3-6 short tags"], "translationNote": ""}` }] }] });
-    ai = JSON.parse(r.text ?? "{}");
-  } catch (e) { note = "The writing assistant isn't available right now, so here's a factual description from your details."; logger.info("re ai", String((e as Error)?.message ?? e).slice(0, 120)); }
-  const headline = text(ai?.headline || l.title || `${CATEGORY_LABEL[l.category as Category]} in ${l.town ?? ""}`, 60);
-  const description = text(ai?.description || tpl, 1500);
-  const probs = honestyProblems(`${headline}\n${description}`, nums);
-  const useTpl = probs.length > 0;
-  return { headline: useTpl ? text(l.title || headline, 60) : headline, description: useTpl ? tpl : description, tags: (Array.isArray(ai?.tags) && !useTpl ? ai.tags : [CATEGORY_LABEL[l.category as Category], l.town].filter(Boolean)).slice(0, 6).map((t: unknown) => text(t, 30)),
-    source: ai && !useTpl ? "AI" : "TEMPLATE", rejected: probs, note: useTpl && ai ? "The assistant's text included something not in your listing, so a factual version is shown." : note,
+  const { adQuota, adQuotaReturn } = await import("../adgen");
+  const allowed = await adQuota(`re_${uid}`, 30);
+  if (!allowed) note = "You've used the writing assistant 30 times today, so here's a factual description from your details. It's back tomorrow.";
+  else try {
+    ai = (await (await import("../aiwriter")).writeChecked({ feature: "property", parts: [], budgetMs: 45_000, prompt:
+      `You write honest property listings for SeloNaChipa. Use ONLY these facts from the seller (JSON): ${JSON.stringify({ title: l.title, purpose: l.purpose === "SALE" ? "for sale" : "to rent", category: l.category, specs: l.specs, facilities: l.facilities, town: l.town, suburb: l.suburb, rent: l.rent ? { period: l.rent.period, furnishing: l.rent.furnishing } : null })}.
+Lead with the type of property and where it is, then its size and rooms, then its facilities, then who it suits.
+Never invent rooms, sizes, facilities, finishes, distances, nearby places, road or services, title status, approvals, valuations or returns. If something isn't in the facts, leave it out. Don't say verified, guaranteed, certified or "best investment". Don't write the price. Plain English.
+Return JSON only: {"headline": "max 60 chars", "description": "70-130 words (shorter if there are few facts)", "tags": ["3-6 short tags"]}`,
+      check: (j) => [...(String(j?.description ?? "").trim() ? [] : ["The description is empty."]), ...untrue(`${j?.headline}\n${j?.description}`, facts), ...honestyProblems(`${j?.headline}\n${j?.description}`, [...(facts.numbers ?? []), ...(facts.said.match(/\d[\d,.]*\d|\d/g) ?? [])])] })).answer;
+  } catch (e) { await adQuotaReturn(`re_${uid}`); note = "The writing assistant isn't available right now, so here's a factual description from your details."; logger.info("re ai", String((e as Error)?.message ?? e).slice(0, 120)); }
+  const nums = [...(facts.numbers ?? []), ...(facts.said.match(/\d[\d,.]*\d|\d/g) ?? [])];
+  const written = trustedText(ai?.description, facts, tpl, 1500);
+  const useTpl = !ai || written.source === "TEMPLATE" || honestyProblems(written.text, nums).length > 0;
+  const plainTitle = fit(l.title || `${CATEGORY_LABEL[l.category as Category]} in ${l.town ?? ""}`, 60);
+  const aiHead = fit(ai?.headline, 60);
+  const headOk = !useTpl && aiHead.length > 4 && !untrue(aiHead, facts).length && !honestyProblems(aiHead, nums).length;
+  return { headline: headOk ? aiHead : plainTitle, description: useTpl ? tpl : written.text,
+    tags: (Array.isArray(ai?.tags) && !useTpl ? ai.tags.map((t: unknown) => fit(t, 30)).filter((t: string) => t && !untrue(t, facts).length) : [CATEGORY_LABEL[l.category as Category], l.town].filter(Boolean)).slice(0, 6),
+    source: useTpl ? "TEMPLATE" : "AI", rejected: written.removed, note: useTpl && ai ? "The assistant's text included something not in your listing, so a factual version is shown." : note,
     missing, reminder: "Review and edit before you approve it. Only you can approve the description." };
 });
 

@@ -13,6 +13,8 @@ import { onCall } from "../activity";
 import { GEMINI_API_KEY, SMS_SECRETS, db } from "../config";
 import { CLOUDINARY_URL, cloudinaryCreds, cloudinaryUpload } from "../studio/providers";
 import { layerText } from "../adgen";
+import { carFacts, trustedText } from "../describe";
+import { fit, imageMime, imagePart, keepTrue, untrue } from "../truth";
 import { notify, requireUser } from "../util";
 import {
   BODY_TYPES, CONDITIONS, CUSTOMS, DRIVETRAINS, FITNESS, FUELS, INSURANCE, MAKES, MAX_PHOTOS, PHOTO_SLOTS, REG_STATUSES, SERVICE_KINDS, SERVICE_LABEL, STEERING, TRANSMISSIONS,
@@ -252,13 +254,13 @@ async function cloudinaryEnhanced(id: string, originals: { path: string; slot: s
   for (const o of originals) {
     const [buf] = await bucket.file(o.path).download();
     const publicId = `selo/vehicles/${id}/${o.slot}`;
-    await cloudinaryUpload(`data:image/jpeg;base64,${buf.toString("base64")}`, { publicId, resourceType: "image", overwrite: true });
+    await cloudinaryUpload(`data:${imageMime(buf)};base64,${buf.toString("base64")}`, { publicId, resourceType: "image", overwrite: true });
     // Light and colour only (no generative fill, no object removal): exposure, colour balance, sharpness.
     enhanced.push({ slot: o.slot, publicId, url: `https://res.cloudinary.com/${creds.cloud}/image/upload/e_improve:outdoor:60/e_auto_color/e_sharpen:60/q_auto,f_jpg,w_1600/${publicId}` });
   }
   const cover = enhanced[0];
   const layout = (w: number, h: number) => cover ? `https://res.cloudinary.com/${creds.cloud}/image/upload/e_improve:outdoor:60/e_auto_color/w_${w},h_${h},c_pad,b_rgb:15151F,q_auto,f_jpg/` +
-    `l_text:Arial_${Math.round(w / 20)}_bold:${layerText(headline)},co_rgb:FFFFFF,w_${w - 80},c_fit/fl_layer_apply,g_south_west,x_40,y_${Math.round(h * 0.09)}/` +
+    `l_text:Arial_${Math.round(w / 20)}_bold:${layerText(headline)},co_rgb:FFFFFF,w_${w - 80},c_fit/fl_layer_apply,g_south_west,x_40,y_${Math.round(h * 0.09) + Math.round((w / 17) * 1.7)}/` +
     `l_text:Arial_${Math.round(w / 17)}_bold:${layerText(priceText)},co_rgb:FFFFFF,b_rgb:C8102E/fl_layer_apply,g_south_east,x_40,y_${Math.round(h * 0.09)}/` +
     (offer ? `l_text:Arial_${Math.round(w / 26)}_bold:${layerText(offer)},co_rgb:FFFFFF,b_rgb:C8102E/fl_layer_apply,g_north_east,x_30,y_30/` : "") +
     `l_text:Arial_${Math.round(w / 34)}_bold:${layerText("AI-ENHANCED")},co_rgb:FFFFFF,b_rgb:7C3AED/fl_layer_apply,g_north_west,x_30,y_30/${cover.publicId}` : null;
@@ -285,23 +287,27 @@ export const auto_generateAd = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY
   const cfg = await autoConfig();
   const disc = discountOf(v.originalMinor, v.priceMinor, countryCfg(cfg, v.countryCode).maxDiscountPct);
 
+  const facts = carFacts(v.specs, { place, priceMinor: v.priceMinor, originalMinor: disc.show ? v.originalMinor : null });
+  const wrong = (t: string) => [...new Set([...untrue(t, facts), ...honestyProblems(t, v.specs, v.priceMinor, disc.show ? v.originalMinor : null)])];
   let ai: any = null, aiNote: string | null = null;
   try {
     const bucket = getStorage().bucket();
     const bufs = await Promise.all(originals.map((o) => bucket.file(o.path).download().then(([b]) => b)));
-    const r = await (await import("../gemini")).generate({ config: { responseMimeType: "application/json", temperature: 0.4 },
-      contents: [{ role: "user", parts: [...bufs.map((b) => ({ inlineData: { mimeType: "image/jpeg", data: b.toString("base64") } })), { text: AD_PROMPT(v.specs, place, v.dealerVerified === true) }] }] });
-    ai = JSON.parse(r.text ?? "{}");
+    ai = (await (await import("../aiwriter")).writeChecked({ feature: "car_ad", parts: bufs.map(imagePart), budgetMs: 60_000, prompt: AD_PROMPT(v.specs, place, v.dealerVerified === true),
+      check: (j) => [...["headline", "description", "whatsapp", "facebook", "story"].filter((k) => !String(j?.[k] ?? "").trim()).map((k) => `"${k}" is empty.`), ...wrong([j?.headline, j?.description, j?.whatsapp, j?.facebook, j?.story].join("\n"))] })).answer;
   } catch (e) { aiNote = "The AI writer isn't available right now, so we've written a factual advert from your specifications."; logger.warn("auto ad text", String((e as Error)?.message ?? e).slice(0, 200)); }
 
-  const headline = text(ai?.headline || tpl.headline, 60);
-  const description = text(ai?.description || tpl.description, 900);
-  const social = { whatsapp: text(ai?.whatsapp, 180), facebook: text(ai?.facebook, 500), story: text(ai?.story, 90) };
+  // One wrong sentence is left out rather than losing the whole advert; too little left means the factual version.
+  const plainSocial = { whatsapp: fit(`${tpl.headline} · ${money(v.priceMinor, v.currency)} · ${v.town ?? ""}. Pay safely with Selo Escrow on SeloNaChipa.`, 180), facebook: tpl.description, story: tpl.headline };
+  const said = (t: unknown, max: number, plain: string, min = 12) => { const k = fit(keepTrue(typeof t === "string" ? t.trim() : "", facts), max, true); return k.length >= min && !wrong(k).length ? k : plain; };
+  const headline = said(ai?.headline, 60, tpl.headline);
+  const description = trustedText(ai?.description, facts, tpl.description, 900).text;
+  const social = { whatsapp: said(ai?.whatsapp, 180, plainSocial.whatsapp), facebook: said(ai?.facebook, 500, plainSocial.facebook), story: said(ai?.story, 90, plainSocial.story) };
   const textProblems = honestyProblems([headline, description, social.whatsapp, social.facebook, social.story].join("\n"), v.specs, v.priceMinor, disc.show ? v.originalMinor : null);
   // If the AI's text breaks a rule, fall back to the factual template rather than publish a claim we can't back.
-  const useTpl = textProblems.length > 0;
+  const useTpl = textProblems.length > 0 || description === tpl.description;
   const finalDesc = useTpl ? tpl.description : description;
-  const finalSocial = useTpl ? { whatsapp: `${tpl.headline} · ${money(v.priceMinor, v.currency)} · ${v.town ?? ""}. Pay safely with Selo Escrow on SeloNaChipa.`.slice(0, 180), facebook: tpl.description, story: tpl.headline } : social;
+  const finalSocial = useTpl ? plainSocial : social;
   const photoCheck = ai?.photoCheck && typeof ai.photoCheck === "object" ? { makeModelMatch: ai.photoCheck.makeModelMatch !== false, colourMatch: ai.photoCheck.colourMatch !== false, note: text(ai.photoCheck.note, 200) } : null;
   let img: Awaited<ReturnType<typeof cloudinaryEnhanced>> = { enhanced: [], creatives: null, note: null };
   try { img = await cloudinaryEnhanced(id, originals, headline, money(v.priceMinor, v.currency), disc.show ? `${disc.pct}% OFF` : null); }
