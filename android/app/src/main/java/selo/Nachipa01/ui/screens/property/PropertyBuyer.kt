@@ -340,6 +340,13 @@ fun PropertyDetailScreen(id: String, onBack: () -> Unit, open: (String) -> Unit)
             PropertyImage(ph?.get("url")?.str(), Modifier.fillMaxSize().clickable(onClickLabel = "View full screen") { if (media.isNotEmpty()) openAt = p.coerceAtMost(media.lastIndex) }, ph?.get("label")?.str()) }
         openAt?.let { selo.Nachipa01.ui.components.MediaViewer(media, it, r["title"].str()) { openAt = null } }
         r["media"].mp()["video"].mp().takeIf { it.isNotEmpty() }?.let { v -> OutlineButton("▶ ${v["label"].str()}") { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(v["url"].str()), "video/*")) } } }
+        // The seller's Selo AI Studio ad: apart from the genuine photos, with the server's label saying what it is.
+        r["media"].mp()["promo"].mp()["url"]?.str()?.takeIf { it.isNotBlank() }?.let { url ->
+            var playing by remember { mutableStateOf(false) }
+            val label = r["media"].mp()["promo"].mp()["label"].str().ifBlank { "Made with Selo AI Studio from the listing photos" }
+            OutlineButton("▶ Watch the seller's video ad", sub = label) { playing = true }
+            if (playing) selo.Nachipa01.ui.components.MediaViewer(listOf(selo.Nachipa01.ui.components.GalleryItem(url, isVideo = true, label = "Video ad")), 0, r["title"].str()) { playing = false }
+        }
         SeloCard {
             Text(priceLine(r), color = Selo.Red, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp)
             Text(r["title"].str(), fontWeight = FontWeight.Bold, fontSize = 17.sp)

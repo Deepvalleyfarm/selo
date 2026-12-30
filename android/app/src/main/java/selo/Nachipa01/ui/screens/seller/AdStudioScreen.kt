@@ -3,10 +3,7 @@ package selo.Nachipa01.ui.screens.seller
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
 import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -45,13 +43,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
-import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -70,18 +65,29 @@ import java.io.File
  */
 private const val PREVIEW_LONG_SIDE = 720
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
+    val ctx = LocalContext.current.applicationContext
+    val cutter = remember { StudioCutter(ctx) }
+    AdStudioScreen(listingId, onBack, { loadStudioPhoto(ctx, it) }, { cutter.cut(it) })
+}
+
+/** How the listing's own details are doing; photos are tracked separately in [StudioPhotos]. */
+private sealed interface Details { data object Loading : Details; data object Ready : Details; class Failed(val message: String) : Details }
+private const val DETAILS_TIMEOUT_MS = 25_000L
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AdStudioScreen(listingId: String, onBack: () -> Unit, loadPhoto: suspend (String) -> PhotoLoad, cutout: suspend (Bitmap) -> Bitmap?) {
     val app = LocalAppState.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf<String?>("Selo AI is preparing your studio…") }
+    var details by remember { mutableStateOf<Details>(Details.Loading) }
     var listing by remember { mutableStateOf<selo.Nachipa01.data.model.Listing?>(null) }
-    var photos by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var extraUris by remember { mutableStateOf<List<String>>(emptyList()) }
-    var assets by remember { mutableStateOf<AdAssets?>(null) }
     var design by remember { mutableStateOf<AdDesign?>(null) }
+    /** Selo AI's first design while the seller hasn't changed it: it may still be improved as photos and details arrive. */
+    var untouched by remember { mutableStateOf<AdDesign?>(null) }
     var restored by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var shotSel by remember { mutableIntStateOf(0) }
@@ -98,93 +104,125 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
     var property by remember { mutableStateOf<PropertyAdDirector.Property?>(null) }
     // Template family for ordinary listings: from the item, then the seller profile it's posted from; the seller can switch.
     var family by rememberSaveable { mutableStateOf<String?>(null) }
+    var autoFamily by remember { mutableStateOf(SeloAiDirector.Family.GENERAL) }
+    val photos = remember(listingId) { StudioPhotos(scope, loadPhoto, if (propertyId != null) null else cutout) }
+    var photoUrls by remember { mutableStateOf<List<String>>(emptyList()) }
+    val what = when { propertyId != null -> "property"; vehicleId != null -> "car"; else -> "product" }
     // Fashion templates the back office switched off (never all of them).
     var offTemplates by remember { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(family) { if (family == SeloAiDirector.Family.FASHION.name) runCatching { app.backend.fashionSettings() }.onSuccess { offTemplates = it.disabledTemplates } }
 
-    suspend fun rebuildAssets(bitmaps: List<Bitmap>) {
-        status = if (propertyId != null) "Selo AI is preparing your photos…" else "Selo AI is cutting out your product…"
-        val cuts = if (propertyId != null) bitmaps.map { null } else cutouts(ctx, bitmaps)   // property photos are never cut out
-        assets = withContext(Dispatchers.Default) { AdAssets(bitmaps, cuts) }
-        status = null
+    /** Shows the listing's photos and the seller's own, keeping every shot on its photo if the list changed. */
+    fun showPhotos(urls: List<String>, own: List<String>) {
+        val before = photos.slots.map { it.id }; val sameCount = photoUrls.size == urls.size
+        photoUrls = urls; extraUris = own
+        photos.show(urls, own)
+        val auto = design === untouched
+        design = design?.followPhotos(before, photos.slots.map { it.id }, sameCount)
+        if (auto) untouched = design
+    }
+    /** A server call that may fail or time out: null means "try again", never an endless wait. */
+    suspend fun <T : Any> ask(call: suspend () -> T?): T? = withTimeoutOrNull(DETAILS_TIMEOUT_MS) {
+        try { call() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { null }
     }
 
-    // Load the listing, its photos, the saved design (phone first, then the one stored with the listing), cut-outs.
-    // Any failure, or a load that takes over a minute, ends in a plain message with "Try again" (never an endless spinner).
+    // 1. The design saved on this phone opens straight away, with its photos from the phone's cache.
+    // 2. The listing's details are read; its photos load side by side (StudioPhotos) and the studio opens with the first one.
     var loadTry by remember { mutableIntStateOf(0) }
     LaunchedEffect(listingId, loadTry) {
-        status = "Selo AI is preparing your studio…"
-        val finished = runCatching { kotlinx.coroutines.withTimeoutOrNull(60_000) { run load@{
+        details = Details.Loading
+        var saved: AdDraft? = null
+        if (loadTry == 0) {
+            saved = withContext(Dispatchers.IO) { AdDraftStore.load(ctx, listingId) }
+            saved?.let { s ->
+                extraUris = s.extra
+                if (propertyId == null || s.design.text.isProperty) { design = s.design; restored = true }
+                s.photos?.let { showPhotos(it, s.extra) }
+            }
+        }
+        @Suppress("UNCHECKED_CAST")
+        fun urlsIn(m: Map<String, Any?>, key: String) = ((m["media"] as? Map<String, Any?>)?.get(key) as? List<Map<String, Any?>>).orEmpty()
+            // A photo the server lists without an address still counts as a photo that couldn't be opened.
+            .mapIndexed { i, p -> (p["url"] as? String)?.takeIf { it.isNotBlank() } ?: "$NO_ADDRESS$i" }
         if (propertyId != null) {
-            @Suppress("UNCHECKED_CAST") val pm = runCatching { app.backend.property("re_listing", mapOf("id" to propertyId)) as Map<String, Any?> }.getOrNull().orEmpty()
-            if (pm.isEmpty() || pm["owner"] != true) { status = "Couldn't open this property. Check your connection and try again."; return@load }
-            val p = PropertyAdDirector.fromListing(pm, ::adMoney).also { property = it }
-            val saved = AdDraftStore.load(ctx, listingId)
-            extraUris = saved?.second.orEmpty()
-            @Suppress("UNCHECKED_CAST") val shots = ((pm["media"] as? Map<String, Any?>)?.get("photos") as? List<Map<String, Any?>>).orEmpty()
-            val bitmaps = withContext(Dispatchers.IO) { shots.mapNotNull { it["url"] as? String }.take(5).mapNotNull { loadUrl(it) } + extraUris.mapNotNull { loadUri(ctx, Uri.parse(it)) } }
-            photos = bitmaps
-            if (bitmaps.isEmpty()) { status = "Add photos of your property to start."; return@load }
-            design = saved?.first?.takeIf { it.text.isProperty }?.also { restored = true } ?: PropertyAdDirector.design(p, bitmaps.size)
-            rebuildAssets(bitmaps); return@load
+            @Suppress("UNCHECKED_CAST") val pm = ask { app.backend.property("re_listing", mapOf("id" to propertyId)) as Map<String, Any?> }.orEmpty()
+            if (pm.isEmpty()) { details = Details.Failed("Couldn't open this property. Check your connection and try again."); return@LaunchedEffect }
+            if (pm["owner"] != true) { design = null; showPhotos(emptyList(), emptyList()); details = Details.Failed("Only the seller of this property can make an ad for it."); return@LaunchedEffect }
+            property = PropertyAdDirector.fromListing(pm, ::adMoney)
+            showPhotos(urlsIn(pm, "photos").take(5), extraUris)
+        } else if (vehicleId != null) {
+            @Suppress("UNCHECKED_CAST") val vm = ask { app.backend.auto("auto_vehicle", mapOf("id" to vehicleId)) as Map<String, Any?> }.orEmpty()
+            if (vm.isEmpty()) { details = Details.Failed("Couldn't open this car. Check your connection and try again."); return@LaunchedEffect }
+            car = CarAdDirector.fromVehicle(vm, ::adMoney)
+            showPhotos(urlsIn(vm, "originals").take(5), extraUris)
+        } else {
+            // Extras that only refine the first design never hold up the studio.
+            if (loadTry == 0) launch {
+                val profile = ask { app.backend.auto("seller_profiles")["active"] as? String } ?: return@launch
+                androidx.compose.runtime.snapshotFlow { listing }.first { it != null }.let { l ->
+                    val f = SeloAiDirector.familyOf(l?.category ?: "", l?.title ?: "", profile)
+                    if (family == autoFamily.name) family = f.name
+                    autoFamily = f
+                }
+            }
+            if (loadTry == 0 && saved == null) launch {
+                val j = ask { app.backend.motion("motion_localDesign", mapOf("listingId" to listingId))["design"] as? String } ?: return@launch
+                val theirs = runCatching { AdDesign.fromJson(JSONObject(j)) }.getOrNull() ?: return@launch
+                if (design === untouched && extraUris.isEmpty()) { design = theirs; untouched = null; restored = true }
+            }
+            val l = ask { app.backend.listing(listingId) }
+            if (l == null) { details = Details.Failed("Couldn't open this listing. Check your connection and try again."); return@LaunchedEffect }
+            listing = l
+            val f = SeloAiDirector.familyOf(l.category, l.title, null)
+            autoFamily = f; if (family == null) family = f.name
+            showPhotos(l.photoUrls.ifEmpty { listOfNotNull(l.thumbUrl) }.filter { it.isNotBlank() }.take(6), extraUris)
         }
-        if (vehicleId != null) {
-            val v = runCatching { app.backend.auto("auto_vehicle", mapOf("id" to vehicleId)) as? Map<*, *> }.getOrNull()
-            @Suppress("UNCHECKED_CAST") val vm = (v as? Map<String, Any?>).orEmpty()
-            if (vm.isEmpty()) { status = "Couldn't open this car. Check your connection and try again."; return@load }
-            val c = CarAdDirector.fromVehicle(vm, ::adMoney).also { car = it }
-            val saved = AdDraftStore.load(ctx, listingId)
-            extraUris = saved?.second.orEmpty()
-            @Suppress("UNCHECKED_CAST") val originals = ((vm["media"] as? Map<String, Any?>)?.get("originals") as? List<Map<String, Any?>>).orEmpty()
-            val urls = originals.mapNotNull { it["url"] as? String }
-            val bitmaps = withContext(Dispatchers.IO) { urls.take(5).mapNotNull { loadUrl(it) } + extraUris.mapNotNull { loadUri(ctx, Uri.parse(it)) } }
-            photos = bitmaps
-            if (bitmaps.isEmpty()) { status = "Add a photo of your car to start."; return@load }
-            design = saved?.first?.also { restored = true } ?: CarAdDirector.design(c, bitmaps.size)
-            rebuildAssets(bitmaps); return@load
-        }
-        val l = runCatching { app.backend.listing(listingId) }.getOrNull()
-        listing = l
-        val sellerProfile = runCatching { app.backend.auto("seller_profiles")["active"] as? String }.getOrNull()
-        val fam = SeloAiDirector.familyOf(l?.category ?: "", l?.title ?: "", sellerProfile)
-        if (family == null) family = fam.name
-        val saved = AdDraftStore.load(ctx, listingId)
-        extraUris = saved?.second.orEmpty()
-        val urls = (l?.photoUrls.orEmpty().ifEmpty { listOfNotNull(l?.thumbUrl) })
-        val bitmaps = withContext(Dispatchers.IO) { urls.take(6).mapNotNull { loadUrl(it) } + extraUris.mapNotNull { loadUri(ctx, Uri.parse(it)) } }
-        photos = bitmaps
-        if (bitmaps.isEmpty()) { status = "Add a photo of your product to start."; return@load }
-        val serverDesign = if (saved == null) runCatching { app.backend.motion("motion_localDesign", mapOf("listingId" to listingId))["design"] as? String }.getOrNull() else null
-        design = (saved?.first ?: serverDesign?.let { runCatching { AdDesign.fromJson(JSONObject(it)) }.getOrNull() })?.also { restored = true }
-            ?: l.directed(bitmaps.size, app.session.value?.storeName ?: l?.sellerName ?: "", fam)
-        rebuildAssets(bitmaps)
-    }; true } }
-        if (finished.isFailure || finished.getOrNull() == null) { if (design == null || assets == null) status = "Couldn't load your photos. Check your connection and try again." }
+        details = Details.Ready
     }
-    // Auto-save every change (debounced): designs can be reopened and edited later.
-    LaunchedEffect(design, extraUris) { val d = design ?: return@LaunchedEffect; delay(700); AdDraftStore.save(ctx, listingId, d, extraUris) }
+
+    // Selo AI's first design, from the photos that are loaded or on their way. Redone if a photo fails, until the seller edits it.
+    val usable = photos.slots.indices.filter { !photos.slots[it].failed }
+    LaunchedEffect(details, usable, autoFamily, design == null) {
+        if (details !is Details.Ready || usable.isEmpty() || !(design == null || design === untouched)) return@LaunchedEffect
+        val fresh = runCatching {
+            property?.let { PropertyAdDirector.design(it, usable.size) } ?: car?.let { CarAdDirector.design(it, usable.size) }
+                ?: listing.directed(usable.size, app.session.value?.storeName ?: listing?.sellerName ?: "", autoFamily)
+        }.getOrNull()
+        if (fresh == null) { details = Details.Failed("Couldn't prepare the ad for this $what. Please try again."); return@LaunchedEffect }
+        untouched = fresh.copy(shots = fresh.shots.map { it.copy(source = usable[it.source]) }); design = untouched
+    }
+    // Auto-save every change (debounced): designs can be reopened and edited later. Selo AI's own first design isn't saved
+    // until it is edited, so it can't replace a design stored with the listing that is still on its way.
+    LaunchedEffect(design, extraUris, photoUrls) {
+        val d = design ?: return@LaunchedEffect
+        if (d === untouched && extraUris.isEmpty()) return@LaunchedEffect
+        delay(700); AdDraftStore.save(ctx, listingId, d, extraUris, photoUrls)
+    }
+    val a = photos.assets
+    /** What plays and is exported: the shots whose photos have arrived. */
+    val live = remember(design, photos.slots) { design?.playable(photos.slots) }
     // Real-time preview clock.
-    LaunchedEffect(playing, design?.totalSeconds) {
-        val total = design?.totalSeconds ?: return@LaunchedEffect
-        if (!playing) return@LaunchedEffect
+    LaunchedEffect(playing, live?.totalSeconds, a != null) {
+        val total = live?.totalSeconds ?: return@LaunchedEffect
+        if (!playing || a == null) return@LaunchedEffect
         var last = 0L
         while (true) { withFrameNanos { now -> if (last != 0L) time = (time + (now - last) / 1e9f) % total; last = now } }
     }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
         uris.forEach { runCatching { ctx.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-        scope.launch {
-            val added = withContext(Dispatchers.IO) { uris.mapNotNull { u -> loadUri(ctx, u)?.let { u.toString() to it } } }
-            if (added.isEmpty()) return@launch
-            extraUris = extraUris + added.map { it.first }
-            photos = photos + added.map { it.second }
-            design = design?.let { d -> d.copy(shots = d.shots + added.indices.map { i -> AdShot(photos.size - added.size + i, AdCatalogue.CAMERA[(d.shots.size + i) % 6].id, seconds = 3.5f) }) }
-            rebuildAssets(photos)
-        }
+        val added = uris.map { it.toString() }.distinct() - extraUris.toSet()
+        if (added.isEmpty()) return@rememberLauncherForActivityResult
+        // None of the listing's photos opened: the first design is made from the added ones.
+        if (design === untouched && photos.slots.all { it.failed }) { design = null; untouched = null }
+        showPhotos(photoUrls, extraUris + added)
+        design = design?.let { d -> d.copy(shots = d.shots + added.mapIndexed { i, id -> AdShot(photos.slots.indexOfFirst { it.id == id }, AdCatalogue.CAMERA[(d.shots.size + i) % 6].id, seconds = 3.5f) }) }
     }
+    val addPhotos = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    // The listing is read again too: its photo addresses may have been corrected since.
+    val tryAgain: () -> Unit = { photos.retryFailed(); loadTry++ }
 
-    fun update(jump: Float? = null, f: AdDesign.() -> AdDesign) { design = design?.f(); if (jump != null) time = jump.coerceIn(0f, (design?.totalSeconds ?: 1f) - 0.05f) }
+    fun update(jump: Float? = null, f: AdDesign.() -> AdDesign) { design = design?.f(); if (jump != null) time = jump.coerceIn(0f, ((design?.playable(photos.slots)?.totalSeconds ?: 1f) - 0.05f).coerceAtLeast(0f)) }
 
     Column(Modifier.fillMaxSize().background(Color(0xFF0F0F14))) {
         SeloHeader("Selo AI Ad Studio", car?.fullName?.ifBlank { null } ?: property?.title?.ifBlank { null } ?: listing?.title ?: "Animated ad", onBack = onBack)
@@ -196,28 +234,40 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
             if (listing?.hasVariants == true) AssistChip({ app.navRequest.value = "fashionPreviews/$listingId" }, { Text("Colour & size previews", color = Color.White) },
                 leadingIcon = { Icon(Icons.Outlined.Palette, null, tint = Selo.Amber) })
         }
-        val d = design; val a = assets
+        val d = design
         if (result != null && d != null) { ResultView(result!!, listingId, vehicleId, propertyId, d, onEdit = { result = null; playing = true }, onDone = onBack); return@Column }
-        if (d == null || a == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-                    if (photos.isEmpty() && status?.startsWith("Add") == true) { Text(status!!, color = Color.White); Spacer(Modifier.height(12.dp)); PrimaryButton("Add photos") { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
-                    else if (status?.startsWith("Couldn't") == true) { Text(status!!, color = Color.White, fontSize = 14.sp); Spacer(Modifier.height(12.dp)); PrimaryButton("Try again") { loadTry++ } }
-                    else { CircularProgressIndicator(color = Selo.Red); Spacer(Modifier.height(12.dp)); Text(status ?: "", color = Color.White, fontSize = 13.sp) }
+        if (d == null || a == null || live == null) {
+            val slots = photos.slots; val problem = details as? Details.Failed
+            StudioFrame {
+                when {
+                    problem != null && (d == null || slots.isEmpty()) -> StudioMessage(problem.message, "Try again" to tryAgain)
+                    photos.pending > 0 -> StudioProgress(if (slots.size == 1) "Loading your photo…" else "Loading your ${slots.size} photos…")
+                    details is Details.Loading -> StudioProgress("Selo AI is preparing your studio…")
+                    slots.isEmpty() -> StudioMessage(if (propertyId != null) "Add photos of your property to start." else "Add a photo of your $what to start.", "Add photos" to addPhotos)
+                    slots.all { it.failed } -> StudioMessage(faultMessage(slots, slots.size, what), "Try again" to tryAgain, "Add photos" to addPhotos)
+                    else -> StudioProgress("Selo AI is designing your ad…")   // one frame: the design is made as soon as a photo is ready
                 }
             }
             return@Column
         }
         // ---------------- live preview
         Box(Modifier.fillMaxWidth().weight(0.46f).padding(top = 8.dp), contentAlignment = Alignment.Center) {
-            AdPreview(d, a, time, Modifier.fillMaxHeight().clip(RoundedCornerShape(14.dp)).clickable { playing = !playing })
+            AdPreview(live, a, time.coerceAtMost(live.totalSeconds - 0.05f), Modifier.fillMaxHeight().clip(RoundedCornerShape(14.dp)).clickable { playing = !playing })
             if (!playing) Icon(Icons.Outlined.PlayCircle, "Play", tint = Color.White, modifier = Modifier.size(56.dp))
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ playing = !playing }) { Icon(if (playing) Icons.Outlined.PauseCircle else Icons.Outlined.PlayCircle, if (playing) "Pause" else "Play", tint = Color.White) }
-            Slider(time, { time = it; playing = false }, valueRange = 0f..d.totalSeconds, modifier = Modifier.weight(1f),
+            Slider(time, { time = it; playing = false }, valueRange = 0f..live.totalSeconds, modifier = Modifier.weight(1f),
                 colors = SliderDefaults.colors(thumbColor = Selo.Red, activeTrackColor = Selo.Red))
-            Text("%.1fs".format(d.totalSeconds), color = Color.White, fontSize = 12.sp)
+            Text("%.1fs".format(live.totalSeconds), color = Color.White, fontSize = 12.sp)
+        }
+        // What is still happening, or went wrong, never closes the studio.
+        val failed = photos.failed
+        when {
+            photos.pending > 0 -> StudioLine("Loading ${photos.pending} more photo${if (photos.pending == 1) "" else "s"}… you can start editing.")
+            failed.isNotEmpty() -> StudioLine(faultMessage(failed, photos.slots.size, what) + " The video uses the photos that opened.", "Try again" to tryAgain, "Add photos" to addPhotos)
+            details is Details.Failed -> StudioLine((details as Details.Failed).message, "Try again" to tryAgain)
+            photos.cutting > 0 -> StudioLine("Selo AI is cutting out your product… you can keep editing.")
         }
         if (restored) Text("Your saved design — keep editing or pick a Selo AI style.", color = Color(0xFFB4B4C0), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
         // ---------------- controls
@@ -227,13 +277,14 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
         }
         Column(Modifier.weight(0.54f).fillMaxWidth().background(Color.White).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (tab) {
-                0 -> if (property != null) PropertyStylesTab(d, a, property!!) { ps -> update(0.2f) { PropertyAdDirector.restyle(this, ps, property!!) }; restored = false }
-                    else if (car != null) CarStylesTab(d, a, car!!) { cs -> update(0.2f) { CarAdDirector.restyle(this, cs, car!!) }; restored = false }
-                    else StylesTab(d, a, listing, SeloAiDirector.Family.valueOf(family ?: "GENERAL"), { family = it.name }, offTemplates) { s -> update(0.2f) { SeloAiDirector.restyle(this, s) }; restored = false }
+                0 -> if (propertyId != null && property == null || vehicleId != null && car == null) Text("Templates appear here once your $what's details have loaded.", color = Selo.Mute, fontSize = 12.sp)
+                    else if (property != null) PropertyStylesTab(live, a, property!!) { ps -> update(0.2f) { PropertyAdDirector.restyle(this, ps, property!!) }; restored = false }
+                    else if (car != null) CarStylesTab(live, a, car!!) { cs -> update(0.2f) { CarAdDirector.restyle(this, cs, car!!) }; restored = false }
+                    else StylesTab(live, a, listing, SeloAiDirector.Family.valueOf(family ?: "GENERAL"), { family = it.name }, offTemplates) { s -> update(0.2f) { SeloAiDirector.restyle(this, s) }; restored = false }
                 1 -> if (property != null || d.text.isProperty) {
                     Text("Property photos are shown whole and full-frame, exactly as you took them — never cut out or placed on a drawn scene. Each photo is one shot; the ad pans gently across it.",
                         color = Selo.Mute, fontSize = 12.sp)
-                    OutlineButton("Add more photos") { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    OutlineButton("Add more photos") { addPhotos() }
                 } else {
                     val carMode = car != null || d.text.isCar
                     if (carMode) Group("Car scenes") { Chips(AdCatalogue.CAR_SCENES, d.scene) { id -> update { copy(scene = id, shots = shots.map { it.copy(scene = null) }) } } }
@@ -244,20 +295,20 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
                     }
                     Text(if (a.hasCutout) "✓ Selo AI cut your product out of the photo, so any scene works." else "Your photo shows as a framed card on the scene. For a clean cut-out, use a photo with the product on a plain background.",
                         color = Selo.Mute, fontSize = 12.sp)
-                    OutlineButton("Add more photos") { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    OutlineButton("Add more photos") { addPhotos() }
                 }
                 2 -> {
                     Group("Shots") {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            d.shots.forEachIndexed { i, s -> ShotThumb(a, s.source, i + 1, i == shotSel) { shotSel = i; update(d.shots.take(i).sumOf { it.seconds.toDouble() }.toFloat() + 0.3f) { this } } }
+                            d.shots.forEachIndexed { i, s -> ShotThumb(photos.slots.getOrNull(s.source), i + 1, i == shotSel) { shotSel = i; update(d.startOf(i, photos.slots) + 0.3f) { this } } }
                             if (d.shots.size < 6) Box(Modifier.size(64.dp).border(1.dp, Selo.Line, RoundedCornerShape(10.dp)).clickable {
-                                update { copy(shots = shots + AdShot((shots.size) % a.sources.size, AdCatalogue.CAMERA[shots.size % 6].id, seconds = 3.5f)) } }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, "Add shot") }
+                                update { copy(shots = shots + AdShot(usable[shots.size % usable.size], AdCatalogue.CAMERA[shots.size % 6].id, seconds = 3.5f)) } }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, "Add shot") }
                         }
                     }
                     val sel = shotSel.coerceIn(0, d.shots.lastIndex); val s = d.shots[sel]
-                    Group("Camera move — shot ${sel + 1}") { Chips(AdCatalogue.CAMERA, s.camera) { id -> update(d.shots.take(sel).sumOf { it.seconds.toDouble() }.toFloat() + 0.1f) { copy(shots = shots.mapIndexed { i, x -> if (i == sel) x.copy(camera = id) else x }) } } }
+                    Group("Camera move — shot ${sel + 1}") { Chips(AdCatalogue.CAMERA, s.camera) { id -> update(d.startOf(sel, photos.slots) + 0.1f) { copy(shots = shots.mapIndexed { i, x -> if (i == sel) x.copy(camera = id) else x }) } } }
                     Group("Photo for this shot") { Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        a.sources.indices.forEach { si -> ShotThumb(a, si, null, si == s.source) { update { copy(shots = shots.mapIndexed { i, x -> if (i == sel) x.copy(source = si) else x }) } } } } }
+                        photos.slots.forEachIndexed { si, slot -> ShotThumb(slot, null, si == s.source) { update { copy(shots = shots.mapIndexed { i, x -> if (i == sel) x.copy(source = si) else x }) } } } } }
                     Group("Shot length: %.1f s".format(s.seconds)) { Slider(s.seconds, { v -> update { copy(shots = shots.mapIndexed { i, x -> if (i == sel) x.copy(seconds = v) else x }) } }, valueRange = 2f..8f,
                         colors = SliderDefaults.colors(thumbColor = Selo.Red, activeTrackColor = Selo.Red)) }
                     if (d.shots.size > 1) TextButton({ update { copy(shots = shots.filterIndexed { i, _ -> i != sel }) }; shotSel = 0 }) { Text("Remove shot ${sel + 1}", color = Selo.Red) }
@@ -281,10 +332,10 @@ fun AdStudioScreen(listingId: String, onBack: () -> Unit) {
             note?.let { Text(it, color = Selo.Mute, fontSize = 12.sp) }
             exportProgress?.let { p ->
                 Text("Selo AI is making your video… ${(p * 100).toInt()}%", fontWeight = FontWeight.SemiBold); LinearProgressIndicator({ p }, Modifier.fillMaxWidth(), color = Selo.Red)
-            } ?: PrimaryButton("Create video (%.0f s)".format(d.totalSeconds)) {
+            } ?: PrimaryButton("Create video (%.0f s)".format(live.totalSeconds), enabled = photos.pending == 0, whyDisabled = "Your photos are still loading.") {
                 playing = false; exportProgress = 0f; note = null
                 scope.launch {
-                    runCatching { AdExporter.export(d, a, File(ctx.cacheDir, "ads")) { p -> exportProgress = p } }
+                    runCatching { AdExporter.export(live, a, File(ctx.cacheDir, "ads")) { p -> exportProgress = p } }
                         .onSuccess { result = it }.onFailure { selo.Nachipa01.data.log.ActivityLog.error("ad_export", it.message); note = "This phone couldn't make the video in one go. Try a shorter ad or the Square format." }
                     exportProgress = null
                 }
@@ -346,9 +397,9 @@ private fun PropertyStylesTab(d: AdDesign, a: AdAssets, p: PropertyAdDirector.Pr
 private fun PropertyStyleRow(styles: List<PropertyAdDirector.PropertyStyle>, d: AdDesign, a: AdAssets, p: PropertyAdDirector.Property, onPick: (PropertyAdDirector.PropertyStyle) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         styles.forEach { ps ->
-            val thumb = remember(ps.style.id, d.text.price, d.text.finance, d.text.event, d.shots.firstOrNull()?.source, a) { styleThumb(PropertyAdDirector.restyle(d, ps, p).copy(aspect = "4:5"), a) }
+            val thumb = rememberThumb(ps.style.id, d.text.price, d.text.finance, d.text.event, d.shots.firstOrNull()?.source, a) { styleThumb(PropertyAdDirector.restyle(d, ps, p).copy(aspect = "4:5"), a) }
             Column(Modifier.width(120.dp).clickable { onPick(ps) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                Image(thumb.asImageBitmap(), ps.style.label, Modifier.size(120.dp, 150.dp).clip(RoundedCornerShape(10.dp)).border(if (d.name == ps.style.label) 3.dp else 0.dp, Selo.Red, RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                Thumb(thumb, ps.style.label, Modifier.size(120.dp, 150.dp).clip(RoundedCornerShape(10.dp)).border(if (d.name == ps.style.label) 3.dp else 0.dp, Selo.Red, RoundedCornerShape(10.dp)))
                 Text(ps.style.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
             }
         }
@@ -367,9 +418,9 @@ private fun CarStylesTab(d: AdDesign, a: AdAssets, car: CarAdDirector.Car, onPic
 private fun CarStyleRow(styles: List<CarAdDirector.CarStyle>, d: AdDesign, a: AdAssets, car: CarAdDirector.Car, onPick: (CarAdDirector.CarStyle) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         styles.forEach { cs ->
-            val thumb = remember(cs.style.id, d.text.price, d.text.finance, d.shots.firstOrNull()?.source, a) { styleThumb(CarAdDirector.restyle(d, cs, car).copy(aspect = "4:5"), a) }
+            val thumb = rememberThumb(cs.style.id, d.text.price, d.text.finance, d.shots.firstOrNull()?.source, a) { styleThumb(CarAdDirector.restyle(d, cs, car).copy(aspect = "4:5"), a) }
             Column(Modifier.width(120.dp).clickable { onPick(cs) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                Image(thumb.asImageBitmap(), cs.style.label, Modifier.size(120.dp, 150.dp).clip(RoundedCornerShape(10.dp)).border(if (d.name == cs.style.label) 3.dp else 0.dp, Selo.Red, RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                Thumb(thumb, cs.style.label, Modifier.size(120.dp, 150.dp).clip(RoundedCornerShape(10.dp)).border(if (d.name == cs.style.label) 3.dp else 0.dp, Selo.Red, RoundedCornerShape(10.dp)))
                 Text(cs.style.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
             }
         }
@@ -380,14 +431,28 @@ private fun CarStyleRow(styles: List<CarAdDirector.CarStyle>, d: AdDesign, a: Ad
 private fun StyleRow(styles: List<SeloAiDirector.Style>, d: AdDesign, a: AdAssets, onPick: (SeloAiDirector.Style) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         styles.forEach { s ->
-            val thumb = remember(s.id, d.text, d.shots.firstOrNull()?.source, a) { styleThumb(SeloAiDirector.restyle(d, s).copy(aspect = "9:16"), a) }
+            val thumb = rememberThumb(s.id, d.text, d.shots.firstOrNull()?.source, a) { styleThumb(SeloAiDirector.restyle(d, s).copy(aspect = "9:16"), a) }
             Column(Modifier.width(96.dp).clickable { onPick(s) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                Image(thumb.asImageBitmap(), s.label, Modifier.size(96.dp, 170.dp).clip(RoundedCornerShape(10.dp)).border(if (d.name == s.label) 3.dp else 0.dp, Selo.Red, RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                Thumb(thumb, s.label, Modifier.size(96.dp, 170.dp).clip(RoundedCornerShape(10.dp)).border(if (d.name == s.label) 3.dp else 0.dp, Selo.Red, RoundedCornerShape(10.dp)))
                 Text(s.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
             }
         }
     }
 }
+
+private val thumbWork = Dispatchers.Default.limitedParallelism(2)
+
+/** Template pictures are drawn off the main thread: a page has dozens, and drawing them in place froze the studio while it opened. */
+@Composable
+private fun rememberThumb(vararg keys: Any?, draw: () -> Bitmap): Bitmap? {
+    var thumb by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(*keys) { withContext(thumbWork) { runCatching(draw).getOrNull() }?.let { thumb = it } }
+    return thumb
+}
+
+@Composable
+private fun Thumb(b: Bitmap?, label: String, modifier: Modifier) =
+    if (b != null) Image(b.asImageBitmap(), label, modifier, contentScale = ContentScale.Crop) else Box(modifier.background(Selo.Line))
 
 private fun styleThumb(d: AdDesign, a: AdAssets): Bitmap {
     val (w, h) = d.size(360); val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -514,7 +579,7 @@ private fun ResultView(r: AdExporter.Result, listingId: String, vehicleId: Strin
                     else if (vehicleId != null) app.backend.auto("auto_vehiclePromo", mapOf("vehicleId" to vehicleId, "videoPath" to paths[0], "posterPath" to paths[1], "design" to d.toJson().toString()))
                     else app.backend.motion("motion_applyLocal", mapOf("listingId" to listingId, "videoPath" to paths[0], "posterPath" to paths[1], "design" to d.toJson().toString(), "apply" to true))
                 }.onSuccess { applied = true; msg = "Buyers now see this ad on your listing. You can come back and edit it any time." }
-                    .onFailure { msg = "Couldn't upload the ad. Check your connection and try again." }
+                    .onFailure { msg = (it as? selo.Nachipa01.data.repo.BackendException)?.message?.takeIf { m -> m.isNotBlank() } ?: "Couldn't add the ad to your $what. Check your connection and try again." }
                 busy = false
             }
         }
@@ -545,54 +610,50 @@ private fun ResultView(r: AdExporter.Result, listingId: String, vehicleId: Strin
     }
 }
 
-@Composable private fun ShotThumb(a: AdAssets, source: Int, number: Int?, selected: Boolean, onClick: () -> Unit) {
-    val b = a.sources.getOrNull(source)?.photo ?: return
-    Box(Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).border(if (selected) 3.dp else 0.dp, Selo.Red, RoundedCornerShape(10.dp)).clickable(onClick = onClick)) {
-        Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+@Composable private fun ShotThumb(slot: StudioSlot?, number: Int?, selected: Boolean, onClick: () -> Unit) {
+    Box(Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).border(if (selected) 3.dp else 0.dp, Selo.Red, RoundedCornerShape(10.dp)).background(Selo.Line).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        val b = slot?.source?.photo
+        if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else if (slot?.pending == true) CircularProgressIndicator(Modifier.size(20.dp), color = Selo.Red, strokeWidth = 2.dp)
+        else Icon(Icons.Outlined.BrokenImage, "Photo didn't open", tint = Selo.Mute)
         number?.let { Text("$it", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.align(Alignment.TopStart).background(Color(0x99000000), RoundedCornerShape(bottomEnd = 8.dp)).padding(horizontal = 6.dp)) }
     }
 }
 
-/* ---------------------------------------------------------------- media + cut-outs (on the phone) */
-
-private const val MAX_SIDE = 1280
-
-private fun loadUrl(url: String): Bitmap? = runCatching {
-    // Time limits: a stalled connection must not leave the studio spinning for ever.
-    val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply { connectTimeout = 15_000; readTimeout = 30_000; instanceFollowRedirects = true }
-    val bytes = try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
-    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
-    var s = 1; while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= MAX_SIDE) s *= 2
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })
-}.getOrNull()
-
-private fun loadUri(ctx: Context, uri: Uri): Bitmap? = runCatching {
-    if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { dec, info, _ ->
-        dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        val s = maxOf(info.size.width, info.size.height); if (s > MAX_SIDE) dec.setTargetSize(info.size.width * MAX_SIDE / s, info.size.height * MAX_SIDE / s)
-    } else ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it) }
-}.getOrNull()
-
-/** Product cut-outs with ML Kit on the phone. Quietly returns nulls (framed-card style) if the tool isn't available. */
-private suspend fun cutouts(ctx: Context, photos: List<Bitmap>): List<Bitmap?> = runCatching {
-    val seg = SubjectSegmentation.getClient(SubjectSegmenterOptions.Builder().enableForegroundBitmap().build())
-    val mi = com.google.android.gms.common.moduleinstall.ModuleInstall.getClient(ctx)
-    val have = runCatching { mi.areModulesAvailable(seg).await().areModulesAvailable() }.getOrDefault(true)
-    if (!have) {
-        runCatching { mi.installModules(com.google.android.gms.common.moduleinstall.ModuleInstallRequest.newBuilder().addApi(seg).build()).await() }
-        withTimeoutOrNull(45_000) { while (!runCatching { mi.areModulesAvailable(seg).await().areModulesAvailable() }.getOrDefault(false)) delay(1_500); true } ?: return@runCatching photos.map { null }
+/** The studio's layout before there is something to preview, so the screen is there from the first moment. */
+@Composable private fun ColumnScope.StudioFrame(content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxWidth().weight(0.62f).padding(16.dp).background(Color(0xFF1B1B23), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
-    photos.map { b -> runCatching { seg.process(InputImage.fromBitmap(b, 0)).await().foregroundBitmap }.getOrNull() }
-}.getOrDefault(photos.map { null })
+    Row(Modifier.fillMaxWidth().background(Color(0xFF16161D)).padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        listOf("Selo AI", "Background", "Motion", "Effects").forEach { Text(it, color = Color(0xFF6E6E7A), fontSize = 13.sp, maxLines = 1) }
+    }
+    Row(Modifier.fillMaxWidth().weight(0.38f).background(Color.White).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        repeat(3) { Box(Modifier.weight(1f).height(130.dp).background(Selo.Line, RoundedCornerShape(10.dp))) }
+    }
+}
+@Composable private fun StudioProgress(text: String) { CircularProgressIndicator(color = Selo.Red); Text(text, color = Color.White, fontSize = 13.sp, textAlign = TextAlign.Center) }
+@Composable private fun StudioMessage(text: String, vararg actions: Pair<String, () -> Unit>) {
+    Text(text, color = Color.White, fontSize = 14.sp, textAlign = TextAlign.Center)
+    actions.forEachIndexed { i, (label, go) -> if (i == 0) PrimaryButton(label) { go() } else TextButton(go) { Text(label, color = Color.White, fontWeight = FontWeight.Bold) } }
+}
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun StudioLine(text: String, vararg actions: Pair<String, () -> Unit>) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+    Text(text, color = Color(0xFFFFE2A8), fontSize = 11.sp)
+    if (actions.isNotEmpty()) FlowRow { actions.forEach { (label, go) -> TextButton(go, contentPadding = PaddingValues(end = 16.dp)) { Text(label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) } } }
+}
 
 /** Designs saved on the phone per listing (with any extra photos the seller added), reopened for editing. */
+class AdDraft(val design: AdDesign, val extra: List<String>, /** The listing's photos the design was made with (null in older drafts). */ val photos: List<String>?)
+
 object AdDraftStore {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("ad_studio", Context.MODE_PRIVATE)
-    fun save(ctx: Context, listingId: String, d: AdDesign, extra: List<String>) {
-        prefs(ctx).edit().putString("ad_$listingId", JSONObject().put("design", d.toJson()).put("extra", JSONArray(extra)).toString()).apply()
+    fun save(ctx: Context, listingId: String, d: AdDesign, extra: List<String>, photos: List<String>) {
+        prefs(ctx).edit().putString("ad_$listingId", JSONObject().put("design", d.toJson()).put("extra", JSONArray(extra)).put("photos", JSONArray(photos)).toString()).apply()
     }
-    fun load(ctx: Context, listingId: String): Pair<AdDesign, List<String>>? = runCatching {
+    fun load(ctx: Context, listingId: String): AdDraft? = runCatching {
         val j = JSONObject(prefs(ctx).getString("ad_$listingId", null) ?: return null)
-        val ex = j.optJSONArray("extra"); AdDesign.fromJson(j.getJSONObject("design")) to (0 until (ex?.length() ?: 0)).map { ex!!.getString(it) }
+        fun list(k: String) = j.optJSONArray(k)?.let { a -> List(a.length()) { a.getString(it) } }
+        AdDraft(AdDesign.fromJson(j.getJSONObject("design")), list("extra").orEmpty(), list("photos"))
     }.getOrNull()
 }
