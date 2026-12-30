@@ -70,6 +70,8 @@ interface Backend {
     suspend fun signupCountries(): List<selo.Nachipa01.domain.DialCountry> = listOf(selo.Nachipa01.domain.Dialing.ZAMBIA)
     fun currentUser(): SessionUser?
     suspend fun restoreSession(): SessionUser?
+    /** True when this phone was last left signed out: log in opens at once, while [restoreSession] still makes sure. */
+    fun lastSignedOut(): Boolean = false
     fun config(): Flow<PlatformConfig>
     fun adverts(): Flow<List<Advert>>
     suspend fun questionBank(): List<SecurityQuestion>
@@ -177,6 +179,12 @@ interface Backend {
     suspend fun logEvents(events: List<selo.Nachipa01.data.events.BehaviourEvent>, variant: String?)
     suspend fun feed(sessionId: String?, count: Int = 8): FeedPage
     suspend fun homeRails(): List<Rail>
+    // What the main screens showed last time, from this phone only: drawn at once while the calls above and below refresh them.
+    suspend fun savedHomeRails(): List<Rail>? = null
+    suspend fun savedStories(): List<Story>? = null
+    suspend fun savedSellerDashboard(): SellerDashboard? = null
+    suspend fun savedFeed(count: Int): List<Listing> = emptyList()
+    suspend fun savedListing(id: String): Listing? = null
     suspend fun search(query: String, filters: SearchFilters): SearchResult
     suspend fun listing(id: String): Listing?
     fun likedIds(): Flow<Set<String>>

@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +22,10 @@ class AppState(val backend: Backend) : ViewModel() {
     val session = mutableStateOf<SessionUser?>(null)
     val config: StateFlow<PlatformConfig> = backend.config().stateIn(viewModelScope, SharingStarted.Eagerly, PlatformConfig())
     val adverts: StateFlow<List<Advert>> = backend.adverts().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** The session saved on this phone, read in the background from the moment the app starts (null: show log in). */
+    @Volatile var firstScreenKnown = false
+    val restored: kotlinx.coroutines.Deferred<SessionUser?> by lazy { viewModelScope.async(kotlinx.coroutines.Dispatchers.Default) { runCatching { backend.restoreSession() }.getOrNull() } }
 
     /** Last number used on this device, shown masked on the welcome screen. */
     val rememberedMsisdn = mutableStateOf<String?>(null)
@@ -142,7 +147,7 @@ class AppState(val backend: Backend) : ViewModel() {
         kotlinx.coroutines.MainScope().launch {
             wanted.forEach { (key, q) ->
                 val (id, variantId) = key.split("#", limit = 2).let { it[0] to it.getOrNull(1) }
-                runCatching { backend.listing(id) }.getOrNull()?.let { l ->
+                runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { backend.listing(id) } }.getOrNull()?.let { l ->
                     val v = variantId?.let { vid -> l.variants.firstOrNull { it.id == vid } }
                     // A saved size that no longer exists is dropped; the buyer picks again.
                     if (variantId == null && !l.hasVariants || v != null) cart.add(selo.Nachipa01.data.model.CartItem(l, q.coerceAtLeast(1), v))

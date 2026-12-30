@@ -64,6 +64,16 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (System.getenv("SELO_KEYSTORE") != null) signingConfig = signingConfigs.getByName("release")
         }
+        // Same code as release (shrunk, not debuggable), signed with the debug key and measurable: used by startup.sh only, never published.
+        create("benchmark") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            signingConfig = signingConfigs.getByName("debug")
+            isProfileable = true
+            ndk { abiFilters.clear(); abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+            // -PprofileRun: readable names, needed while recording the Baseline Profile.
+            if (project.hasProperty("profileRun")) { isMinifyEnabled = false; isShrinkResources = false }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

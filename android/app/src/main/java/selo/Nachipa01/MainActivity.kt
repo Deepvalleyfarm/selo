@@ -32,6 +32,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StartupTimer.activityCreated(savedInstanceState == null)
+        state.restored.start()   // begins reading the saved session while the screen is being set up
         enableEdgeToEdge()
         // The opening animation plays when the app is started from its icon. Notifications, job alerts and links go straight
         // to their screen, and so does a restored app.
@@ -61,6 +63,12 @@ class MainActivity : ComponentActivity() {
         selo.Nachipa01.domain.PendingLink.decode(prefs.getString("pendingLink", null))?.takeIf { it.fresh() }?.let { state.pendingLink.value = it }
         takeLink(intent)
         checkInstallReferrer(prefs)
+        // The launch screen stays up until the first real screen is known (SeloNavHost decides within a fraction of a second),
+        // instead of flashing the log in page at someone who is already signed in.
+        val root = findViewById<android.view.View>(android.R.id.content)
+        root.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean { if (!state.firstScreenKnown) return false; root.viewTreeObserver.removeOnPreDrawListener(this); return true }
+        })
         setContent {
             var splash by remember { mutableStateOf(opening) }
             SeloTheme {

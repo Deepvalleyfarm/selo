@@ -55,9 +55,10 @@ fun DiscoverScreen(onBuy: (Listing) -> Unit, startWith: Listing? = null, source:
     var loading by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val liked by app.backend.likedIds().collectAsState(emptySet())
-    val following by app.backend.following().collectAsState(emptySet())
-    val lists by app.backend.wishlists().collectAsState(emptyList())
+    // Remembered: asking for the flow again on every redraw re-opened the database listeners each time.
+    val liked by remember { app.backend.likedIds() }.collectAsState(emptySet())
+    val following by remember { app.backend.following() }.collectAsState(emptySet())
+    val lists by remember { app.backend.wishlists() }.collectAsState(emptyList())
     val savedIds = lists.flatMap { it.itemIds }.toSet()
     var likedLocal by remember { mutableStateOf(mapOf<String, Boolean>()) }
     var sheet by remember { mutableStateOf<Pair<String, Listing>?>(null) }
@@ -65,19 +66,31 @@ fun DiscoverScreen(onBuy: (Listing) -> Unit, startWith: Listing? = null, source:
     var dismissedBudget by remember { mutableStateOf(false) }
     var snack by remember { mutableStateOf<String?>(null) }
 
+    val pager = rememberPagerState { items.size }
+    // Products already on this phone show at once; the server's page then takes over after the card being looked at.
+    var fromPhone by remember { mutableStateOf<Set<String>>(emptySet()) }
     suspend fun load(reset: Boolean) {
         if (loading) return
         loading = true; error = null
         runCatching { app.backend.feed(if (reset) null else sessionId, 8) }.onSuccess { page ->
             sessionId = page.sessionId; guard = page.guard; app.variant.value = page.variant
             if (reset) { items.clear(); startWith?.let(items::add) }
+            else if (fromPhone.isNotEmpty() && page.items.isNotEmpty()) {
+                // Keep what the buyer has reached; replace the saved cards further down with today's.
+                for (i in items.lastIndex downTo pager.currentPage + 1) if (items[i].id in fromPhone) items.removeAt(i)
+                fromPhone = emptySet()
+            }
             items.addAll(page.items.filter { n -> items.none { it.id == n.id } })
         }.onFailure { error = it.message ?: "Couldn't load the feed." }
         loading = false
     }
-    LaunchedEffect(Unit) { load(reset = false) }
-
-    val pager = rememberPagerState { items.size }
+    LaunchedEffect(Unit) {
+        if (items.isEmpty()) launch {
+            val saved = runCatching { app.backend.savedFeed(6) }.getOrDefault(emptyList())
+            if (items.isEmpty() && saved.isNotEmpty()) { items.addAll(saved); fromPhone = saved.map { it.id }.toSet() }
+        }
+        load(reset = false)
+    }
     // a card is "active" when it is the settled page and at least 50% visible
     val activeIndex by remember { derivedStateOf { if (abs(pager.currentPageOffsetFraction) < 0.5f) pager.currentPage else -1 } }
 
@@ -127,9 +140,10 @@ fun DiscoverScreen(onBuy: (Listing) -> Unit, startWith: Listing? = null, source:
             }
         }
         if (items.isEmpty()) Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (loading) CircularProgressIndicator(color = Color.White)
+            if (loading) Unit   // FeedSkeleton below
             else { Text(error ?: "Nothing new right now. Pull down to refresh.", color = Color.White); TextButton({ scope.launch { load(true) } }) { Text("Try again", color = Selo.Coral) } }
         }
+        if (items.isEmpty() && loading) FeedSkeleton()
         Row(Modifier.statusBarsPadding().padding(top = 44.dp, start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconButton(onBack) { Icon(Icons.Outlined.ArrowBack, "Back", tint = Color.White) }
             if (guard.capReached) Text("Daily limit reached · newest listings, not personalised", color = Color.White, fontSize = 11.sp,
@@ -269,14 +283,30 @@ fun ListingDeepLinkScreen(id: String, onBuy: (Listing) -> Unit, onBack: () -> Un
     val app = LocalAppState.current
     var l by remember { mutableStateOf<Listing?>(null) }
     var missing by remember { mutableStateOf(false) }
-    LaunchedEffect(id) { l = runCatching { app.backend.listing(id) }.getOrNull(); missing = l == null }
+    LaunchedEffect(id) {
+        launch { val saved = runCatching { app.backend.savedListing(id) }.getOrNull(); if (l == null && !missing) l = saved }
+        val r = runCatching { app.backend.listing(id) }
+        val fresh = r.getOrNull(); val shown = l
+        fun facts(x: Listing) = listOf(x.title, x.offerPriceNgwee, x.priceNgwee, x.stock, x.status, x.availability, x.photoUrls, x.videoUrl)
+        when {
+            fresh == null -> if (r.isSuccess || shown == null) { l = null; missing = true }   // taken down, or never seen and no connection
+            shown == null || facts(shown) != facts(fresh) -> l = fresh   // redrawn only if something a buyer acts on has changed
+        }
+    }
     when {
-        l != null -> DiscoverScreen(onBuy, startWith = l, source = "share", onBack = onBack)
+        l != null -> key(l) { DiscoverScreen(onBuy, startWith = l, source = "share", onBack = onBack) }
         missing -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             H("This listing is no longer available."); TextButton(onBack) { Text("Back to the feed", color = Selo.Red) }
         }
-        else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
+        else -> Box(Modifier.fillMaxSize().background(Color.Black)) { FeedSkeleton() }
     }
+}
+
+/** The shape of a feed card while the first one is on its way. */
+@Composable
+private fun BoxScope.FeedSkeleton() = Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 16.dp, end = 90.dp, bottom = 36.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Text("Loading products…", color = Color.White.copy(alpha = .8f), fontSize = 13.sp)
+    listOf(.45f, .8f, .6f).forEach { w -> Box(Modifier.fillMaxWidth(w).height(16.dp).background(Color.White.copy(alpha = .16f), RoundedCornerShape(8.dp))) }
 }
 
 /** Who posted this and who's vetted, in one line buyers can act on. */

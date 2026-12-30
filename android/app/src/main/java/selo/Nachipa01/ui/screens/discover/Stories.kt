@@ -29,6 +29,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import selo.Nachipa01.data.events.BehaviourEvent
 import selo.Nachipa01.data.model.Listing
 import selo.Nachipa01.data.model.Story
@@ -45,7 +46,10 @@ fun StoriesRow(onOpen: (Listing) -> Unit) {
     val app = LocalAppState.current
     var stories by remember { mutableStateOf<List<Story>>(emptyList()) }
     var openAt by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(Unit) { stories = runCatching { app.backend.stories() }.getOrDefault(emptyList()) }
+    LaunchedEffect(Unit) {
+        launch { runCatching { app.backend.savedStories() }.getOrNull()?.let { if (stories.isEmpty()) stories = it } }
+        runCatching { app.backend.stories() }.onSuccess { stories = it }
+    }
     if (stories.isEmpty()) return
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         stories.forEachIndexed { i, s ->
