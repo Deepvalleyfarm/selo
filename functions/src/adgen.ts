@@ -15,7 +15,7 @@ import { logger } from "firebase-functions/v2";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "./activity";
 import { GEMINI_API_KEY, db, SMS_SECRETS } from "./config";
-import { CLOUDINARY_URL, cloudinaryCreds, cloudinaryUpload } from "./studio/providers";
+import { CLOUDINARY_URL, cloudinaryCreds, cloudinaryUpload, imageReady } from "./studio/providers";
 import { writeChecked } from "./aiwriter";
 import { adFallback } from "./describe";
 import { Facts, fit, imageMime, imagePart, keepTrue, untrue } from "./truth";
@@ -36,10 +36,10 @@ export function adImageUrl(cloud: string, publicId: string, o: { w: number; h: n
   const top = big ? 150 : 50, offerY = Math.max(big ? 330 : 150, top + textLines(o.headline, hs, o.w - 120) * Math.round(hs * 1.25) + 30);
   const t = [
     `w_${o.w},h_${o.h},c_pad,b_auto:predominant_gradient:2:diagonal_desc,q_auto,f_jpg`,
-    `l_text:Arial_${hs}_bold:${layerText(o.headline)},co_rgb:FFFFFF,b_rgb:00000099,w_${o.w - 120},c_fit/fl_layer_apply,g_north,y_${top}`,
-    ...(o.offer ? [`l_text:Arial_${Math.round(hs * 0.7)}_bold:${layerText(o.offer)},co_rgb:111111,b_rgb:FFD54F,w_${o.w - 200},c_fit/fl_layer_apply,g_north,y_${offerY}`] : []),
+    `l_text:Arial_${hs}_bold_center:${layerText(o.headline)},co_rgb:FFFFFF,b_rgb:00000099,w_${o.w - 120},c_fit/fl_layer_apply,g_north,y_${top}`,
+    ...(o.offer ? [`l_text:Arial_${Math.round(hs * 0.7)}_bold_center:${layerText(o.offer)},co_rgb:111111,b_rgb:FFD54F,w_${o.w - 200},c_fit/fl_layer_apply,g_north,y_${offerY}`] : []),
     ...(o.price ? [`l_text:Arial_${ps}_bold:${layerText(o.price)},co_rgb:FFFFFF,b_rgb:C8102E/fl_layer_apply,g_south_east,x_50,y_${big ? 300 : 130}`] : []),
-    `l_text:Arial_${big ? 46 : 36}_bold:${layerText(`${o.cta ?? "Order on SeloNaChipa"} · Pay with Mobile Money`)},co_rgb:FFFFFF,b_rgb:C8102E,w_${o.w},c_fit/fl_layer_apply,g_south,y_${big ? 120 : 30}`,
+    `l_text:Arial_${big ? 46 : 36}_bold_center:${layerText(`${o.cta ?? "Order on SeloNaChipa"} · Pay with Mobile Money`)},co_rgb:FFFFFF,b_rgb:C8102E,w_${o.w},c_fit/fl_layer_apply,g_south,y_${big ? 120 : 30}`,
   ].join("/");
   return `https://res.cloudinary.com/${cloud}/image/upload/${t}/${publicId}`;
 }
@@ -68,11 +68,6 @@ export interface AdInput { bytes: Buffer; productName?: string; priceNgwee?: num
   /** Closing line on the image and in the copy (partners name their own platform). */ cta?: string; extra?: Record<string, unknown> }
 export interface AdResult extends AdCopy { id: string; storyUrl: string; squareUrl: string; price: string | null }
 
-/** Makes the image service draw the ad now, so the seller never opens a broken picture. Only a refused design fails; a slow network doesn't. */
-async function drawn(url: string): Promise<boolean> {
-  try { const r = await fetch(url, { signal: AbortSignal.timeout(30_000) }); if (r.ok) return true; logger.error("ad image refused", { status: r.status, why: r.headers.get("x-cld-error") }); return r.status >= 500; }
-  catch (e) { logger.warn("ad image not checked", String(e).slice(0, 160)); return true; }
-}
 
 /** Shared by the seller app (ad_generate) and the partner API (POST /ads). Throws HttpsError with a buyer-readable message. */
 export async function generateAd(a: AdInput): Promise<AdResult> {
@@ -114,8 +109,8 @@ Return JSON only:
   const story = adImageUrl(creds.cloud, publicId, { w: 1080, h: 1920, headline: copy.headline, price, offer: offer || null, cta });
   const square = adImageUrl(creds.cloud, publicId, { w: 1080, h: 1080, headline: copy.headline, price, offer: offer || null, cta });
 
-  const ok = await Promise.all([drawn(story), drawn(square)]);
-  if (ok.includes(false)) throw new HttpsError("unavailable", "We couldn't design the image this time. Please try again, or use a different photo.");
+  const ok = await Promise.all([imageReady(story, 30_000), imageReady(square, 30_000)]);
+  if (ok.includes("refused")) throw new HttpsError("unavailable", "We couldn't design the image this time. Please try again, or use a different photo.");
 
   const ref = await db.collection("adCreatives").add({ uid: a.ownerKey, sourcePath: a.sourceRef, ...copy, price, offer: offer || null, storyUrl: story, squareUrl: square,
     ...(a.extra ?? {}), createdAt: FieldValue.serverTimestamp() });

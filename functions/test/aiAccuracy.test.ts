@@ -5,6 +5,7 @@ import { autofillFacts, autofillPrompt, carFacts, cleanHireCar, hireFacts, hireT
 import { adFacts, adImageUrl, cleanCopy, honestCopy, layerText } from "../src/adgen";
 import { cleanFashionDraft, fillDraft } from "../src/fashion/ai-rules";
 import { QUICK_PROMPTS, preparedDrafts } from "../src/fashion/prepare-rules";
+import { imageReady } from "../src/studio/providers";
 import { templateAd } from "../src/auto/core";
 import { templateDescription } from "../src/realestate/core";
 
@@ -136,4 +137,12 @@ describe("car hire and car services", () => {
     expect(trustedText("Leather seats. Sunroof.", hireFacts(car), "PLAIN", 500)).toMatchObject({ text: "PLAIN", source: "TEMPLATE" }); expect(trustedText(undefined, hireFacts(car), "PLAIN", 500).text).toBe("PLAIN");
     expect(trustedText("This white Toyota Hiace has 14 seats, so it suits group trips, church outings and airport runs. Leather seats.", hireFacts(car), "PLAIN", 500)).toMatchObject({ source: "AI" });
   });
+});
+
+describe("pictures are ready before they're shown", () => {
+  const go = (codes: (number | Error)[]) => { let i = 0; const get = (async () => { const c = codes[Math.min(i++, codes.length - 1)]; if (c instanceof Error) throw c; return new Response(c === 200 ? "x" : null, { status: c }); }) as unknown as typeof fetch;
+    return imageReady("https://x", 120, { get, pauseMs: 1 }); };
+  it("waits while it's being made", async () => expect(await go([423, 423, new Error("reset"), 200])).toBe("ready"));
+  it("a design that can't be made is refused", async () => expect(await go([400])).toBe("refused"));
+  it("a slow service isn't a failure", async () => expect(await go([423])).toBe("waiting"));
 });

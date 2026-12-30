@@ -10,7 +10,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
 import { GEMINI_API_KEY, SMS_SECRETS, db } from "../config";
-import { CLOUDINARY_URL, cloudinaryCreds, cloudinaryUpload } from "../studio/providers";
+import { CLOUDINARY_URL, cloudinaryCreds, cloudinaryUpload, imageReady } from "../studio/providers";
 import { requireUser, str } from "../util";
 import { cleanFashionDraft, fillDraft, enhancedVariants, fashionPrompt, stripClaims } from "./ai-rules";
 import { MAX_BYTES, askAi, logRun, photoBytes, photosFor } from "./draft";
@@ -93,9 +93,15 @@ export const fashion_enhance = onCall({ secrets: [...SMS_SECRETS, CLOUDINARY_URL
     if (bytes.length > MAX_BYTES) throw new HttpsError("invalid-argument", "That photo is too large (8 MB max).");
     const publicId = `selo/fashion/${uid.replace(/[^\w-]/g, "_")}/${createHash("sha256").update(bytes).digest("hex").slice(0, 20)}`;
     await cloudinaryUpload(`data:image/jpeg;base64,${bytes.toString("base64")}`, { publicId, resourceType: "image", overwrite: false });
+    // Background removal takes the service a while the first time: only versions that can be shown are offered.
+    const variants = enhancedVariants(creds.cloud, publicId);
+    const state = await Promise.all(variants.map((v) => imageReady(v.url, 60_000)));
+    const usable = variants.filter((_, i) => state[i] !== "refused");
+    if (!usable.length) throw new HttpsError("unavailable", "We couldn't improve this photo. Try another one with the product on a plain background.");
     await logRun(uid, "enhance", listingId, true, Date.now() - t0);
-    return { original: src, variants: enhancedVariants(creds.cloud, publicId) };
+    return { original: src, variants: usable };
   } catch (e) {
+    await (await import("../adgen")).adQuotaReturn(`fashion_${uid}`);
     await logRun(uid, "enhance", listingId, false, Date.now() - t0, String((e as Error)?.message ?? e).slice(0, 300));
     if (e instanceof HttpsError) throw e;
     throw new HttpsError("unavailable", "Photo enhancement is busy. Try again in a minute.");

@@ -496,7 +496,7 @@ fun HireVehicleEditScreen(idArg: String, onBack: () -> Unit, done: () -> Unit) {
             F("deposit", "Refundable deposit", KeyboardType.Decimal); F("km", "Mileage included per day (km, optional)", KeyboardType.Number); F("age", "Minimum driver age (optional)", KeyboardType.Number)
             CheckRow(selfDrive, { selfDrive = it }, "Self-drive"); CheckRow(chauffeur, { chauffeur = it }, "With a driver (chauffeur)"); CheckRow(delivery, { delivery = it }, "I can deliver and collect")
             SeloField("Description (optional)", f["desc"] ?: "", { f["desc"] = it.take(1000) }, singleLine = false)
-            OutlineButton(if (act.busy) "Working…" else "Write it for me (AI draft — you check it)") {
+            OutlineButton(if (act.busy) "Working…" else "Write it for me (AI draft)") {
                 if (f["make"].isNullOrBlank() || f["model"].isNullOrBlank()) app.fail("Enter the make and model first.")
                 else act.run("hire_aiDescribe", mapOf("make" to f["make"], "model" to f["model"], "year" to f["year"]?.toIntOrNull(), "colour" to f["colour"], "seats" to f["seats"]?.toIntOrNull(), "fuel" to fuel, "transmission" to trans,
                     "category" to cats?.get("categories").l().firstOrNull { it["id"] == cat }?.get("name")?.s(), "town" to f["town"], "selfDrive" to selfDrive, "chauffeur" to chauffeur, "delivery" to delivery,

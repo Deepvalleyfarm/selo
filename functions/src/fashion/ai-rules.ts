@@ -126,7 +126,7 @@ export function enhancedVariants(cloud: string, publicId: string) {
   const base = `https://res.cloudinary.com/${cloud}/image/upload`;
   return [
     { id: "catalogue_white", label: "Clean catalogue (white)", url: `${base}/e_background_removal/b_white,c_pad,w_1080,h_1350/e_sharpen:50/q_auto,f_jpg/${publicId}` },
-    { id: "studio_grey", label: "Studio (soft grey)", url: `${base}/e_background_removal/b_rgb:EEEDEB,c_pad,w_1080,h_1350/e_shadow:40,x_0,y_18/e_sharpen:50/q_auto,f_jpg/${publicId}` },
+    { id: "studio_grey", label: "Studio (soft grey)", url: `${base}/e_background_removal/e_shadow:40,x_0,y_18/b_rgb:EEEDEB,c_pad,w_1080,h_1350/e_sharpen:50/q_auto,f_jpg/${publicId}` },
     { id: "square_white", label: "Square (white)", url: `${base}/e_background_removal/b_white,c_pad,w_1080,h_1080/e_sharpen:50/q_auto,f_jpg/${publicId}` },
     { id: "sharpened", label: "Sharper original", url: `${base}/c_limit,w_1600/e_sharpen:60/q_auto,f_jpg/${publicId}` },
   ];
