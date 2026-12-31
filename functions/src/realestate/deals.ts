@@ -9,6 +9,7 @@
  * after two different finance approvals (admin.ts); commission rates are locked when the offer is accepted; and no
  * purchase money is collected in a country until its escrow arrangement with an authorised partner is confirmed.
  */
+import { smsName } from "../smsala/text";
 import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -1200,7 +1201,8 @@ export async function reTick(t = now()) {
  *   3. only if satisfied, the buyer gives the code to the seller, who enters it (re_releaseWithCode);
  *   4. a valid code releases the money from escrow to the seller's Selo Ledger at once (settleTxn, exactly once).
  * The existing safeguards still apply (paid in full, no dispute or hold, escrow arrangement confirmed, seller not
- * restricted). Wrong codes count; after 5 the code locks for SeloNaChipa to review. Only a hash is stored.
+ * restricted). Wrong codes count; after 5 the code locks for SeloNaChipa to review. It is stored as a hash,
+ * plus encrypted so a resend repeats the same code.
  */
 const REL_MAX_ATTEMPTS = 5, REL_EXPIRY_HOURS = 72, REL_MAX_ISSUES = 6;
 const relRef = (id: string) => db.doc(`propertyTxns/${id}/releaseCode/current`);
@@ -1211,9 +1213,9 @@ async function relHash(id: string, code: string) {
 
 export async function issueReleaseCode(id: string, by: string) {
   const { newCode6 } = await import("../auto/commerce");
-  const code = newCode6();
-  const hash = await relHash(id, code);
-  const t = await db.runTransaction(async (tx) => {
+  const { openCode, sealCode } = await import("../rails/store");
+  const fresh = newCode6(), freshHash = await relHash(id, fresh);
+  const { t, code } = await db.runTransaction(async (tx) => {
     const [ts, cs] = await Promise.all([tx.get(R.txn(id)), tx.get(relRef(id))]);
     const t = ts.data(), cur = cs.data();
     if (!t) throw new HttpsError("not-found", "Transaction not found.");
@@ -1221,13 +1223,15 @@ export async function issueReleaseCode(id: string, by: string) {
     if (t.status !== "COMPLETION_PENDING") throw new HttpsError("failed-precondition", "Mark your obligations as done first; then the buyer gets the release code.");
     if (cur?.locked) throw new HttpsError("failed-precondition", "The release code is locked after too many wrong tries. SeloNaChipa support will review it.");
     if ((cur?.issues ?? 0) >= REL_MAX_ISSUES) throw new HttpsError("resource-exhausted", "No more codes can be sent for this sale. Contact support.");
-    tx.set(relRef(id), { hash, expiresAtMs: now() + REL_EXPIRY_HOURS * 3_600_000, attempts: 0, locked: false, used: false, issues: (cur?.issues ?? 0) + 1, issuedAtMs: now(), buyerUid: t.buyerUid });
+    // Resending while the code is valid repeats the same code (wrong tries still count).
+    const again = cur && !cur.used && cur.expiresAtMs > now() ? openCode(cur.enc, 6) : null;
+    tx.set(relRef(id), { hash: again ? cur!.hash : freshHash, enc: again ? cur!.enc : sealCode(fresh), expiresAtMs: now() + REL_EXPIRY_HOURS * 3_600_000, attempts: again ? Number(cur!.attempts ?? 0) : 0, locked: false, used: false, issues: (cur?.issues ?? 0) + 1, issuedAtMs: now(), buyerUid: t.buyerUid });
     timeline(tx, id, "RELEASE_CODE_ISSUED", by);
-    return t;
+    return { t, code: again ?? fresh };
   });
   if (t.buyerMsisdn) {
     const { sendSms } = await import("../sms");
-    await sendSms(t.buyerMsisdn, `SeloNaChipa: your release code for ${t.listingTitle} is ${code}. Give it to the seller ONLY after you have checked the property and documents and are satisfied. It releases your money from escrow.`,
+    await sendSms(t.buyerMsisdn, `SeloNaChipa: release code ${code} for ${smsName(t.listingTitle, 30)}. It pays the seller from escrow. Share it ONLY after checking the property and documents.`,
       { eventType: "property_release_code", referenceId: id, sensitive: true }).catch(() => undefined);
   }
   await notify(t.buyerUid, "Your release code", `${t.sellerName} asked for payment for ${t.listingTitle}. Check the property first; give your code (sent by SMS) only if you're satisfied.`, "RE_RELEASE_CODE").catch(() => undefined);

@@ -5,6 +5,9 @@
  *            POST {otpBaseUrl}/request {appId, msisdn} → store pinId against the number → { pinId, expiresInSeconds }.
  * verify():  the pinId must be the one issued to that number (prevents PIN hijacking) → POST /verify {pinId, pin}
  *            → 117 marks the number verified. The PIN itself is never stored, logged or returned.
+ *
+ * When another gateway (e.g. SMSala) is active, codes and resends go by SMS through it and its backup only; Beem's OTP
+ * service is used only if Beem is the active gateway or the chosen backup. A resend then repeats the same code.
  */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { BEEM_OTP_CODES, HTTP_ERRORS } from "./beem.codes";
@@ -12,7 +15,7 @@ import { BeemSmsService } from "./beem-sms.service";
 import { OPEN_API_ENC_KEY, beemConfig, cleanMsisdn, configProblem, type BeemConfig } from "./beem.config";
 import { decrypt, encrypt } from "../open/crypto";
 import { beemCode, beemRequest } from "./beem.http";
-import type { BeemStore, OtpSession } from "./beem.store";
+import type { BeemStore, CodeStat, OtpSession } from "./beem.store";
 
 /** How long a Beem-issued PIN stays valid (Beem app setting); the fallback code lasts LOCAL_CODE_MINUTES. */
 export const OTP_EXPIRES_IN_SECONDS = 300;
@@ -32,11 +35,16 @@ export const localOtpText = (code: string, appHash?: string) => {
 /** Beem OTP failures where a code sent through Beem SMS still reaches the user (not bad numbers or bad keys). */
 export const shouldFallback = (failKey: string | null, code: number | null, hasPinId: boolean) =>
   failKey === "NETWORK" || failKey === "SERVER" || (!failKey && !hasPinId && (code == null || [100, 101, 104, 106, 107, 108].includes(code)));
-type SmsSender = (to: string, text: string, ref: string) => Promise<{ success: boolean; error?: string; requestId?: string; provider?: string; routeId?: string }>;
-export interface ResendRoute { id: string; label: string; send: (to: string, text: string, ref: string) => Promise<{ ok: boolean; error?: string; requestId?: string }> }
+type SmsSender = (to: string, text: string, ref: string) => Promise<{ success: boolean; error?: string; requestId?: string; provider?: string; routeId?: string;
+  /** It may already have been sent. */ unconfirmed?: boolean; messageRef?: string; /** Every route it was given to. */ tried?: string[] }>;
+export interface ResendRoute { id: string; label: string; send: (to: string, text: string, ref: string) => Promise<{ ok: boolean; error?: string; requestId?: string; unconfirmed?: boolean; messageRef?: string }> }
 export interface OtpExtras {
   /** Other SMS routes for re-sending an undelivered code (default: back office providers + Beem alternate senders). */
   routes?: () => Promise<ResendRoute[]>;
+  /** Is Beem the active gateway, and may its OTP service be used? (default: the SMS route chosen in the back office) */
+  role?: () => Promise<{ active: boolean; allowed: boolean }>;
+  /** Delivery report from the gateway that sent the code; "beem" = ask Beem here. */
+  delivery?: (q: { providerId: string; msisdn: string; requestId?: string | null; messageRef?: string | null }) => Promise<{ state: "delivered" | "failed" | "pending"; raw: string } | "beem" | null>;
   /** Encrypt / decrypt the code kept for re-sending (default: the provider-credential key). */
   seal?: (s: string) => string; open?: (s: string) => string;
 }
@@ -79,6 +87,8 @@ export class BeemOtpService {
     this.extras = {
       routes: extras.routes ?? (async () => (await (await import("../rails/sms")).smsRoutes()).map((r) => ({ id: r.id, label: r.label,
         send: async (to: string, text: string, ref: string) => r.send({ to, text, eventType: "OTP_REQUESTED", referenceId: ref, sensitive: true }) }))),
+      role: extras.role ?? (async () => (await import("../rails/sms")).beemRole()),
+      delivery: extras.delivery ?? (async (q) => (await import("../rails/sms")).railDelivery(q)),
       seal: extras.seal ?? ((x) => encrypt(x, key())),
       open: extras.open ?? ((x) => decrypt(x, key())),
     };
@@ -88,13 +98,19 @@ export class BeemOtpService {
       // Outside Zambia: only the recipient country's own SMS setup (franchise Phase 8), never the Zambian routes.
       if (!to.replace(/\D/g, "").startsWith("260")) {
         const c = await (await import("../country/routing")).countrySendSms(`+${to.replace(/\D/g, "")}`, text, { eventType: "OTP_REQUESTED", referenceId: ref, sensitive: true }).catch(() => null);
-        return c ? { success: c.ok, error: c.error, requestId: c.requestId, provider: c.provider, routeId: c.providerId ?? "country" } : { success: false, error: "country_not_configured", provider: "none", routeId: "none" };
+        return c ? { success: c.ok, error: c.error, requestId: c.requestId, provider: c.provider, routeId: c.providerId ?? "country", unconfirmed: c.unconfirmed, messageRef: c.messageRef } : { success: false, error: "country_not_configured", provider: "none", routeId: "none" };
       }
       const routed = await (await import("../rails/sms")).railSendSms({ to, text, eventType: "OTP_REQUESTED", referenceId: ref, sensitive: true }).catch(() => null);
-      if (routed) return { success: routed.ok, error: routed.error, requestId: routed.requestId, provider: routed.provider, routeId: routed.providerId };
+      if (routed) return { success: routed.ok, error: routed.error, requestId: routed.requestId, provider: routed.provider, routeId: routed.providerId,
+        unconfirmed: routed.unconfirmed, messageRef: routed.messageRef, tried: routed.tried };
       const r = await svc.send({ to, message: text, eventType: "OTP_REQUESTED", referenceId: ref, sensitive: true });
-      return { ...r, provider: "beem", routeId: "env" };
+      return { success: r.success, error: r.error, requestId: r.requestId, provider: "beem", routeId: "env" };
     });
+  }
+
+  private async stat(gateway: string | null | undefined, msisdn: string, ...kinds: CodeStat[]) {
+    // Beem's alternate sender IDs ("env:INFO") count as Beem.
+    if (msisdn.startsWith("260")) await this.store.codeStat?.((gateway || "env").split(":")[0], msisdn, kinds).catch(() => undefined);
   }
 
   async request(rawMsisdn: unknown, appContext: string, meta: Meta = {}): Promise<RequestResult> {
@@ -109,9 +125,10 @@ export class BeemOtpService {
     }
     // Outside Zambia codes go only by SMS through the country's own setup (Beem OTP isn't used there).
     const foreign = !msisdn.startsWith("260");
-    const problem = foreign ? null : configProblem(cfg);
-    // Beem not configured but another SMS provider is chosen in the back office: codes go out by SMS only.
-    const railOnly = foreign || (problem ? await import("../rails/sms").then((m) => m.smsRailActive()).catch(() => false) : false);
+    const beem = foreign ? { active: false, allowed: false } : await this.extras.role();
+    const problem = beem.allowed ? configProblem(cfg) : null;
+    // Another SMS provider is chosen in the back office and Beem isn't its backup, or Beem isn't configured: codes go out by SMS only.
+    const railOnly = !beem.allowed || (problem ? !beem.active || await import("../rails/sms").then((m) => m.smsRailActive()).catch(() => false) : false);
     if (problem && !railOnly) {
       await this.store.logOtp({ ...base, beem_code: null, beem_message: null, success: false, error_detail: `config: ${problem}` });
       return { success: false, reason: "config", message: HTTP_ERRORS.CONFIG.user };
@@ -139,12 +156,13 @@ export class BeemOtpService {
       return { success: false, reason: "rate_limited", message: `Too many codes requested for this number. Try again in ${minutesText(wait)}.`, retryAfterSeconds: wait };
     }
 
-    // Route: the configured first channel for a new code; a resend uses the other one, so a number one route can't
+    // Route (Beem active): the configured first channel for a new code; a resend uses the other one, so a number one route can't
     // reach still gets a code by the other.
     const prev = existing && !existing.verified && existing.appContext === ctx ? (existing.mode === "local" ? "sms" : "otp") : null;
-    const channel: "sms" | "otp" = railOnly ? "sms" : prev ? (prev === "sms" ? "otp" : "sms") : (cfg.otpPrimary ?? "sms");
+    const channel: "sms" | "otp" = railOnly || !beem.active ? "sms" : prev ? (prev === "sms" ? "otp" : "sms") : (cfg.otpPrimary ?? "sms");
     if (channel === "sms") {
-      const viaSms = await this.sendOwnCode(msisdn, ctx, meta, base, "primary");
+      // Another gateway: a resend repeats the code already sent while it is still valid, so a late SMS never carries a dead code.
+      const viaSms = await this.sendOwnCode(msisdn, ctx, meta, base, "primary", !beem.active && prev === "sms" ? existing : null);
       if (viaSms.success || railOnly) { if (!viaSms.success) { await this.store.unhit(nKey); if (ipKey) await this.store.unhit(ipKey); } return viaSms; }
     }
     const r = await beemRequest("POST", `${cfg.otpBaseUrl}/request`, cfg, { appId: cfg.appId, msisdn });
@@ -165,35 +183,46 @@ export class BeemOtpService {
       await this.store.unhit(nKey); if (ipKey) await this.store.unhit(ipKey);
       const info = fail ? HTTP_ERRORS[fail.key] : (code != null && BEEM_OTP_CODES[code]) || HTTP_ERRORS.SERVER;
       const raw = r.body ? JSON.stringify(r.body).slice(0, 300) : "";
+      await this.stat("beem_otp", msisdn, "sent", "failed");
       await this.store.logOtp({ ...base, beem_code: code, beem_message: message || info.meaning, success: false,
         error_detail: `${fail?.detail ?? `${info.meaning}${r.status ? ` (HTTP ${r.status})` : ""}`}${raw ? ` · Beem said: ${raw}` : ""}` });
       return { success: false, reason: fail ? fail.key.toLowerCase() : `beem_${code ?? "unknown"}`, message: info.user || HTTP_ERRORS.SERVER.user, beemCode: code };
     }
     await this.store.saveSession({ msisdn, pinId, appContext: ctx, requestedAt: Date.now(), attempts: 0, verified: false, uid: meta.uid ?? null });
     await this.store.logOtp({ ...base, pin_id: pinId, beem_code: code ?? 100, beem_message: message || "SMS sent successfully", success: true, error_detail: null });
+    await this.stat("beem_otp", msisdn, "sent");
     return { success: true, pinId, expiresInSeconds: OTP_EXPIRES_IN_SECONDS, resendAfterSeconds: RESEND_AFTER_SECONDS, msisdn };
   }
 
-  /** Our own 6-digit code by Beem SMS (sender ID, delivery reported per message, app hash for auto-fill). */
-  private async sendOwnCode(msisdn: string, ctx: string, meta: Meta, base: Record<string, unknown>, note: string): Promise<RequestResult> {
+  /** Our own 6-digit code by SMS (sender ID, delivery reported per message, app hash for auto-fill). */
+  private async sendOwnCode(msisdn: string, ctx: string, meta: Meta, base: Record<string, unknown>, note: string, repeat: OtpSession | null = null): Promise<RequestResult> {
     const cfg = this.cfg();
-    const otp = String(randomInt(0, 1_000_000)).padStart(6, "0");
-    const salt = randomBytes(8).toString("hex");
-    const localId = `local-${randomBytes(12).toString("hex")}`;
+    const old = repeat && Date.now() < (repeat.codeExpiresAt ?? 0) && repeat.attempts < LOCAL_MAX_ATTEMPTS ? this.openCode(repeat) : "";
+    const otp = old || String(randomInt(0, 1_000_000)).padStart(6, "0");
+    const salt = old ? repeat!.codeSalt! : randomBytes(8).toString("hex");
+    const localId = old ? repeat!.pinId : `local-${randomBytes(12).toString("hex")}`;
     const sent = await this.sms(msisdn, localOtpText(otp, cfg.appHash), localId);
-    if (sent.success) {
+    const tried = sent.tried ?? [sent.routeId ?? "env"], last = sent.routeId ?? "env";
+    for (const g of tried) await this.stat(g, msisdn, "sent", ...(g !== last || (!sent.success && !sent.unconfirmed) ? ["failed" as const] : []));
+    // Unconfirmed: the SMS may well arrive, so the code must work and the user gets the code screen.
+    if (sent.success || sent.unconfirmed) {
       const now = Date.now();
-      await this.store.saveSession({ msisdn, pinId: localId, appContext: ctx, requestedAt: now, attempts: 0, verified: false, uid: meta.uid ?? null,
+      await this.store.saveSession({ msisdn, pinId: localId, appContext: ctx, requestedAt: now, attempts: old ? repeat!.attempts : 0, verified: false, uid: meta.uid ?? null,
         mode: "local", codeSalt: salt, codeHash: hashCode(salt, otp), codeExpiresAt: now + LOCAL_CODE_MINUTES * 60_000,
         // Watched until delivered or entered; a Beem OTP backup follows if it doesn't arrive (see checkDelivery).
-        smsRequestId: sent.requestId ?? null, sentVia: sent.provider ?? null, watch: true, delivery: null, backupPinId: null, backupAt: null,
-        codeEnc: (() => { try { return this.extras.seal(otp); } catch { return null; } })(), routesTried: [sent.routeId ?? "env"], lastSentAt: now });
-      await this.store.logOtp({ ...(base as any), pin_id: localId, beem_code: 100, beem_message: `Sent via ${sent.provider ?? "Beem"} SMS${sent.requestId ? ` (request ${sent.requestId})` : ""}`,
-        success: true, error_detail: note === "primary" ? null : note });
+        smsRequestId: sent.requestId ?? null, sentVia: sent.provider ?? null, watch: true, delivery: sent.unconfirmed ? "unconfirmed" : null, backupPinId: old ? repeat!.backupPinId ?? null : null, backupAt: old ? repeat!.backupAt ?? null : null,
+        codeEnc: old ? repeat!.codeEnc : (() => { try { return this.extras.seal(otp); } catch { return null; } })(), routesTried: tried, lastSentAt: now, sentRoute: last, smsMessageRef: sent.messageRef ?? null });
+      await this.store.logOtp({ ...(base as any), pin_id: localId, beem_code: 100, beem_message: `${old ? "Same code sent again" : "Sent"} via ${sent.provider ?? "Beem"} SMS${sent.requestId ? ` (request ${sent.requestId})` : ""}`,
+        success: true, error_detail: sent.unconfirmed ? `not confirmed by the gateway: ${sent.error ?? "no answer"}` : note === "primary" ? null : note });
       return { success: true, pinId: localId, expiresInSeconds: LOCAL_CODE_MINUTES * 60, resendAfterSeconds: RESEND_AFTER_SECONDS, msisdn };
     }
-    await this.store.logOtp({ ...(base as any), beem_code: null, beem_message: "Beem SMS failed", success: false, error_detail: `${note} · SMS failed: ${sent.error ?? "unknown"}` });
+    await this.store.logOtp({ ...(base as any), beem_code: null, beem_message: `${sent.provider && sent.provider !== "beem" ? sent.provider : "Beem"} SMS failed`, success: false, error_detail: `${note} · SMS failed: ${sent.error ?? "unknown"}` });
     return { success: false, reason: "sms_failed", message: "We couldn't send an SMS right now. Please try again in a minute." };
+  }
+
+  /** The code kept (encrypted) for re-sending, or "" when it can't be read. */
+  private openCode(s: OtpSession): string {
+    try { const c = s.codeEnc ? this.extras.open(s.codeEnc) : ""; return /^\d{6}$/.test(c) ? c : ""; } catch { return ""; }
   }
 
   async verify(pinId: unknown, pin: unknown, rawMsisdn: unknown, meta: Meta = {}): Promise<VerifyResult> {
@@ -218,6 +247,7 @@ export class BeemOtpService {
     if (!fail && code === 117) {
       await this.store.saveSession({ ...session, verified: true, attempts: session.attempts + 1 });
       await this.store.logOtp({ ...base, event_type: "OTP_VERIFIED", beem_code: 117, beem_message: message || "Valid Pin", success: true, error_detail: null });
+      await this.stat("beem_otp", msisdn, "delivered", "entered");
       return { success: true, msisdn, appContext: session.appContext };
     }
     await this.store.saveSession({ ...session, attempts: session.attempts + 1 });
@@ -236,6 +266,9 @@ export class BeemOtpService {
     const done = async (how: string): Promise<VerifyResult> => {
       await this.store.saveSession({ ...session, verified: true, watch: false, attempts: session.attempts + 1 });
       await this.store.logOtp({ ...(base as any), event_type: "OTP_VERIFIED", beem_code: 117, beem_message: `Valid Pin (${how})`, success: true, error_detail: null });
+      // A code that was entered was delivered, whether or not the report has come in.
+      const backup = how !== "SMS code";
+      await this.stat(backup ? "beem_otp" : session.sentRoute, session.msisdn, ...(backup || session.delivery !== "delivered" ? ["delivered" as const] : []), "entered");
       return { success: true, msisdn: session.msisdn, appContext: session.appContext };
     };
     const live = Date.now() <= (session.codeExpiresAt ?? 0) && session.attempts < LOCAL_MAX_ATTEMPTS;
@@ -261,60 +294,76 @@ export class BeemOtpService {
   }
 
   /**
-   * Runs every minute. For each code sent by SMS and not yet entered: asks Beem's delivery reports; if the network
-   * reports it undelivered, or there is still no confirmation after BACKUP_AFTER_SECONDS, a backup code goes out
-   * through Beem OTP (a different route and sender). The app keeps its pinId, so installed versions need no update.
+   * Runs every minute. For each code sent by SMS and not yet entered: asks the gateway that sent it for its delivery
+   * report. If the network reports it undelivered, or there is still no confirmation after BACKUP_AFTER_SECONDS, the same
+   * code goes out by the next allowed route (rails/sms smsRoutes), then a backup code by Beem OTP if Beem may be used.
+   * The app keeps its pinId, so installed versions need no update.
    */
   async checkDelivery(now = Date.now()): Promise<{ checked: number; delivered: number; resends: number; backups: number }> {
     const cfg = this.cfg();
     const out = { checked: 0, delivered: 0, resends: 0, backups: 0 };
+    let role: { active: boolean; allowed: boolean } | null = null;
     for (const w of await this.store.watching()) {
       const s = (await this.store.getSession(w.msisdn)) ?? w;
       const age = (now - s.requestedAt) / 1000;
-      const stop = (extra: Partial<OtpSession> = {}) => this.store.saveSession({ ...s, ...extra, watch: false });
+      // Asking a gateway takes time: never overwrite a code that was entered or sent again meanwhile.
+      const patch = async (extra: Partial<OtpSession>) => {
+        const cur = (await this.store.getSession(s.msisdn)) ?? s;
+        if (cur.pinId === s.pinId && !cur.verified && cur.lastSentAt === s.lastSentAt) await this.store.saveSession({ ...cur, ...extra });
+      };
+      const stop = (extra: Partial<OtpSession> = {}) => patch({ ...extra, watch: false });
       // Codes outside Zambia went through the country's own SMS setup (with its own failover): no Zambian re-send routes.
+      if (s.verified && s.watch) { await this.store.saveSession({ ...s, watch: false }); continue; }
       if (!s.watch || s.verified || s.mode !== "local" || s.backupPinId || s.pinId !== w.pinId || age > LOCAL_CODE_MINUTES * 60 || !s.msisdn.startsWith("260")) { await stop(); continue; }
       const since = (now - (s.lastSentAt ?? s.requestedAt)) / 1000;
       if (since < DLR_FIRST_CHECK_SECONDS) continue;
       out.checked++;
       let state: "delivered" | "failed" | "pending" | null = null, raw = "";
-      if (s.smsRequestId && cfg.dlrUrl && !configProblem(cfg)) {
+      const sentBy = s.sentRoute || s.routesTried?.at(-1) || "env";
+      const report = await this.extras.delivery({ providerId: sentBy, msisdn: s.msisdn, requestId: s.smsRequestId, messageRef: s.smsMessageRef }).catch(() => null);
+      if (report && report !== "beem") { state = report.state; raw = report.raw; }
+      if (report === "beem" && s.smsRequestId && cfg.dlrUrl && !configProblem(cfg)) {
         const r = await beemRequest("GET", `${cfg.dlrUrl}?dest_addr=${encodeURIComponent(s.msisdn)}&request_id=${encodeURIComponent(s.smsRequestId)}`, cfg);
         const rows: any[] = Array.isArray(r.body) ? r.body : Array.isArray(r.body?.data) ? r.body.data : r.body?.status ? [r.body] : [];
         const row = rows.find((x) => String(x?.dest_addr ?? x?.msisdn ?? s.msisdn).replace(/\D/g, "").endsWith(s.msisdn.slice(-9))) ?? rows[0];
         if (r.ok && row) { state = dlrState(row.status ?? row.delivery_status); raw = String(row.status ?? row.delivery_status ?? ""); }
       }
-      if (state === "delivered") { out.delivered++; await stop({ delivery: "delivered" }); continue; }
-      if (state !== "failed" && since < BACKUP_AFTER_SECONDS) { if (state) await this.store.saveSession({ ...s, delivery: state }); continue; }
+      if (state === "delivered") { out.delivered++; await this.stat(sentBy, s.msisdn, "delivered"); await stop({ delivery: "delivered" }); continue; }
+      if (state !== "failed" && since < BACKUP_AFTER_SECONDS) { if (state) await patch({ delivery: state }); continue; }
+      if (state === "failed" && s.delivery !== "failed") await this.stat(sentBy, s.msisdn, "failed");
       const why = state === "failed" ? `SMS via ${s.sentVia ?? "Beem"} not delivered (${raw || "failed"})` : `no delivery confirmation from ${s.sentVia ?? "Beem"} after ${Math.round(since)} s`;
       // 1) The same code again through the next SMS route not yet tried (another provider, or another sender ID).
-      const ownCode = s.codeEnc ? (() => { try { return this.extras.open(s.codeEnc!); } catch { return ""; } })() : "";
-      if (/^\d{6}$/.test(ownCode)) {
+      const ownCode = this.openCode(s);
+      if (ownCode) {
         const tried = new Set(s.routesTried ?? []);
         const routes = (await this.extras.routes().catch(() => [] as ResendRoute[])).filter((r) => !tried.has(r.id));
         let resent = false;
         for (const rt of routes) {
           tried.add(rt.id);
-          const r = await rt.send(s.msisdn, localOtpText(ownCode, cfg.appHash), s.pinId).catch((e) => ({ ok: false, error: String(e?.message ?? e) } as { ok: boolean; error?: string; requestId?: string }));
+          const r = await rt.send(s.msisdn, localOtpText(ownCode, cfg.appHash), s.pinId).catch((e) => ({ ok: false, error: String(e?.message ?? e) } as Awaited<ReturnType<ResendRoute["send"]>>));
           const logBase = { msisdn: s.msisdn, pin_id: s.pinId, event_type: "OTP_REQUESTED" as const, app_context: s.appContext, ip_address: null, user_agent: null };
-          if (r.ok) {
+          await this.stat(rt.id, s.msisdn, "sent", ...(r.ok || r.unconfirmed ? [] : ["failed" as const]));
+          if (r.ok || r.unconfirmed) {
             const cur = (await this.store.getSession(s.msisdn)) ?? s;
             if (cur.pinId === s.pinId && !cur.verified) await this.store.saveSession({ ...cur, routesTried: [...tried], smsRequestId: r.requestId ?? null, sentVia: rt.label,
-              lastSentAt: now, delivery: null, watch: true, codeExpiresAt: Math.max(cur.codeExpiresAt ?? 0, now + 5 * 60_000) });
+              lastSentAt: now, delivery: r.unconfirmed ? "unconfirmed" : null, watch: true, sentRoute: rt.id, smsMessageRef: r.messageRef ?? null, codeExpiresAt: Math.max(cur.codeExpiresAt ?? 0, now + 5 * 60_000) });
             await this.store.logOtp({ ...logBase, beem_code: 100, beem_message: `Same code re-sent via ${rt.label}${r.requestId ? ` (request ${r.requestId})` : ""}`, success: true, error_detail: `re-send: ${why}` });
             out.resends++; resent = true; break;
           }
           await this.store.logOtp({ ...logBase, beem_code: null, beem_message: null, success: false, error_detail: `re-send via ${rt.label} failed (${why}): ${r.error ?? "unknown"}` });
         }
         if (resent) continue;
-        await this.store.saveSession({ ...((await this.store.getSession(s.msisdn)) ?? s), routesTried: [...tried] });
+        await patch({ routesTried: [...tried] });
       }
-      // 2) Every SMS route tried: a backup code from Beem's OTP service.
-      if (configProblem(cfg)) { await stop({ delivery: state ?? "unconfirmed" }); continue; }
+      // 2) Every SMS route tried: a backup code from Beem's OTP service, only if Beem is the active gateway or the backup.
+      role ??= await this.extras.role();
+      if (!role.allowed && state === "pending") { await patch({ delivery: "pending" }); continue; } // nothing else may send it: keep asking until the code expires
+      if (!role.allowed || configProblem(cfg)) { await stop({ delivery: state ?? "unconfirmed" }); continue; }
       const r = await beemRequest("POST", `${cfg.otpBaseUrl}/request`, cfg, { appId: cfg.appId, msisdn: s.msisdn });
       const { code, message } = beemCode(r.body);
       const pinId: string | undefined = r.body?.data?.pinId ?? r.body?.pinId ?? r.body?.data?.data?.pinId ?? r.body?.data?.pin_id ?? undefined;
       const base = { msisdn: s.msisdn, pin_id: s.pinId, event_type: "OTP_REQUESTED" as const, app_context: s.appContext, ip_address: null, user_agent: null };
+      await this.stat("beem_otp", s.msisdn, "sent", ...(pinId && !httpFailure(r, code) ? [] : ["failed" as const]));
       if (pinId && !httpFailure(r, code)) {
         out.backups++;
         // Fresh read so a verify that landed meanwhile isn't overwritten.

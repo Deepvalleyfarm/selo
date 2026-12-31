@@ -22,6 +22,7 @@ import { coll, creditSellerInTx, releaseGuard, statusField, writeLedger, type Or
 import {
   applyAttempt, canIssueCode, codeMatches, codeMessage, generateDeliveryCode, hashCode, haversineKm, withinGeofence, type CodeState, type LL,
 } from "./parcel-rules";
+import { openCode, sealCode } from "./rails/store";
 import { sendSms, sendTemplate } from "./sms";
 import { notify, requireAdmin, requireUser, securityEvent, str } from "./util";
 import { sellerCutInTx, sellerFeeMode, type FeeMode } from "./payouts/withdrawalFees";
@@ -80,7 +81,7 @@ export interface Deps {
   cfg: () => Promise<PlatformConfig>;
   /** High-priority push carrying the code. Returns true if FCM accepted at least one message. */
   pushCode: (tokens: string[], code: string, kind: OrderKind, id: string, expiresAt: number) => Promise<boolean>;
-  sms: (to: string, text: string) => Promise<{ ok: boolean }>;
+  sms: (to: string, text: string) => Promise<{ ok: boolean; unconfirmed?: boolean }>;
   /** Resolves true once the receiver's app acknowledged the push, false after timeoutMs. */
   waitForAck: (kind: OrderKind, id: string, issuedAt: number, timeoutMs: number) => Promise<boolean>;
 }
@@ -147,9 +148,11 @@ export async function requestDeliveryCodeCore(inp: RequestInput, deps: Deps = li
     const decision = canIssueCode(cur ?? null, t, limitCfg, inp.forceNew || inp.smsOnly);
     if (!decision.ok) throw new HttpsError("resource-exhausted", decision.reason);
     if (decision.reuse && cur) return { reuse: true as const, cur };
-    code = generateDeliveryCode();
+    // Sending again while the code is valid repeats the same code: a late SMS must never carry a code that stopped working.
+    const again = cur?.state === "sent" && cur.expiresAt > t ? openCode((cur as any).enc, 5) : null;
+    code = again ?? generateDeliveryCode();
     const next: CodeState & Record<string, unknown> = {
-      hash: hashCode(secret, inp.id, code), state: "sent", issuedAt: t, expiresAt: t + cfg.deliveryCodeExpiryMin * 60_000, attempts: 0,
+      hash: hashCode(secret, inp.id, code), state: "sent", issuedAt: t, expiresAt: t + cfg.deliveryCodeExpiryMin * 60_000, attempts: again ? cur!.attempts : 0, enc: again ? (cur as any).enc : sealCode(code),
       codesIssued: (cur?.codesIssued ?? 0) + (inp.smsOnly ? 0 : 1), channel: inp.smsOnly ? "sms" : "push", smsResends: (cur?.smsResends ?? 0) + (inp.smsOnly ? 1 : 0),
       lockedAt: null, ackedAt: null, receiverMsisdn: v.receiverMsisdn, extraCodes: cur?.extraCodes ?? 0,
     };
@@ -157,7 +160,7 @@ export async function requestDeliveryCodeCore(inp: RequestInput, deps: Deps = li
     const field = statusField(inp.kind);
     tx.update(ref, { [field]: "AWAITING_DELIVERY_CODE", ...(v.status === "IN_TRANSIT" ? { [`timeline.AWAITING_DELIVERY_CODE`]: FieldValue.serverTimestamp() } : {}),
       arrivedAt: d.arrivedAt ?? FieldValue.serverTimestamp(), arrivalGeo: pos.at ?? null,
-      codeSummary: { state: "sent", channel: "pending", attempts: 0, codesIssued: next.codesIssued, expiresAt: next.expiresAt, smsResends: next.smsResends },
+      codeSummary: { state: "sent", channel: "pending", attempts: next.attempts, codesIssued: next.codesIssued, expiresAt: next.expiresAt, smsResends: next.smsResends },
       updatedAt: FieldValue.serverTimestamp() });
     timeline(tx, inp.kind, inp.id, cur ? (inp.smsOnly ? "DELIVERY_CODE_RESENT_SMS" : "DELIVERY_CODE_REISSUED") : "DELIVERY_CODE_SENT", { by: "rider", positionSource: pos.source });
     return { reuse: false as const, next };
@@ -179,7 +182,7 @@ export async function requestDeliveryCodeCore(inp: RequestInput, deps: Deps = li
     }
     if (channel !== "push") {
       const r = await deps.sms(v.receiverMsisdn, codeMessage(code!));
-      if (!r.ok && channel === "sms") channel = "failed";
+      if (!r.ok && !r.unconfirmed && channel === "sms") channel = "failed"; // unconfirmed = it may still arrive
     }
   } finally { code = null; }
   await codeRef(inp.kind, inp.id).update({ channel });
@@ -188,7 +191,7 @@ export async function requestDeliveryCodeCore(inp: RequestInput, deps: Deps = li
   if (v.receiverUid) await notifyNoCode(v.receiverUid, "Delivery code sent", "Your rider has arrived. Open the app to see your delivery code.", "DELIVERY_CODE_READY", inp.kind, inp.id);
   if (v.senderUid && v.senderUid !== v.receiverUid) await notify(v.senderUid, "Rider has arrived", "The receiver was sent a delivery code.", "RIDER_ARRIVED", deepLink(inp.kind, inp.id));
   if (channel === "failed") throw new HttpsError("unavailable", "We couldn't reach the receiver. Try \"Resend by SMS\" or tap Receiver Unavailable.");
-  return { state: "sent", channel, expiresAt: next.expiresAt, attemptsLeft: cfg.deliveryCodeMaxAttempts, codesLeft: cfg.deliveryCodeMaxPerOrder - next.codesIssued };
+  return { state: "sent", channel, expiresAt: next.expiresAt, attemptsLeft: cfg.deliveryCodeMaxAttempts - next.attempts, codesLeft: cfg.deliveryCodeMaxPerOrder - next.codesIssued };
 }
 
 const deepLink = (kind: OrderKind, id: string) => (kind === "parcel" ? `selo://parcels/${id}` : `selo://orders/${id}`);

@@ -1,7 +1,7 @@
 /**
  * Integration rails storage: providers saved from the back office, the active provider per job, and which provider
  * handled each transaction.
- *   railProviders/{id}   { kind: payments|sms|email, type: lipila|beem|generic_rest, name, status: enabled|disabled, config, secretsEnc, secretHints }
+ *   railProviders/{id}   { kind: payments|sms|email, type: lipila|beem|smsala|generic_rest, name, status: enabled|disabled, config, secretsEnc, secretHints }
  *   railsConfig/{kind}   { active, backup, autoFailover } — exactly one active provider per service; "env" = the provider
  *                        configured in deployment settings (Lipila / Beem); backup takes over when the active one is down
  *   railHealth/{id}      recent successes / failures per provider (shown in the back office)
@@ -15,13 +15,17 @@ import { decrypt, encrypt } from "../open/crypto";
 
 export type RailKind = "payments" | "sms" | "email";
 export interface RailProvider {
-  id: string; kind: RailKind; type: "lipila" | "beem" | "generic_rest"; name: string; status: "active" | "disabled";
+  id: string; kind: RailKind; type: "lipila" | "beem" | "smsala" | "generic_rest"; name: string; status: "active" | "disabled";
   config: Record<string, any>; secrets: Record<string, string>; // decrypted, server memory only
 }
 
 const keyValue = () => { try { return OPEN_API_ENC_KEY.value() || process.env.OPEN_API_ENC_KEY || ""; } catch { return process.env.OPEN_API_ENC_KEY ?? ""; } };
 export const sealSecret = (plain: string) => encrypt(plain, keyValue());
-const openSecret = (enc: string) => { try { return decrypt(enc, keyValue()); } catch { return ""; } };
+export const openSecret = (enc: string) => { try { return decrypt(enc, keyValue()); } catch { return ""; } };
+
+/** A one-time code kept encrypted, only so the same code can be sent again while it is valid. null = can't be kept. */
+export const sealCode = (code: string): string | null => { try { return keyValue() ? sealSecret(code) : null; } catch { return null; } };
+export const openCode = (enc: unknown, digits: number): string | null => { const c = typeof enc === "string" && enc ? openSecret(enc) : ""; return new RegExp(`^\\d{${digits}}$`).test(c) ? c : null; };
 
 const cache = new Map<string, { at: number; v: unknown }>();
 const TTL = 30_000;
@@ -29,7 +33,7 @@ async function cached<T>(k: string, load: () => Promise<T>): Promise<T> {
   const c = cache.get(k); if (c && Date.now() - c.at < TTL) return c.v as T;
   const v = await load(); cache.set(k, { at: Date.now(), v }); return v;
 }
-export const clearRailsCache = () => cache.clear();
+export const clearRailsCache = () => { cache.clear(); lastSms = null; };
 
 export async function getProvider(id: string | null | undefined): Promise<RailProvider | null> {
   const p = await getProviderAnyStatus(id);
@@ -47,6 +51,8 @@ export async function getProviderAnyStatus(id: string | null | undefined): Promi
 }
 
 export type Pick = RailProvider | "env";
+/** The last SMS route read, so a slow read can't quietly switch codes to another gateway. */
+let lastSms: Record<string, any> | null = null;
 export interface Route { active: Pick; backup: Pick | null; autoFailover: boolean }
 /** The service's active provider and backup. "env" = deployment settings (the default until one is chosen). */
 export async function routeFor(kind: RailKind): Promise<Route> {
@@ -55,7 +61,8 @@ export async function routeFor(kind: RailKind): Promise<Route> {
   const r = await cached(`r:${kind}`, async () => {
     const timeout = new Promise<null>((res) => setTimeout(() => res(null), 1_500));
     const d = await Promise.race([db.doc(`railsConfig/${kind}`).get().then((x) => x.data() ?? {}).catch(() => null), timeout]);
-    if (d === null) { setTimeout(() => cache.delete(`r:${kind}`), 0); return {}; }
+    if (d === null) { setTimeout(() => cache.delete(`r:${kind}`), 0); return (kind === "sms" && lastSms) || {}; }
+    if (kind === "sms") lastSms = d;
     return d;
   }) as Record<string, any>;
   const pick = async (id: unknown): Promise<Pick | null> => (!id ? null : id === "env" ? "env" : await getProvider(String(id)));

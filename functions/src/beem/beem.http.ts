@@ -4,8 +4,10 @@
  * are never retried.
  */
 import { authHeader, type BeemConfig } from "./beem.config";
+import { neverSent } from "../rails/rails-core";
 
-export interface BeemHttpResult { ok: boolean; status: number; body: any; network: boolean; latencyMs: number }
+export interface BeemHttpResult { ok: boolean; status: number; body: any; network: boolean; latencyMs: number;
+  /** Network failure where the connection was never made: nothing can have been sent. */ notSent?: boolean }
 
 const TIMEOUT_MS = 10_000;
 let fetchImpl: typeof fetch = (...a) => fetch(...a);
@@ -23,16 +25,18 @@ async function once(method: "GET" | "POST", url: string, cfg: BeemConfig, body?:
     const text = await r.text();
     let json: any = null; try { json = text ? JSON.parse(text) : null; } catch { json = { raw: text.slice(0, 300) }; }
     return { ok: r.ok, status: r.status, body: json, network: false, latencyMs: Date.now() - started };
-  } catch {
-    return { ok: false, status: 0, body: null, network: true, latencyMs: Date.now() - started };
+  } catch (e) {
+    return { ok: false, status: 0, body: null, network: true, notSent: !ctl.signal.aborted && neverSent(e), latencyMs: Date.now() - started };
   } finally { clearTimeout(t); }
 }
 
-export async function beemRequest(method: "GET" | "POST", url: string, cfg: BeemConfig, body?: unknown): Promise<BeemHttpResult> {
+/** safeRetry: retry only when the first attempt can't have been sent (a timed-out SMS may already be on its way). */
+export async function beemRequest(method: "GET" | "POST", url: string, cfg: BeemConfig, body?: unknown, safeRetry = false): Promise<BeemHttpResult> {
   const first = await once(method, url, cfg, body);
-  if (!first.network) return first;
+  if (!first.network || (safeRetry && !first.notSent)) return first;
   await sleep(2_000);
-  return once(method, url, cfg, body);
+  const second = await once(method, url, cfg, body);
+  return second.network ? { ...second, notSent: first.notSent && second.notSent } : second;
 }
 
 /** Beem wraps codes as {data:{message:{code,message}}} (OTP) or {code,message} / {successful, ...} (SMS). */

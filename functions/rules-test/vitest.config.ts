@@ -23,7 +23,9 @@ const EXCLUSIVE = ["rules-test/guardian.integration.test.ts", "rules-test/mobili
   // both reset the property settings (reConfig/main), which the market suite also writes
   "rules-test/propertyPhotos.integration.test.ts", "rules-test/realestate.integration.test.ts",
   // switches automotive services on (svcConfig/main) and adds a commission policy
-  "rules-test/svc.integration.test.ts"];
+  "rules-test/svc.integration.test.ts",
+  // makes SMSala the production SMS gateway (railsConfig/sms), which every SMS uses while it runs
+  "rules-test/smsala.integration.test.ts"];
 export default defineConfig({
   test: {
     testTimeout: 20000,

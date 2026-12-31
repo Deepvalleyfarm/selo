@@ -8,20 +8,28 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
 import { LIPILA_API_KEY, LIPILA_WEBHOOK_SECRET, SMS_SECRETS, db } from "../config";
 import { audit, requireAdmin } from "../util";
-import { maskSecret, urlProblem } from "./rails-core";
-import { clearRailsCache, getProviderAnyStatus, sealSecret, type RailKind } from "./store";
+import { maskLast4, maskSecret, urlProblem } from "./rails-core";
+import { checkSenders, cleanSmsalaConfig, codeResults, missingFor, newCallbackSecret, previewSmsala } from "../smsala/admin";
+import { clearSmsalaCache, viaSmsala } from "../smsala/messages";
+import { clearRailsCache, getProviderAnyStatus, openSecret, sealSecret, type RailKind, type RailProvider } from "./store";
 
 const SECRETS = [...SMS_SECRETS, LIPILA_API_KEY, LIPILA_WEBHOOK_SECRET];
 const KINDS: RailKind[] = ["payments", "sms", "email"];
-const TYPES: Record<RailKind, string[]> = { payments: ["lipila", "generic_rest"], sms: ["beem", "generic_rest"], email: ["generic_rest"] };
+const TYPES: Record<RailKind, string[]> = { payments: ["lipila", "generic_rest"], sms: ["beem", "smsala", "generic_rest"], email: ["generic_rest"] };
 const ms = (t: any) => t?.toMillis?.() ?? null;
 const kindOf = (v: unknown): RailKind => { if (!KINDS.includes(v as RailKind)) throw new HttpsError("invalid-argument", "Choose payments, SMS or email."); return v as RailKind; };
 const reasonOf = (v: unknown) => { const r = String(v ?? "").trim(); if (r.length < 5) throw new HttpsError("invalid-argument", "Give a reason (kept in the audit log)."); return r.slice(0, 300); };
 
+/** A Zambia SMS setup under Countries that is switched on goes before the gateway switch, so it is shown as a warning. */
+async function zambiaOverride() {
+  const c = (await db.doc("countrySms/ZM").get()).data();
+  return c?.enabled ? { primary: c.primary ?? null, backup: c.backup ?? null } : null;
+}
+
 /** Every provider per service, the active one and the backup, health, and the webhook URL to give each provider. */
 export const admin_railsOverview = onCall({ secrets: SECRETS }, async (req) => {
   requireAdmin(req, "operations", "finance");
-  const [provs, cfgs, health] = await Promise.all([db.collection("railProviders").get(), db.collection("railsConfig").get(), db.collection("railHealth").get()]);
+  const [provs, cfgs, health, override, results] = await Promise.all([db.collection("railProviders").get(), db.collection("railsConfig").get(), db.collection("railHealth").get(), zambiaOverride(), codeResults()]);
   const { lipilaConfigProblem } = await import("../lipila");
   const { beemConfig, configProblem } = await import("../beem/beem.config");
   const { webhookUrl } = await import("./payments");
@@ -29,6 +37,7 @@ export const admin_railsOverview = onCall({ secrets: SECRETS }, async (req) => {
   const routes = Object.fromEntries(cfgs.docs.map((d) => [d.id, { active: d.get("active") ?? "env", backup: d.get("backup") ?? null, autoFailover: d.get("autoFailover") !== false,
     updatedAt: ms(d.get("updatedAt")), updatedBy: d.get("updatedBy") ?? null }]));
   return {
+    sms: { override, results, cacheSeconds: 30 },
     routes: { payments: routes.payments ?? { active: "env", backup: null, autoFailover: true }, sms: routes.sms ?? { active: "env", backup: null, autoFailover: true },
       email: routes.email ?? { active: "env", backup: null, autoFailover: true } },
     deployment: { payments: { name: "Lipila (deployment settings)", problem: lipilaConfigProblem(), health: h.env_payments ?? null },
@@ -37,6 +46,7 @@ export const admin_railsOverview = onCall({ secrets: SECRETS }, async (req) => {
       email: { name: "None (email off)", problem: null, health: null } },
     providers: provs.docs.map((d) => ({ id: d.id, kind: d.get("kind"), type: d.get("type"), name: d.get("name"), status: d.get("status") ?? "enabled", config: d.get("config") ?? {},
       secretHints: d.get("secretHints") ?? {}, health: h[d.id] ?? null, webhookUrl: d.get("kind") === "payments" ? webhookUrl(d.id) : null,
+      ...(d.get("type") === "smsala" ? { lastTest: d.get("lastTest") ?? null } : {}),
       updatedAt: ms(d.get("updatedAt")), updatedBy: d.get("updatedBy") ?? null })),
   };
 });
@@ -50,7 +60,9 @@ export const admin_railsProviderSave = onCall({ secrets: SECRETS }, async (req) 
   if (!TYPES[kind].includes(type)) throw new HttpsError("invalid-argument", `Type must be one of ${TYPES[kind].join(", ")}.`);
   const name = String(d.name ?? "").trim().slice(0, 60);
   if (name.length < 2) throw new HttpsError("invalid-argument", "Name the provider (e.g. Jabu Wallet).");
-  const config = (d.config && typeof d.config === "object" ? d.config : {}) as Record<string, any>;
+  const smsala = type === "smsala";
+  const given = (d.config && typeof d.config === "object" ? d.config : {}) as Record<string, any>;
+  const config = smsala ? cleanSmsalaConfig(given) : given;
   const base = String(config.baseUrl ?? "").trim();
   if (type !== "beem" || base) { const p = urlProblem(base); if (p) throw new HttpsError("invalid-argument", p); }
   if (type === "generic_rest" && kind === "payments" && !config.ops?.collect?.path) throw new HttpsError("invalid-argument", "Set the collection endpoint path.");
@@ -61,17 +73,29 @@ export const admin_railsProviderSave = onCall({ secrets: SECRETS }, async (req) 
   const id = typeof d.id === "string" && /^rp_[a-z0-9_]{3,60}$/.test(d.id) ? d.id : `rp_${kind}_${name.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 30)}_${Date.now().toString(36)}`;
   const ref = db.doc(`railProviders/${id}`), before = (await ref.get()).data();
   if (before && before.kind !== kind) throw new HttpsError("invalid-argument", "A provider can't change service.");
+  if (before && before.type !== type && (smsala || before.type === "smsala")) throw new HttpsError("invalid-argument", "Add a new provider instead of changing this one's type.");
   const secretsEnc: Record<string, string> = { ...(before?.secretsEnc ?? {}) }, hints: Record<string, string> = { ...(before?.secretHints ?? {}) };
   for (const [k, v] of Object.entries((d.secrets ?? {}) as Record<string, unknown>)) {
     if (!/^[A-Za-z][A-Za-z0-9_]{1,30}$/.test(k)) continue;
-    const val = String(v ?? "");
+    // SMSala's API uses the token only: a login, password or endpoint name is never stored.
+    if (smsala && k !== "apiToken") throw new HttpsError("invalid-argument", "Only the SMSala API token is needed.");
+    const val = smsala ? String(v ?? "").trim() : String(v ?? "");
     if (val === "__delete__") { delete secretsEnc[k]; delete hints[k]; continue; }
     if (!val) continue; // blank = keep
-    secretsEnc[k] = sealSecret(val); hints[k] = maskSecret(val);
+    secretsEnc[k] = sealSecret(val); hints[k] = smsala ? maskLast4(val) : maskSecret(val);
+  }
+  if (smsala) {
+    secretsEnc.callbackSecret ??= sealSecret(newCallbackSecret());
+    // Production SMS already goes through this account: a change that would stop it is refused.
+    if ((await db.doc("railsConfig/sms").get()).get("active") === id) {
+      const next: RailProvider = { id, kind, type: "smsala", name, status: "active", config, secrets: Object.fromEntries(Object.entries(secretsEnc).map(([k, v]) => [k, openSecret(v)])) };
+      const missing = await missingFor(next, { needTest: false });
+      if (missing.length) throw new HttpsError("failed-precondition", `This is the production SMS gateway, so it wasn't changed. ${missing.join(" ")}`, { missing });
+    }
   }
   await ref.set({ kind, type, name, status: before?.status ?? "enabled", config: JSON.parse(JSON.stringify(config)), secretsEnc, secretHints: hints,
     updatedAt: FieldValue.serverTimestamp(), updatedBy: a.email, ...(before ? {} : { createdAt: FieldValue.serverTimestamp() }) });
-  clearRailsCache();
+  clearRailsCache(); clearSmsalaCache();
   await audit(a, `rails.provider.${before ? "update" : "create"}`, `railProviders/${id}`, before ? { name: before.name, type: before.type, config: before.config, secrets: Object.keys(before.secretHints ?? {}) } : null,
     { name, type, config, secrets: Object.keys(hints), reason });
   return { id };
@@ -105,10 +129,17 @@ export const admin_railsSetRoute = onCall(async (req) => {
     if (p.status === "disabled") throw new HttpsError("failed-precondition", `${p.name} is disabled. Enable it first.`);
   }
   const ref = db.doc(`railsConfig/${kind}`), before = (await ref.get()).data() ?? { active: "env", backup: null };
+  // Moving to SMSala needs these checks. Moving back to Beem never does.
+  if (kind === "sms" && active !== "env" && active !== before.active) {
+    clearRailsCache();
+    const p = await getProviderAnyStatus(active);
+    const missing = p?.type === "smsala" ? await missingFor(p) : [];
+    if (missing.length) throw new HttpsError("failed-precondition", `SMSala can't be the production gateway yet. ${missing.join(" ")}`, { missing });
+  }
   await ref.set({ active, backup, autoFailover: req.data?.autoFailover !== false, updatedAt: FieldValue.serverTimestamp(), updatedBy: a.email });
   clearRailsCache();
   await audit(a, `rails.route.${kind}`, `railsConfig/${kind}`, { active: before.active, backup: before.backup ?? null }, { active, backup, autoFailover: req.data?.autoFailover !== false, reason });
-  return { ok: true };
+  return { ok: true, ...(kind === "sms" ? { override: await zambiaOverride() } : {}) };
 });
 
 /**
@@ -117,6 +148,8 @@ export const admin_railsSetRoute = onCall(async (req) => {
  *   lookup   — wallet-holder name lookup for a number (payments)
  *   collect  — a real K1 collection prompt to a number you hold (payments; the K1 stays with the platform)
  *   sms      — a real test SMS to a number (SMS)
+ *   senders  — the sender IDs SMSala has approved, against the ones saved here (SMSala)
+ *   ready    — what is still missing before SMSala can be the production gateway
  */
 export const admin_railsTest = onCall({ secrets: SECRETS }, async (req) => {
   const a = requireAdmin(req, "operations", "finance");
@@ -139,6 +172,18 @@ export const admin_railsTest = onCall({ secrets: SECRETS }, async (req) => {
     if (!E.cleanRecipients(to).length) throw new HttpsError("invalid-argument", "Enter your email address.");
     const r = await E.testEmailProvider(p.id, to, false);
     return { ok: r.ok, error: r.error ?? null };
+  }
+  if (kind === "sms" && p !== "env" && p.type === "smsala") {
+    const type = ["1", "2", "3"].includes(String(req.data?.messageType)) ? String(req.data.messageType) as "1" | "2" | "3" : "2";
+    if (test === "senders") return checkSenders(p);
+    if (test === "ready") return { missing: await missingFor(p) };
+    const text = "SeloNaChipa test message. No action needed.";
+    if (test === "preview") return { preview: previewSmsala(p, msisdn, text, type) };
+    if (test !== "sms") throw new HttpsError("invalid-argument", "Use preview, senders, ready or sms.");
+    if (!req.data?.msisdn) throw new HttpsError("invalid-argument", "Enter your own number.");
+    const r = await viaSmsala(p, { to: String(req.data.msisdn), text, eventType: "ADMIN_TEST" }, type);
+    if (r.ok) await db.doc(`railProviders/${id}`).update({ lastTest: { acceptedAtMs: Date.now(), type } });
+    return { ok: r.ok, messageId: r.requestId ?? null, error: r.ok ? null : r.unconfirmed ? `Not confirmed: ${r.error}` : r.error ?? null };
   }
   if (kind === "sms") {
     if (test === "preview") return p === "env" ? { preview: { note: "Deployment Beem: POST /send with sender ID and message" } } : p.type === "generic_rest" ? await S.viaGeneric(p, { to: msisdn, text: "SeloNaChipa test message" }, true) : { preview: { note: `Beem send as ${p.config.senderId ?? "deployment sender"}` } };

@@ -4857,6 +4857,12 @@
       "indexes": []
     },
     {
+      "collectionGroup": "smsMessages",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "riderLocationHistory",
       "fieldPath": "expireAt",
       "ttl": true,

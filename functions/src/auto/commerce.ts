@@ -350,7 +350,7 @@ async function issueCode(id: string, o: any, c: CountryAuto, by: string, reuse: 
   });
   if (o.buyerMsisdn) {
     const { sendSms } = await import("../sms");
-    await sendSms(o.buyerMsisdn, `SeloNaChipa: your car handover code for ${o.number} is ${res.code}. Give it to the dealer ONLY after you have inspected and accepted the car in the app. Never share it before.`,
+    await sendSms(o.buyerMsisdn, `SeloNaChipa: your car handover code for ${o.number} is ${res.code}. Give it to the dealer ONLY after you have inspected and accepted the car in the app.`,
       { eventType: "auto_handover_code", referenceId: id, sensitive: true }).catch(() => undefined);
   }
   await notify(o.buyerUid, "Your handover code", "Open the order to see your code. Give it to the dealer only after you accept the car.", "AUTO_CODE", dl(id)).catch(() => undefined);

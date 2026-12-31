@@ -42,10 +42,10 @@ export async function countryOf(msisdn: string) {
 
 /* ------------------------------------------------------------------ SMS */
 
-export interface CountrySmsResult { ok: boolean; provider: string; error?: string; requestId?: string; providerId?: string; country?: string; duplicate?: boolean }
+export interface CountrySmsResult { ok: boolean; provider: string; error?: string; requestId?: string; providerId?: string; country?: string; duplicate?: boolean; /** It may already have been sent (see rails/sms). */ unconfirmed?: boolean; messageRef?: string }
 type Meta = { eventType?: string; referenceId?: string; sensitive?: boolean };
 const month = (ms: number) => new Date(ms).toISOString().slice(0, 7), dayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const transient = (e?: string) => !!e && (/network|timeout|abort/i.test(e) || /HTTP 5\d\d/.test(e) || /HTTP 429/.test(e));
+const transient = (e?: string) => !!e && (/network|timeout|abort/i.test(e) || /HTTP 503/.test(e) || /HTTP 429/.test(e));
 
 /** A country's own wording for a template (null = the default text). */
 export async function countryTemplateText(to: string, template: string, args: unknown[]): Promise<string | null> {
@@ -87,9 +87,10 @@ export async function countrySendSms(to: string, text: string, meta: Meta, nowMs
     if (lim) { logger.warn("country sms limit", { country: c.code, lim }); return { ok: false, provider: "none", error: lim, country: c.code }; }
   }
   const { getProvider, recordHealth } = await import("../rails/store");
-  const { viaProvider } = await import("../rails/sms");
+  const { mayRepeat, viaProvider } = await import("../rails/sms");
   const chain = [cfg.primary, cfg.autoFailover !== false ? cfg.backup : null].filter(Boolean) as string[];
   let last: CountrySmsResult = { ok: false, provider: "none", error: "no_provider", country: c.code };
+  let maybeSent: CountrySmsResult | null = null;
   for (const pid of chain) {
     const p = pid === "env" ? "env" as const : await getProvider(pid).catch(() => null);
     if (!p || (p !== "env" && p.kind !== "sms")) { last = { ok: false, provider: pid, error: "provider_unavailable", country: c.code }; continue; }
@@ -99,11 +100,14 @@ export async function countrySendSms(to: string, text: string, meta: Meta, nowMs
       await recordHealth(p === "env" ? "env_sms" : p.id, r.ok, r.error);
       await logAttempt(c.code, to, meta, pid, attempt, r.ok, r.error, segs, cost, cfg.pricing?.currency ?? "", nowMs);
       last = { ...r, providerId: pid, country: c.code };
-      if (r.ok || !transient(r.error)) break;
+      if (r.ok) return last;
+      if (r.unconfirmed) maybeSent = last;
+      // It may already have gone: only a sign-up code (the same code again) may be repeated.
+      if (r.unconfirmed && !mayRepeat(meta.eventType)) return last;
+      if (!r.unconfirmed && !transient(r.error)) break;
     }
-    if (last.ok) break;
   }
-  return last;
+  return maybeSent ?? last;
 }
 
 async function logAttempt(cc: string, to: string, meta: Meta, providerId: string, attempt: number, ok: boolean, error: string | undefined, segs: number, cost: number, currency: string, nowMs: number) {

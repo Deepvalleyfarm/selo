@@ -2,6 +2,8 @@
  * Server-side SMS templates. Apps never send a message body: they name an event and pass the variables.
  * Selonachipa and Mabala templates live side by side; each application only uses its own.
  */
+import { smsName } from "../smsala/text";
+
 const clip = (s: unknown, n = 40) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
 export const SMS_TEMPLATES = {
@@ -17,7 +19,7 @@ export const SMS_TEMPLATES = {
   KITCHEN_WAITING: (orderId: string, minutes: number) =>
     `SeloNaChipa: order ${clip(orderId, 20)} has waited ${Math.max(1, Math.round(minutes))} min for acceptance. Open your restaurant headquarters now or it will be cancelled.`,
   ORDER_READY_FOR_COLLECTION: (restaurant: string, branch: string, code: string) =>
-    `Your order from ${clip(restaurant)} is ready at ${clip(branch)}. Show pickup code ${clip(code, 6)} at the counter.`,
+    `Your order from ${smsName(restaurant, 40)} is ready at ${smsName(branch, 40)}. Show pickup code ${clip(code, 6)} at the counter.`,
   ORDER_RESTAURANT_REJECTED: (restaurant: string, reason: string) =>
     `${clip(restaurant)} couldn't take your order (${clip(reason, 60)}). Your full payment is being refunded.`,
   ACCOUNT_CREATED: (name: string) =>
@@ -41,5 +43,6 @@ export const SMS_TEMPLATES = {
 export type SmsTemplate = keyof typeof SMS_TEMPLATES;
 
 /** Events whose bodies contain secrets; sms_logs stores them with digits masked. */
-export const SENSITIVE_EVENTS = new Set<string>(["DELIVERY_CODE", "OTP_REQUESTED", "ORDER_READY_FOR_COLLECTION"]);
+export const SENSITIVE_EVENTS = new Set<string>(["DELIVERY_CODE", "OTP_REQUESTED", "ORDER_READY_FOR_COLLECTION",
+  "GUARDIAN_CONTACT_CODE", "HUB_COLLECTION", "auto_handover_code", "property_release_code", "TRIP_BOOKED_FOR_YOU"]);
 export const redactBody = (text: string) => text.replace(/\d{4,}/g, (m) => "•".repeat(m.length));
