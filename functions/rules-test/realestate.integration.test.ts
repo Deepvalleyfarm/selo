@@ -12,6 +12,7 @@ process.env.LIPILA_API_KEY = "test-key";
 process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook";
 process.env.LIPILA_WEBHOOK_SECRET = "whsec-test";
 process.env.SELO_SMS_SINK = "1";
+process.env.OPEN_API_ENC_KEY ??= "it-enc-key-0123456789";
 process.env.FIREBASE_STORAGE_EMULATOR_HOST = process.env.FIREBASE_STORAGE_EMULATOR_HOST || "127.0.0.1:9199";
 process.env.FIREBASE_CONFIG = process.env.FIREBASE_CONFIG || JSON.stringify({ projectId: "demo-selo", storageBucket: "demo-selo.appspot.com" });
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -663,6 +664,10 @@ describe("release code: seller asks, buyer's code releases (no finance approvals
     const rc = db.doc(`propertyTxns/${r.txnId}/releaseCode/current`);
     expect((await rc.get()).data()).toMatchObject({ used: false, locked: false, attempts: 0, issues: 1 });
     expect(JSON.stringify((await rc.get()).data())).not.toMatch(/"code"/); // only a hash is stored
+    // a resend repeats the same code
+    const { smsTestSink } = await import("../src/sms"); const codes = () => smsTestSink!.map((x) => /release code (\d{6})/.exec(x.text)?.[1]).filter(Boolean);
+    const firstCode = codes().at(-1), had = codes().length; await call(D.re_requestReleaseCode, user(X.seller, "SELLER", { txnId: r.txnId }));
+    expect(firstCode).toMatch(/^\d{6}$/); expect(codes().length).toBe(had + 1); expect(codes().at(-1)).toBe(firstCode);
     // as if the buyer read "482915" from their SMS: set the hash the server would have stored for it
     const { codeSecret } = await import("../src/deliveryConfirmation"); const { hashCode } = await import("../src/parcel-rules");
     await rc.update({ hash: hashCode(codeSecret(), `property:${r.txnId}`, "482915") });

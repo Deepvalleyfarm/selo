@@ -12,6 +12,7 @@ import { partnerDemoFns } from "../pages/franchise/partnerDemo";
 import { successionDemoFns } from "../pages/franchise/successionDemo";
 import { countryDemoFns } from "../pages/franchise/countryDemo";
 import { bannerDemoFns } from "../pages/bannerDemo";
+import { providersDemoFns } from "../pages/providersDemo";
 import { promoSmsDemoFns } from "../pages/promoSmsDemo";
 
 export type Row = Record<string, any> & { id: string };
@@ -105,7 +106,7 @@ const mobilityDemoFns: Record<string, (d: any) => unknown> = {
   admin_riderReliability: (d) => { const r = mobilityDemoDrivers.find((x) => x.uid === d.uid); if (r) { r.restrictedUntilMs = null; Object.values(r.services).forEach((s: any) => { s.problem = null; }); } return { ok: true }; },
 };
 const demoFns: Record<string, (d: any) => unknown> = {
-  ...promoSmsDemoFns,
+  ...promoSmsDemoFns, ...providersDemoFns,
   admin_fashionOverview: () => ({ config: { enabled: true, aiDailyLimit: 30, maxPhotos: 8, extraTypes: { clothing: ["Chitenge dresses"], footwear: [], accessories: [] }, disabledTemplates: ["fx_luxury"],
       customSystems: [{ id: "brand_jeans", label: "Brand X jeans", kind: "numeric", sizes: ["28", "30", "32", "34"] }],
       builtInSystems: [{ id: "alpha", label: "International (XXS–8XL)", kind: "alpha", sizes: 18 }, { id: "women_uk", label: "Women · UK", kind: "numeric", sizes: 15 }, { id: "shoe_uk_adult", label: "Shoes · UK (adult)", kind: "shoe", sizes: 27 }] },

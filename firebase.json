@@ -52,6 +52,13 @@
         }
       },
       {
+        "source": "/o/**",
+        "function": {
+          "functionId": "api",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/r/**",
         "function": {
           "functionId": "trip_view",
@@ -136,13 +143,6 @@
       {
         "source": "/buy{,/**}",
         "destination": "/buy/index.html"
-      },
-      {
-        "source": "/o/**",
-        "function": {
-          "functionId": "api",
-          "region": "us-central1"
-        }
       },
       {
         "source": "**",

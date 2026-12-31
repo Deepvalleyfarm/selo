@@ -327,6 +327,8 @@ describe("inter-town: one parcel record end to end", () => {
     expect(sms.to).toBe("+260955500003");
     const code = /code (\d{5})/.exec(sms.text)![1];
     await expect(call(IT.hub_collect, u.staffB, { hubId: hubN, parcelId: collect, code: code === "00000" ? "11111" : "00000" })).rejects.toThrow(/Wrong code/);
+    sink.length = 0; await call(IT.hub_collect, u.staffB, { hubId: hubN, parcelId: collect, resend: true });
+    expect(sink.find((x) => x.text.includes(collect))!.text).toContain(code); // a resend repeats the same code
     expect(await call(IT.hub_collect, u.staffB, { hubId: hubN, parcelId: collect, code })).toEqual({ status: "COMPLETED" });
     await call(IT.manifest_close, u.staffB, { manifestId: m });
     expect(sum(await ledger(collect, "RELEASED"))).toBe(sum(await ledger(collect, "HELD")));

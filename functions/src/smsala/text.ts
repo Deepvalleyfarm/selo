@@ -19,13 +19,15 @@ export const gsmParts = (text: string) => { const n = gsmLength(text); return n 
 /** The most text any SMS may carry here (3 parts). Longer text is refused, never cut. */
 export const MAX_SMS_LENGTH = 459;
 
+/** Emoji and letters SMS can't carry are dropped (or lose their accent); everything else is unchanged. */
+export const smsSafe = (v: unknown): string => plainText(String(v ?? "").replace(/[\t\r\n]+/g, " ")).split("").map((c) => (GSM7.has(c) || GSM7_EXT.has(c) ? c : c.normalize("NFKD").replace(/[^\x20-\x7E]/g, ""))).join("");
+
 /**
  * A name or title placed in a message that carries a code: plain characters only and a fixed maximum length, so an
  * emoji in a shop name can't stop the code and a long title can't push it out of the message.
  */
 export function smsName(v: unknown, max: number): string {
-  const s = plainText(String(v ?? "")).split("").map((c) => (GSM7.has(c) ? c : c.normalize("NFKD").replace(/[^\x20-\x7E]/g, ""))).join("");
-  const t = s.replace(/\s+/g, " ").trim();
+  const t = smsSafe(v).replace(/\s+/g, " ").trim();
   return t.length <= max ? t : `${t.slice(0, max - 2).trim()}..`;
 }
 

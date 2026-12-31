@@ -7,8 +7,9 @@ Back office → System → **Payment, SMS & email providers** (Super Admin chang
   (all texts, including sign-up codes) — can have any number of providers saved.
 - **Exactly one is active** per service; one other can be the **backup**. The provider configured in deployment
   settings (Lipila / Beem) is listed too and is the default.
-- **Failover:** SMS and *collections* move to the backup automatically when the active provider is unreachable,
-  returns 5xx / 429 or rejects the credentials (switch off per service). A duplicate approval from a retried
+- **Failover:** *collections* move to the backup automatically when the active provider is unreachable,
+  returns 5xx / 429 or rejects the credentials (switch off per service). **SMS** move to the backup only when the
+  gateway definitely refused the message; after a timeout only a sign-up code is repeated (see [SMSALA.md](SMSALA.md)). A duplicate approval from a retried
   collection is refunded automatically. **Payouts never fail over automatically** (no double payouts): they stay
   pending for reconciliation; switch the active provider here.
 - Status checks always go to the provider that took the transaction (`railsTx/{reference}`), so a switch never
@@ -32,7 +33,8 @@ Back office → System → **Payment, SMS & email providers** (Super Admin chang
    immediately — no deploy.
 
 SMS works the same way (**+ SMS API**: `ops.send` with `{{to}}`, `{{message}}`, `{{senderId}}`, and an optional
-`okPath` / `okValues` success check), or **+ Beem account** for a second Beem account / sender ID.
+`okPath` / `okValues` success check), **+ Beem account** for a second Beem account / sender ID, or
+**+ SMSala** for the second production gateway, which has its own checks before you can switch: see [SMSALA.md](SMSALA.md).
 
 Every change is in the audit log with who, when, before/after (never secrets) and the reason.
 

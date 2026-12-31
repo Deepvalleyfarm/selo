@@ -151,6 +151,7 @@ describe("every code fits, with leading zeros", () => {
     ["sign-up", localOtpText("000482", "AbCdEfGhIjK,LmNoPqRsTuV"), "000482", 1],
     ["guardian", guardian[0] ?? "", "000482", 1],
     ["restaurant pickup", (SMS_TEMPLATES.ORDER_READY_FOR_COLLECTION as any)(...(SMS_TEMPLATES.ORDER_READY_FOR_COLLECTION.length === 2 ? [long, "0041"] : [long, long, "0041"])), "0041", 1],
+    ["delivery", SMS_TEMPLATES.DELIVERY_CODE("00417", long, 30), "00417", 1],
   ];
   it.each(messages)("%s", (_n, text, code, parts) => {
     expect(text).toMatch(new RegExp(`(^|\\D)${code}(\\D|$)`)); expect(nonGsm(plainText(text))).toEqual([]); expect(gsmParts(plainText(text))).toBe(parts);

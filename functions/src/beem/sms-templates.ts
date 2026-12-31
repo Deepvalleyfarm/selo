@@ -2,9 +2,10 @@
  * Server-side SMS templates. Apps never send a message body: they name an event and pass the variables.
  * Selonachipa and Mabala templates live side by side; each application only uses its own.
  */
-import { smsName } from "../smsala/text";
+import { smsName, smsSafe } from "../smsala/text";
 
-const clip = (s: unknown, n = 40) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+/** A name or detail inside a message: an emoji in a shop name must not stop an order update or a code. */
+const clip = (s: unknown, n = 40) => smsSafe(s).replace(/\s+/g, " ").trim().slice(0, n);
 
 export const SMS_TEMPLATES = {
   PARCEL_COLLECTED: (riderName: string, trackingId: string, trackUrl?: string) =>
