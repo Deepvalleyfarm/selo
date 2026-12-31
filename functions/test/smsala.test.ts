@@ -86,10 +86,10 @@ describe("SendSmsV2", () => {
     answer(() => json({ ReturnData: [{ SenderId: "SeloNaChipa", CountryName: "Zambia", MessageTypeId: 3, MessageTypeName: "OTP", StatusName: "Approved" }] }));
     expect(await smsalaSenders(acct)).toMatchObject({ ok: true, senders: [{ senderId: "SeloNaChipa", type: "3", status: "Approved" }] });
   });
-  it("settings: only SMSala's own https address, sensible senders and pacing", () => {
-    expect(cleanSmsalaConfig({ otpSender: "Selo" })).toEqual({ baseUrl: "https://api2.smsala.com", promotionalSender: "", transactionalSender: "", otpSender: "Selo", batchSize: 50, ratePerSecond: 2 });
+  it("settings: only SMSala's own https address and sensible pacing; other sender IDs are never kept", () => {
+    expect(cleanSmsalaConfig({ otpSender: "Mabala", promotionalSender: "ENVOYS", senderId: "x" })).toEqual({ baseUrl: "https://api2.smsala.com", batchSize: 50, ratePerSecond: 2 });
     for (const baseUrl of ["http://api2.smsala.com", "https://smsala.com.evil.test", "https://evil.test/smsala.com", "https://u:p@api2.smsala.com"]) expect(() => cleanSmsalaConfig({ baseUrl }), baseUrl).toThrow(/smsala\.com/);
-    expect(() => cleanSmsalaConfig({ otpSender: "Way too long name" })).toThrow(/OTP sender/); expect(() => cleanSmsalaConfig({ batchSize: 5000 })).toThrow(/Batch size/);
+    expect(() => cleanSmsalaConfig({ batchSize: 5000 })).toThrow(/Batch size/);
   });
 });
 
@@ -154,7 +154,7 @@ describe("every code fits, with leading zeros", () => {
     ["delivery", SMS_TEMPLATES.DELIVERY_CODE("00417", long, 30), "00417", 1],
   ];
   it.each(messages)("%s", (_n, text, code, parts) => {
-    expect(text).toMatch(new RegExp(`(^|\\D)${code}(\\D|$)`)); expect(nonGsm(plainText(text))).toEqual([]); expect(gsmParts(plainText(text))).toBe(parts);
+    expect(text).toMatch(/selonachipa/i); expect(text).toMatch(new RegExp(`(^|\\D)${code}(\\D|$)`)); expect(nonGsm(plainText(text))).toEqual([]); expect(gsmParts(plainText(text))).toBe(parts);
   });
   it("codes are hidden in logs", () => { for (const c of ["000482", "00417", "0041"]) expect(redactBody(`Your code is ${c}.`)).not.toContain(c); });
 });
@@ -162,8 +162,8 @@ describe("every code fits, with leading zeros", () => {
 describe("promotional rules", () => {
   it("counts the opt-out link, and refuses rather than cuts", () => {
     expect(optOutText("a".repeat(11))).toMatch(/Stop: selonachipa\.com\/o\/a{11}$/);
-    const m = promoMessage("Free delivery this weekend"); expect(m.length).toBe(26 + OPT_OUT_LENGTH); expect(m.parts).toBe(1);
-    expect(promoMessage("a".repeat(459 - OPT_OUT_LENGTH)).parts).toBe(3); expect(() => promoMessage("a".repeat(460 - OPT_OUT_LENGTH))).toThrow(/1 characters too long/);
+    const m = promoMessage("Free delivery this weekend"); expect(m.text).toBe("SeloNaChipa: Free delivery this weekend"); expect(m.length).toBe(39 + OPT_OUT_LENGTH); expect(promoMessage("Selo NaChipa offers today").text).toBe("Selo NaChipa offers today"); expect(m.parts).toBe(1);
+    expect(promoMessage("a".repeat(446 - OPT_OUT_LENGTH)).parts).toBe(3); expect(() => promoMessage("a".repeat(447 - OPT_OUT_LENGTH))).toThrow(/1 characters too long/);
     expect(() => promoMessage("Sale 🎉")).toThrow(/🎉/);
   });
   it("hours are Zambian; limits are checked", () => {

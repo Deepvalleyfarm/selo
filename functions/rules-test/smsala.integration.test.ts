@@ -13,7 +13,7 @@ const err = async (p: Promise<unknown>) => { try { await p; return ""; } catch (
 
 let mode: "ok" | "reject" | "http401" | "drop" | "partial" = "ok", senders: any[] = [], dlr: Record<string, { to: string; status: unknown }> = {}, n = 0, hook: null | (() => Promise<void>) = null;
 const sends: any[] = [], other: string[] = [];
-const approved = (type: number, o = {}) => ({ SenderId: "SeloNaChipa", CountryName: "Zambia", MessageTypeId: type, MessageTypeName: "x", StatusName: "Approved", ...o });
+const approved = (type: number, o = {}) => ({ SenderId: "Selo", CountryName: "Zambia", MessageTypeId: type, MessageTypeName: "x", StatusName: "Approved", ...o });
 const J = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status });
 const smsala = (async (url: any, init: any) => {
   const u = String(url), body = JSON.parse(init.body);
@@ -29,9 +29,10 @@ const smsala = (async (url: any, init: any) => {
 }) as typeof fetch;
 const generic = (async (url: any) => { other.push(String(url)); return J({ sent: true }); }) as typeof fetch;
 let id = "", backup = "";
-const cfg = { promotionalSender: "SeloNaChipa", transactionalSender: "SeloNaChipa", otpSender: "SeloNaChipa", batchSize: 5, ratePerSecond: 20 };
+const cfg = { batchSize: 5, ratePerSecond: 20 };
 const save = (o: any = {}) => as(A.admin_railsProviderSave, { id: id || undefined, kind: "sms", type: "smsala", name: "SMSala", config: cfg, secrets: {}, reason: "Second gateway", ...o });
-const route = (active: string, b: string | null = null, autoFailover = true, role = "super_admin") => as(A.admin_railsSetRoute, { kind: "sms", active, backup: b, autoFailover, reason: "Switching gateway" }, role);
+const route = (active: string, b: string | null = null, autoFailover = true, role = "super_admin", o: any = {}) => as(A.admin_railsSetRoute, { kind: "sms", active, backup: b, autoFailover, reason: "Switching gateway", ...o }, role);
+const ready = (network: string, confirmed = true, role = "super_admin") => promo("admin_sms_networkReady", { network, confirmed, reason: "SMSala support said so" }, role);
 const http = async (method: string, path: string, body?: any) => { let status = 200, sent: any = null; const res: any = { status: (s: number) => { status = s; return res; }, set: () => res, type: () => res, json: (x: any) => { sent = x; }, send: (x: any) => { sent = x; }, setHeader: () => res, getHeader: () => undefined, on: () => res, end: () => undefined };
   await new Promise<void>((done, bad) => { const f = (x: any) => { sent = x; done(); return res; }; res.json = f; res.send = f; Promise.resolve(api({ method, path, body, query: {}, headers: {}, get: () => undefined, header: () => undefined, ip: "1.1.1.1", on: () => undefined }, res)).catch(bad); }); return { status, sent }; };
 
@@ -61,6 +62,8 @@ describe("the switch", () => {
     senders = [approved(1), approved(2, { StatusName: "Pending" }), approved(3, { CountryName: "Kenya" })];
     const m = await err(route(id)); expect(m).toMatch(/transactional/); expect(m).toMatch(/OTP/); expect(m).not.toMatch(/promotional/); expect(m).toMatch(/No test SMS/);
     expect((await db.doc("railsConfig/sms").get()).exists).toBe(false);
+    senders = [approved(1), approved(2, { SenderId: "selo" }), approved(3, { SenderId: "Mabala" })]; const near = await err(route(id)); expect(near).toMatch(/transactional/); expect(near).toMatch(/OTP/); // never another sender
+    senders = null as any; expect(await err(route(id))).toMatch(/couldn't be checked/); // a failed lookup is not approval
     senders = [approved(1), approved(2), approved(3)];
     expect(await err(route(id))).toMatch(/No test SMS/);
     expect(await as(A.admin_railsTest, { id, test: "senders" })).toMatchObject({ ok: true });
@@ -69,12 +72,16 @@ describe("the switch", () => {
     expect(JSON.stringify(await as(A.admin_railsTest, { id, test: "preview" }))).not.toContain(TOKEN);
     await db.doc(`railProviders/${id}`).update({ "lastTest.acceptedAtMs": Date.now() - 25 * 3_600_000 }); expect(await err(route(id))).toMatch(/24 hours/);
     await as(A.admin_railsTest, { id, test: "sms", msisdn: "0977001001" });
-    await route(id);
+    expect(await err(route(id))).toMatch(/hasn't confirmed the sender ID on Airtel and MTN and Zamtel/);
+    expect(await err(ready("mtn", true, "operations"))).toMatch(/admin role/); await ready("mtn"); await ready("zamtel");
+    expect(await err(route(id))).toMatch(/on Airtel\. Sign-up and delivery codes to that network/); await route(id, null, true, "super_admin", { acceptUnconfirmed: true });
+    expect((await db.collection("auditLogs").where("action", "==", "rails.sms.networkReady").get()).size).toBeGreaterThanOrEqual(2);
+    await ready("airtel");
     const log = (await db.collection("auditLogs").where("action", "==", "rails.route.sms").get()).docs.map((d) => d.data()); expect(log.some((x) => x.after.active === id && x.before.active === "env" && x.actorEmail === "boss@selo.test")).toBe(true);
     expect(JSON.stringify((await db.collection("auditLogs").where("target", "==", `railProviders/${id}`).get()).docs.map((d) => d.data()))).not.toContain(TOKEN);
   });
   it("the live gateway can't be broken by an edit", async () => {
-    expect(await err(save({ config: { ...cfg, otpSender: "Unknown" } }))).toMatch(/wasn't changed/);
+    expect(await err((senders = [approved(1), approved(2)], save()))).toMatch(/wasn't changed/); senders = [approved(1), approved(2), approved(3)];
     expect(await err(save({ secrets: { apiToken: "__delete__" } }))).toMatch(/token isn't saved/);
   });
   it("switching back to Beem always works, even with SMSala unreachable", async () => {
@@ -92,7 +99,7 @@ describe("the switch", () => {
 describe("sending through SMSala", () => {
   it("sign-up, resend and entry work with no Beem keys, and stay on SMSala", async () => {
     const N = "+260977001010", r: any = await O.requestOtp(N, "signup", {});
-    expect(r.success).toBe(true); expect(sends[0]).toMatchObject({ messageType: "3", destinationAddress: "260977001010" });
+    expect(r.success).toBe(true); expect(sends[0]).toMatchObject({ messageType: "3", destinationAddress: "260977001010", sourceAddress: "Selo" });
     const code = /code is (\d{6})/.exec(sends[0].messageText)![1]; expect(sends[0].userReferenceId + sends[0].callBackUrl).not.toContain(code); expect(sends[0].userReferenceId).not.toContain("977001010");
     const doc = (await db.collection("otp_sessions").get().catch(() => null)); void doc;
     const { beemStore } = await import("../src/beem"); const s = (await beemStore.getSession("260977001010"))!; await beemStore.saveSession({ ...s, requestedAt: s.requestedAt - 61_000 });
@@ -115,6 +122,51 @@ describe("sending through SMSala", () => {
       sends.length = 0; await SMS.sendSms("+260957001001", `Code ${code} here`, { eventType: ev }); expect(sends[0]).toMatchObject({ messageText: `Code ${code} here`, messageType: type, destinationAddress: "260957001001" });
     }
   });
+});
+
+describe("routing by network", () => {
+  const SIX = [["97", "airtel"], ["77", "airtel"], ["96", "mtn"], ["76", "mtn"], ["95", "zamtel"], ["75", "zamtel"]];
+  const split = (b: string | null = null, o: any = {}) => route("env", b, true, "super_admin", { networks: { mtn: id, zamtel: id }, ...o });
+  const age = async (n: string, s: number) => { const { beemStore } = await import("../src/beem"); const x = (await beemStore.getSession(n))!; await beemStore.saveSession({ ...x, requestedAt: x.requestedAt - s * 1000, lastSentAt: (x.lastSentAt ?? x.requestedAt) - s * 1000 }); };
+  beforeAll(async () => { await route("env"); await ready("airtel", false); });
+  afterAll(async () => { await ready("airtel"); await route(id); });
+  it("nothing saved keeps every network on Beem", async () => { expect(await ST.smsRoutingMap()).toEqual({ airtel: "env", mtn: "env", zamtel: "env", other: "env" }); for (const [p] of SIX) expect((await ST.smsRouteFor(`+260${p}1234567`)).active).toBe("env"); });
+  it("a pending Airtel doesn't block MTN and Zamtel; Super Admin only; audited", async () => {
+    expect(await err(split(null, {}).then(() => route("env", null, true, "finance")))).toMatch(/admin role/);
+    expect(await ST.smsRoutingMap()).toEqual({ airtel: "env", mtn: id, zamtel: id, other: "env" });
+    expect(await err(route("env", null, true, "super_admin", { networks: { airtel: id, mtn: id, zamtel: id } }))).toMatch(/on Airtel\./);
+    expect((await as(A.admin_railsOverview, {})).sms).toMatchObject({ routing: { airtel: "env", mtn: id }, ready: { airtel: { confirmed: false }, mtn: { confirmed: true } } });
+    expect((await db.collection("auditLogs").where("action", "==", "rails.route.sms").get()).docs.some((d) => d.get("after.networks.mtn") === id)).toBe(true);
+    expect(await err(as(A.admin_railsProviderStatus, { id, enabled: false, reason: "Pause it" }))).toMatch(/network is routed/);
+  });
+  it("all six prefixes, in every format, go to their network's gateway", async () => {
+    for (const [p, net] of SIX) for (const n of [`0${p}7654321`, `${p}7654321`, `260${p}7654321`, `+260${p}7654321`]) {
+      const a = (await ST.smsRouteFor(n)).active; expect(a === "env" ? "env" : a.id, n).toBe(net === "airtel" ? "env" : id);
+    }
+  });
+  it("order updates and codes follow the number: Airtel through Beem, MTN and Zamtel through SMSala as Selo", async () => {
+    for (const [p, net] of SIX) { sends.length = 0; other.length = 0; await SMS.sendSms(`+260${p}7654321`, "SeloNaChipa: code 00417", { eventType: "DELIVERY_CODE" });
+      expect(sends.length, p).toBe(net === "airtel" ? 0 : 1); if (sends[0]) { expect(sends[0]).toMatchObject({ sourceAddress: "Selo", messageText: "SeloNaChipa: code 00417" }); expect(other).toEqual([]); } }
+  });
+  it("sign-up and Resend: MTN and Zamtel stay on SMSala with the same code; Airtel keeps Beem and its code service", async () => {
+    for (const n of ["260967001020", "260957001020"]) { sends.length = 0; other.length = 0; const a: any = await O.requestOtp(n, "signup", {}); await age(n, 61); const b: any = await O.requestOtp(n, "signup", {});
+      expect([a.success, b.pinId]).toEqual([true, a.pinId]); expect(sends).toHaveLength(2); expect(sends[1].messageText).toBe(sends[0].messageText); expect(other).toEqual([]); }
+    expect(await S.beemRole("+260977001020")).toEqual({ active: true, allowed: true }); expect(await S.beemRole("+260967001020")).toEqual({ active: false, allowed: false });
+    expect((await S.smsRoutes("260967001020")).map((x) => x.id)).toEqual([id]); expect((await S.smsRoutes("260977001020")).map((x) => x.id)).not.toContain(id);
+  });
+  it("an unconfirmed Airtel never fails over to SMSala; a confirmed one may; a country setup can't get round it or change the sender", async () => {
+    await split(id); sends.length = 0; expect((await SMS.sendSms("+260977001020", "SeloNaChipa: update")).ok).toBe(false); expect(sends).toEqual([]);
+    expect((await S.smsRoutes("260977001020")).map((x) => x.id)).not.toContain(id);
+    const p = (await ST.getProvider(id))!, m = { to: "+260977001020", text: "SeloNaChipa: update" };
+    expect(await S.viaProvider(p, m, "Mabala", "260")).toMatchObject({ ok: false, error: expect.stringMatching(/isn't confirmed/) }); expect(sends).toEqual([]);
+    await S.viaProvider(p, { ...m, to: "+260967001020" }, "Mabala", "260"); expect(sends[0].sourceAddress).toBe("Selo");
+    await ready("airtel"); sends.length = 0; expect((await S.railSendSms(m))!.ok).toBe(true); expect(sends).toHaveLength(1); await ready("airtel", false);
+  });
+  it("MTN refused by SMSala goes to Beem only if Beem is the chosen backup", async () => {
+    mode = "reject"; await split(); other.length = 0; await SMS.sendSms("+260967001021", "SeloNaChipa: update"); expect(other).toEqual([]);
+    await split("env"); const r = (await S.railSendSms({ to: "+260967001021", text: "SeloNaChipa: update" }))!; expect(r.tried).toEqual([id, "env"]);
+  });
+  it("the backup can be the main gateway only when a network uses another one", async () => { expect(await err(route("env", "env"))).toMatch(/different provider/); });
 });
 
 describe("delivery reports", () => {
@@ -169,7 +221,7 @@ describe("promotional SMS", () => {
   });
   it("needs a test of this exact message and the typed count", async () => {
     const c = await draft(); expect(await err(promo("admin_sms_start", { id: c, confirm: "SEND 12" }))).toMatch(/test/);
-    await promo("admin_sms_test", { id: c, msisdn: "0977001001" }); expect(sends.at(-1)).toMatchObject({ messageType: "1", messageText: expect.stringMatching(/^Free delivery this weekend\nStop: selonachipa\.com\/o\/\w{11}$/) });
+    await promo("admin_sms_test", { id: c, msisdn: "0977001001" }); expect(sends.at(-1)).toMatchObject({ messageType: "1", messageText: expect.stringMatching(/^SeloNaChipa: Free delivery this weekend\nStop: selonachipa\.com\/o\/\w{11}$/) });
     expect(await err(promo("admin_sms_start", { id: c, confirm: "SEND 11" }))).toMatch(/12 customers/);
     await draft({ id: c, text: "Changed wording here" }); expect(await err(promo("admin_sms_start", { id: c, confirm: "SEND 12" }))).toMatch(/test/);
     await promo("admin_sms_control", { id: c, action: "cancel" });
@@ -204,6 +256,16 @@ describe("promotional SMS", () => {
     clock += 14 * 86_400_000; const c = await start(), r = db.doc(`smsCampaigns/${c}/recipients/${people.find((p) => !!p)!}`);
     const first = (await db.collection(`smsCampaigns/${c}/recipients`).limit(1).get()).docs[0]; void r; await first.ref.update({ state: "sending", ref: M.newRef(), atMs: clock - 10 * 60_000 });
     await run(); expect(sends.map((s) => s.destinationAddress)).not.toContain(first.id); expect((await first.ref.get()).get("state")).toBe("unconfirmed"); expect((await get(c)).status).toBe("done");
+  });
+  it("a mixed campaign uses each network's gateway, and keeps it when the routing changes", async () => {
+    clock += 14 * 86_400_000; const air = [0, 1, 2].map((i) => `2609770${T.slice(-2).split("").map((c) => c.charCodeAt(0) % 10).join("")}90${i}`);
+    await Promise.all(air.map((m, i) => db.doc(`users/promo-air-${T}-${i}`).set({ msisdn: `+${m}`, role: "BUYER", province: "Lusaka", accountStatus: "ACTIVE" }))); await consent(air);
+    await route(backup, null, true, "super_admin", { networks: { mtn: id, zamtel: id } }); // Airtel through the other gateway
+    const c = await start({ audience: { mode: "group", province: "Lusaka", role: "BUYER" } }); other.length = 0; sends.length = 0;
+    expect((await get(c)).routing).toMatchObject({ airtel: backup, mtn: id }); expect((await get(c)).gateway).toBe("Airtel → Backup, MTN → SMSala, Zamtel → SMSala");
+    await route("env"); await run();
+    expect(other).toHaveLength(3); expect(sends.map((x) => x.destinationAddress).some((n) => air.includes(n))).toBe(false); expect(sends).toHaveLength(11);
+    expect(await get(c)).toMatchObject({ status: "done", counts: { recipients: 14, accepted: 14 } }); expect(await C.campaignDelivery(c)).toMatchObject({ reported: 11 }); await route(id);
   });
   it("a friend invitation respects the opt-out", async () => { await promo("admin_sms_optOut", { msisdn: "0967009999", reason: "Asked support" }); expect(await K.optedOut("+260967009999")).toBe(true); });
 });

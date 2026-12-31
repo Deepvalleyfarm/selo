@@ -40,8 +40,8 @@ export default function PromoSms() {
 
   return <Page title="Promotional SMS" sub="Only customers whose consent is recorded · every message ends with an opt-out link">
     <Msg />
-    <div className="kpis">{[["Consent records", d.consentRecords], ["Opted out", d.optOuts], ["Sent today", `${d.sentToday} of ${d.settings.dailyLimit}`], ["Gateway", d.gateway.name]].map(([l, v]) => <div className="kpi" key={l as string}><span>{l}</span><b>{v}</b></div>)}</div>
-    {d.gateway.problem && <div className="banner err">{d.gateway.problem}</div>}
+    <div className="kpis">{[["Consent records", d.consentRecords], ["Opted out", d.optOuts], ["Sent today", `${d.sentToday} of ${d.settings.dailyLimit}`]].map(([l, v]) => <div className="kpi" key={l as string}><span>{l}</span><b>{v}</b></div>)}</div>
+    <p className="mute">Gateways now: {d.gateway}. A campaign keeps the gateways it starts with.</p>
     {!d.consentRecords && <div className="banner">No customer has agreed to promotional SMS yet, so there is nobody to send to. Record consent below first.</div>}
 
     <Panel title={form.id ? "Edit draft" : "New message"} right={form.id && <button className="link" onClick={() => { setForm(BLANK); setCheck(null); }}>Start a new one</button>}>
@@ -52,16 +52,17 @@ export default function PromoSms() {
           <label>Network<select value={form.audience.network ?? ""} onChange={(e) => aud({ network: e.target.value })}><option value="">All</option>{Object.entries(NET).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           <label>Role<select value={form.audience.role ?? ""} onChange={(e) => aud({ role: e.target.value })}><option value="">Customers and sellers</option><option value="BUYER">Customers</option><option value="SELLER">Sellers</option></select></label></>}</div>
       <label>Message<textarea rows={4} style={{ width: "100%" }} value={form.text} onChange={(e) => change({ text: e.target.value })} placeholder="SeloNaChipa: …" /></label>
-      <p className="mute">The opt-out link is added to the end and counts towards the length. Emoji can't be sent.</p>
+      <p className="mute">The opt-out link is added to the end and counts towards the length. Emoji can't be sent. If the message doesn't name SeloNaChipa, "SeloNaChipa: " is added to the start, because the sender shows as Selo or Mabala.</p>
       <button className="btn sm" disabled={busy || form.name.trim().length < 3 || form.text.trim().length < 5} onClick={review}>Save draft and check</button>
 
       {check && <>
         <h4>Who gets it</h4>
-        <p><b>{check.recipients}</b> customer{check.recipients === 1 ? "" : "s"} · {check.parts} SMS part{check.parts === 1 ? "" : "s"} each ({check.length} characters) · {check.totalParts} parts in total · estimated cost <b>{check.costNgwee == null ? "not available (set the cost per part below)" : K(check.costNgwee)}</b> · through {check.gateway}{check.days > 1 ? ` · about ${check.days} days at the daily limit` : ""}</p>
+        <p><b>{check.recipients}</b> customer{check.recipients === 1 ? "" : "s"} · {check.parts} SMS part{check.parts === 1 ? "" : "s"} each ({check.length} characters) · {check.totalParts} parts in total · estimated cost <b>{check.costNgwee == null ? "not available (set the cost per part below)" : K(check.costNgwee)}</b> · {check.gateway}{check.days > 1 ? ` · about ${check.days} days at the daily limit` : ""}</p>
+        <p>They will read: "{check.text}" and then the opt-out link.</p>
         <p className="mute">Left out: {check.leftOut.optedOut} opted out, {check.leftOut.noConsent} without recorded consent, {check.leftOut.notCustomer} not an active customer in this group.</p>
         <h4>Test it on your phone</h4>
         <div className="row"><label>Your number<input value={me} onChange={(e) => setMe(e.target.value)} placeholder="0977 123 456" /></label>
-          <button className="btn sm out" disabled={busy || !me || !!check.problem} onClick={async () => { await run("admin_sms_test", { id: form.id, msisdn: me }, "Test finished. The result is shown here."); load(); }}>Send test to myself</button>
+          <button className="btn sm out" disabled={busy || !me} onClick={async () => { await run("admin_sms_test", { id: form.id, msisdn: me }, "Test finished. The result is shown here."); load(); }}>Send test to myself</button>
           {draft?.test && <span className={draft.test.ok ? "mute" : "bad"}>{draft.test.ok ? `Test accepted ${when(draft.test.atMs)}` : `Test failed: ${draft.test.error}`}</span>}</div>
         <h4>Send</h4>
         <div className="row"><label>Type {check.confirm} to confirm<input value={typed} onChange={(e) => setTyped(e.target.value)} disabled={!tested || !check.recipients} /></label>
@@ -84,7 +85,7 @@ export default function PromoSms() {
           {c.status === "paused" && <button className="link" disabled={busy} onClick={() => control(c.id, "resume")}>Resume</button>}
           {["draft", "preparing", "running", "paused"].includes(c.status) && <button className="link" disabled={busy} onClick={() => control(c.id, "cancel")}>Cancel</button>}</div> },
       ]} />
-      {open && <p><b>{open.name}</b>: {open.delivery ? `${open.delivery.delivered} delivered, ${open.delivery.failed} not delivered, out of ${open.counts.accepted} accepted.` : "delivery reports are not available for this campaign."} <button className="link" onClick={() => setOpen(null)}>Close</button></p>}
+      {open && <p><b>{open.name}</b>: {open.delivery ? `${open.delivery.delivered} delivered, ${open.delivery.failed} not delivered, out of ${open.delivery.reported} sent through SMSala. Beem gives no delivery reports for these.` : "delivery reports are not available for this campaign."} <button className="link" onClick={() => setOpen(null)}>Close</button></p>}
     </Panel>
 
     <Panel title="Record consent">

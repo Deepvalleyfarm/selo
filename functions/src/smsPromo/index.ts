@@ -13,8 +13,9 @@ import { SMS_SECRETS, db } from "../config";
 import { audit, requireAdmin } from "../util";
 import { zambianMsisdn } from "../smsala/text";
 import { checkPendingMessages } from "../smsala/messages";
+import { ROUTED, clearRailsCache, smsRoutingMap, type RoutedNetwork } from "../rails/store";
 import { optOut, recordConsent } from "./consent";
-import { activeGateway, campaignDelivery, campaignRef, cleanAudience, cleanSettings, confirmText, controlCampaign, findAudience, promoMessage, promoSettings, saveCampaign, sendDueCampaigns, settingsRef, startCampaign, testCampaign, withinHours, zambiaDay } from "./campaigns";
+import { campaignDelivery, campaignRef, cleanAudience, cleanSettings, confirmText, controlCampaign, findAudience, promoMessage, promoSettings, routingText, saveCampaign, sendDueCampaigns, settingsRef, startCampaign, testCampaign, withinHours, zambiaDay } from "./campaigns";
 
 type Admin = { uid: string; role: string; email: string };
 const reasonOf = (v: unknown) => { const r = String(v ?? "").trim(); if (r.length < 5) throw new HttpsError("invalid-argument", "Give a reason (kept in the audit log)."); return r.slice(0, 300); };
@@ -29,14 +30,24 @@ export const FNS: Record<string, (d: any, a: Admin) => Promise<unknown>> = {
   async admin_sms_overview() {
     const now = Date.now(), M = db.collection("smsMarketing");
     const [s, day, list, consented, out, g] = await Promise.all([promoSettings(), db.doc(`smsPromoDays/${zambiaDay(now)}`).get(), db.collection("smsCampaigns").orderBy("createdAtMs", "desc").limit(50).get(),
-      M.where("consentAtMs", ">", 0).count().get(), M.where("optedOutAtMs", ">", 0).count().get(), activeGateway()]);
+      M.where("consentAtMs", ">", 0).count().get(), M.where("optedOutAtMs", ">", 0).count().get(), smsRoutingMap()]);
     return { settings: s, withinHours: withinHours(s, now), sentToday: day.get("sent") ?? 0, consentRecords: consented.data().count, optOuts: out.data().count, sources: SOURCES,
-      gateway: { name: g.p === "env" ? "Beem" : g.p.name, problem: g.problem }, campaigns: list.docs.map(row) };
+      gateway: await routingText(g), campaigns: list.docs.map(row) };
   },
   async admin_sms_campaign(d) {
     const c = await campaignRef(String(d.id ?? "")).get();
     if (!c.exists) throw new HttpsError("not-found", "Campaign not found.");
-    return { ...row(c), delivery: await campaignDelivery(c.id, c.data()!) };
+    return { ...row(c), delivery: await campaignDelivery(c.id) };
+  },
+  /** SMSala's sender list says "approved" for the country only, so what support confirms for each network is recorded here. */
+  async admin_sms_networkReady(d, a) {
+    if (!ROUTED.includes(d.network)) throw new HttpsError("invalid-argument", "Choose Airtel, MTN or Zamtel.");
+    const n = d.network as RoutedNetwork, confirmed = d.confirmed === true, reason = reasonOf(d.reason), ref = db.doc("railsConfig/sms");
+    const before = (await ref.get()).get(`smsalaReady.${n}.confirmed`) === true;
+    await ref.set({ smsalaReady: { [n]: { confirmed, by: a.email, atMs: Date.now() } } }, { merge: true });
+    clearRailsCache();
+    await audit(a, "rails.sms.networkReady", "railsConfig/sms", { network: n, confirmed: before }, { network: n, confirmed, reason });
+    return { ok: true };
   },
   async admin_sms_settings(d, a) {
     const next = cleanSettings(d), reason = reasonOf(d.reason), before = await promoSettings();
@@ -65,10 +76,10 @@ export const FNS: Record<string, (d: any, a: Admin) => Promise<unknown>> = {
     return { ok: true };
   },
   async admin_sms_preview(d) {
-    const m = promoMessage(d.text), [{ people, leftOut }, s, g] = await Promise.all([findAudience(cleanAudience(d.audience)), promoSettings(), activeGateway()]);
+    const m = promoMessage(d.text), [{ people, leftOut }, s, g] = await Promise.all([findAudience(cleanAudience(d.audience)), promoSettings(), smsRoutingMap()]);
     const totalParts = people.length * m.parts;
     return { recipients: people.length, leftOut, length: m.length, parts: m.parts, totalParts, costNgwee: s.costPerPartNgwee === null ? null : Math.round(totalParts * s.costPerPartNgwee), confirm: confirmText(people.length),
-      gateway: g.p === "env" ? "Beem" : g.p.name, problem: g.problem, days: s.dailyLimit ? Math.ceil(people.length / s.dailyLimit) : null };
+      text: m.text, gateway: await routingText(g), days: s.dailyLimit ? Math.ceil(people.length / s.dailyLimit) : null };
   },
   async admin_sms_save(d, a) {
     const id = await saveCampaign(d, a.email);

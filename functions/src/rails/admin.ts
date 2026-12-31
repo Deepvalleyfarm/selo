@@ -11,7 +11,7 @@ import { audit, requireAdmin } from "../util";
 import { maskLast4, maskSecret, urlProblem } from "./rails-core";
 import { checkSenders, cleanSmsalaConfig, codeResults, missingFor, newCallbackSecret, previewSmsala } from "../smsala/admin";
 import { clearSmsalaCache, viaSmsala } from "../smsala/messages";
-import { clearRailsCache, getProviderAnyStatus, openSecret, sealSecret, type RailKind, type RailProvider } from "./store";
+import { clearRailsCache, getProviderAnyStatus, ROUTED, openSecret, sealSecret, smsRoutingMap, smsalaConfirmed, type RailKind, type RailProvider } from "./store";
 
 const SECRETS = [...SMS_SECRETS, LIPILA_API_KEY, LIPILA_WEBHOOK_SECRET];
 const KINDS: RailKind[] = ["payments", "sms", "email"];
@@ -26,10 +26,15 @@ async function zambiaOverride() {
   return c?.enabled ? { primary: c.primary ?? null, backup: c.backup ?? null } : null;
 }
 
+/** Is this provider the main one, or the one chosen for a network? */
+const usedBy = (route: Record<string, any> | undefined, id: string) => route?.active === id || Object.values(route?.networks ?? {}).includes(id);
+const NETWORK_NAME = { airtel: "Airtel", mtn: "MTN", zamtel: "Zamtel" };
+
 /** Every provider per service, the active one and the backup, health, and the webhook URL to give each provider. */
 export const admin_railsOverview = onCall({ secrets: SECRETS }, async (req) => {
   requireAdmin(req, "operations", "finance");
-  const [provs, cfgs, health, override, results] = await Promise.all([db.collection("railProviders").get(), db.collection("railsConfig").get(), db.collection("railHealth").get(), zambiaOverride(), codeResults()]);
+  const [provs, cfgs, health, override, results, map] = await Promise.all([db.collection("railProviders").get(), db.collection("railsConfig").get(), db.collection("railHealth").get(), zambiaOverride(), codeResults(), smsRoutingMap()]);
+  const smsSaved = cfgs.docs.find((d) => d.id === "sms")?.data() ?? {};
   const { lipilaConfigProblem } = await import("../lipila");
   const { beemConfig, configProblem } = await import("../beem/beem.config");
   const { webhookUrl } = await import("./payments");
@@ -37,7 +42,7 @@ export const admin_railsOverview = onCall({ secrets: SECRETS }, async (req) => {
   const routes = Object.fromEntries(cfgs.docs.map((d) => [d.id, { active: d.get("active") ?? "env", backup: d.get("backup") ?? null, autoFailover: d.get("autoFailover") !== false,
     updatedAt: ms(d.get("updatedAt")), updatedBy: d.get("updatedBy") ?? null }]));
   return {
-    sms: { override, results, cacheSeconds: 30 },
+    sms: { override, results, cacheSeconds: 30, routing: map, networks: smsSaved.networks ?? {}, ready: Object.fromEntries(ROUTED.map((n) => [n, { confirmed: smsalaConfirmed(smsSaved, n), by: smsSaved.smsalaReady?.[n]?.by ?? null, atMs: smsSaved.smsalaReady?.[n]?.atMs ?? null }])) },
     routes: { payments: routes.payments ?? { active: "env", backup: null, autoFailover: true }, sms: routes.sms ?? { active: "env", backup: null, autoFailover: true },
       email: routes.email ?? { active: "env", backup: null, autoFailover: true } },
     deployment: { payments: { name: "Lipila (deployment settings)", problem: lipilaConfigProblem(), health: h.env_payments ?? null },
@@ -87,7 +92,7 @@ export const admin_railsProviderSave = onCall({ secrets: SECRETS }, async (req) 
   if (smsala) {
     secretsEnc.callbackSecret ??= sealSecret(newCallbackSecret());
     // Production SMS already goes through this account: a change that would stop it is refused.
-    if ((await db.doc("railsConfig/sms").get()).get("active") === id) {
+    if (usedBy((await db.doc("railsConfig/sms").get()).data(), id)) {
       const next: RailProvider = { id, kind, type: "smsala", name, status: "active", config, secrets: Object.fromEntries(Object.entries(secretsEnc).map(([k, v]) => [k, openSecret(v)])) };
       const missing = await missingFor(next, { needTest: false });
       if (missing.length) throw new HttpsError("failed-precondition", `This is the production SMS gateway, so it wasn't changed. ${missing.join(" ")}`, { missing });
@@ -109,6 +114,7 @@ export const admin_railsProviderStatus = onCall(async (req) => {
   if (!p) throw new HttpsError("not-found", "Provider not found.");
   const route = (await db.doc(`railsConfig/${p.kind}`).get()).data() ?? {};
   if (!enabled && route.active === id) throw new HttpsError("failed-precondition", "This is the active provider. Make another provider active first.");
+  if (!enabled && usedBy(route, id)) throw new HttpsError("failed-precondition", "A network is routed to this provider. Move that network first.");
   await ref.update({ status: enabled ? "enabled" : "disabled", updatedAt: FieldValue.serverTimestamp(), updatedBy: a.email });
   if (!enabled && route.backup === id) await db.doc(`railsConfig/${p.kind}`).update({ backup: null });
   clearRailsCache();
@@ -121,25 +127,38 @@ export const admin_railsSetRoute = onCall(async (req) => {
   const a = requireAdmin(req, "super_admin");
   const kind = kindOf(req.data?.kind); const reason = reasonOf(req.data?.reason);
   const active = String(req.data?.active ?? "env"), backup = req.data?.backup ? String(req.data.backup) : null;
-  if (backup && backup === active) throw new HttpsError("invalid-argument", "The backup must be a different provider from the active one.");
-  for (const id of [active, backup]) {
+  // SMS only: a different gateway for one network. Anything not sent means "same as the main gateway".
+  const networks = kind === "sms" ? Object.fromEntries(ROUTED.map((n) => { const v = req.data?.networks?.[n]; return [n, v && v !== active ? String(v) : null]; })) : null;
+  const own = Object.values(networks ?? {}).filter((x): x is string => !!x);
+  if (backup && backup === active && !own.length) throw new HttpsError("invalid-argument", "The backup must be a different provider from the active one.");
+  for (const id of [active, backup, ...own]) {
     if (!id || id === "env") continue;
     const p = (await db.doc(`railProviders/${id}`).get()).data();
     if (!p || p.kind !== kind) throw new HttpsError("invalid-argument", "Unknown provider for this service.");
     if (p.status === "disabled") throw new HttpsError("failed-precondition", `${p.name} is disabled. Enable it first.`);
   }
-  const ref = db.doc(`railsConfig/${kind}`), before = (await ref.get()).data() ?? { active: "env", backup: null };
+  const ref = db.doc(`railsConfig/${kind}`), before: Record<string, any> = { active: "env", backup: null, ...(await ref.get()).data() };
   // Moving to SMSala needs these checks. Moving back to Beem never does.
-  if (kind === "sms" && active !== "env" && active !== before.active) {
+  if (kind === "sms") {
     clearRailsCache();
-    const p = await getProviderAnyStatus(active);
-    const missing = p?.type === "smsala" ? await missingFor(p) : [];
-    if (missing.length) throw new HttpsError("failed-precondition", `SMSala can't be the production gateway yet. ${missing.join(" ")}`, { missing });
+    const now = ROUTED.map((n) => ({ n, id: networks![n] ?? active, was: before.networks?.[n] ?? before.active ?? "env" }));
+    const unconfirmed: string[] = [];
+    // Only a gateway that will really carry a network is checked, so SMSala can take MTN and Zamtel while Airtel waits.
+    for (const id of new Set([active, ...own])) {
+      const p = id === "env" ? null : await getProviderAnyStatus(id);
+      if (p?.type !== "smsala") continue;
+      const moved = now.filter((x) => x.id === id && x.was !== id);
+      const missing = usedBy(before, id) && !moved.length ? [] : await missingFor(p);
+      if (missing.length) throw new HttpsError("failed-precondition", `SMSala can't be a production gateway yet. ${missing.join(" ")}`, { missing });
+      unconfirmed.push(...moved.filter((x) => !smsalaConfirmed(before, x.n)).map((x) => NETWORK_NAME[x.n]));
+    }
+    if (unconfirmed.length && req.data?.acceptUnconfirmed !== true) throw new HttpsError("failed-precondition",
+      `SMSala hasn't confirmed the sender ID on ${unconfirmed.join(" and ")}. Sign-up and delivery codes to ${unconfirmed.length > 1 ? "those networks" : "that network"} may not arrive.`, { unconfirmed });
   }
-  await ref.set({ active, backup, autoFailover: req.data?.autoFailover !== false, updatedAt: FieldValue.serverTimestamp(), updatedBy: a.email });
+  await ref.set({ active, backup, autoFailover: req.data?.autoFailover !== false, ...(networks ? { networks } : {}), updatedAt: FieldValue.serverTimestamp(), updatedBy: a.email }, { merge: true });
   clearRailsCache();
-  await audit(a, `rails.route.${kind}`, `railsConfig/${kind}`, { active: before.active, backup: before.backup ?? null }, { active, backup, autoFailover: req.data?.autoFailover !== false, reason });
-  return { ok: true, ...(kind === "sms" ? { override: await zambiaOverride() } : {}) };
+  await audit(a, `rails.route.${kind}`, `railsConfig/${kind}`, { active: before.active, backup: before.backup ?? null, ...(networks ? { networks: before.networks ?? null } : {}) }, { active, backup, ...(networks ? { networks, acceptedUnconfirmed: req.data?.acceptUnconfirmed === true } : {}), autoFailover: req.data?.autoFailover !== false, reason });
+  return { ok: true, ...(kind === "sms" ? { override: await zambiaOverride(), routing: await smsRoutingMap() } : {}) };
 });
 
 /**

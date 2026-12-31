@@ -5,13 +5,13 @@ const campaigns: any[] = [{ id: "demoCampaign01", name: "Weekend groceries", tex
   gateway: "SMSala", counts: { recipients: 420, accepted: 150, refused: 2, unconfirmed: 0, skipped: 5 }, note: null, test: { ok: true, atMs: now - 3_600_000, to: "…456", error: null }, createdAtMs: now - 7_200_000, createdBy: "demo", startedAtMs: now - 3_000_000, doneAtMs: null }];
 const find = (id: string) => { const c = campaigns.find((x) => x.id === id); if (!c) throw new Error("Campaign not found."); return c; };
 export const promoSmsDemoFns: Record<string, (d: any) => unknown> = {
-  admin_sms_overview: () => ({ settings, withinHours: true, sentToday: 150, consentRecords: 460, optOuts: 12, sources: ["paper_form", "online_form", "in_person", "phone_call", "sms_or_whatsapp", "event"], gateway: { name: "SMSala", problem: null }, campaigns: campaigns.map((c) => ({ ...c })) }),
-  admin_sms_campaign: (d) => ({ ...find(d.id), delivery: { delivered: 141, failed: 3 } }),
+  admin_sms_overview: () => ({ settings, withinHours: true, sentToday: 150, consentRecords: 460, optOuts: 12, sources: ["paper_form", "online_form", "in_person", "phone_call", "sms_or_whatsapp", "event"], gateway: "Airtel → Beem, MTN → SMSala, Zamtel → SMSala", campaigns: campaigns.map((c) => ({ ...c })) }),
+  admin_sms_campaign: (d) => ({ ...find(d.id), delivery: { reported: 150, delivered: 141, failed: 3 } }),
   admin_sms_settings: (d) => { settings = { ...settings, ...d }; return { ok: true }; },
   admin_sms_consent: (d) => ({ saved: String(d.numbers).split(/[\n,;]+/).filter((x) => x.trim()).length, alreadyNewer: 0, stillOptedOut: 0, invalid: 0 }),
   admin_sms_optOut: () => ({ ok: true }),
   admin_sms_preview: (d) => { const recipients = d.audience?.mode === "one" ? 1 : 420, length = String(d.text ?? "").length + 36, parts = length <= 160 ? 1 : Math.ceil(length / 153);
-    return { recipients, leftOut: { noConsent: 0, optedOut: 12, notCustomer: 3 }, length, parts, totalParts: recipients * parts, costNgwee: settings.costPerPartNgwee == null ? null : recipients * parts * settings.costPerPartNgwee, confirm: `SEND ${recipients}`, gateway: "SMSala", problem: null, days: 1 }; },
+    return { recipients, leftOut: { noConsent: 0, optedOut: 12, notCustomer: 3 }, length, parts, totalParts: recipients * parts, costNgwee: settings.costPerPartNgwee == null ? null : recipients * parts * settings.costPerPartNgwee, confirm: `SEND ${recipients}`, text: d.text, gateway: "Airtel → Beem, MTN → SMSala, Zamtel → SMSala", days: 1 }; },
   admin_sms_save: (d) => { const id = d.id ?? `demo${Date.now()}`, old = campaigns.find((c) => c.id === id);
     const c = { id, name: d.name, text: d.text, parts: 1, length: String(d.text).length + 36, audience: d.audience, status: "draft", gateway: null, counts: { recipients: 0, accepted: 0, refused: 0, unconfirmed: 0, skipped: 0 }, note: null, test: null, createdAtMs: Date.now(), createdBy: "demo", startedAtMs: null, doneAtMs: null };
     if (old) Object.assign(old, c); else campaigns.unshift(c); return { id }; },

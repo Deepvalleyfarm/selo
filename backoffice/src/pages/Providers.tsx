@@ -23,7 +23,7 @@ const TEMPLATES: Record<string, { kind: string; type: string; name: string; conf
     webhook: { referencePath: "reference", statusPath: "status", messagePath: "message", identifierPath: "transactionId", amountPath: "amount", signature: { type: "hmac_sha256_hex", header: "x-signature" } },
   } },
   beem: { kind: "sms", type: "beem", name: "Beem (second account)", config: { baseUrl: "https://apisms.beem.africa/v1", senderId: "Mabala" } },
-  smsala: { kind: "sms", type: "smsala", name: "SMSala", config: { promotionalSender: "", transactionalSender: "", otpSender: "", batchSize: 50, ratePerSecond: 2 } },
+  smsala: { kind: "sms", type: "smsala", name: "SMSala", config: { batchSize: 50, ratePerSecond: 2 } },
   generic_sms: { kind: "sms", type: "generic_rest", name: "Backup SMS gateway", config: {
     baseUrl: "https://api.example.com", senderId: "Mabala", msisdnFormat: "260", auth: { type: "header", header: "x-api-key", value: "{{secret.apiKey}}" },
     ops: { send: { method: "POST", path: "/sms/send", body: { to: "{{to}}", message: "{{message}}", from: "{{senderId}}" }, okPath: "", okValues: ["true", "success", "sent"] } },
@@ -57,7 +57,9 @@ export default function Providers() {
     <Msg />
     {(["payments", "sms", "email"] as const).map((kind) => <RouteCard key={kind} kind={kind} d={d} superAdmin={superAdmin} busy={busy} nameOf={nameOf}
       onSave={async (route: any) => { const reason = ask(kind === "sms" ? `Use ${nameOf(kind, route.active)} as the production SMS gateway?` : `Make ${nameOf(kind, route.active)} the active ${KIND_LABEL[kind]} provider?`); if (!reason) return;
-        if (await run("admin_railsSetRoute", { kind, ...route, reason }, kind === "sms" ? "Saved. All SMS use it within 30 seconds." : "Saved — new requests use it now.")) load(); }} />)}
+        if (await run("admin_railsSetRoute", { kind, ...route, reason }, kind === "sms" ? "Saved. All SMS use it within 30 seconds." : "Saved — new requests use it now.")) load(); }}
+      onReady={async (network: string, confirmed: boolean) => { const reason = ask(`${confirmed ? "Has SMSala confirmed" : "Remove the confirmation of"} the sender ID Selo on ${NETWORK_LABEL[network]}?`); if (!reason) return;
+        if (await run("admin_sms_networkReady", { network, confirmed, reason }, "Saved.")) load(); }} />)}
     {(d.sms?.results?.length ?? 0) > 0 && <Panel title="Code delivery by network (last 7 days)">
       <Table<any> rows={d.sms.results.map((r: any) => ({ ...r, id: `${r.gateway}|${r.network}` }))} cols={[
         { h: "Gateway", r: (r) => r.gateway === "beem_otp" ? "Beem code service" : r.gateway.startsWith("env:") ? `Beem (${r.gateway.slice(4)})` : nameOf("sms", r.gateway) },
@@ -75,6 +77,8 @@ export default function Providers() {
       ]} cols={[
         { h: "Provider", r: (p) => <><b>{p.name}</b><div className="mute">{KIND_LABEL[p.kind]} · {p.type === "generic_rest" ? "REST API" : p.type}{p.deployment ? " · deployment settings" : ""}</div></> },
         { h: "Role", r: (p) => { const id = p.deployment ? "env" : p.id; const r = d.routes[p.kind];
+          const nets = p.kind === "sms" ? NETS.filter((n) => d.sms?.routing?.[n] === id).map((n) => NETWORK_LABEL[n]) : [];
+          if (nets.length && nets.length < NETS.length) return <><span className="pill collected">ACTIVE</span><div className="mute">{nets.join(", ")}</div></>;
           return r.active === id ? <span className="pill collected">ACTIVE</span> : r.backup === id ? <span className="pill">BACKUP</span> : <span className="mute">standby</span>; } },
         { h: "Status", r: (p) => <span className={p.status === "enabled" ? "" : "bad"}>{p.status}{p.problem ? <div className="mute">{p.problem}</div> : null}</span> },
         { h: "Health", r: (p) => p.health ? <>{p.health.ok} ok · <span className={p.health.fail ? "bad" : ""}>{p.health.fail} failed</span>
@@ -116,31 +120,53 @@ export default function Providers() {
 function SenderChecks({ r }: { r: any }) {
   if (r.error) return <div className="banner err">{r.error}</div>;
   return <>
-    <Table<any> rows={r.checks.map((c: any) => ({ ...c, id: c.type }))} cols={[{ h: "Message type", r: (c) => c.type === "otp" ? "OTP" : c.type }, { h: "Sender ID saved here", r: (c) => c.sender || "Not set" },
+    <Table<any> rows={r.checks.map((c: any) => ({ ...c, id: c.type }))} cols={[{ h: "Message type", r: (c) => c.type === "otp" ? "OTP" : c.type }, { h: "Sender ID", r: (c) => c.sender },
       { h: "Approved for Zambia", r: (c) => c.approved ? "Yes" : <span className="bad">No</span> }]} />
-    <p className="mute">{r.approved.length ? `SMSala lists for Zambia: ${r.approved.map((s: any) => `${s.senderId} (${s.typeName || s.type}, ${s.status})`).join("; ")}` : "SMSala lists no sender IDs for Zambia."}</p>
+    <p className="mute">{r.approved.length ? `SMSala lists for Zambia: ${r.approved.map((s: any) => `${s.senderId} (${s.typeName || s.type}, ${s.status})`).join("; ")}` : "SMSala doesn't list Selo for Zambia."}</p>
   </>;
 }
+const NETS = ["airtel", "mtn", "zamtel"];
+const short = (name: string) => name.replace(/ \(deployment settings.*\)$/, "");
 const Missing = ({ list }: { list: string[] }) => list.length ? <div className="banner err"><b>Not ready yet</b><ul>{list.map((m) => <li key={m}>{m}</li>)}</ul></div> : <div className="banner ok">Ready to be the production SMS gateway.</div>;
 
-function RouteCard({ kind, d, superAdmin, busy, nameOf, onSave }: any) {
+function RouteCard({ kind, d, superAdmin, busy, nameOf, onSave, onReady }: any) {
+  const [nets, setNets] = useState<Record<string, string | null>>(d.sms?.networks ?? {}), [accept, setAccept] = useState(false);
+  useEffect(() => { setNets(d.sms?.networks ?? {}); setAccept(false); }, [d]);
   const r = d.routes[kind];
   const [active, setActive] = useState(r.active), [backup, setBackup] = useState(r.backup ?? ""), [auto, setAuto] = useState(r.autoFailover);
   useEffect(() => { setActive(r.active); setBackup(r.backup ?? ""); setAuto(r.autoFailover); }, [r.active, r.backup, r.autoFailover]);
   const options = [{ id: "env", name: d.deployment[kind].name, disabled: !!d.deployment[kind].problem }, ...d.providers.filter((p: any) => p.kind === kind).map((p: any) => ({ id: p.id, name: p.name, disabled: p.status === "disabled" }))];
+  const sms = kind === "sms", used = (n: string) => nets[n] || active;
+  const isSmsala = (id: string | null) => !!id && d.providers.find((p: any) => p.id === id)?.type === "smsala";
+  const risky = sms ? NETS.filter((n) => isSmsala(used(n)) && !d.sms?.ready?.[n]?.confirmed) : [];
+  const changedNets = sms && NETS.some((n) => used(n) !== (d.sms?.routing?.[n] ?? r.active) || (nets[n] ?? null) !== (d.sms?.networks?.[n] ?? null));
+  const needAccept = risky.some((n) => used(n) !== d.sms?.routing?.[n]);
   const over = kind === "sms" ? d.sms?.override : null;
   return <Panel title={kind === "sms" ? "Production SMS gateway" : KIND_LABEL[kind]}>
     {over && <div className="banner err"><b>This switch isn't controlling Zambian SMS.</b> A separate Zambia SMS setup is switched on under Countries & tax and goes first: it sends through {nameOf("sms", over.primary)}{over.backup ? `, then ${nameOf("sms", over.backup)}` : ""}.
       To put this switch in control, turn off Zambia's own SMS setup there.</div>}
-    <p>{kind === "sms" ? "Production SMS gateway" : "Active"}: <b>{nameOf(kind, r.active)}</b> · Backup: <b>{nameOf(kind, r.backup)}</b> · Automatic failover {r.autoFailover ? "on" : "off"}
+    {sms && d.sms?.routing && <p>Now: <b>{NETS.map((n) => `${NETWORK_LABEL[n]} → ${short(nameOf("sms", d.sms.routing[n]))}`).join(", ")}</b></p>}
+    <p>{kind === "sms" ? "Main gateway" : "Active"}: <b>{nameOf(kind, r.active)}</b> · Backup: <b>{nameOf(kind, r.backup)}</b> · Automatic failover {r.autoFailover ? "on" : "off"}
       {r.updatedBy ? <span className="mute"> · changed {when(r.updatedAt)} by {r.updatedBy}</span> : null}</p>
     {superAdmin && <div className="row">
-      <label>{kind === "sms" ? "Production SMS gateway" : "Active provider"}<select value={active} onChange={(e) => setActive(e.target.value)}>{options.map((o) => <option key={o.id} value={o.id} disabled={o.disabled && !(kind === "sms" && o.id === "env")}>{o.name}{o.disabled ? " (unavailable)" : ""}</option>)}</select></label>
-      <label>Backup<select value={backup} onChange={(e) => setBackup(e.target.value)}><option value="">None</option>{options.filter((o) => o.id !== active).map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.name}</option>)}</select></label>
+      <label>{kind === "sms" ? "Main gateway" : "Active provider"}<select value={active} onChange={(e) => setActive(e.target.value)}>{options.map((o) => <option key={o.id} value={o.id} disabled={o.disabled && !(kind === "sms" && o.id === "env")}>{o.name}{o.disabled ? " (unavailable)" : ""}</option>)}</select></label>
+      {sms && NETS.map((n) => <label key={n}>{NETWORK_LABEL[n]}<select value={nets[n] ?? ""} onChange={(e) => { setAccept(false); setNets({ ...nets, [n]: e.target.value || null }); }}><option value="">Same as main gateway</option>
+        {options.filter((o) => o.id !== active).map((o) => <option key={o.id} value={o.id} disabled={o.disabled && o.id !== "env"}>{short(o.name)}</option>)}</select></label>)}
+      <label>Backup<select value={backup} onChange={(e) => setBackup(e.target.value)}><option value="">None</option>{options.filter((o) => o.id !== active || (sms && NETS.some((n) => used(n) !== active))).map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.name}</option>)}</select></label>
       <label className="row"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Switch to the backup automatically when the active one is down</label>
-      <button className="btn sm" disabled={busy || (active === r.active && (backup || null) === (r.backup ?? null) && auto === r.autoFailover)} onClick={() => onSave({ active, backup: (backup !== active && backup) || null, autoFailover: auto })}>Save</button>
+      <button className="btn sm" disabled={busy || (needAccept && !accept) || (!changedNets && active === r.active && (backup || null) === (r.backup ?? null) && auto === r.autoFailover)}
+        onClick={() => { const networks = Object.fromEntries(NETS.map((n) => [n, nets[n] && nets[n] !== active ? nets[n] : null])), own = Object.values(networks).some(Boolean);
+          onSave({ active, backup: ((backup !== active || (sms && own)) && backup) || null, autoFailover: auto, ...(sms ? { networks, acceptUnconfirmed: accept } : {}) }); }}>Save</button>
+      {sms && Object.values(d.sms?.routing ?? {}).some((id) => id !== "env") && <button className="btn sm out" disabled={busy} onClick={() => onSave({ active: "env", backup: null, autoFailover: true, networks: {} })}>Move everything back to Beem</button>}
     </div>}
-    {kind === "sms" && <p className="mute">All Zambian SMS use this gateway: codes, order updates and promotional messages. A change takes up to {d.sms?.cacheSeconds ?? 30} seconds to reach every server. No deployment or new app version is needed.
+    {risky.length > 0 && <div className="banner err"><b>SMSala hasn't confirmed the sender ID on {risky.map((n) => NETWORK_LABEL[n]).join(" and ")}.</b> Sign-up and delivery codes to {risky.length > 1 ? "those networks" : "that network"} may not arrive.
+      {needAccept && superAdmin && <label className="row"><input type="checkbox" checked={accept} onChange={(e) => setAccept(e.target.checked)} /> Send through SMSala anyway</label>}</div>}
+    {sms && d.sms?.ready && d.providers.some((p: any) => p.type === "smsala") && <>
+      <h4>Has SMSala confirmed the sender ID "Selo"?</h4>
+      <div className="row">{NETS.map((n) => <span key={n}>{NETWORK_LABEL[n]}: <b className={d.sms.ready[n].confirmed ? "" : "bad"}>{d.sms.ready[n].confirmed ? "Confirmed" : "Not confirmed"}</b>{" "}
+        {superAdmin && <button className="link" disabled={busy} onClick={() => onReady(n, !d.sms.ready[n].confirmed)}>{d.sms.ready[n].confirmed ? "Remove" : "Confirm"}</button>}</span>)}</div>
+      <p className="mute">Record what SMSala support tells you. Their own list shows approval for Zambia only, not for each network.</p></>}
+    {kind === "sms" && <p className="mute">All Zambian SMS follow these choices: codes, order updates and promotional messages. SMSala messages show the sender "Selo"; Beem messages show "Mabala". The network is a guess from the start of the number, so a customer who kept their number when changing network follows the old one. A change takes up to {d.sms?.cacheSeconds ?? 30} seconds to reach every server. No deployment or new app version is needed.
       The backup is used only when the gateway definitely refuses a message, or for sign-up codes that weren't confirmed or delivered. You can switch back to Beem at any time.</p>}
   </Panel>;
 }
@@ -165,12 +191,10 @@ function Editor({ edit, setEdit, busy, onSave }: any) {
     <h4>Settings</h4>
     {smsala ? <>
       <div className="row">
-        <label>OTP sender<input value={fields.otpSender ?? ""} onChange={(e) => field("otpSender", e.target.value)} /></label>
-        <label>Transactional sender<input value={fields.transactionalSender ?? ""} onChange={(e) => field("transactionalSender", e.target.value)} /></label>
-        <label>Promotional sender<input value={fields.promotionalSender ?? ""} onChange={(e) => field("promotionalSender", e.target.value)} /></label>
+        <label>Sender ID<input value="Selo" readOnly disabled /></label>
         <label>Promotional: numbers per request<input type="number" min={1} max={100} value={fields.batchSize ?? 50} onChange={(e) => field("batchSize", e.target.value)} /></label>
         <label>Promotional: requests per second<input type="number" min={0.1} max={20} step={0.1} value={fields.ratePerSecond ?? 2} onChange={(e) => field("ratePerSecond", e.target.value)} /></label></div>
-      <p className="mute">Only the API token is needed. Never enter the SMSala login or password. The three sender IDs may be the same, but SMSala must approve each one for Zambia for its message type. Saving clears the last test, so send a new one before you switch.</p>
+      <p className="mute">Only the API token is needed. Never enter the SMSala login or password. Every SMS through SMSala is sent as "Selo". SMSala must approve it for Zambia for OTP, transactional and promotional SMS. Saving clears the last test, so send a new one before you switch.</p>
     </> : <>
     <p className="mute">{edit.type === "generic_rest"
       ? <>Placeholders: {"{{reference}} {{amount}} {{amountNgwee}} {{amountKwacha}} {{msisdn}} {{currency}} {{narration}} {{callbackUrl}} {{identifier}} {{var.NAME}} {{secret.NAME}}"}{edit.kind === "sms" ? " · SMS: {{to}} {{message}} {{senderId}}" : ""}. Put merchant account / wallet IDs under variables. statusPath / idPath / namePath / webhook paths read the provider's JSON (e.g. data.status). Signature types: none, hmac_sha256_hex, hmac_sha256_base64, standard.</>

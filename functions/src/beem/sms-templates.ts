@@ -20,7 +20,7 @@ export const SMS_TEMPLATES = {
   KITCHEN_WAITING: (orderId: string, minutes: number) =>
     `SeloNaChipa: order ${clip(orderId, 20)} has waited ${Math.max(1, Math.round(minutes))} min for acceptance. Open your restaurant headquarters now or it will be cancelled.`,
   ORDER_READY_FOR_COLLECTION: (restaurant: string, branch: string, code: string) =>
-    `Your order from ${smsName(restaurant, 40)} is ready at ${smsName(branch, 40)}. Show pickup code ${clip(code, 6)} at the counter.`,
+    `SeloNaChipa: your order from ${smsName(restaurant, 35)} is ready at ${smsName(branch, 35)}. Show pickup code ${clip(code, 6)} at the counter.`,
   ORDER_RESTAURANT_REJECTED: (restaurant: string, reason: string) =>
     `${clip(restaurant)} couldn't take your order (${clip(reason, 60)}). Your full payment is being refunded.`,
   ACCOUNT_CREATED: (name: string) =>

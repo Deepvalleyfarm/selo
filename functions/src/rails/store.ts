@@ -4,6 +4,8 @@
  *   railProviders/{id}   { kind: payments|sms|email, type: lipila|beem|smsala|generic_rest, name, status: enabled|disabled, config, secretsEnc, secretHints }
  *   railsConfig/{kind}   { active, backup, autoFailover } — exactly one active provider per service; "env" = the provider
  *                        configured in deployment settings (Lipila / Beem); backup takes over when the active one is down
+ *                        sms only: networks { airtel, mtn, zamtel } — a different gateway for one network (null = same as active);
+ *                        smsalaReady { airtel, mtn, zamtel } — networks where SMSala has confirmed our sender ID (default: not confirmed)
  *   railHealth/{id}      recent successes / failures per provider (shown in the back office)
  *   railsTx/{reference}  { providerId } — status checks and refunds go to the provider that took the payment.
  * Secrets are encrypted (AES-GCM, key in Secret Manager) and never returned to any client.
@@ -12,6 +14,7 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { db } from "../config";
 import { OPEN_API_ENC_KEY } from "../beem/beem.config";
 import { decrypt, encrypt } from "../open/crypto";
+import { networkOf, type Network } from "../smsala/text";
 
 export type RailKind = "payments" | "sms" | "email";
 export interface RailProvider {
@@ -57,14 +60,43 @@ export interface Route { active: Pick; backup: Pick | null; autoFailover: boolea
 /** The service's active provider and backup. "env" = deployment settings (the default until one is chosen). */
 export async function routeFor(kind: RailKind): Promise<Route> {
   if (process.env.SELO_RAILS_OFF === "1") return { active: "env", backup: null, autoFailover: false };
+  return resolve(await savedRoute(kind));
+}
+export type RoutedNetwork = Exclude<Network, "other">;
+export const ROUTED: RoutedNetwork[] = ["airtel", "mtn", "zamtel"];
+/** Has SMSala confirmed our sender ID on this number's network? Numbers on no known network count as not confirmed. */
+export const smsalaConfirmed = (saved: Record<string, any>, net: Network) => net !== "other" && saved.smsalaReady?.[net]?.confirmed === true;
+/**
+ * The gateway for one Zambian number: the only place that chooses it. Its network's own gateway if one is set, otherwise the
+ * main one. SMSala is never the backup for a network where it isn't confirmed.
+ */
+export async function smsRouteFor(msisdn: string): Promise<Route> {
+  if (process.env.SELO_RAILS_OFF === "1") return { active: "env", backup: null, autoFailover: false };
+  const saved = await savedRoute("sms"), net = networkOf(msisdn);
+  const r = await resolve({ ...saved, active: (net !== "other" && saved.networks?.[net]) || saved.active });
+  return r.backup && r.backup !== "env" && r.backup.type === "smsala" && !smsalaConfirmed(saved, net) ? { ...r, backup: null } : r;
+}
+/** May SMSala carry this number at all? Yes where it is confirmed, or where a Super Admin routed the network to it. */
+export async function smsalaMayCarry(msisdn: string): Promise<boolean> {
+  const a = (await smsRouteFor(msisdn)).active;
+  return (a !== "env" && a.type === "smsala") || smsalaConfirmed(await savedRoute("sms"), networkOf(msisdn));
+}
+/** The chosen gateway ID for each network, for the back office and for campaigns. */
+export async function smsRoutingMap(): Promise<Record<Network, string>> {
+  const id = async (n: string) => providerId((await smsRouteFor(n)).active);
+  return { airtel: await id("260970000000"), mtn: await id("260960000000"), zamtel: await id("260950000000"), other: providerId((await routeFor("sms")).active) };
+}
+async function savedRoute(kind: RailKind): Promise<Record<string, any>> {
   // Never hold up a payment or an SMS on a slow read: after 1.5 s use the deployment default (and retry next time).
-  const r = await cached(`r:${kind}`, async () => {
+  return cached(`r:${kind}`, async () => {
     const timeout = new Promise<null>((res) => setTimeout(() => res(null), 1_500));
     const d = await Promise.race([db.doc(`railsConfig/${kind}`).get().then((x) => x.data() ?? {}).catch(() => null), timeout]);
     if (d === null) { setTimeout(() => cache.delete(`r:${kind}`), 0); return (kind === "sms" && lastSms) || {}; }
     if (kind === "sms") lastSms = d;
     return d;
-  }) as Record<string, any>;
+  }) as Promise<Record<string, any>>;
+}
+async function resolve(r: Record<string, any>): Promise<Route> {
   const pick = async (id: unknown): Promise<Pick | null> => (!id ? null : id === "env" ? "env" : await getProvider(String(id)));
   const active = (await pick(r.active)) ?? "env";
   const backup = await pick(r.backup);

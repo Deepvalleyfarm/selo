@@ -5,7 +5,7 @@ Back office → System → **Payment, SMS & email providers** (Super Admin chang
 ## Model
 - Each service — **Payments** (mobile money collections, payouts, status checks, wallet-name lookups) and **SMS**
   (all texts, including sign-up codes) — can have any number of providers saved.
-- **Exactly one is active** per service; one other can be the **backup**. The provider configured in deployment
+- **Exactly one is active** per service (SMS can also use a different gateway for Airtel, MTN or Zamtel: see [SMSALA.md](SMSALA.md)); one other can be the **backup**. The provider configured in deployment
   settings (Lipila / Beem) is listed too and is the default.
 - **Failover:** *collections* move to the backup automatically when the active provider is unreachable,
   returns 5xx / 429 or rejects the credentials (switch off per service). **SMS** move to the backup only when the

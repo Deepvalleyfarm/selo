@@ -6,7 +6,7 @@
  * verify():  the pinId must be the one issued to that number (prevents PIN hijacking) → POST /verify {pinId, pin}
  *            → 117 marks the number verified. The PIN itself is never stored, logged or returned.
  *
- * When another gateway (e.g. SMSala) is active, codes and resends go by SMS through it and its backup only; Beem's OTP
+ * When another gateway (e.g. SMSala) is active for the number's network, codes and resends go by SMS through it and its backup only; Beem's OTP
  * service is used only if Beem is the active gateway or the chosen backup. A resend then repeats the same code.
  */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
@@ -40,9 +40,9 @@ type SmsSender = (to: string, text: string, ref: string) => Promise<{ success: b
 export interface ResendRoute { id: string; label: string; send: (to: string, text: string, ref: string) => Promise<{ ok: boolean; error?: string; requestId?: string; unconfirmed?: boolean; messageRef?: string }> }
 export interface OtpExtras {
   /** Other SMS routes for re-sending an undelivered code (default: back office providers + Beem alternate senders). */
-  routes?: () => Promise<ResendRoute[]>;
-  /** Is Beem the active gateway, and may its OTP service be used? (default: the SMS route chosen in the back office) */
-  role?: () => Promise<{ active: boolean; allowed: boolean }>;
+  routes?: (msisdn: string) => Promise<ResendRoute[]>;
+  /** Is Beem the gateway for this number, and may its OTP service be used? (default: the SMS route chosen in the back office) */
+  role?: (msisdn: string) => Promise<{ active: boolean; allowed: boolean }>;
   /** Delivery report from the gateway that sent the code; "beem" = ask Beem here. */
   delivery?: (q: { providerId: string; msisdn: string; requestId?: string | null; messageRef?: string | null }) => Promise<{ state: "delivered" | "failed" | "pending"; raw: string } | "beem" | null>;
   /** Encrypt / decrypt the code kept for re-sending (default: the provider-credential key). */
@@ -85,9 +85,9 @@ export class BeemOtpService {
   constructor(private store: BeemStore, private cfg: () => BeemConfig = beemConfig, sms?: SmsSender, extras: OtpExtras = {}) {
     const key = () => { try { return OPEN_API_ENC_KEY.value() || process.env.OPEN_API_ENC_KEY || ""; } catch { return process.env.OPEN_API_ENC_KEY ?? ""; } };
     this.extras = {
-      routes: extras.routes ?? (async () => (await (await import("../rails/sms")).smsRoutes()).map((r) => ({ id: r.id, label: r.label,
+      routes: extras.routes ?? (async (n) => (await (await import("../rails/sms")).smsRoutes(n)).map((r) => ({ id: r.id, label: r.label,
         send: async (to: string, text: string, ref: string) => r.send({ to, text, eventType: "OTP_REQUESTED", referenceId: ref, sensitive: true }) }))),
-      role: extras.role ?? (async () => (await import("../rails/sms")).beemRole()),
+      role: extras.role ?? (async (n) => (await import("../rails/sms")).beemRole(n)),
       delivery: extras.delivery ?? (async (q) => (await import("../rails/sms")).railDelivery(q)),
       seal: extras.seal ?? ((x) => encrypt(x, key())),
       open: extras.open ?? ((x) => decrypt(x, key())),
@@ -125,10 +125,10 @@ export class BeemOtpService {
     }
     // Outside Zambia codes go only by SMS through the country's own setup (Beem OTP isn't used there).
     const foreign = !msisdn.startsWith("260");
-    const beem = foreign ? { active: false, allowed: false } : await this.extras.role();
+    const beem = foreign ? { active: false, allowed: false } : await this.extras.role(msisdn);
     const problem = beem.allowed ? configProblem(cfg) : null;
     // Another SMS provider is chosen in the back office and Beem isn't its backup, or Beem isn't configured: codes go out by SMS only.
-    const railOnly = !beem.allowed || (problem ? !beem.active || await import("../rails/sms").then((m) => m.smsRailActive()).catch(() => false) : false);
+    const railOnly = !beem.allowed || (problem ? !beem.active || await import("../rails/sms").then((m) => m.smsRailActive(msisdn)).catch(() => false) : false);
     if (problem && !railOnly) {
       await this.store.logOtp({ ...base, beem_code: null, beem_message: null, success: false, error_detail: `config: ${problem}` });
       return { success: false, reason: "config", message: HTTP_ERRORS.CONFIG.user };
@@ -302,7 +302,6 @@ export class BeemOtpService {
   async checkDelivery(now = Date.now()): Promise<{ checked: number; delivered: number; resends: number; backups: number }> {
     const cfg = this.cfg();
     const out = { checked: 0, delivered: 0, resends: 0, backups: 0 };
-    let role: { active: boolean; allowed: boolean } | null = null;
     for (const w of await this.store.watching()) {
       const s = (await this.store.getSession(w.msisdn)) ?? w;
       const age = (now - s.requestedAt) / 1000;
@@ -336,7 +335,7 @@ export class BeemOtpService {
       const ownCode = this.openCode(s);
       if (ownCode) {
         const tried = new Set(s.routesTried ?? []);
-        const routes = (await this.extras.routes().catch(() => [] as ResendRoute[])).filter((r) => !tried.has(r.id));
+        const routes = (await this.extras.routes(s.msisdn).catch(() => [] as ResendRoute[])).filter((r) => !tried.has(r.id));
         let resent = false;
         for (const rt of routes) {
           tried.add(rt.id);
@@ -356,7 +355,7 @@ export class BeemOtpService {
         await patch({ routesTried: [...tried] });
       }
       // 2) Every SMS route tried: a backup code from Beem's OTP service, only if Beem is the active gateway or the backup.
-      role ??= await this.extras.role();
+      const role = await this.extras.role(s.msisdn);
       if (!role.allowed && state === "pending") { await patch({ delivery: "pending" }); continue; } // nothing else may send it: keep asking until the code expires
       if (!role.allowed || configProblem(cfg)) { await stop({ delivery: state ?? "unconfirmed" }); continue; }
       const r = await beemRequest("POST", `${cfg.otpBaseUrl}/request`, cfg, { appId: cfg.appId, msisdn: s.msisdn });

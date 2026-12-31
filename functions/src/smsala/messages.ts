@@ -20,13 +20,12 @@ export const newRef = () => `sm${randomBytes(12).toString("hex")}`;
 const REF = /^sm[0-9a-f]{24}$/;
 
 export const accountOf = (p: RailProvider): SmsalaAccount => ({ baseUrl: String(p.config.baseUrl || SMSALA_BASE_URL), token: p.secrets.apiToken ?? "" });
-/** The sender ID for a message type. */
-export const senderFor = (config: Record<string, any>, type: MessageType): string =>
-  String((type === "1" ? config.promotionalSender : type === "3" ? config.otpSender : config.transactionalSender) ?? "").trim();
+/** The only sender ID SeloNaChipa uses on SMSala. The account is shared, so its other sender IDs are never used here. */
+export const SMSALA_SENDER = "Selo";
 export const callbackUrl = (p: RailProvider) => p.secrets.callbackSecret ? `${PUBLIC_BASE}/api/sms/smsala/dlr/${p.secrets.callbackSecret}` : null;
 
 /** Checks a message before any SMS is spent. */
-export function prepare(p: RailProvider, to: string, text: string, type: MessageType): { to: string; text: string; sender: string } | { error: string } {
+export function prepare(to: string, text: string): { to: string; text: string; sender: string } | { error: string } {
   const n = zambianMsisdn(to);
   if (!n) return { error: "invalid_number" };
   const t = plainText(text).trim();
@@ -34,9 +33,7 @@ export function prepare(p: RailProvider, to: string, text: string, type: Message
   const odd = nonGsm(t);
   if (odd.length) return { error: `SMSala can't send these characters yet: ${odd.slice(0, 5).join(" ")}` };
   if (gsmLength(t) > MAX_SMS_LENGTH) return { error: `The message is too long (${gsmLength(t)} of ${MAX_SMS_LENGTH} characters)` };
-  const sender = senderFor(p.config, type);
-  if (!sender) return { error: "The SMSala sender ID for this message type is not set" };
-  return { to: n, text: t, sender };
+  return { to: n, text: t, sender: SMSALA_SENDER };
 }
 
 export interface BatchItem { ref: string; to: string; text: string; type: MessageType; eventType: string; referenceId?: string | null; sensitive?: boolean; campaignId?: string | null }
@@ -44,7 +41,7 @@ export interface BatchItem { ref: string; to: string; text: string; type: Messag
 export async function sendBatch(p: RailProvider, items: BatchItem[]): Promise<Map<string, SmsalaOutcome>> {
   const out = new Map<string, SmsalaOutcome>(), ready: SmsalaItem[] = [];
   for (const i of items) {
-    const c = prepare(p, i.to, i.text, i.type);
+    const c = prepare(i.to, i.text);
     if ("error" in c) out.set(i.ref, { state: "rejected", error: c.error });
     else ready.push({ ref: i.ref, to: c.to, text: c.text, sender: c.sender, type: i.type, callbackUrl: callbackUrl(p) });
   }

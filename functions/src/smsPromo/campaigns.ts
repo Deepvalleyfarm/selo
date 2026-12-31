@@ -1,12 +1,13 @@
 /**
  * Promotional SMS campaigns.
- *   smsCampaigns/{id}                      { name, text, audience, status, providerId, counts, test, … }
- *   smsCampaigns/{id}/recipients/{msisdn}  { state, ref, … } — the number is the document ID, so nobody is in a campaign twice
+ *   smsCampaigns/{id}                      { name, text, audience, status, routing: { airtel, mtn, zamtel, other }, counts, test, … }
+ *   smsCampaigns/{id}/recipients/{msisdn}  { state, ref, gateway, … } — the number is the document ID, so nobody is in a campaign twice
  *   smsPromoDays/{YYYY-MM-DD}              { sent } — the daily limit
  *   config/smsPromo                        hours, limits and cost
  * draft → preparing → running ⇄ paused → done | cancelled. The worker claims a small batch in one transaction (which checks
  * the campaign, consent, opt-out and limits again) and only then sends. A claim is never sent twice: if the worker stops in
- * between, those numbers end as "unconfirmed". A campaign keeps the gateway it started with and never uses another.
+ * between, those numbers end as "unconfirmed". A campaign keeps the gateway for each
+ * network it started with, whatever changes later, and never uses another.
  */
 import { createHash } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
@@ -14,9 +15,9 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
 import { db } from "../config";
 import { MAX_SMS_LENGTH, gsmLength, gsmParts, networkOf, nonGsm, plainText, zambianMsisdn, type Network } from "../smsala/text";
-import { newRef, sendBatch, senderFor } from "../smsala/messages";
+import { newRef, sendBatch } from "../smsala/messages";
 import { sendThrough } from "../rails/sms";
-import { getProvider, routeFor, type Pick } from "../rails/store";
+import { getProvider, getProviderAnyStatus, smsRouteFor, smsRoutingMap, type Pick } from "../rails/store";
 import { OPT_OUT_LENGTH, hasConsent, marketingRef, optOutText, tokenFor, type Marketing } from "./consent";
 
 const DAY = 86_400_000, WEEK = 7 * DAY, STUCK = 5 * 60_000;
@@ -46,15 +47,18 @@ const dayRef = (ms: number) => db.doc(`smsPromoDays/${zambiaDay(ms)}`);
 
 /** Checks the wording and works out its length with the opt-out link. Nothing is ever cut. */
 export function promoMessage(raw: unknown): { text: string; length: number; parts: number } {
-  const text = plainText(String(raw ?? "")).trim();
-  if (text.length < 5) throw new HttpsError("invalid-argument", "Write the message.");
+  const own = plainText(String(raw ?? "")).trim();
+  if (own.length < 5) throw new HttpsError("invalid-argument", "Write the message.");
+  // The sender name differs by gateway ("Selo" or "Mabala"), so the text always says who it is from.
+  const text = /selo\s?na\s?chipa/i.test(own) ? own : `SeloNaChipa: ${own}`;
   const odd = nonGsm(text);
   if (odd.length) throw new HttpsError("invalid-argument", `SMS can't carry these characters yet: ${odd.slice(0, 8).join(" ")}. Remove emoji and special letters.`);
   const full = text + optOutText("x".repeat(11)), length = gsmLength(full);
-  if (length > MAX_SMS_LENGTH) throw new HttpsError("invalid-argument", `The message is ${length - MAX_SMS_LENGTH} characters too long. The limit is ${MAX_SMS_LENGTH - OPT_OUT_LENGTH}, because the opt-out link is added to every message.`);
+  if (length > MAX_SMS_LENGTH) throw new HttpsError("invalid-argument", `The message is ${length - MAX_SMS_LENGTH} characters too long. The limit is ${MAX_SMS_LENGTH - OPT_OUT_LENGTH}, because every message names SeloNaChipa and ends with the opt-out link.`);
   return { text, length, parts: gsmParts(full) };
 }
-const hashOf = (text: string, providerId: string) => createHash("sha256").update(`${providerId}|${text}`).digest("hex").slice(0, 32);
+type Routing = Record<Network, string>;
+const hashOf = (text: string, r: Routing) => createHash("sha256").update(`${r.airtel}|${r.mtn}|${r.zamtel}|${text}`).digest("hex").slice(0, 32);
 
 /* ------------------------------------------------------------------ audience */
 
@@ -123,19 +127,16 @@ export async function saveCampaign(d: any, by: string): Promise<string> {
   return ref.id;
 }
 
-const gatewayId = (p: Pick) => (p === "env" ? "env" : p.id);
-const gatewayName = (p: Pick) => (p === "env" ? "Beem" : p.name);
-export async function activeGateway(): Promise<{ p: Pick; problem: string | null }> {
-  const p = (await routeFor("sms")).active;
-  return { p, problem: p !== "env" && p.type === "smsala" && !senderFor(p.config, "1") ? "Set the SMSala promotional sender first." : null };
-}
+const gatewayName = async (id: string) => (id === "env" ? "Beem" : (await getProviderAnyStatus(id))?.name ?? id);
+const NET_NAME = { airtel: "Airtel", mtn: "MTN", zamtel: "Zamtel" } as const;
+/** "Airtel → Beem, MTN → SMSala, Zamtel → SMSala" */
+export const routingText = async (r: Routing) => (await Promise.all((["airtel", "mtn", "zamtel"] as const).map(async (n) => `${NET_NAME[n]} → ${await gatewayName(r[n])}`))).join(", ");
 
 /** One message to the admin's own phone, worded exactly as customers will get it. */
 export async function testCampaign(id: string, to: unknown): Promise<{ ok: boolean; error?: string }> {
   const msisdn = zambianMsisdn(to), ref = campaignRef(id);
   if (!msisdn) throw new HttpsError("invalid-argument", "Enter your own Airtel, MTN or Zamtel number.");
-  const { p, problem } = await activeGateway();
-  if (problem) throw new HttpsError("failed-precondition", problem);
+  const routing = await smsRoutingMap(), p = (await smsRouteFor(msisdn)).active;
   const c = await db.runTransaction(async (tx) => {
     const d = await tx.get(ref);
     if (!d.exists) throw new HttpsError("not-found", "Campaign not found.");
@@ -147,35 +148,34 @@ export async function testCampaign(id: string, to: unknown): Promise<{ ok: boole
   const m = (await marketingRef(msisdn).get()).data() as Marketing | undefined;
   if (m?.optedOutAtMs && !hasConsent(m)) throw new HttpsError("failed-precondition", "This number has opted out of promotional SMS. Use another one of your own.");
   const r = await sendThrough(p, { to: msisdn, text: c.text + optOutText(await tokenFor(msisdn)), eventType: "SMS_PROMO", referenceId: id });
-  await ref.update({ test: { hash: hashOf(c.text, gatewayId(p)), atMs: Date.now(), ok: r.ok, to: `…${msisdn.slice(-3)}`, error: r.ok ? null : r.error ?? "not accepted" } });
+  await ref.update({ test: { hash: hashOf(c.text, routing), atMs: Date.now(), ok: r.ok, to: `…${msisdn.slice(-3)}`, error: r.ok ? null : r.error ?? "not accepted" } });
   return { ok: r.ok, ...(r.ok ? {} : { error: r.unconfirmed ? "Not confirmed. Check your phone." : r.error }) };
 }
 
 export const confirmText = (count: number) => `SEND ${count}`;
 /** Freezes the audience and starts sending. The typed confirmation carries the recipient count, so a changed group is noticed. */
 export async function startCampaign(id: string, typed: unknown, by: string): Promise<{ recipients: number }> {
-  const ref = campaignRef(id), { p, problem } = await activeGateway();
-  if (problem) throw new HttpsError("failed-precondition", problem);
+  const ref = campaignRef(id), routing = await smsRoutingMap();
   const c = (await ref.get()).data();
   if (!c) throw new HttpsError("not-found", "Campaign not found.");
   const startable = (x: any) => x.status === "draft" || (x.status === "preparing" && Date.now() - x.preparingAtMs > 10 * 60_000);
   if (!startable(c)) throw new HttpsError("failed-precondition", "This campaign has already started.");
   promoMessage(c.text);
-  if (!c.test?.ok || c.test.hash !== hashOf(c.text, gatewayId(p)) || Date.now() - c.test.atMs > DAY) throw new HttpsError("failed-precondition", "Send yourself a test of this exact message through the current gateway first (within 24 hours).");
+  if (!c.test?.ok || c.test.hash !== hashOf(c.text, routing) || Date.now() - c.test.atMs > DAY) throw new HttpsError("failed-precondition", "Send yourself a test of this exact message with the current gateways first (within 24 hours).");
   const { people } = await findAudience(c.audience);
   if (!people.length) throw new HttpsError("failed-precondition", "Nobody in this group has agreed to promotional SMS.");
   if (String(typed ?? "").trim().toUpperCase() !== confirmText(people.length)) throw new HttpsError("failed-precondition", `This will go to ${people.length} customer${people.length === 1 ? "" : "s"}. Type ${confirmText(people.length)} to confirm.`);
-  const run = Date.now();
+  const run = Date.now(), gateway = await routingText(routing);
   await db.runTransaction(async (tx) => {
     const x = (await tx.get(ref)).data()!;
     if (!startable(x) || x.text !== c.text || JSON.stringify(x.audience) !== JSON.stringify(c.audience)) throw new HttpsError("aborted", "The campaign changed. Check it and try again.");
-    tx.update(ref, { status: "preparing", preparingAtMs: run, providerId: gatewayId(p), gateway: gatewayName(p), startedBy: by });
+    tx.update(ref, { status: "preparing", preparingAtMs: run, routing, gateway, startedBy: by });
   });
   // An earlier start that stopped half-way may have left people who no longer qualify.
   const old = await ref.collection("recipients").select().get(), keep = new Set(people.map((x) => x.msisdn));
   const w = db.bulkWriter();
   for (const d of old.docs) if (!keep.has(d.id)) void w.delete(d.ref);
-  for (const x of people) void w.set(ref.collection("recipients").doc(x.msisdn), { uid: x.uid, network: networkOf(x.msisdn), state: "pending" });
+  for (const x of people) void w.set(ref.collection("recipients").doc(x.msisdn), { uid: x.uid, network: networkOf(x.msisdn), gateway: routing[networkOf(x.msisdn)], state: "pending" });
   await w.close();
   await db.runTransaction(async (tx) => {
     const x = (await tx.get(ref)).data()!;
@@ -204,8 +204,8 @@ type Claim = { msisdn: string; ref: string; token: string };
 type Claimed = { stop?: "status" | "daily" | "empty"; claims: Claim[] };
 
 /** Claims the next few people. Everything that can change is read again here, in one transaction, just before the send. */
-async function claim(cref: FirebaseFirestore.DocumentReference, size: number, s: PromoSettings, now: number): Promise<Claimed> {
-  const next = (await cref.collection("recipients").where("state", "==", "pending").limit(size).get()).docs;
+async function claim(cref: FirebaseFirestore.DocumentReference, gateway: string, size: number, s: PromoSettings, now: number): Promise<Claimed> {
+  const next = (await cref.collection("recipients").where("state", "==", "pending").where("gateway", "==", gateway).limit(size).get()).docs;
   if (!next.length) return { stop: "empty", claims: [] };
   const tokens = new Map<string, string>();
   for (const d of next) tokens.set(d.id, await tokenFor(d.id));
@@ -277,36 +277,42 @@ export async function sendDueCampaigns(o: { now?: () => number; budgetMs?: numbe
     const stuck = (await d.ref.collection("recipients").where("state", "==", "sending").limit(200).get()).docs.filter((r) => now() - r.get("atMs") > STUCK);
     if (stuck.length) { const w = db.batch(); for (const r of stuck) w.update(r.ref, { state: "unconfirmed", error: "The sender stopped before the answer was saved" }); w.update(d.ref, { "counts.unconfirmed": FieldValue.increment(stuck.length) }); await w.commit(); }
   }
-  for (const d of live.filter((x) => x.get("status") === "running")) {
-    const c = d.data(), p: Pick | null = c.providerId === "env" ? "env" : await getProvider(c.providerId);
-    if (!p) { await pauseFor(d.ref, "The gateway this campaign started with is switched off."); continue; }
-    const cfg = p === "env" ? {} : p.config, rate = Math.min(20, Math.max(0.1, Number(cfg.ratePerSecond) || 2)), gap = 1000 / rate;
-    const size = p !== "env" && p.type === "smsala" ? Math.min(100, Math.max(1, Math.floor(Number(cfg.batchSize) || 50))) : 10;
-    while (Date.now() < end) {
-      const s = await promoSettings();
-      if (!withinHours(s, now())) return { accepted };
-      const at = now(), got = await claim(d.ref, size, s, at);
-      if (got.stop === "daily") return { accepted };
-      if (got.stop === "status") break;
-      if (got.stop === "empty") {
-        await db.runTransaction(async (tx) => { const [x, open] = [await tx.get(d.ref), await tx.get(d.ref.collection("recipients").where("state", "in", ["pending", "sending"]).limit(1))];
-          if (x.get("status") === "running" && open.empty) tx.update(d.ref, { status: "done", doneAtMs: now() }); });
-        break;
+  campaigns: for (const d of live.filter((x) => x.get("status") === "running")) {
+    const c = d.data();
+    for (const gateway of new Set(Object.values(c.routing as Routing))) {
+      const p: Pick | null = gateway === "env" ? "env" : await getProvider(gateway);
+      const cfg = !p || p === "env" ? {} : p.config, rate = Math.min(20, Math.max(0.1, Number(cfg.ratePerSecond) || 2)), gap = 1000 / rate;
+      const size = p && p !== "env" && p.type === "smsala" ? Math.min(100, Math.max(1, Math.floor(Number(cfg.batchSize) || 50))) : 10;
+      for (;;) {
+        if (Date.now() >= end) return { accepted };
+        const s = await promoSettings();
+        if (!withinHours(s, now())) return { accepted };
+        if (!p) {
+          if ((await d.ref.collection("recipients").where("state", "==", "pending").where("gateway", "==", gateway).limit(1).get()).empty) break;
+          await pauseFor(d.ref, "A gateway this campaign started with is switched off."); continue campaigns;
+        }
+        const at = now(), got = await claim(d.ref, gateway, size, s, at);
+        if (got.stop === "daily") return { accepted };
+        if (got.stop === "status") continue campaigns;
+        if (got.stop === "empty") break; // this gateway's share is finished
+        if (!got.claims.length) continue;
+        const problem = await deliver(d.ref, c, p, got.claims, at, gap);
+        accepted += got.claims.length;
+        if (problem) { logger.warn("sms campaign paused", { id: d.id, problem }); await pauseFor(d.ref, problem); continue campaigns; }
+        await wait(gap);
       }
-      if (!got.claims.length) continue;
-      const problem = await deliver(d.ref, c, p, got.claims, at, gap);
-      accepted += got.claims.length;
-      if (problem) { logger.warn("sms campaign paused", { id: d.id, problem }); await pauseFor(d.ref, problem); break; }
-      await wait(gap);
     }
+    await db.runTransaction(async (tx) => {
+      const x = await tx.get(d.ref), open = await tx.get(d.ref.collection("recipients").where("state", "in", ["pending", "sending"]).limit(1));
+      if (x.get("status") === "running" && open.empty) tx.update(d.ref, { status: "done", doneAtMs: now() });
+    });
   }
   return { accepted };
 }
 
-/** Delivery so far, from the message records. null when the gateway gives no delivery reports. */
-export async function campaignDelivery(id: string, c: FirebaseFirestore.DocumentData): Promise<{ delivered: number; failed: number } | null> {
-  if (!c.providerId || c.providerId === "env" || !(await db.collection("smsMessages").where("campaignId", "==", id).limit(1).get()).size) return null;
-  const n = async (state: string) => (await db.collection("smsMessages").where("campaignId", "==", id).where("state", "==", state).count().get()).data().count;
-  const [delivered, failed] = await Promise.all([n("delivered"), n("failed")]);
-  return { delivered, failed };
+/** Delivery so far, from the message records. "reported" is how many went through a gateway that reports delivery; null = none did. */
+export async function campaignDelivery(id: string): Promise<{ delivered: number; failed: number; reported: number } | null> {
+  const all = db.collection("smsMessages").where("campaignId", "==", id), n = async (q: FirebaseFirestore.Query) => (await q.count().get()).data().count;
+  const [reported, delivered, failed] = await Promise.all([n(all.where("state", "in", ["accepted", "unconfirmed", "delivered", "failed"])), n(all.where("state", "==", "delivered")), n(all.where("state", "==", "failed"))]);
+  return reported ? { reported, delivered, failed } : null;
 }

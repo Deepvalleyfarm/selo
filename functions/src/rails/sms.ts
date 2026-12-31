@@ -14,7 +14,7 @@ import { BeemSmsService } from "../beem/beem-sms.service";
 import { beemConfig } from "../beem/beem.config";
 import { SENSITIVE_EVENTS, redactBody } from "../beem/sms-templates";
 import { formatMsisdn, getPath, neverSent, renderBody, renderString, type Vars } from "./rails-core";
-import { getProvider, getProviderAnyStatus, healthId, recordHealth, routeFor, type Pick, type RailProvider } from "./store";
+import { getProvider, getProviderAnyStatus, healthId, recordHealth, smsRouteFor, smsalaMayCarry, type Pick, type RailProvider } from "./store";
 
 export interface RailSms { to: string; text: string; eventType?: string; referenceId?: string; sensitive?: boolean; /** recipient country (default Zambia, 260) */ callingCode?: string }
 export interface RailSmsResult { ok: boolean; provider: string; error?: string; requestId?: string; /** "env" or the railProviders id */ providerId?: string;
@@ -94,8 +94,12 @@ export async function viaProvider(p: Pick, m: RailSms, senderId: string, calling
     const r = await svc.send({ to: m.to, message: m.text, eventType: m.eventType ?? "NOTICE", referenceId: m.referenceId, sensitive: m.sensitive, safeRetry: !mayRepeat(m.eventType) });
     return { ok: r.success, provider: "beem", error: r.error, requestId: r.requestId, unconfirmed: r.unconfirmed };
   }
-  // SMSala has its own sender ID per message type, and is set up for Zambian numbers only.
-  if (p.type === "smsala") return callingCode.replace(/\D/g, "") === "260" ? sendWith(p, m) : { ok: false, provider: p.name, error: "SMSala is set up for Zambian numbers only" };
+  // SMSala always uses its own sender ID (never the country's), and is set up for Zambian numbers only.
+  if (p.type === "smsala") {
+    if (callingCode.replace(/\D/g, "") !== "260") return { ok: false, provider: p.name, error: "SMSala is set up for Zambian numbers only" };
+    if (!(await smsalaMayCarry(m.to))) return { ok: false, provider: p.name, error: "SMSala isn't confirmed for this number's network" };
+    return sendWith(p, m);
+  }
   const q: RailProvider = { ...p, config: { ...p.config, senderId: senderId || p.config.senderId } };
   if (q.type !== "beem") return viaGeneric(q, { ...m, callingCode });
   const { beemStore } = await import("../beem");
@@ -106,22 +110,22 @@ export async function viaProvider(p: Pick, m: RailSms, senderId: string, calling
 }
 
 /** True when an SMS provider other than deployment Beem is in use (sign-up codes can then go out without Beem). */
-export async function smsRailActive() { const r = await routeFor("sms").catch(() => null); return !!r && (r.active !== "env" || (r.backup !== null && r.backup !== "env")); }
+export async function smsRailActive(msisdn = "") { const r = await smsRouteFor(msisdn).catch(() => null); return !!r && (r.active !== "env" || (r.backup !== null && r.backup !== "env")); }
 
 const isBeem = (p: Pick | null) => p === "env" || p?.type === "beem";
-/** Whether Beem is the active gateway, and whether its own OTP service may be used (active, or the backup with failover on). */
-export async function beemRole(): Promise<{ active: boolean; allowed: boolean }> {
-  const r = await routeFor("sms").catch(() => null);
+/** Whether Beem is this number's gateway, and whether its own OTP service may be used (active, or the backup with failover on). */
+export async function beemRole(msisdn = ""): Promise<{ active: boolean; allowed: boolean }> {
+  const r = await smsRouteFor(msisdn).catch(() => null);
   const active = !r || isBeem(r.active);
   return { active, allowed: active || (r!.autoFailover && isBeem(r!.backup)) };
 }
 
 /**
- * Through the active SMS provider; if it refuses the message, the backup. null = deployment Beem is active and no backup
+ * Through the gateway for this number (store smsRouteFor); if it refuses the message, the backup. null = deployment Beem is active and no backup
  * is set (the caller sends with Beem as before). When deployment Beem is active with a custom backup, Beem is tried first.
  */
 export async function railSendSms(m: RailSms): Promise<RailSmsResult | null> {
-  const route = await routeFor("sms").catch(() => null);
+  const route = await smsRouteFor(m.to).catch(() => null);
   if (!route || (route.active === "env" && !route.backup)) return null;
   const r = await sendThrough(route.active, m);
   await recordHealth(healthId("sms", route.active), r.ok, r.error);
@@ -143,13 +147,13 @@ export async function railDelivery(q: { providerId: string; msisdn: string; requ
 
 export interface SmsRoute { id: string; label: string; send: (m: RailSms) => Promise<RailSmsResult> }
 /**
- * Every route a sign-up code can be re-sent through when the network didn't deliver it.
+ * Every route a sign-up code can be re-sent through when the network didn't deliver it. "Active" is the gateway for this number.
  *   Beem active: the active and backup providers, deployment Beem, the other enabled SMS providers saved in the back
  *   office, then Beem with alternate sender IDs. SMSala is only used if it was chosen as the backup.
  *   Another gateway active: only that gateway and the backup, and the backup only with automatic failover on.
  */
-export async function smsRoutes(): Promise<SmsRoute[]> {
-  const route = await routeFor("sms").catch(() => null);
+export async function smsRoutes(msisdn = ""): Promise<SmsRoute[]> {
+  const route = await smsRouteFor(msisdn).catch(() => null);
   const pid = (p: Pick | null | undefined) => (!p ? null : p === "env" ? "env" : p.id);
   const through = (id: string, label: string, p: Pick): SmsRoute => ({ id, label, send: (m) => sendThrough(p, m) });
   const named = (p: Pick) => through(pid(p)!, p === "env" ? "Beem" : p.name, p);
