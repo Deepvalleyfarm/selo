@@ -129,6 +129,8 @@ Do these after the release, first with **Test**, then with MTN and Zamtel routed
 Not run yet. It needs the owner's approval. Every function contains the SMS code, so all 887 are deployed. us-central1 is at its Cloud Run limit, so they go in small groups, and nothing new is added there.
 Nothing about sending changes during the release: until a gateway is chosen, new and old copies both send through Beem.
 
+0. **Check Firebase:** run the "Deploy to Firebase" workflow with mode `check`. It changes nothing and lists the live functions with their dates, and how the live rules and indexes differ from the branch.
+   The same workflow in `deploy` mode now deploys Firestore without `--force`, so it never deletes an index.
 1. **Before:** note the commit now in production, check that no network is on SMSala, and pick a quiet hour. Don't change SMS settings until step 6.
 2. **Database first:** `firebase deploy --only firestore --project mabala-f2d65`. Don't use `--force`: it deletes indexes that aren't in the file. Wait until the indexes are ready.
 3. **The two new functions** (`admin_sms_api`, `scheduled_sms`, both in europe-west1), then **three to try** (`admin_railsOverview`, `admin_railsTest`, `api`).
