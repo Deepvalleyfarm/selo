@@ -96,6 +96,8 @@ Back office → Content → **Promotional SMS** (Super Admin only). Write → ch
    Don't switch to SMSala until every function is deployed: an old copy doesn't know SMSala and its messages would fail.
 2. Firestore rules and indexes (server-only collections; `smsMessages` removes itself after 90 days).
 3. Back office hosting (the pages, the `/o/**` address used by the opt-out link, and the `/sms` page). Deploy it after the functions.
+4. Open `selonachipa.com/legal/privacy.html` and check that section 15 shows the paragraph starting "If you agree to get offers and news by SMS".
+   Only then may a Super Admin open the `/sms` page.
 
 No new secret and no new app version.
 
@@ -164,7 +166,7 @@ Don't ask for consent by SMS, and don't count people who switched on "Deals and 
 - Campaigns reach everyone who agreed, with or without an account (see Promotional SMS).
 - Back office: people who agreed by source and date, find a number, remove its consent. Super Admin only and audited.
 
-**Privacy policy sentence (draft for approval, not published)**, for section 15, Marketing:
+**Privacy policy wording (approved 31 December 2026)**, in section 15, Marketing, of `backoffice/public/legal/privacy.html`. It is published with the release. The app's own shorter policy has no such section and is unchanged:
 > If you agree to get offers and news by SMS, we keep your mobile number, the date, the wording you agreed to and where you agreed, so that we can send the messages and prove your choice. You can stop at any time with the link in every offer SMS, and this doesn't affect codes or updates about your orders.
 
 ## Questions for SMSala support
