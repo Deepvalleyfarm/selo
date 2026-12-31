@@ -109,7 +109,7 @@ export class BeemOtpService {
   }
 
   private async stat(gateway: string | null | undefined, msisdn: string, ...kinds: CodeStat[]) {
-    // Beem's alternate sender IDs ("env:INFO") count as Beem.
+    // Beem's alternate sender IDs ("env:NAME") count as Beem.
     if (msisdn.startsWith("260")) await this.store.codeStat?.((gateway || "env").split(":")[0], msisdn, kinds).catch(() => undefined);
   }
 

@@ -49,9 +49,9 @@ These rules now apply to every gateway, including per-country SMS setups. Before
 - **Text:** plain SMS characters only. Curly quotes, long dashes and "…" are converted. Names lose emoji. Anything else is refused, and nothing is cut.
 - **Resend code:** follows the number's gateway. On SMSala it repeats the same code while it is valid, and Beem's own code service is used only if Beem is the allowed
   backup. Numbers on Beem work as before.
-- **Beem's "INFO" sender:** `BEEM_ALT_SENDER_IDS=INFO` in the deployment settings adds a second Beem route for sign-up codes that weren't delivered. If the account has no such
-  sender, Beem should refuse it: one wasted request, one failed log entry, then Beem's code service takes over. If Beem accepts it but never delivers, that
-  backup is delayed by about 90 seconds. Recommended: leave the setting empty (needs a deployment).
+- **Beem's sender:** only "Mabala". The extra sender "INFO" is removed (`BEEM_ALT_SENDER_IDS` is empty in the deployment settings, which means none) and goes out with this release.
+  A sign-up code Beem couldn't deliver now goes to Beem's own code service at the first check, instead of first being sent again as "INFO" and waited for, up to about 90 seconds longer.
+  Any other SMS provider that is switched on in the back office is still tried before that, as today.
 - **Delivery reports:** SMSala calls `/api/sms/smsala/dlr/{secret}` on the existing `api` function. The call isn't signed, so we check the secret, our
   reference and the number, then ask SMSala (`Dlr/GetDetails`) and save only that answer. Missed reports are looked up by `scheduled_sms` and dropped after 24 hours.
 - **Zambia country setup:** an enabled Zambia SMS setup under Countries & tax goes before this switch. The page shows a red warning if there is one.

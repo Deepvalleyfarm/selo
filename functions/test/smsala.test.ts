@@ -1,5 +1,6 @@
 /** SMSala: text, numbers, the HTTP client, sign-up codes with SMSala active, and the length of every code message. No real SMS. */
-import { beforeEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gsmParts, messageTypeFor, networkOf, nonGsm, plainText, smsName, smsalaDlr, zambianMsisdn } from "../src/smsala/text";
 import { _setSmsalaTransport, smsalaDetails, smsalaSend, smsalaSenders, type SmsalaItem } from "../src/smsala/client";
 import { cleanSmsalaConfig } from "../src/smsala/admin";
@@ -8,7 +9,7 @@ import { OPT_OUT_LENGTH, hasConsent, optOutText } from "../src/smsPromo/consent"
 import { BeemOtpService, localOtpText, type OtpExtras } from "../src/beem/beem-otp.service";
 import { _setTransport } from "../src/beem/beem.http";
 import { memoryStore } from "../src/beem/beem.store";
-import type { BeemConfig } from "../src/beem/beem.config";
+import { beemConfig, type BeemConfig } from "../src/beem/beem.config";
 import { SMS_TEMPLATES, redactBody } from "../src/beem/sms-templates";
 import * as Guardian from "../src/guardian/model";
 
@@ -176,5 +177,27 @@ describe("promotional rules", () => {
     const consent = { atMs: 100, source: "paper_form", evidence: "x" };
     expect([hasConsent(undefined), hasConsent({}), hasConsent({ consent }), hasConsent({ consent, optedOutAtMs: 100 }), hasConsent({ consent, optedOutAtMs: 50 })]).toEqual([false, false, true, false, true]);
     expect(() => cleanAudience({ mode: "one", msisdn: "0551234567" })).toThrow(); expect(() => cleanAudience({ mode: "everyone" })).toThrow();
+  });
+});
+
+describe("Beem has one sender ID", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("the deployment settings name Mabala and no other sender; empty really means none", () => {
+    const file = readFileSync(new URL("../.env.mabala-f2d65", import.meta.url), "utf8"), value = (k: string) => new RegExp(`^${k}=(.*)$`, "m").exec(file)?.[1];
+    expect(value("BEEM_SENDER_ID")).toBe("Mabala"); expect(value("BEEM_ALT_SENDER_IDS")).toBe("");
+    vi.stubEnv("BEEM_ALT_SENDER_IDS", "INFO"); expect(beemConfig().altSenderIds).toEqual(["INFO"]);
+    vi.stubEnv("BEEM_ALT_SENDER_IDS", value("BEEM_ALT_SENDER_IDS")!); expect(beemConfig().altSenderIds).toEqual([]);
+  });
+  it("an undelivered code goes to Beem's code service at the first check, not after waiting on a second sender", async () => {
+    const cfg = { apiKey: "k", secretKey: "s", appId: 1, senderId: "Mabala", appName: "Selo", application: "selo", otpBaseUrl: "https://otp.test/v1", smsBaseUrl: "https://sms.test/v1", balanceUrl: "", countryCodes: ["260"], healthMode: "probe", healthMsisdn: "", appHash: "", otpPrimary: "sms", dlrUrl: "https://dlr.test/v1" } as BeemConfig;
+    const backupAt = async (alternates: string[]) => {
+      _setTransport((async (u: any) => new Response(JSON.stringify(String(u).includes("dlr.test") ? [{ dest_addr: "260977001001", status: String(u).includes("alt") ? "PENDING" : "UNDELIVERED" }] : { data: { pinId: "p-9", message: { code: 100, message: "ok" } } }), { status: 200 })) as typeof fetch, async () => undefined);
+      const route = (id: string) => ({ id, label: id, send: async () => ({ ok: true, requestId: "alt" }) });
+      const svc = new BeemOtpService(memoryStore(), () => cfg, async () => ({ success: true, requestId: "1", provider: "beem", routeId: "env" }), { routes: async () => ["env", ...alternates].map(route), role: async () => ({ active: true, allowed: true }), delivery: async () => "beem", seal: (x) => x, open: (x) => x });
+      const t0 = Date.now(); expect((await svc.request("0977001001", "signup")).success).toBe(true);
+      for (let s = 30; s <= 600; s += 10) if ((await svc.checkDelivery(t0 + s * 1000 + 500)).backups) return s;
+      return null;
+    };
+    expect(await backupAt([])).toBe(30); expect(await backupAt(["env:INFO"])).toBeGreaterThanOrEqual(120);
   });
 });

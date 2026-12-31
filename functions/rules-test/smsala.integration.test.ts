@@ -155,6 +155,7 @@ describe("routing by network", () => {
     for (const n of ["260967001020", "260957001020"]) { sends.length = 0; other.length = 0; const a: any = await O.requestOtp(n, "signup", {}); await age(n, 61); const b: any = await O.requestOtp(n, "signup", {});
       expect([a.success, b.pinId]).toEqual([true, a.pinId]); expect(sends).toHaveLength(2); expect(sends[1].messageText).toBe(sends[0].messageText); expect(other).toEqual([]); }
     expect(await S.beemRole("+260977001020")).toEqual({ active: true, allowed: true }); expect(await S.beemRole("+260967001020")).toEqual({ active: false, allowed: false });
+    delete process.env.BEEM_ALT_SENDER_IDS; expect((await S.smsRoutes("260977001020")).some((x) => x.id.startsWith("env:"))).toBe(false); // no second Beem sender
     expect((await S.smsRoutes("260967001020")).map((x) => x.id)).toEqual([id]); expect((await S.smsRoutes("260977001020")).map((x) => x.id)).not.toContain(id);
   });
   it("an unconfirmed Airtel never fails over to SMSala; a confirmed one may; a country setup can't get round it or change the sender", async () => {
