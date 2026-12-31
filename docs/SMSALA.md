@@ -111,9 +111,12 @@ Deploying every function also releases server changes already on `main` that wer
 | Fashion drafts, time limits on AI calls, video jobs (28 Dec) | 13 functions | Other `motion_*` and `fashion_*` functions and every other function that calls the AI |
 | Parcel tracking, trip and receipt links, new logo in emails and documents (29 Dec) | `trip_view`, `parcel_track`, `receipt_view`, `site_api` | The same shared files in other parcel, trip, receipt and email functions |
 
-Not known: the last recorded deployment of all functions was 8 December, and `main` has moved on by 177 commits since. Functions added in that time (such as `auto_api`) were already live on 28 December,
-so they were deployed some other way that GitHub has no record of. The last recorded release of Firestore rules or indexes was 3 December. Before the release, compare the last-updated dates in the
-Firebase console with this list, and the live rules and indexes with the repository. The back office has not changed on `main` since its last deployment (29 December).
+**Checked against live Firebase on 31 December 2026** (workflow mode `check`, read-only):
+- 886 functions are live. 811 were last updated on 28 December between 07:00 and 08:00 UTC, by a deployment GitHub has no record of. So for most functions only changes after that time are new, including the partner
+  share of car hire income (28 December), which is not in the table above.
+- `admin_sms_api` and `scheduled_sms` are the only new functions. `hire_cancel` (us-central1) is a failed leftover from 25 December: the app cancels car hire through `auto_api`, and this release doesn't touch it.
+- The live rules are the 25 December version, which is what `main` has. The release adds 9 lines and removes none.
+- All live indexes and field settings are in the file. The release adds 3 indexes and 3 automatic deletion settings and removes none.
 
 ## Real phone test (one Airtel, one MTN, one Zamtel)
 Do these after the release, first with **Test**, then with MTN and Zamtel routed to SMSala and Airtel on Beem. Note the time each SMS arrives and the sender name:
