@@ -51,7 +51,6 @@ export const HANDOVER_CHECKLIST = [
 /* ------------------------------------------------------------------ delivery code storage */
 
 const codeKey = () => createHash("sha256").update(`${codeSecret()}|vehicle-handover-code`).digest();
-const SEALED = ["enc", "iv", "tag"];
 function seal(code: string) {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", codeKey(), iv);
@@ -347,7 +346,7 @@ async function issueCode(id: string, o: any, c: CountryAuto, by: string, reuse: 
     const code = newCode6();
     const expiresAtMs = now() + c.codeExpiryHours * 3_600_000;
     tx.set(cs.ref, { hash: codeHash(id, code), ...seal(code), expiresAtMs, attempts: 0, locked: false, used: false, issues: (cur?.issues ?? 0) + 1, issuedAtMs: now(), buyerUid: o.buyerUid });
-    expireCopy(tx, cs.ref, expiresAtMs, SEALED);
+    expireCopy(tx, cs.ref, expiresAtMs, ["enc", "iv", "tag"]);
     timeline(tx, id, "CODE_ISSUED", by);
     return { code, expiresAtMs };
   });
