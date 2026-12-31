@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offers by SMS | SeloNaChipa</title><meta name="description" content="Choose to get offers and news from SeloNaChipa by SMS.">
+<!-- One small file with no libraries, so it opens quickly on a slow connection. Server: functions/src/smsPromo/consentPage.ts.
+     The words beside the box are saved with each consent. To change them, add a new version to WORDINGS there and in data-wording here. -->
+<style>
+:root{--ink:#1a1a24;--mute:#5b5b6a;--line:#8b8b99;--brand:#c8102e;--err:#b00020;--bg:#fff;--focus:#1a1a24}
+@media (prefers-color-scheme:dark){:root{--ink:#ececf1;--mute:#a9a9b8;--line:#7a7a8a;--err:#ff8a96;--bg:#121218;--focus:#fff}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:#CC0023;padding:14px 16px}header img{display:block}
+main{max-width:480px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:1.6rem;line-height:1.25;margin:0 0 8px}h1:focus{outline:0}p{margin:0 0 16px}
+label.t{display:block;font-weight:600;margin:0 0 6px}
+input.f{width:100%;min-height:52px;padding:10px 14px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);font:inherit;font-size:1.15rem}
+#code{letter-spacing:.3em}
+.agree{display:flex;gap:12px;align-items:flex-start;margin:20px 0;padding:4px 0;cursor:pointer}.agree input{flex:0 0 26px;width:26px;height:26px;margin:0;accent-color:var(--brand)}
+button{font:inherit;cursor:pointer}.main{width:100%;min-height:52px;border:0;border-radius:99px;background:var(--brand);color:#fff;font-weight:700}
+.main:disabled,.link:disabled{opacity:.6;cursor:default}
+.link{background:none;border:0;padding:12px 0;min-height:44px;color:var(--ink);text-decoration:underline;margin-right:24px}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.err{color:var(--err);font-weight:600;margin:12px 0}.err:empty{display:none}
+.mute{color:var(--mute);font-size:.95rem;margin-top:20px}a{color:inherit}
+</style></head><body>
+<header><a href="/"><img src="/brand/selonachipa-white.svg" alt="SeloNaChipa home" height="24"></a></header>
+<main>
+<section id="s1"><h1 tabindex="-1">Get offers by SMS</h1>
+<p>This is optional. You don't need an account, and saying no changes nothing about your orders.</p>
+<form id="f1" novalidate autocomplete="off">
+<label class="t" for="num">Mobile number</label>
+<input class="f" id="num" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="20" placeholder="0977 123 456" aria-describedby="e1">
+<label class="agree"><input id="agree" type="checkbox" autocomplete="off" data-wording="1" aria-describedby="e1"><span id="wording">Send me offers and news from SeloNaChipa by SMS. You can stop at any time.</span></label>
+<div class="err" id="e1" role="alert"></div>
+<button class="main" id="b1">Send me a code</button></form>
+<p class="mute">To stop, open the link at the end of any offer SMS. Read our <a href="/legal/privacy.html">privacy policy</a>.</p></section>
+
+<section id="s2" hidden><h1 tabindex="-1">Enter your code</h1>
+<p>We sent a 6-digit code by SMS to <b id="to"></b>. Enter it to agree to offers and news.</p>
+<form id="f2" novalidate autocomplete="off">
+<label class="t" for="code">6-digit code</label>
+<input class="f" id="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-describedby="e2">
+<div class="err" id="e2" role="alert"></div>
+<button class="main" id="b2" style="margin-top:20px">Agree to offers by SMS</button></form>
+<button class="link" id="again" type="button">Send the code again</button><button class="link" id="back" type="button">Change number</button>
+<p id="note" role="status" class="mute" style="margin-top:0"></p></section>
+
+<section id="s3" hidden><h1 tabindex="-1">You'll get our offers by SMS</h1>
+<p>We've saved your choice for <b id="ok"></b>.</p>
+<p>To stop, open the link at the end of any offer SMS.</p><p><a href="/">Go to SeloNaChipa</a></p></section>
+
+<section id="s0" hidden><h1 tabindex="-1">Not open right now</h1><p>You can't sign up for offers here at the moment. Please try again later.</p><p><a href="/">Go to SeloNaChipa</a></p></section>
+<noscript><p class="err">Turn on JavaScript in your browser to use this page.</p></noscript>
+</main>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)},pin="",number="",timer=0;
+$("agree").checked=false;
+function show(n){["s0","s1","s2","s3"].forEach(function(s){$(s).hidden=s!=="s"+n});$("s"+n).querySelector("h1").focus()}
+function digits(v){return v.replace(/[^\d]/g,"")}
+function valid(v){return /^(?:260|0)?[79][567]\d{7}$/.test(digits(v))}
+function post(step,body){
+  var c=window.AbortController?new AbortController():null,t=setTimeout(function(){if(c)c.abort()},45000);
+  return fetch("/api/sms/consent/"+step,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:c?c.signal:undefined})
+    .then(function(r){return r.json()}).catch(function(){return{success:false,message:"No connection. Check your internet and try again."}})
+    .then(function(r){clearTimeout(t);return r});
+}
+function busy(b,on,text){if(on)b.dataset.text=b.textContent;b.disabled=on;b.textContent=on?text:b.dataset.text}
+function bad(id,field,msg){$(id).textContent=msg;if(field){$(field).setAttribute("aria-invalid","true");$(field).focus()}}
+function clear(id,field){$(id).textContent="";$(field).removeAttribute("aria-invalid")}
+function wait(s){var b=$("again");clearInterval(timer);
+  function tick(){b.disabled=s>0;b.textContent="Send the code again"+(s>0?" in "+s+" s":"");if(s--<=0)clearInterval(timer)}
+  timer=setInterval(tick,1000);tick()}
+function send(){return post("request",{msisdn:number,agree:$("agree").checked,wording:$("agree").dataset.wording})}
+$("f1").addEventListener("submit",function(e){e.preventDefault();clear("e1","num");$("agree").removeAttribute("aria-invalid");
+  if(!valid($("num").value))return bad("e1","num","Enter an Airtel, MTN or Zamtel mobile number, for example 0977 123 456.");
+  if(!$("agree").checked)return bad("e1","agree","Tick the box to agree first.");
+  number=digits($("num").value);busy($("b1"),true,"Sending…");
+  send().then(function(r){busy($("b1"),false);if(r.reason==="closed")return show(0);if(!r.success)return bad("e1",null,r.message||"Something went wrong. Please try again.");
+    pin=r.pinId;$("to").textContent=$("num").value.trim();$("code").value="";$("note").textContent="";clear("e2","code");show(2);wait(r.resendAfterSeconds||60)})});
+$("f2").addEventListener("submit",function(e){e.preventDefault();clear("e2","code");var c=digits($("code").value);
+  if(c.length!==6)return bad("e2","code","Enter the 6-digit code from the SMS.");
+  busy($("b2"),true,"Checking…");
+  post("verify",{msisdn:number,pinId:pin,pin:c}).then(function(r){busy($("b2"),false);if(!r.success)return bad("e2","code",r.message||"Something went wrong. Please try again.");clearInterval(timer);$("ok").textContent=$("to").textContent;show(3)})});
+$("again").addEventListener("click",function(){clear("e2","code");$("note").textContent="Sending…";$("again").disabled=true;
+  send().then(function(r){$("note").textContent=r.success?"We sent the code again.":"";if(!r.success){bad("e2",null,r.message||"Something went wrong. Please try again.");$("again").disabled=false;return}pin=r.pinId;wait(r.resendAfterSeconds||60)})});
+$("back").addEventListener("click",function(){clearInterval(timer);show(1)});
+fetch("/api/sms/consent").then(function(r){return r.json()}).then(function(r){if(r.open===false&&!$("s1").hidden)show(0)}).catch(function(){});
+})();
+</script></body></html>

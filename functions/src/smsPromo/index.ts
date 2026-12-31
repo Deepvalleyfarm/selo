@@ -16,7 +16,8 @@ import { missingFor } from "../smsala/admin";
 import { dropExpiredCodes } from "../codeCopies";
 import { checkPendingMessages } from "../smsala/messages";
 import { ROUTED, clearRailsCache, getProviderAnyStatus, smsRoutingMap, type RoutedNetwork } from "../rails/store";
-import { optOut, recordConsent } from "./consent";
+import { hasConsent, marketingRef, optOut, recordConsent, removeConsent, type Marketing } from "./consent";
+import { cleanPageSettings, pageRef, pageSettings } from "./consentPage";
 import { campaignDelivery, campaignRef, cleanAudience, cleanSettings, confirmText, controlCampaign, findAudience, promoMessage, promoSettings, routingText, saveCampaign, sendDueCampaigns, settingsRef, startCampaign, testCampaign, withinHours, zambiaDay } from "./campaigns";
 
 type Admin = { uid: string; role: string; email: string };
@@ -74,6 +75,40 @@ export const FNS: Record<string, (d: any, a: Admin) => Promise<unknown>> = {
     for (let i = 0; i < numbers.length; i += 20) for (const r of await Promise.all(numbers.slice(i, i + 20).map((m) => recordConsent(m, { atMs, source, evidence }, a.email)))) n[r]++;
     await audit(a, "sms.promo.consent", "smsMarketing", null, { ...n, source, evidence, date: d.date });
     return { saved: n.saved, alreadyNewer: n.older, stillOptedOut: n.opted_out, invalid: raw.filter((x) => !zambianMsisdn(x)).length };
+  },
+  /** How many agreed, by source, and by day for the last 30 days (Zambian time). */
+  async admin_sms_consents() {
+    const M = db.collection("smsMarketing"), sources = [...SOURCES, "web_page"], from = Date.now() - 30 * 86_400_000;
+    const [page, totals, recent] = await Promise.all([pageSettings(), Promise.all(sources.map((s) => M.where("consent.source", "==", s).count().get())),
+      M.where("consentAtMs", ">=", from).orderBy("consentAtMs", "desc").limit(5_000).select("consent.source", "consent.atMs", "optedOutAtMs").get()]);
+    const days = new Map<string, { day: string; source: string; agreed: number; stopped: number }>();
+    for (const d of recent.docs) {
+      const m = d.data() as Marketing; if (!m.consent) continue;
+      const day = zambiaDay(m.consent.atMs), k = `${day}|${m.consent.source}`, x = days.get(k) ?? { day, source: m.consent.source, agreed: 0, stopped: 0 };
+      x.agreed++; if (!hasConsent(m)) x.stopped++;
+      days.set(k, x);
+    }
+    return { page, totals: sources.map((source, i) => ({ source, agreed: totals[i].data().count })).filter((x) => x.agreed), days: [...days.values()], partial: recent.size === 5_000 };
+  },
+  async admin_sms_consentLookup(d, a) {
+    const m = zambianMsisdn(d.msisdn); if (!m) throw new HttpsError("invalid-argument", "Enter an Airtel, MTN or Zamtel number.");
+    const x = (await marketingRef(m).get()).data() as Marketing | undefined;
+    await audit(a, "sms.promo.consentView", "smsMarketing", null, { msisdn: hidden(m) });
+    return { msisdn: m, agreed: hasConsent(x), consent: x?.consent ?? null, optedOutAtMs: x?.optedOutAtMs ?? null };
+  },
+  async admin_sms_consentRemove(d, a) {
+    const m = zambianMsisdn(d.msisdn); if (!m) throw new HttpsError("invalid-argument", "Enter an Airtel, MTN or Zamtel number.");
+    const reason = reasonOf(d.reason), was = await removeConsent(m);
+    if (!was) throw new HttpsError("not-found", "This number has no consent record.");
+    await audit(a, "sms.promo.consentRemove", "smsMarketing", { source: was.source, atMs: was.atMs }, { msisdn: hidden(m), reason });
+    return { ok: true };
+  },
+  /** The off switch and limits of selonachipa.com/sms. */
+  async admin_sms_consentPage(d, a) {
+    const next = cleanPageSettings(d), reason = reasonOf(d.reason), before = await pageSettings();
+    await pageRef().set({ ...next, updatedAtMs: Date.now(), updatedBy: a.email });
+    await audit(a, "sms.promo.consentPage", "config/smsConsentPage", before, { ...next, reason });
+    return { ok: true };
   },
   async admin_sms_optOut(d, a) {
     const m = zambianMsisdn(d.msisdn); if (!m) throw new HttpsError("invalid-argument", "Enter an Airtel, MTN or Zamtel number.");

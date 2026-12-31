@@ -47,6 +47,8 @@ export interface OtpExtras {
   delivery?: (q: { providerId: string; msisdn: string; requestId?: string | null; messageRef?: string | null }) => Promise<{ state: "delivered" | "failed" | "pending"; raw: string } | "beem" | null>;
   /** Encrypt / decrypt the code kept for re-sending (default: the provider-credential key). */
   seal?: (s: string) => string; open?: (s: string) => string;
+  /** The SMS wording (default: the sign-up text). */
+  text?: (code: string, appHash?: string) => string;
 }
 /** A code sent by SMS with no delivery confirmation after this long (and not yet entered) gets a backup by Beem OTP. */
 export const BACKUP_AFTER_SECONDS = 90;
@@ -90,6 +92,7 @@ export class BeemOtpService {
       role: extras.role ?? (async (n) => (await import("../rails/sms")).beemRole(n)),
       delivery: extras.delivery ?? (async (q) => (await import("../rails/sms")).railDelivery(q)),
       seal: extras.seal ?? ((x) => encrypt(x, key())),
+      text: extras.text ?? localOtpText,
       open: extras.open ?? ((x) => decrypt(x, key())),
     };
     const svc = new BeemSmsService(store, cfg);
@@ -201,7 +204,7 @@ export class BeemOtpService {
     const otp = old || String(randomInt(0, 1_000_000)).padStart(6, "0");
     const salt = old ? repeat!.codeSalt! : randomBytes(8).toString("hex");
     const localId = old ? repeat!.pinId : `local-${randomBytes(12).toString("hex")}`;
-    const sent = await this.sms(msisdn, localOtpText(otp, cfg.appHash), localId);
+    const sent = await this.sms(msisdn, this.extras.text(otp, cfg.appHash), localId);
     const tried = sent.tried ?? [sent.routeId ?? "env"], last = sent.routeId ?? "env";
     for (const g of tried) await this.stat(g, msisdn, "sent", ...(g !== last || (!sent.success && !sent.unconfirmed) ? ["failed" as const] : []));
     // Unconfirmed: the SMS may well arrive, so the code must work and the user gets the code screen.
@@ -339,7 +342,7 @@ export class BeemOtpService {
         let resent = false;
         for (const rt of routes) {
           tried.add(rt.id);
-          const r = await rt.send(s.msisdn, localOtpText(ownCode, cfg.appHash), s.pinId).catch((e) => ({ ok: false, error: String(e?.message ?? e) } as Awaited<ReturnType<ResendRoute["send"]>>));
+          const r = await rt.send(s.msisdn, this.extras.text(ownCode, cfg.appHash), s.pinId).catch((e) => ({ ok: false, error: String(e?.message ?? e) } as Awaited<ReturnType<ResendRoute["send"]>>));
           const logBase = { msisdn: s.msisdn, pin_id: s.pinId, event_type: "OTP_REQUESTED" as const, app_context: s.appContext, ip_address: null, user_agent: null };
           await this.stat(rt.id, s.msisdn, "sent", ...(r.ok || r.unconfirmed ? [] : ["failed" as const]));
           if (r.ok || r.unconfirmed) {

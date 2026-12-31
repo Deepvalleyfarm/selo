@@ -1,6 +1,6 @@
 /**
  * Who may get promotional SMS.
- *   smsMarketing/{260XXXXXXXXX}  { consent: { atMs, source, evidence, recordedBy, recordedAtMs } | null, consentAtMs, optedOutAtMs, token, recentSends }
+ *   smsMarketing/{260XXXXXXXXX}  { consent: { atMs, source, evidence | wording + wordingVersion, recordedBy, recordedAtMs } | null, consentAtMs, optedOutAtMs, token, recentSends }
  *   smsOptLinks/{token}          { msisdn } — the short link at the end of every promotional SMS
  * No record means no consent. Opting out applies at once and only a newer consent undoes it. Codes and order updates never
  * look at any of this.
@@ -10,7 +10,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { PUBLIC_BASE, db } from "../config";
 import { zambianMsisdn } from "../smsala/text";
 
-export interface Marketing { consent?: { atMs: number; source: string; evidence: string } | null; consentAtMs?: number | null; optedOutAtMs?: number | null; token?: string; recentSends?: number[] }
+export interface Marketing { consent?: { atMs: number; source: string; evidence?: string; wording?: string; wordingVersion?: string; recordedBy?: string } | null; consentAtMs?: number | null; optedOutAtMs?: number | null; token?: string; recentSends?: number[] }
 export const marketingRef = (msisdn: string) => db.doc(`smsMarketing/${msisdn}`);
 export const hasConsent = (m: Marketing | undefined) => !!m?.consent?.atMs && !!m.consent.source && !(m.optedOutAtMs && m.optedOutAtMs >= m.consent.atMs);
 
@@ -46,8 +46,25 @@ export async function recordConsent(msisdn: string, c: { atMs: number; source: s
   return db.runTransaction(async (tx) => {
     const m = (await tx.get(marketingRef(msisdn))).data() as Marketing | undefined;
     if (m?.consent && m.consent.atMs >= c.atMs) return "older";
-    tx.set(marketingRef(msisdn), { consent: { ...c, recordedBy: by, recordedAtMs: Date.now() }, consentAtMs: c.atMs }, { merge: true });
+    tx.set(marketingRef(msisdn), { consent: { ...c, recordedBy: by, recordedAtMs: Date.now() }, consentAtMs: c.atMs }, { mergeFields: ["consent", "consentAtMs"] });
     return m?.optedOutAtMs && m.optedOutAtMs >= c.atMs ? "opted_out" : "saved";
+  });
+}
+/** Agreed on selonachipa.com/sms with a code sent to the number. Someone who already agreed keeps their first record; an opt-out is undone only by agreeing again after it. */
+export async function agreeOnWeb(msisdn: string, w: { version: string; text: string }): Promise<void> {
+  await db.runTransaction(async (tx) => {
+    const m = (await tx.get(marketingRef(msisdn))).data() as Marketing | undefined;
+    if (hasConsent(m)) return;
+    const atMs = Math.max(Date.now(), (m?.optedOutAtMs ?? 0) + 1);
+    tx.set(marketingRef(msisdn), { consent: { atMs, source: "web_page", wording: w.text, wordingVersion: w.version }, consentAtMs: atMs }, { mergeFields: ["consent", "consentAtMs"] });
+  });
+}
+/** Takes a consent record away. The number then gets no promotional SMS until the person agrees again. */
+export async function removeConsent(msisdn: string): Promise<Marketing["consent"]> {
+  return db.runTransaction(async (tx) => {
+    const m = (await tx.get(marketingRef(msisdn))).data() as Marketing | undefined;
+    if (m?.consent) tx.update(marketingRef(msisdn), { consent: null, consentAtMs: null });
+    return m?.consent ?? null;
   });
 }
 export async function optOut(msisdn: string, via: string) {

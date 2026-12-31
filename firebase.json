@@ -141,6 +141,10 @@
         "destination": "/merchant/index.html"
       },
       {
+        "source": "/sms{,/**}",
+        "destination": "/sms.html"
+      },
+      {
         "source": "/buy{,/**}",
         "destination": "/buy/index.html"
       },

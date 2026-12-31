@@ -73,6 +73,12 @@ export const api = onRequest({ secrets: BEEM_SECRETS, cors: true }, async (req, 
     return;
   }
   try {
+    const consent = /^\/sms\/consent(?:\/(request|verify))?$/.exec(path);
+    if (consent) {
+      const r = await (await import("../smsPromo/consentPage")).consentApi(req.method, consent[1] ?? "", req.body, { ip: metaOf(req).ip ?? null, origin: req.get("origin") });
+      res.status(r.status).set("Cache-Control", "no-store").json(r.body);
+      return;
+    }
     if (req.method === "POST" && path === "/auth/otp/request") {
       const r = await requestOtp(req.body?.msisdn, req.body?.appContext, metaOf(req));
       res.status(r.success ? 200 : r.reason === "rate_limited" ? 429 : r.reason === "config" ? 503 : 400)

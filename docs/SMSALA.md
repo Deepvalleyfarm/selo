@@ -87,9 +87,23 @@ Back office → Content → **Promotional SMS** (Super Admin only). Write → ch
 1. Functions: **all** of them ([exact list](SMSALA_DEPLOY_LIST.md)), because each one carries its own copy of the SMS code. New: `admin_sms_api`, `scheduled_sms` (europe-west1).
    Don't switch to SMSala until every function is deployed: an old copy doesn't know SMSala and its messages would fail.
 2. Firestore rules and indexes (server-only collections; `smsMessages` removes itself after 90 days).
-3. Back office hosting (the pages, and the `/o/**` address used by the opt-out link).
+3. Back office hosting (the pages, the `/o/**` address used by the opt-out link, and the `/sms` page). Deploy it after the functions.
 
 No new secret and no new app version.
+
+### What else goes live with it
+Deploying every function also releases server changes already on `main` that were only partly deployed. From the GitHub deploy runs up to 31 December 2026, by function file:
+
+| Change on main | Already deployed | Goes live with this release |
+|---|---|---|
+| Selo AI writes only what details and photos support; cleaner studio photos and ad images (30 Dec) | 15 AI and studio functions | The same code in `listing_publish`, `listing_update`, `re_listingSave`, `re_assistant`, `auto_vehicleSave`, `studio_start`, `studio_apply` and others that share those files |
+| Free property listing and renewing, optional boosting, property photo addresses (28 Dec) | 38 property and 16 vehicle functions | Other `re_*` and `admin_re_*` functions (offers, payments, release codes, config, `scheduled_realestate`), other `auto_*` functions, `market_event`, `market_profile` |
+| Fashion drafts, time limits on AI calls, video jobs (28 Dec) | 13 functions | Other `motion_*` and `fashion_*` functions and every other function that calls the AI |
+| Parcel tracking, trip and receipt links, new logo in emails and documents (29 Dec) | `trip_view`, `parcel_track`, `receipt_view`, `site_api` | The same shared files in other parcel, trip, receipt and email functions |
+
+Not known: the last recorded deployment of all functions was 8 December, and `main` has moved on by 177 commits since. Functions added in that time (such as `auto_api`) were already live on 28 December,
+so they were deployed some other way that GitHub has no record of. The last recorded release of Firestore rules or indexes was 3 December. Before the release, compare the last-updated dates in the
+Firebase console with this list, and the live rules and indexes with the repository. The back office has not changed on `main` since its last deployment (29 December).
 
 ## Real phone test (one Airtel, one MTN, one Zamtel)
 Do these after the release, first with **Test**, then with MTN and Zamtel routed to SMSala and Airtel on Beem. Note the time each SMS arrives and the sender name:
@@ -121,18 +135,29 @@ after every network is back on Beem, because the old code can't use SMSala. The 
 
 The time per group and the exact quota left are not known until the first groups run.
 
-## How customers could agree to promotional SMS (proposal, not built)
+## How customers agree to promotional SMS
 Nobody has agreed yet, so the list starts empty.
 
-| Way | What the customer sees | App update? |
+| Way | What the customer sees | Status |
 |---|---|---|
-| Paper or in-person form, recorded in the back office | A form with an unticked box | No, works today |
-| Web page (for example `selonachipa.com/sms`) | Enter the number, confirm it with a code, tick a box | No, but needs a deployment |
-| Sign-up | "Send me offers and news from SeloNaChipa by SMS. You can stop at any time." The box starts unticked and sign-up works without it | Yes |
-| App settings | A "Promotional SMS" switch, off at first, separate from "Deals and promotions" notifications | Yes |
+| Paper or in-person form, recorded in the back office | A form with an unticked box | Works after the release |
+| Web page `selonachipa.com/sms` | Enter the number, tick the box, enter the code from the SMS | Built; **closed until a Super Admin opens it** |
+| Sign-up box, app switch | An unticked box or a switch, off at first | Not built; needs an app version |
 
-Recommended: the web page first, linked from the website and an in-app notification, then the box and the switch in the next app version. For each person, save the date, the exact wording, where they agreed and the number they proved is theirs.
-Don't ask for consent by SMS, and don't count people who switched on "Deals and promotions" as agreed: they can only be shown the question.
+Don't ask for consent by SMS, and don't count people who switched on "Deals and promotions" as agreed.
+
+**The web page** (`backoffice/public/sms.html`, `functions/src/smsPromo/consentPage.ts`, through the existing `api` function)
+- Consent is saved only after the right code: number, date, the exact words and their version, and "web page". The words are in `WORDINGS`; a change needs a new version there and on the page.
+- The code goes out as OTP through the normal routing, with its own text, sessions (`otpConsentSessions`) and limits. It can't replace or use up a sign-up code, and creates no account. If a code
+  doesn't arrive, the person asks again after 60 seconds and gets the same code. There is no automatic second route and it never uses Beem's own code service, because that writes its own text.
+- Agreeing again after opting out works. The Stop link always wins if it comes later. Turning promotions off in the app also still wins.
+- Limits (Promotional SMS → Web page): 3 codes per number a day and 6 in 30 days, 30 per internet address a day (and 10 in 10 minutes), 500 a day in total. Many phones can share one mobile
+  network address, so raise the address limit (up to 50) if people are refused. That limit is only a first barrier, because an address can be faked. The number and daily limits can't be avoided this way.
+- Campaigns still go only to people with an active account. Someone who agrees without one is left out until they sign up.
+- Back office: people who agreed by source and date, find a number, remove its consent. Super Admin only and audited.
+
+**Privacy policy sentence (draft for approval, not published)**, for section 15, Marketing:
+> If you agree to get offers and news by SMS, we keep your mobile number, the date, the wording you agreed to and where you agreed, so that we can send the messages and prove your choice. You can stop at any time with the link in every offer SMS, and this doesn't affect codes or updates about your orders.
 
 ## Questions for SMSala support
 Their documentation doesn't answer these, and nothing here assumes an answer.

@@ -312,3 +312,98 @@ describe("codes kept for a resend", () => {
     await dropExpiredCodes(6_000); expect((await ref.get()).data()).toEqual({ other: 1 });
   });
 });
+
+describe("the page where people agree (selonachipa.com/sms)", () => {
+  let W: typeof import("../src/smsPromo/consentPage"), ip = 0;
+  const LIMITS = { open: true, perNumberPerDay: 3, perNumberPerMonth: 6, perAddressPerDay: 30, perDay: 500 };
+  const page = (o = {}) => promo("admin_sms_consentPage", { ...LIMITS, reason: "Setting the page", ...o });
+  const call = (step: string, body: any, o: { method?: string; ip?: string; origin?: string } = {}) => new Promise<{ status: number; body: any }>((done, bad) => { let status = 200;
+    const res: any = { status: (s: number) => { status = s; return res; }, set: () => res, type: () => res, json: (x: any) => { done({ status, body: x }); return res; }, setHeader: () => res, getHeader: () => undefined, on: () => undefined };
+    Promise.resolve(api({ method: o.method ?? "POST", path: `/api/sms/consent${step && `/${step}`}`, body, query: {}, headers: { "x-forwarded-for": o.ip ?? `10.0.0.${++ip}` }, get: (h: string) => h === "origin" ? o.origin : undefined, header: () => undefined, on: () => undefined }, res)).catch(bad); });
+  const ask = (msisdn: string, o: any = {}, c = {}) => call("request", { msisdn, agree: true, wording: "1", ...o }, c);
+  const code = () => /SeloNaChipa: (\d{6}) is your code to agree to get offers/.exec(sends.at(-1).messageText)![1];
+  const check = (msisdn: string, pinId: string, pin: string) => call("verify", { msisdn, pinId, pin });
+  const rec = async (n: string) => (await db.doc(`smsMarketing/${n}`).get()).data();
+  const session = (n: string) => db.doc(`otpConsentSessions/${n}`);
+  const older = async (n: string, s: number) => { const x = (await session(n).get()).data()!; await session(n).update({ requestedAt: x.requestedAt - s * 1000 }); };
+  const today = async () => (await db.collection("smsConsentDays").get()).docs.reduce((t, d) => t + d.get("codes"), 0);
+  const agree = async (n: string) => { const r = await ask(n); return check(n, r.body.pinId, code()); };
+  beforeAll(async () => { W = await import("../src/smsPromo/consentPage"); await db.doc("config/smsConsentPage").delete(); await route(id); });
+  afterAll(async () => { await db.doc("config/smsConsentPage").delete(); });
+
+  it("is closed until a Super Admin opens it", async () => {
+    expect((await call("", undefined, { method: "GET" })).body).toEqual({ open: false });
+    expect((await ask("0977002001"))).toMatchObject({ status: 503, body: { reason: "closed" } }); expect(sends).toEqual([]);
+    for (const f of ["admin_sms_consentPage", "admin_sms_consents", "admin_sms_consentLookup", "admin_sms_consentRemove"]) expect(await err(promo(f, { ...LIMITS, msisdn: "0977002001", reason: "Trying it" }, "operations"))).toMatch(/admin role/);
+    expect(await err(page({ perDay: 0 }))).toMatch(/whole number/); await page();
+    expect((await call("", undefined, { method: "GET" })).body).toEqual({ open: true });
+  });
+  it("the words on the page are the words that are saved, and the SMS is one part", async () => {
+    const html = (await import("node:fs")).readFileSync(new URL("../../backoffice/public/sms.html", import.meta.url), "utf8"), t = await import("../src/smsala/text");
+    expect(/id="wording">([^<]+)</.exec(html)![1]).toBe(W.WORDINGS[W.CURRENT_WORDING]); expect(/data-wording="([^"]+)"/.exec(html)![1]).toBe(W.CURRENT_WORDING); expect(/<input id="agree"[^>]*>/.exec(html)![0]).not.toMatch(/checked/);
+    expect(t.gsmParts(W.consentCodeText("000482"))).toBe(1); expect(W.consentCodeText("000482")).toContain("000482");
+  });
+  it("works for all six prefixes, as OTP, with no account, saving only what is needed", async () => {
+    for (const p of ["97", "77", "96", "76", "95", "75"]) {
+      const n = `260${p}7002010`, r = await ask(`0${p}7002010`); expect(r.status).toBe(200); expect(sends.at(-1)).toMatchObject({ messageType: "3", destinationAddress: n, sourceAddress: "Selo" }); expect(JSON.stringify(r.body)).not.toContain(code());
+      expect(await rec(n)).toBeUndefined(); // nothing is saved before the right code
+      expect((await check(`0${p}7002010`, r.body.pinId, code())).body).toEqual({ success: true });
+      const m = (await rec(n))!; expect(Object.keys(m).sort()).toEqual(["consent", "consentAtMs"]); expect(m.consent).toEqual({ atMs: expect.any(Number), source: "web_page", wording: W.WORDINGS["1"], wordingVersion: "1" });
+      expect((await db.doc(`otp/+${n}`).get()).exists).toBe(false); expect((await db.collection("users").where("msisdn", "==", `+${n}`).get()).empty).toBe(true);
+    }
+    for (const bad of ["0557002010", "0211234567", "12", "", null]) expect((await ask(bad as any)).body.reason).toBe("invalid_number");
+  });
+  it("sends nothing unless the box is ticked, the words are current and the request comes from the site", async () => {
+    for (const o of [{ agree: false }, { agree: undefined }, { agree: "true" }]) expect((await ask("0977002020", o)).body.reason).toBe("not_agreed");
+    expect((await ask("0977002020", { wording: "0" })).status).toBe(409);
+    expect((await ask("0977002020", {}, { origin: "https://example.com" })).status).toBe(403); expect(sends).toEqual([]);
+    expect((await ask("0977002020", {}, { origin: "https://selonachipa.com" })).status).toBe(200);
+  });
+  it("a wrong, used-up or expired code saves nothing", async () => {
+    const n = "260977002021", r = await ask(n), right = code(), wrong = right === "111111" ? "222222" : "111111";
+    for (let i = 0; i < 3; i++) expect((await check(n, r.body.pinId, wrong)).status).toBe(400);
+    expect((await check(n, r.body.pinId, right)).body.reason).toBe("beem_116"); expect(await rec(n)).toBeUndefined();
+    const n2 = "260977002022", r2 = await ask(n2); await session(n2).update({ codeExpiresAt: Date.now() - 1 });
+    expect((await check(n2, r2.body.pinId, code())).body.reason).toBe("beem_115"); expect(await rec(n2)).toBeUndefined();
+  });
+  it("a sign-up in progress is untouched, and neither code works for the other", async () => {
+    const n = "260977002030", up: any = await O.requestOtp(n, "signup", {}), upCode = /code is (\d{6})/.exec(sends.at(-1).messageText)![1], before = (await db.doc(`otp_sessions/${n}`).get()).data();
+    const r = await ask(n), c = code(); expect((await db.doc(`otp_sessions/${n}`).get()).data()).toEqual(before);
+    expect((await check(n, up.pinId, upCode)).body.reason).toBe("session_mismatch"); if (upCode !== c) expect((await check(n, r.body.pinId, upCode)).status).toBe(400);
+    expect((await O.verifyOtp(r.body.pinId, c, n, {})).success).toBe(false); expect(await rec(n)).toBeUndefined();
+    expect((await check(n, r.body.pinId, c)).status).toBe(200); expect((await db.doc(`otp/+${n}`).get()).exists).toBe(false);
+    expect((await O.verifyOtp(up.pinId, upCode, n, {}))).toMatchObject({ success: true, otpToken: expect.any(String) });
+  });
+  it("asking again within a minute sends nothing; later the same code goes out", async () => {
+    const n = "260967002031", r = await ask(n), c = code(), used = await today();
+    expect((await ask(n)).body.pinId).toBe(r.body.pinId); expect(sends).toHaveLength(1); expect(await today()).toBe(used);
+    await older(n, 61); expect((await ask(n)).body.pinId).toBe(r.body.pinId); expect(sends).toHaveLength(2); expect(code()).toBe(c); expect(await today()).toBe(used + 1);
+  });
+  it("limits per number, per address and per day; a code that couldn't be sent doesn't count", async () => {
+    const n = "260967002040"; await page({ perNumberPerDay: 2 });
+    const used = await today(); mode = "reject"; expect((await ask(n)).status).toBe(503); expect(await today()).toBe(used); mode = "ok"; sends.length = 0;
+    for (let i = 0; i < 2; i++) { expect((await ask(n)).status).toBe(200); await older(n, 61); } expect((await ask(n)).status).toBe(429); expect(sends).toHaveLength(2);
+    await page({ perAddressPerDay: 2 }); for (const [x, s] of [["1", 200], ["2", 200], ["3", 429]] as const) expect((await ask(`26096700205${x}`, {}, { ip: "10.9.9.9" })).status).toBe(s);
+    await page({ perDay: await today() + 1 }); const got = await Promise.all(["1", "2", "3", "4"].map((x) => ask(`26095700206${x}`))); expect(got.map((g) => g.status).sort()).toEqual([200, 429, 429, 429]);
+    await page(); const logs = JSON.stringify((await db.collection("otp_logs").where("app_context", "==", "sms_consent/1").get()).docs.map((d) => d.data())); expect(logs).not.toContain("10.9.9.9");
+  });
+  it("answers are the same with an account and after agreeing; agreeing twice changes nothing", async () => {
+    const n = "260957002070"; await db.doc(`msisdnIndex/+${n}`).set({ uid: "someone" }); const keys = ["expiresInSeconds", "pinId", "resendAfterSeconds", "success"];
+    const a = await ask(n); expect(Object.keys(a.body).sort()).toEqual(keys); const c = code(); await check(n, a.body.pinId, c); const first = await rec(n);
+    expect((await check(n, a.body.pinId, c)).status).toBe(200); // the first answer got lost on a slow connection
+    const b = await ask(n); expect(Object.keys(b.body).sort()).toEqual(keys); expect((await check(n, b.body.pinId, code())).body).toEqual({ success: true }); expect(await rec(n)).toEqual(first);
+  });
+  it("the stop link wins after agreeing; agreeing again later works and the link still stops it", async () => {
+    const n = "260977002080"; await agree(n); expect(K.hasConsent(await rec(n))).toBe(true); const link = await K.tokenFor(n);
+    expect((await http("POST", `/o/${link}`)).status).toBe(200); expect(K.hasConsent(await rec(n))).toBe(false); expect(await K.optedOut(`+${n}`)).toBe(true);
+    expect((await agree(n)).status).toBe(200); expect(K.hasConsent(await rec(n))).toBe(true); expect(await K.tokenFor(n)).toBe(link);
+    await http("POST", `/o/${link}`); expect(K.hasConsent(await rec(n))).toBe(false);
+  });
+  it("a Super Admin sees counts, finds a number and removes its consent, all audited", async () => {
+    const n = "260977002010", o = await promo("admin_sms_consents"); expect(o.totals.find((x: any) => x.source === "web_page").agreed).toBeGreaterThanOrEqual(8); expect(o.days.filter((x: any) => x.source === "web_page").reduce((t: number, x: any) => t + x.agreed, 0)).toBeGreaterThanOrEqual(8); expect(JSON.stringify(o)).not.toContain("0020");
+    expect(await promo("admin_sms_consentLookup", { msisdn: "0977002010" })).toMatchObject({ agreed: true, consent: { source: "web_page", wordingVersion: "1" } });
+    expect(await err(promo("admin_sms_consentRemove", { msisdn: n }))).toMatch(/reason/); await promo("admin_sms_consentRemove", { msisdn: n, reason: "Asked support" });
+    expect(K.hasConsent(await rec(n))).toBe(false); expect(await promo("admin_sms_consentLookup", { msisdn: n })).toMatchObject({ agreed: false, consent: null });
+    for (const action of ["sms.promo.consentView", "sms.promo.consentRemove", "sms.promo.consentPage"]) { const s = JSON.stringify((await db.collection("auditLogs").where("action", "==", action).get()).docs.map((d) => d.data())); expect(s.length, action).toBeGreaterThan(2); expect(s).not.toContain(n); }
+  });
+});

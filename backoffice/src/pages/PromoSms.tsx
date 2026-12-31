@@ -10,7 +10,7 @@ import { Page, Panel, StatePill, Table, useAction } from "../lib/ui";
 const K = (n: number) => `K ${(n / 100).toFixed(2)}`;
 const when = (ms?: number | null) => (ms ? new Date(ms).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 const NET: Record<string, string> = { airtel: "Airtel", mtn: "MTN", zamtel: "Zamtel" };
-const SOURCE: Record<string, string> = { paper_form: "Paper form", online_form: "Online form", in_person: "In person", phone_call: "Phone call", sms_or_whatsapp: "SMS or WhatsApp", event: "Event sign-up" };
+const SOURCE: Record<string, string> = { paper_form: "Paper form", online_form: "Online form", in_person: "In person", phone_call: "Phone call", sms_or_whatsapp: "SMS or WhatsApp", event: "Event sign-up", web_page: "Web page (selonachipa.com/sms)" };
 const PROVINCES = ["Central", "Copperbelt", "Eastern", "Luapula", "Lusaka", "Muchinga", "Northern", "North-Western", "Southern", "Western"];
 const who = (a: any) => a.mode === "one" ? `One customer, number ending ${String(a.msisdn ?? "").slice(-3)}` : [a.role === "SELLER" ? "Sellers" : a.role === "BUYER" ? "Customers" : "Customers and sellers", a.province ? `in ${a.province}` : "", a.network ? `on ${NET[a.network]}` : ""].filter(Boolean).join(" ");
 const BLANK = { id: undefined as string | undefined, name: "", text: "", audience: { mode: "group", msisdn: "", province: "", network: "", role: "" } as any };
@@ -101,6 +101,8 @@ export default function PromoSms() {
         <button className="btn sm out" disabled={busy || !stop} onClick={async () => { const reason = ask("Stop promotional SMS to this number?"); if (reason && await run("admin_sms_optOut", { msisdn: stop, reason }, "Opted out.")) { setStop(""); load(); } }}>Opt out</button></div>
     </Panel>
 
+    <Consents />
+
     {settings && <Panel title="Limits">
       <div className="row">{([["startHour", "Send from (hour)"], ["endHour", "Send until (hour)"], ["dailyLimit", "Messages per day"], ["weeklyPerCustomer", "Messages per customer per week"]] as const).map(([k, l]) =>
         <label key={k}>{l}<input type="number" value={settings[k]} onChange={(e) => setSettings({ ...settings, [k]: e.target.value })} /></label>)}
@@ -110,4 +112,41 @@ export default function PromoSms() {
       <p className="mute">Zambian time. Outside these hours a running campaign waits and continues by itself.</p>
     </Panel>}
   </Page>;
+}
+
+/** Who agreed (counts), one number's record, and the public page's off switch and limits. */
+function Consents() {
+  const [d, setD] = useState<any>(null), [page, setPage] = useState<any>(null), [num, setNum] = useState(""), [hit, setHit] = useState<any>(null);
+  const { busy, run, Msg } = useAction();
+  const load = () => callAdmin("admin_sms_consents", {}).then((r: any) => { setD(r); setPage(r.page); }).catch((e) => setD({ error: (e as Error).message }));
+  useEffect(() => { load(); }, []);
+  const ask = (msg: string) => { const r = prompt(`${msg}\nReason (kept in the audit log):`); return r && r.trim().length >= 5 ? r.trim() : null; };
+  const find = async () => setHit(await run("admin_sms_consentLookup", { msisdn: num }, "Found. Viewing it is kept in the audit log."));
+  const save = async (next: any, msg: string) => { const reason = ask(msg); if (reason && await run("admin_sms_consentPage", { ...next, reason }, "Saved.")) load(); };
+  if (!d) return <Panel title="Who agreed"><div className="empty">Loading…</div></Panel>;
+  if (d.error) return <Panel title="Who agreed"><div className="banner err">{d.error}</div></Panel>;
+  return <>
+    <Panel title="Who agreed">
+      <Msg />
+      <Table<any> rows={d.totals.map((t: any) => ({ ...t, id: t.source }))} empty="Nobody has agreed yet." cols={[{ h: "How they agreed", r: (t) => SOURCE[t.source] ?? t.source }, { h: "People", r: (t) => t.agreed }]} />
+      {d.days.length > 0 && <><h4>Last 30 days</h4>
+        <Table<any> rows={d.days.map((x: any) => ({ ...x, id: `${x.day}|${x.source}` }))} cols={[{ h: "Date", r: (x) => x.day }, { h: "How", r: (x) => SOURCE[x.source] ?? x.source }, { h: "Agreed", r: (x) => x.agreed }, { h: "Stopped since", r: (x) => x.stopped }]} />
+        {d.partial && <p className="mute">Only the latest 5,000 people are counted by date.</p>}</>}
+      <p className="mute">Campaigns reach only people who agreed and have an active account. People without an account can agree on the web page, but they are left out until they sign up. Someone who turned promotions off in the app is also left out.</p>
+      <h4>Find one number</h4>
+      <div className="row"><label>Phone number<input value={num} onChange={(e) => { setNum(e.target.value); setHit(null); }} placeholder="0977 123 456" /></label><button className="btn sm out" disabled={busy || !num} onClick={find}>Find</button></div>
+      {hit && <div><p><b>{hit.agreed ? "Has agreed to promotional SMS" : "Hasn't agreed to promotional SMS"}</b></p>
+        {hit.consent ? <p>Agreed {when(hit.consent.atMs)} · {SOURCE[hit.consent.source] ?? hit.consent.source}{hit.consent.wording ? ` · "${hit.consent.wording}" (version ${hit.consent.wordingVersion})` : ""}{hit.consent.evidence ? ` · proof: ${hit.consent.evidence}` : ""}{hit.consent.recordedBy ? ` · recorded by ${hit.consent.recordedBy}` : ""}</p> : <p>No consent record.</p>}
+        {hit.optedOutAtMs && <p>Opted out {when(hit.optedOutAtMs)}</p>}
+        {hit.consent && <button className="btn sm out" disabled={busy} onClick={async () => { const reason = ask("Remove this consent record? The number gets no promotional SMS until the person agrees again."); if (reason && await run("admin_sms_consentRemove", { msisdn: num, reason }, "Consent removed.")) { setHit(null); load(); } }}>Remove consent</button>}</div>}
+    </Panel>
+    {page && <Panel title="Web page: selonachipa.com/sms">
+      <p>The page is <b className={d.page.open ? "" : "bad"}>{d.page.open ? "open" : "closed"}</b>. {d.page.open ? "Anyone can enter their number, get a code and agree." : "Visitors see that it isn't open, and no codes are sent."}{" "}
+        <button className="btn sm out" disabled={busy} onClick={() => save({ ...d.page, open: !d.page.open }, d.page.open ? "Close the page?" : "Open the page to everyone?")}>{d.page.open ? "Close the page" : "Open the page"}</button></p>
+      <div className="row">{([["perNumberPerDay", "Codes per number per day"], ["perNumberPerMonth", "Codes per number in 30 days"], ["perAddressPerDay", "Codes per internet address per day"], ["perDay", "Codes per day in total"]] as const).map(([k, l]) =>
+        <label key={k}>{l}<input type="number" value={page[k]} onChange={(e) => setPage({ ...page, [k]: e.target.value })} /></label>)}
+        <button className="btn sm" disabled={busy} onClick={() => save({ ...page, open: d.page.open }, "Save these limits?")}>Save limits</button></div>
+      <p className="mute">Each code is one SMS. The total per day is the most this page can cost.</p>
+    </Panel>}
+  </>;
 }

@@ -4899,6 +4899,18 @@
       "indexes": []
     },
     {
+      "collectionGroup": "otpConsentSessions",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "smsConsentDays",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "smsMessages",
       "fieldPath": "expireAt",
       "ttl": true,
