@@ -11,7 +11,8 @@ import { audit, requireAdmin } from "../util";
 import { maskLast4, maskSecret, urlProblem } from "./rails-core";
 import { checkSenders, cleanSmsalaConfig, codeResults, missingFor, newCallbackSecret, previewSmsala } from "../smsala/admin";
 import { clearSmsalaCache, viaSmsala } from "../smsala/messages";
-import { clearRailsCache, getProviderAnyStatus, ROUTED, openSecret, sealSecret, smsRoutingMap, smsalaConfirmed, type RailKind, type RailProvider } from "./store";
+import { clearRailsCache, getProviderAnyStatus, ROUTED, openSecret, sealSecret, smsRoutingByType, smsalaConfirmed, type RailKind, type RailProvider, type RoutedNetwork } from "./store";
+import { TYPE_NAMES } from "../smsala/text";
 
 const SECRETS = [...SMS_SECRETS, LIPILA_API_KEY, LIPILA_WEBHOOK_SECRET];
 const KINDS: RailKind[] = ["payments", "sms", "email"];
@@ -28,12 +29,14 @@ async function zambiaOverride() {
 
 /** Is this provider the main one, or the one chosen for a network? */
 const usedBy = (route: Record<string, any> | undefined, id: string) => route?.active === id || Object.values(route?.networks ?? {}).includes(id);
-const NETWORK_NAME = { airtel: "Airtel", mtn: "MTN", zamtel: "Zamtel" };
+/** The message types SMSala has confirmed on any of these networks: the ones it would really carry there. */
+const confirmedTypes = (saved: Record<string, any> | undefined, nets: RoutedNetwork[]) => TYPE_NAMES.filter((t) => nets.some((n) => smsalaConfirmed(saved ?? {}, n, t)));
+const gatewayOf = (route: Record<string, any> | undefined, n: RoutedNetwork): string => route?.networks?.[n] ?? route?.active ?? "env";
 
 /** Every provider per service, the active one and the backup, health, and the webhook URL to give each provider. */
 export const admin_railsOverview = onCall({ secrets: SECRETS }, async (req) => {
   requireAdmin(req, "operations", "finance");
-  const [provs, cfgs, health, override, results, map] = await Promise.all([db.collection("railProviders").get(), db.collection("railsConfig").get(), db.collection("railHealth").get(), zambiaOverride(), codeResults(), smsRoutingMap()]);
+  const [provs, cfgs, health, override, results, map] = await Promise.all([db.collection("railProviders").get(), db.collection("railsConfig").get(), db.collection("railHealth").get(), zambiaOverride(), codeResults(), smsRoutingByType()]);
   const smsSaved = cfgs.docs.find((d) => d.id === "sms")?.data() ?? {};
   const { lipilaConfigProblem } = await import("../lipila");
   const { beemConfig, configProblem } = await import("../beem/beem.config");
@@ -42,7 +45,7 @@ export const admin_railsOverview = onCall({ secrets: SECRETS }, async (req) => {
   const routes = Object.fromEntries(cfgs.docs.map((d) => [d.id, { active: d.get("active") ?? "env", backup: d.get("backup") ?? null, autoFailover: d.get("autoFailover") !== false,
     updatedAt: ms(d.get("updatedAt")), updatedBy: d.get("updatedBy") ?? null }]));
   return {
-    sms: { override, results, cacheSeconds: 30, routing: map, networks: smsSaved.networks ?? {}, ready: Object.fromEntries(ROUTED.map((n) => [n, { confirmed: smsalaConfirmed(smsSaved, n), by: smsSaved.smsalaReady?.[n]?.by ?? null, atMs: smsSaved.smsalaReady?.[n]?.atMs ?? null }])) },
+    sms: { override, results, cacheSeconds: 30, routing: map, networks: smsSaved.networks ?? {}, ready: Object.fromEntries(ROUTED.map((n) => [n, Object.fromEntries(TYPE_NAMES.map((t) => [t, { confirmed: smsalaConfirmed(smsSaved, n, t), by: smsSaved.smsalaReady?.[n]?.[t]?.by ?? null, atMs: smsSaved.smsalaReady?.[n]?.[t]?.atMs ?? null }]))])) },
     routes: { payments: routes.payments ?? { active: "env", backup: null, autoFailover: true }, sms: routes.sms ?? { active: "env", backup: null, autoFailover: true },
       email: routes.email ?? { active: "env", backup: null, autoFailover: true } },
     deployment: { payments: { name: "Lipila (deployment settings)", problem: lipilaConfigProblem(), health: h.env_payments ?? null },
@@ -92,9 +95,10 @@ export const admin_railsProviderSave = onCall({ secrets: SECRETS }, async (req) 
   if (smsala) {
     secretsEnc.callbackSecret ??= sealSecret(newCallbackSecret());
     // Production SMS already goes through this account: a change that would stop it is refused.
-    if (usedBy((await db.doc("railsConfig/sms").get()).data(), id)) {
+    const live = (await db.doc("railsConfig/sms").get()).data();
+    if (usedBy(live, id)) {
       const next: RailProvider = { id, kind, type: "smsala", name, status: "active", config, secrets: Object.fromEntries(Object.entries(secretsEnc).map(([k, v]) => [k, openSecret(v)])) };
-      const missing = await missingFor(next, { needTest: false });
+      const missing = await missingFor(next, { needTest: false, types: confirmedTypes(live, ROUTED.filter((n) => gatewayOf(live, n) === id)) });
       if (missing.length) throw new HttpsError("failed-precondition", `This is the production SMS gateway, so it wasn't changed. ${missing.join(" ")}`, { missing });
     }
   }
@@ -141,24 +145,19 @@ export const admin_railsSetRoute = onCall(async (req) => {
   // Moving to SMSala needs these checks. Moving back to Beem never does.
   if (kind === "sms") {
     clearRailsCache();
-    const now = ROUTED.map((n) => ({ n, id: networks![n] ?? active, was: before.networks?.[n] ?? before.active ?? "env" }));
-    const unconfirmed: string[] = [];
-    // Only a gateway that will really carry a network is checked, so SMSala can take MTN and Zamtel while Airtel waits.
+    // Only what SMSala will really carry is checked. A message type it hasn't confirmed on a network stays on Beem (store smsRouteFor).
     for (const id of new Set([active, ...own])) {
       const p = id === "env" ? null : await getProviderAnyStatus(id);
       if (p?.type !== "smsala") continue;
-      const moved = now.filter((x) => x.id === id && x.was !== id);
-      const missing = usedBy(before, id) && !moved.length ? [] : await missingFor(p);
+      const moved = ROUTED.filter((n) => gatewayOf({ active, networks }, n) === id && gatewayOf(before, n) !== id);
+      const missing = usedBy(before, id) && !moved.length ? [] : await missingFor(p, { types: confirmedTypes(before, moved) });
       if (missing.length) throw new HttpsError("failed-precondition", `SMSala can't be a production gateway yet. ${missing.join(" ")}`, { missing });
-      unconfirmed.push(...moved.filter((x) => !smsalaConfirmed(before, x.n)).map((x) => NETWORK_NAME[x.n]));
     }
-    if (unconfirmed.length && req.data?.acceptUnconfirmed !== true) throw new HttpsError("failed-precondition",
-      `SMSala hasn't confirmed the sender ID on ${unconfirmed.join(" and ")}. Sign-up and delivery codes to ${unconfirmed.length > 1 ? "those networks" : "that network"} may not arrive.`, { unconfirmed });
   }
   await ref.set({ active, backup, autoFailover: req.data?.autoFailover !== false, ...(networks ? { networks } : {}), updatedAt: FieldValue.serverTimestamp(), updatedBy: a.email }, { merge: true });
   clearRailsCache();
-  await audit(a, `rails.route.${kind}`, `railsConfig/${kind}`, { active: before.active, backup: before.backup ?? null, ...(networks ? { networks: before.networks ?? null } : {}) }, { active, backup, ...(networks ? { networks, acceptedUnconfirmed: req.data?.acceptUnconfirmed === true } : {}), autoFailover: req.data?.autoFailover !== false, reason });
-  return { ok: true, ...(kind === "sms" ? { override: await zambiaOverride(), routing: await smsRoutingMap() } : {}) };
+  await audit(a, `rails.route.${kind}`, `railsConfig/${kind}`, { active: before.active, backup: before.backup ?? null, ...(networks ? { networks: before.networks ?? null } : {}) }, { active, backup, ...(networks ? { networks } : {}), autoFailover: req.data?.autoFailover !== false, reason });
+  return { ok: true, ...(kind === "sms" ? { override: await zambiaOverride(), routing: await smsRoutingByType() } : {}) };
 });
 
 /**
@@ -195,7 +194,7 @@ export const admin_railsTest = onCall({ secrets: SECRETS }, async (req) => {
   if (kind === "sms" && p !== "env" && p.type === "smsala") {
     const type = ["1", "2", "3"].includes(String(req.data?.messageType)) ? String(req.data.messageType) as "1" | "2" | "3" : "2";
     if (test === "senders") return checkSenders(p);
-    if (test === "ready") return { missing: await missingFor(p) };
+    if (test === "ready") { const t = confirmedTypes((await db.doc("railsConfig/sms").get()).data(), ROUTED); return { missing: await missingFor(p, t.length ? { types: t } : {}) }; }
     const text = "SeloNaChipa test message. No action needed.";
     if (test === "preview") return { preview: previewSmsala(p, msisdn, text, type) };
     if (test !== "sms") throw new HttpsError("invalid-argument", "Use preview, senders, ready or sms.");

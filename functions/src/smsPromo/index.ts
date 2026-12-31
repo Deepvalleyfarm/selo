@@ -1,7 +1,7 @@
 /**
  * Promotional SMS: back office calls and the sender.
  *   admin_sms_api   { fn: "admin_sms_…", data }  Super Admin only
- *   scheduled_sms   every minute: asks SMSala about messages with no delivery report yet, then sends from running campaigns
+ *   scheduled_sms   every minute: deletes expired codes kept for resends, asks SMSala about messages with no delivery report yet, then sends from running campaigns
  * Both run in europe-west1: us-central1 is at its Cloud Run quota (see autoApi.ts). The sender is a separate function
  * with one instance, so promotional SMS never waits in the same line as sign-up or delivery codes.
  */
@@ -11,9 +11,11 @@ import { logger } from "firebase-functions/v2";
 import { onCall } from "../activity";
 import { SMS_SECRETS, db } from "../config";
 import { audit, requireAdmin } from "../util";
-import { zambianMsisdn } from "../smsala/text";
+import { TYPE_NAMES, zambianMsisdn, type TypeName } from "../smsala/text";
+import { missingFor } from "../smsala/admin";
+import { dropExpiredCodes } from "../codeCopies";
 import { checkPendingMessages } from "../smsala/messages";
-import { ROUTED, clearRailsCache, smsRoutingMap, type RoutedNetwork } from "../rails/store";
+import { ROUTED, clearRailsCache, getProviderAnyStatus, smsRoutingMap, type RoutedNetwork } from "../rails/store";
 import { optOut, recordConsent } from "./consent";
 import { campaignDelivery, campaignRef, cleanAudience, cleanSettings, confirmText, controlCampaign, findAudience, promoMessage, promoSettings, routingText, saveCampaign, sendDueCampaigns, settingsRef, startCampaign, testCampaign, withinHours, zambiaDay } from "./campaigns";
 
@@ -30,7 +32,7 @@ export const FNS: Record<string, (d: any, a: Admin) => Promise<unknown>> = {
   async admin_sms_overview() {
     const now = Date.now(), M = db.collection("smsMarketing");
     const [s, day, list, consented, out, g] = await Promise.all([promoSettings(), db.doc(`smsPromoDays/${zambiaDay(now)}`).get(), db.collection("smsCampaigns").orderBy("createdAtMs", "desc").limit(50).get(),
-      M.where("consentAtMs", ">", 0).count().get(), M.where("optedOutAtMs", ">", 0).count().get(), smsRoutingMap()]);
+      M.where("consentAtMs", ">", 0).count().get(), M.where("optedOutAtMs", ">", 0).count().get(), smsRoutingMap("promotional")]);
     return { settings: s, withinHours: withinHours(s, now), sentToday: day.get("sent") ?? 0, consentRecords: consented.data().count, optOuts: out.data().count, sources: SOURCES,
       gateway: await routingText(g), campaigns: list.docs.map(row) };
   },
@@ -39,14 +41,19 @@ export const FNS: Record<string, (d: any, a: Admin) => Promise<unknown>> = {
     if (!c.exists) throw new HttpsError("not-found", "Campaign not found.");
     return { ...row(c), delivery: await campaignDelivery(c.id) };
   },
-  /** SMSala's sender list says "approved" for the country only, so what support confirms for each network is recorded here. */
+  /** SMSala's sender list says "approved" for the country only, so what support confirms for each network and message type is recorded here. */
   async admin_sms_networkReady(d, a) {
     if (!ROUTED.includes(d.network)) throw new HttpsError("invalid-argument", "Choose Airtel, MTN or Zamtel.");
-    const n = d.network as RoutedNetwork, confirmed = d.confirmed === true, reason = reasonOf(d.reason), ref = db.doc("railsConfig/sms");
-    const before = (await ref.get()).get(`smsalaReady.${n}.confirmed`) === true;
-    await ref.set({ smsalaReady: { [n]: { confirmed, by: a.email, atMs: Date.now() } } }, { merge: true });
+    if (!TYPE_NAMES.includes(d.type)) throw new HttpsError("invalid-argument", "Choose OTP, transactional or promotional.");
+    const n = d.network as RoutedNetwork, type = d.type as TypeName, confirmed = d.confirmed === true, reason = reasonOf(d.reason), ref = db.doc("railsConfig/sms");
+    const saved = (await ref.get()).data() ?? {}, before = saved.smsalaReady?.[n]?.[type]?.confirmed === true;
+    // Where SMSala is already chosen, confirming a type starts sending it there, so its sender must be approved first.
+    const p = confirmed ? await getProviderAnyStatus(saved.networks?.[n] ?? saved.active ?? "env") : null;
+    const missing = p?.type === "smsala" ? await missingFor(p, { needTest: false, types: [type] }) : [];
+    if (missing.length) throw new HttpsError("failed-precondition", `Not saved. ${missing.join(" ")}`, { missing });
+    await ref.set({ smsalaReady: { [n]: { [type]: { confirmed, by: a.email, atMs: Date.now() } } } }, { merge: true });
     clearRailsCache();
-    await audit(a, "rails.sms.networkReady", "railsConfig/sms", { network: n, confirmed: before }, { network: n, confirmed, reason });
+    await audit(a, "rails.sms.networkReady", "railsConfig/sms", { network: n, type, confirmed: before }, { network: n, type, confirmed, reason });
     return { ok: true };
   },
   async admin_sms_settings(d, a) {
@@ -76,7 +83,7 @@ export const FNS: Record<string, (d: any, a: Admin) => Promise<unknown>> = {
     return { ok: true };
   },
   async admin_sms_preview(d) {
-    const m = promoMessage(d.text), [{ people, leftOut }, s, g] = await Promise.all([findAudience(cleanAudience(d.audience)), promoSettings(), smsRoutingMap()]);
+    const m = promoMessage(d.text), [{ people, leftOut }, s, g] = await Promise.all([findAudience(cleanAudience(d.audience)), promoSettings(), smsRoutingMap("promotional")]);
     const totalParts = people.length * m.parts;
     return { recipients: people.length, leftOut, length: m.length, parts: m.parts, totalParts, costNgwee: s.costPerPartNgwee === null ? null : Math.round(totalParts * s.costPerPartNgwee), confirm: confirmText(people.length),
       text: m.text, gateway: await routingText(g), days: s.dailyLimit ? Math.ceil(people.length / s.dailyLimit) : null };
@@ -112,6 +119,7 @@ export const admin_sms_api = onCall({ ...OPTS, maxInstances: 2, timeoutSeconds: 
 });
 
 export const scheduled_sms = onSchedule({ ...OPTS, maxInstances: 1, schedule: "every 1 minutes", timeoutSeconds: 120, memory: "512MiB" }, async () => {
+  await dropExpiredCodes().catch((e) => logger.error("expired codes not deleted", String(e)));
   await checkPendingMessages().catch((e) => logger.error("sms delivery check failed", String(e)));
   await sendDueCampaigns().catch((e) => logger.error("sms campaigns failed", String(e)));
 });

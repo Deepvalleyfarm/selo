@@ -8,12 +8,22 @@ providers** → **Production SMS gateway**. One main gateway serves every networ
    token is encrypted, never shown again, and only its last 4 characters are displayed.
 2. **Check approved senders**: checks that SMSala lists "Selo" as approved for Zambia for OTP, transactional and promotional SMS. A failed check never counts as approved.
 3. **Test** → **Send test SMS** to your own phone. **Ready for production?** lists anything still missing.
-4. Record what SMSala support has confirmed for each network (**Confirm** beside Airtel, MTN, Zamtel). Their list shows approval for the country only. The default is not confirmed.
+4. Record what SMSala support has confirmed, for each network and each message type (**Confirm** in the grid). Their list shows approval for the country only. Everything starts as not confirmed.
 5. In **Production SMS gateway**, choose the gateways, give a reason and save. While Airtel is pending: main gateway Beem, MTN → SMSala, Zamtel → SMSala, and Beem as backup if you want one.
-   The card then reads "Airtel → Beem, MTN → SMSala, Zamtel → SMSala".
 
-Routing anything to SMSala is refused until the token is saved, "Selo" is approved for all three message types, and a test was accepted in the last
-24 hours. Routing a network that isn't confirmed also needs a tick to accept that its codes may not arrive. Saving the SMSala settings clears the last test.
+**Anything not confirmed stays on Beem**, even where SMSala is chosen. With OTP and promotional confirmed on MTN and Zamtel, but not transactional:
+
+| Message | Airtel | MTN | Zamtel |
+|---|---|---|---|
+| Sign-up codes (OTP) | Beem | SMSala | SMSala |
+| Delivery, collection and release codes, order updates (transactional) | Beem | Beem | Beem |
+| Promotional SMS | Beem | SMSala | SMSala |
+
+The page shows this table as it is now. Confirming a type where SMSala is already chosen starts sending it there, so "Selo" must be on SMSala's approved list for that type first.
+Removing a confirmation moves that type back to Beem.
+
+Choosing SMSala is refused until the token is saved, "Selo" is approved for the types confirmed on the networks that move, and a test was accepted in the last
+24 hours. Saving the SMSala settings clears the last test.
 
 ## Switch back to Beem
 Same card: **Move everything back to Beem**, give a reason. This is never blocked, even if SMSala is down. It takes up to 30 seconds. Running promotional campaigns
@@ -28,11 +38,12 @@ stay on the gateways they started with: pause or cancel them on the Promotional 
 
 These rules now apply to every gateway, including per-country SMS setups. Before, any network error was retried or moved to the backup, which could send twice.
 
-- **Message type:** OTP (3) for sign-up type codes and guardian contact codes. Transactional (2) for every other code and all order updates.
-  Promotional (1) for campaigns and friend invitations.
+- **Message type:** OTP (3) for sign-up type codes and guardian contact codes. Transactional (2) for every other code and all order updates. Promotional (1) for campaigns.
+  This is decided in one place, `functions/src/smsala/text.ts`. If SMSala says delivery codes may go as OTP, those events are added to the `OTP` set there and nothing else changes.
+- **Friend invitations:** always through Beem, as before. Follow-up work: send them from the inviter's own phone, which probably needs an app update.
 - **Network:** guessed from the start of the number. Numbers can be moved between networks, so a guess can be wrong. Nobody is refused because of it, and the
   results table per network and gateway shows problems.
-- **Unconfirmed network:** SMSala is never used there as a backup, for a resend, or through a country setup.
+- **Not confirmed:** SMSala is never used for that message type on that network, not even as a backup, for a resend, or through a country setup.
 - **Sender name:** customers see "Selo" from SMSala and "Mabala" from Beem. Every code and promotional message therefore names SeloNaChipa in its text.
 - **Numbers:** Airtel 097/077, MTN 096/076, Zamtel 095/075, written as `09…`, `9…`, `260…` or `+260…`. 055/056/057 are refused until ZICTA confirms them.
 - **Text:** plain SMS characters only. Curly quotes, long dashes and "…" are converted. Names lose emoji. Anything else is refused, and nothing is cut.
@@ -58,6 +69,7 @@ These rules now apply to every gateway, including per-country SMS setups. Before
 
 Two more codes exist but don't go by SMS: the carpool PIN (4, in the app) and the partner temporary PIN (5, by email).
 To repeat a code it must be readable by the server, so these codes are now also stored encrypted, in records no app can read. Before, some were stored only as a hash.
+The encrypted copy is deleted when the code is used or locked, and by `scheduled_sms` within about a minute of its expiry. A town-to-town collection code has no expiry, so its copy goes when the parcel is collected or the code is locked. Codes are never logged.
 
 ## Promotional SMS
 Back office → Content → **Promotional SMS** (Super Admin only). Write → check recipients, parts and cost → test to yourself → type `SEND <count>`.
@@ -81,13 +93,46 @@ No new secret and no new app version.
 
 ## Real phone test (one Airtel, one MTN, one Zamtel)
 Do these after the release, first with **Test**, then with MTN and Zamtel routed to SMSala and Airtel on Beem. Note the time each SMS arrives and the sender name:
-"Selo" on MTN and Zamtel, "Mabala" on Airtel. A **Test** through SMSala to Airtel is expected to fail until SMSala confirms Airtel. Repeat the Airtel steps after that.
+"Selo" on MTN and Zamtel, "Mabala" on Airtel. A **Test** through SMSala to Airtel is expected to fail until SMSala confirms Airtel. Delivery codes come from "Mabala" on every network until transactional SMS is confirmed. Repeat the Airtel steps after that.
 1. **Sign-up code:** start sign-up with a number that has no account. The SMS has 6 digits, arrives once, and the app fills it in or accepts it.
 2. **Resend:** start again, don't enter the code, wait 60 seconds and tap Resend. On MTN and Zamtel the second SMS has the same code, comes from "Selo", and works. Wait 2 more minutes: no extra SMS from Beem. On Airtel, Resend may bring a different code through Beem, as it does today.
 3. **Delivery code:** make a small parcel delivery to that number and ask for the code at the door. It has all 5 digits and is accepted. Tap resend once: same code.
 4. **Promotional:** record consent for the three numbers (you agreed today, in person), send a campaign to one number at a time, open the Stop link, press the button, then check a second campaign skips that number.
 5. In the back office, check the results table shows each network, and that messages move from accepted to delivered.
 6. Switch back to Beem and repeat step 1 on one phone.
+
+## Release plan
+Not run yet. It needs the owner's approval. Every function contains the SMS code, so all 887 are deployed. us-central1 is at its Cloud Run limit, so they go in small groups, and nothing new is added there.
+Nothing about sending changes during the release: until a gateway is chosen, new and old copies both send through Beem.
+
+1. **Before:** note the commit now in production, check that no network is on SMSala, and pick a quiet hour. Don't change SMS settings until step 6.
+2. **Database first:** `firebase deploy --only firestore --project mabala-f2d65`. Don't use `--force`: it deletes indexes that aren't in the file. Wait until the indexes are ready.
+3. **The two new functions** (`admin_sms_api`, `scheduled_sms`, both in europe-west1), then **three to try** (`admin_railsOverview`, `admin_railsTest`, `api`).
+   Open the providers page and check that its counts and Beem's health still look right.
+4. **The rest in groups of 40:** `node scripts/deploy-batches.mjs` prints the commands (25 in all) and runs nothing. After each group, check that no function failed and look for errors in the logs.
+   If a group stops on a quota error, wait and run the same group again, with a smaller size if needed. Don't delete functions or raise limits to make room.
+5. **Check that every function was updated** before going on: an old copy doesn't know SMSala. Then deploy the back office (`--only hosting:backoffice`).
+6. **After:** sign up once on Beem and send one delivery code. Only then add the token and follow "Set up".
+
+**Do not use the `deploy.yml` workflow for this release:** it deploys everything at once, with `--force`.
+
+**To undo:** first choose **Move everything back to Beem** (30 seconds, no deployment). If the code itself is the problem, check out the noted commit and deploy the affected groups again. Do this only
+after every network is back on Beem, because the old code can't use SMSala. The old code can still check codes sent by the new code. The two new functions can stay. Leave the new indexes and rules in place.
+
+The time per group and the exact quota left are not known until the first groups run.
+
+## How customers could agree to promotional SMS (proposal, not built)
+Nobody has agreed yet, so the list starts empty.
+
+| Way | What the customer sees | App update? |
+|---|---|---|
+| Paper or in-person form, recorded in the back office | A form with an unticked box | No, works today |
+| Web page (for example `selonachipa.com/sms`) | Enter the number, confirm it with a code, tick a box | No, but needs a deployment |
+| Sign-up | "Send me offers and news from SeloNaChipa by SMS. You can stop at any time." The box starts unticked and sign-up works without it | Yes |
+| App settings | A "Promotional SMS" switch, off at first, separate from "Deals and promotions" notifications | Yes |
+
+Recommended: the web page first, linked from the website and an in-app notification, then the box and the switch in the next app version. For each person, save the date, the exact wording, where they agreed and the number they proved is theirs.
+Don't ask for consent by SMS, and don't count people who switched on "Deals and promotions" as agreed: they can only be shown the question.
 
 ## Questions for SMSala support
 Their documentation doesn't answer these, and nothing here assumes an answer.
@@ -98,7 +143,8 @@ Their documentation doesn't answer these, and nothing here assumes an answer.
 5. Are callbacks signed or sent from fixed addresses? Are failed callbacks retried, and for how long?
 6. Can customers reply STOP, and would we receive it?
 7. Does `/Dlr/GetDetails` accept `messageId` as text? (We send it as text.)
-8. When will "Selo" be ready on Airtel, and for which message types is it ready on MTN and Zamtel?
-9. Is a repeated `userReferenceId` refused, or sent again?
+8. When will "Selo" be ready on Airtel? Is it "Selo" that is ready for OTP and promotional SMS on MTN and Zamtel, and is it ready there for transactional SMS?
+9. May delivery and collection codes be sent as OTP?
+10. Is a repeated `userReferenceId` refused, or sent again?
 
 Code: `functions/src/smsala/`, `functions/src/smsPromo/`, `functions/src/rails/`. Tests: `functions/test/smsala.test.ts`, `functions/rules-test/smsala.integration.test.ts`.

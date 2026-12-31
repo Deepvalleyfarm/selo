@@ -15,6 +15,7 @@
  */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { openCode, sealCode } from "../rails/store";
+import { expireCopy } from "../codeCopies";
 import bcrypt from "bcryptjs";
 import { FieldValue, Timestamp, type DocumentReference } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
@@ -70,8 +71,11 @@ async function sendContactCode(uid: string, who: { fullName?: string; msisdn?: s
   // Resending while the code is valid repeats the same code (wrong tries still count).
   const again = c.codeHash && ((c.codeExpiresAt as Timestamp | undefined)?.toMillis() ?? 0) > Date.now() && Number(c.codeAttempts ?? 0) < CONTACT_CODE_ATTEMPTS ? openCode(c.codeEnc, 6) : null;
   const code = again ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
-  await ref.update({ codeHash: codeHash(ref.id, code), codeEnc: again ? c.codeEnc : sealCode(code), codeExpiresAt: Timestamp.fromMillis(Date.now() + CONTACT_CODE_MINUTES * 60_000), codeAttempts: again ? Number(c.codeAttempts ?? 0) : 0,
+  const until = Date.now() + CONTACT_CODE_MINUTES * 60_000, w = db.batch();
+  expireCopy(w, ref, until, ["codeEnc"]);
+  w.update(ref, { codeHash: codeHash(ref.id, code), codeEnc: again ? c.codeEnc : sealCode(code), codeExpiresAt: Timestamp.fromMillis(until), codeAttempts: again ? Number(c.codeAttempts ?? 0) : 0,
     codeDay: day, codesToday: sentToday + 1, lastCodeAt: FieldValue.serverTimestamp() });
+  await w.commit();
   const r = await sendSms(phone, contactInviteSms(who.fullName || "A SeloNaChipa user", who.msisdn ?? "", code), { eventType: "GUARDIAN_CONTACT_CODE", referenceId: `${uid}/${ref.id}`, sensitive: true });
   if (!r.ok && !r.unconfirmed) throw new HttpsError("unavailable", "We couldn't text that number just now. Check it and try again.");
 }

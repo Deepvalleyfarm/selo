@@ -58,8 +58,8 @@ export default function Providers() {
     {(["payments", "sms", "email"] as const).map((kind) => <RouteCard key={kind} kind={kind} d={d} superAdmin={superAdmin} busy={busy} nameOf={nameOf}
       onSave={async (route: any) => { const reason = ask(kind === "sms" ? `Use ${nameOf(kind, route.active)} as the production SMS gateway?` : `Make ${nameOf(kind, route.active)} the active ${KIND_LABEL[kind]} provider?`); if (!reason) return;
         if (await run("admin_railsSetRoute", { kind, ...route, reason }, kind === "sms" ? "Saved. All SMS use it within 30 seconds." : "Saved — new requests use it now.")) load(); }}
-      onReady={async (network: string, confirmed: boolean) => { const reason = ask(`${confirmed ? "Has SMSala confirmed" : "Remove the confirmation of"} the sender ID Selo on ${NETWORK_LABEL[network]}?`); if (!reason) return;
-        if (await run("admin_sms_networkReady", { network, confirmed, reason }, "Saved.")) load(); }} />)}
+      onReady={async (network: string, type: string, confirmed: boolean) => { const reason = ask(confirmed ? `Has SMSala confirmed "Selo" for ${TYPE_TEXT[type].replace(/^./, (l) => l.toLowerCase())} on ${NETWORK_LABEL[network]}?` : `Remove this confirmation? ${TYPE_TEXT[type]} on ${NETWORK_LABEL[network]} will go through Beem.`); if (!reason) return;
+        if (await run("admin_sms_networkReady", { network, type, confirmed, reason }, "Saved. It applies within 30 seconds.")) load(); }} />)}
     {(d.sms?.results?.length ?? 0) > 0 && <Panel title="Code delivery by network (last 7 days)">
       <Table<any> rows={d.sms.results.map((r: any) => ({ ...r, id: `${r.gateway}|${r.network}` }))} cols={[
         { h: "Gateway", r: (r) => r.gateway === "beem_otp" ? "Beem code service" : r.gateway.startsWith("env:") ? `Beem (${r.gateway.slice(4)})` : nameOf("sms", r.gateway) },
@@ -77,8 +77,8 @@ export default function Providers() {
       ]} cols={[
         { h: "Provider", r: (p) => <><b>{p.name}</b><div className="mute">{KIND_LABEL[p.kind]} · {p.type === "generic_rest" ? "REST API" : p.type}{p.deployment ? " · deployment settings" : ""}</div></> },
         { h: "Role", r: (p) => { const id = p.deployment ? "env" : p.id; const r = d.routes[p.kind];
-          const nets = p.kind === "sms" ? NETS.filter((n) => d.sms?.routing?.[n] === id).map((n) => NETWORK_LABEL[n]) : [];
-          if (nets.length && nets.length < NETS.length) return <><span className="pill collected">ACTIVE</span><div className="mute">{nets.join(", ")}</div></>;
+          const nets = p.kind === "sms" ? NETS.filter((n) => TYPES.some((t) => d.sms?.routing?.[t]?.[n] === id)).map((n) => NETWORK_LABEL[n]) : [];
+          if (nets.length && (r.active !== id || nets.length < NETS.length)) return <><span className="pill collected">ACTIVE</span><div className="mute">{nets.join(", ")}</div></>;
           return r.active === id ? <span className="pill collected">ACTIVE</span> : r.backup === id ? <span className="pill">BACKUP</span> : <span className="mute">standby</span>; } },
         { h: "Status", r: (p) => <span className={p.status === "enabled" ? "" : "bad"}>{p.status}{p.problem ? <div className="mute">{p.problem}</div> : null}</span> },
         { h: "Health", r: (p) => p.health ? <>{p.health.ok} ok · <span className={p.health.fail ? "bad" : ""}>{p.health.fail} failed</span>
@@ -125,48 +125,52 @@ function SenderChecks({ r }: { r: any }) {
     <p className="mute">{r.approved.length ? `SMSala lists for Zambia: ${r.approved.map((s: any) => `${s.senderId} (${s.typeName || s.type}, ${s.status})`).join("; ")}` : "SMSala doesn't list Selo for Zambia."}</p>
   </>;
 }
-const NETS = ["airtel", "mtn", "zamtel"];
+const NETS = ["airtel", "mtn", "zamtel"], TYPES = ["otp", "transactional", "promotional"];
+const TYPE_TEXT: Record<string, string> = { otp: "Sign-up codes", transactional: "Delivery codes and order updates", promotional: "Promotional SMS" };
 const short = (name: string) => name.replace(/ \(deployment settings.*\)$/, "");
 const Missing = ({ list }: { list: string[] }) => list.length ? <div className="banner err"><b>Not ready yet</b><ul>{list.map((m) => <li key={m}>{m}</li>)}</ul></div> : <div className="banner ok">Ready to be the production SMS gateway.</div>;
 
 function RouteCard({ kind, d, superAdmin, busy, nameOf, onSave, onReady }: any) {
-  const [nets, setNets] = useState<Record<string, string | null>>(d.sms?.networks ?? {}), [accept, setAccept] = useState(false);
-  useEffect(() => { setNets(d.sms?.networks ?? {}); setAccept(false); }, [d]);
+  const [nets, setNets] = useState<Record<string, string | null>>(d.sms?.networks ?? {});
+  useEffect(() => { setNets(d.sms?.networks ?? {}); }, [d]);
   const r = d.routes[kind];
   const [active, setActive] = useState(r.active), [backup, setBackup] = useState(r.backup ?? ""), [auto, setAuto] = useState(r.autoFailover);
   useEffect(() => { setActive(r.active); setBackup(r.backup ?? ""); setAuto(r.autoFailover); }, [r.active, r.backup, r.autoFailover]);
   const options = [{ id: "env", name: d.deployment[kind].name, disabled: !!d.deployment[kind].problem }, ...d.providers.filter((p: any) => p.kind === kind).map((p: any) => ({ id: p.id, name: p.name, disabled: p.status === "disabled" }))];
   const sms = kind === "sms", used = (n: string) => nets[n] || active;
   const isSmsala = (id: string | null) => !!id && d.providers.find((p: any) => p.id === id)?.type === "smsala";
-  const risky = sms ? NETS.filter((n) => isSmsala(used(n)) && !d.sms?.ready?.[n]?.confirmed) : [];
-  const changedNets = sms && NETS.some((n) => used(n) !== (d.sms?.routing?.[n] ?? r.active) || (nets[n] ?? null) !== (d.sms?.networks?.[n] ?? null));
-  const needAccept = risky.some((n) => used(n) !== d.sms?.routing?.[n]);
+  const held = sms ? NETS.filter((n) => isSmsala(used(n))).flatMap((n) => { const t = TYPES.filter((x) => !d.sms?.ready?.[n]?.[x]?.confirmed); return t.length ? [`${NETWORK_LABEL[n]}: ${t.map((x) => TYPE_TEXT[x].replace(/^./, (l) => l.toLowerCase())).join(", ")}`] : []; }) : [];
+  const changedNets = sms && NETS.some((n) => (nets[n] ?? null) !== (d.sms?.networks?.[n] ?? null));
   const over = kind === "sms" ? d.sms?.override : null;
   return <Panel title={kind === "sms" ? "Production SMS gateway" : KIND_LABEL[kind]}>
     {over && <div className="banner err"><b>This switch isn't controlling Zambian SMS.</b> A separate Zambia SMS setup is switched on under Countries & tax and goes first: it sends through {nameOf("sms", over.primary)}{over.backup ? `, then ${nameOf("sms", over.backup)}` : ""}.
       To put this switch in control, turn off Zambia's own SMS setup there.</div>}
-    {sms && d.sms?.routing && <p>Now: <b>{NETS.map((n) => `${NETWORK_LABEL[n]} → ${short(nameOf("sms", d.sms.routing[n]))}`).join(", ")}</b></p>}
+    {sms && d.sms?.routing && <>
+      <Table<any> rows={TYPES.map((t) => ({ id: t }))} cols={[{ h: "Where SMS go now", r: (x) => <b>{TYPE_TEXT[x.id]}</b> },
+        ...NETS.map((n) => ({ h: NETWORK_LABEL[n], r: (x: any) => { const gate = d.sms.networks?.[n] || r.active, ok = d.sms.ready?.[n]?.[x.id]?.confirmed;
+          return <>{short(nameOf("sms", d.sms.routing[x.id][n]))}{isSmsala(gate) && !ok && <div className="bad">Kept off SMSala: not confirmed</div>}</>; } }))]} />
+      <p className="mute">Friend invitations always stay on Beem.</p></>}
     <p>{kind === "sms" ? "Main gateway" : "Active"}: <b>{nameOf(kind, r.active)}</b> · Backup: <b>{nameOf(kind, r.backup)}</b> · Automatic failover {r.autoFailover ? "on" : "off"}
       {r.updatedBy ? <span className="mute"> · changed {when(r.updatedAt)} by {r.updatedBy}</span> : null}</p>
     {superAdmin && <div className="row">
       <label>{kind === "sms" ? "Main gateway" : "Active provider"}<select value={active} onChange={(e) => setActive(e.target.value)}>{options.map((o) => <option key={o.id} value={o.id} disabled={o.disabled && !(kind === "sms" && o.id === "env")}>{o.name}{o.disabled ? " (unavailable)" : ""}</option>)}</select></label>
-      {sms && NETS.map((n) => <label key={n}>{NETWORK_LABEL[n]}<select value={nets[n] ?? ""} onChange={(e) => { setAccept(false); setNets({ ...nets, [n]: e.target.value || null }); }}><option value="">Same as main gateway</option>
+      {sms && NETS.map((n) => <label key={n}>{NETWORK_LABEL[n]}<select value={nets[n] ?? ""} onChange={(e) => setNets({ ...nets, [n]: e.target.value || null })}><option value="">Same as main gateway</option>
         {options.filter((o) => o.id !== active).map((o) => <option key={o.id} value={o.id} disabled={o.disabled && o.id !== "env"}>{short(o.name)}</option>)}</select></label>)}
       <label>Backup<select value={backup} onChange={(e) => setBackup(e.target.value)}><option value="">None</option>{options.filter((o) => o.id !== active || (sms && NETS.some((n) => used(n) !== active))).map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.name}</option>)}</select></label>
       <label className="row"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Switch to the backup automatically when the active one is down</label>
-      <button className="btn sm" disabled={busy || (needAccept && !accept) || (!changedNets && active === r.active && (backup || null) === (r.backup ?? null) && auto === r.autoFailover)}
+      <button className="btn sm" disabled={busy || (!changedNets && active === r.active && (backup || null) === (r.backup ?? null) && auto === r.autoFailover)}
         onClick={() => { const networks = Object.fromEntries(NETS.map((n) => [n, nets[n] && nets[n] !== active ? nets[n] : null])), own = Object.values(networks).some(Boolean);
-          onSave({ active, backup: ((backup !== active || (sms && own)) && backup) || null, autoFailover: auto, ...(sms ? { networks, acceptUnconfirmed: accept } : {}) }); }}>Save</button>
-      {sms && Object.values(d.sms?.routing ?? {}).some((id) => id !== "env") && <button className="btn sm out" disabled={busy} onClick={() => onSave({ active: "env", backup: null, autoFailover: true, networks: {} })}>Move everything back to Beem</button>}
+          onSave({ active, backup: ((backup !== active || (sms && own)) && backup) || null, autoFailover: auto, ...(sms ? { networks } : {}) }); }}>Save</button>
+      {sms && (r.active !== "env" || NETS.some((n) => d.sms?.networks?.[n])) && <button className="btn sm out" disabled={busy} onClick={() => onSave({ active: "env", backup: null, autoFailover: true, networks: {} })}>Move everything back to Beem</button>}
     </div>}
-    {risky.length > 0 && <div className="banner err"><b>SMSala hasn't confirmed the sender ID on {risky.map((n) => NETWORK_LABEL[n]).join(" and ")}.</b> Sign-up and delivery codes to {risky.length > 1 ? "those networks" : "that network"} may not arrive.
-      {needAccept && superAdmin && <label className="row"><input type="checkbox" checked={accept} onChange={(e) => setAccept(e.target.checked)} /> Send through SMSala anyway</label>}</div>}
+    {held.length > 0 && <div className="banner err"><b>Some SMS will stay off SMSala.</b> SMSala hasn't confirmed them, so they go through Beem: {held.join("; ")}.</div>}
     {sms && d.sms?.ready && d.providers.some((p: any) => p.type === "smsala") && <>
-      <h4>Has SMSala confirmed the sender ID "Selo"?</h4>
-      <div className="row">{NETS.map((n) => <span key={n}>{NETWORK_LABEL[n]}: <b className={d.sms.ready[n].confirmed ? "" : "bad"}>{d.sms.ready[n].confirmed ? "Confirmed" : "Not confirmed"}</b>{" "}
-        {superAdmin && <button className="link" disabled={busy} onClick={() => onReady(n, !d.sms.ready[n].confirmed)}>{d.sms.ready[n].confirmed ? "Remove" : "Confirm"}</button>}</span>)}</div>
-      <p className="mute">Record what SMSala support tells you. Their own list shows approval for Zambia only, not for each network.</p></>}
-    {kind === "sms" && <p className="mute">All Zambian SMS follow these choices: codes, order updates and promotional messages. SMSala messages show the sender "Selo"; Beem messages show "Mabala". The network is a guess from the start of the number, so a customer who kept their number when changing network follows the old one. A change takes up to {d.sms?.cacheSeconds ?? 30} seconds to reach every server. No deployment or new app version is needed.
+      <h4>What has SMSala confirmed for the sender ID "Selo"?</h4>
+      <Table<any> rows={TYPES.map((t) => ({ id: t }))} cols={[{ h: "Message", r: (x) => TYPE_TEXT[x.id] },
+        ...NETS.map((n) => ({ h: NETWORK_LABEL[n], r: (x: any) => { const c = d.sms.ready[n][x.id]?.confirmed; return <><span className={c ? "" : "bad"}>{c ? "Confirmed" : "Not confirmed"}</span>{" "}
+          {superAdmin && <button className="link" disabled={busy} onClick={() => onReady(n, x.id, !c)}>{c ? "Remove" : "Confirm"}</button>}</>; } }))]} />
+      <p className="mute">Record only what SMSala support tells you. Their own list shows approval for Zambia, not for each network. If SMSala is already chosen for a network, confirming a message type starts sending it there.</p></>}
+    {kind === "sms" && <p className="mute">These choices cover codes, order updates and promotional messages. SMSala messages show the sender "Selo"; Beem messages show "Mabala". The network is a guess from the start of the number, so a customer who kept their number when changing network follows the old one. A change takes up to {d.sms?.cacheSeconds ?? 30} seconds to reach every server. No deployment or new app version is needed.
       The backup is used only when the gateway definitely refuses a message, or for sign-up codes that weren't confirmed or delivered. You can switch back to Beem at any time.</p>}
   </Panel>;
 }

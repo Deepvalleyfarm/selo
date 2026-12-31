@@ -1213,7 +1213,7 @@ async function relHash(id: string, code: string) {
 
 export async function issueReleaseCode(id: string, by: string) {
   const { newCode6 } = await import("../auto/commerce");
-  const { openCode, sealCode } = await import("../rails/store");
+  const { openCode, sealCode } = await import("../rails/store"), { expireCopy } = await import("../codeCopies");
   const fresh = newCode6(), freshHash = await relHash(id, fresh);
   const { t, code } = await db.runTransaction(async (tx) => {
     const [ts, cs] = await Promise.all([tx.get(R.txn(id)), tx.get(relRef(id))]);
@@ -1226,6 +1226,7 @@ export async function issueReleaseCode(id: string, by: string) {
     // Resending while the code is valid repeats the same code (wrong tries still count).
     const again = cur && !cur.used && cur.expiresAtMs > now() ? openCode(cur.enc, 6) : null;
     tx.set(relRef(id), { hash: again ? cur!.hash : freshHash, enc: again ? cur!.enc : sealCode(fresh), expiresAtMs: now() + REL_EXPIRY_HOURS * 3_600_000, attempts: again ? Number(cur!.attempts ?? 0) : 0, locked: false, used: false, issues: (cur?.issues ?? 0) + 1, issuedAtMs: now(), buyerUid: t.buyerUid });
+    expireCopy(tx, relRef(id), now() + REL_EXPIRY_HOURS * 3_600_000);
     timeline(tx, id, "RELEASE_CODE_ISSUED", by);
     return { t, code: again ?? fresh };
   });
@@ -1273,11 +1274,11 @@ export const re_releaseWithCode = onCall(CODE, async (req) => {
     const same = Buffer.from(k.hash).length === Buffer.from(hash).length && timingSafeEqual(Buffer.from(k.hash), Buffer.from(hash));
     if (!same) {
       const attempts = (k.attempts ?? 0) + 1, locked = attempts >= REL_MAX_ATTEMPTS;
-      tx.update(cs.ref, { attempts, locked, lastWrongAtMs: now() });
+      tx.update(cs.ref, { attempts, locked, lastWrongAtMs: now(), ...(locked ? { enc: FieldValue.delete() } : {}) });
       timeline(tx, id, locked ? "RELEASE_CODE_LOCKED" : "RELEASE_CODE_WRONG", uid, { attempts });
       return { ok: false as const, locked, error: locked ? "Wrong code. The code is now locked and SeloNaChipa will review this sale." : `Wrong code. ${REL_MAX_ATTEMPTS - attempts} ${REL_MAX_ATTEMPTS - attempts === 1 ? "try" : "tries"} left.` };
     }
-    tx.update(cs.ref, { used: true, usedAtMs: now() });
+    tx.update(cs.ref, { used: true, usedAtMs: now(), enc: FieldValue.delete() });
     move(tx, id, t.status, "BUYER_CONFIRMED", { buyerConfirmedAtMs: now(), buyerConfirmedBy: "release_code" }, uid, "BUYER_RELEASE_CODE");
     return { ok: true as const, t };
   });

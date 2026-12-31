@@ -361,7 +361,7 @@ export const hub_collect = onCall({ secrets: SECRETS }, async (req) => {
     if (!p || p.intertown?.destHubId !== hubId || p.status !== "AT_DESTINATION_HUB" || p.leg !== "hub_collect") throw new HttpsError("failed-precondition", "This parcel isn't waiting for collection here.");
     if (!c || g.exists) throw new HttpsError("failed-precondition", "No collection code is active. Resend it.");
     if ((c.attempts ?? 0) >= 5) throw new HttpsError("resource-exhausted", "Too many wrong codes. Resend a new code to the receiver.");
-    if (c.hash !== hash(`${parcelId}|${code}`)) { tx.update(cs.ref, { attempts: (c.attempts ?? 0) + 1 }); return { ok: false, left: 4 - (c.attempts ?? 0) }; }
+    if (c.hash !== hash(`${parcelId}|${code}`)) { tx.update(cs.ref, { attempts: (c.attempts ?? 0) + 1, ...((c.attempts ?? 0) >= 4 ? { enc: FieldValue.delete() } : {}) }); return { ok: false, left: 4 - (c.attempts ?? 0) }; }
     const f = p.fees, sending = f.sendingNgwee - (p.creditAppliedNgwee ?? 0);
     const L = (leg: any, amount: number) => amount > 0 && writeLedger(tx, { kind: "parcel", orderId: parcelId, type: "RELEASED", leg, party: "platform", amountNgwee: amount, by: a.uid, note: "hub collection" });
     L("sending_fee", sending); L("insurance", f.insuranceNgwee);

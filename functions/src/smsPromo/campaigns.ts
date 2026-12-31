@@ -136,7 +136,7 @@ export const routingText = async (r: Routing) => (await Promise.all((["airtel", 
 export async function testCampaign(id: string, to: unknown): Promise<{ ok: boolean; error?: string }> {
   const msisdn = zambianMsisdn(to), ref = campaignRef(id);
   if (!msisdn) throw new HttpsError("invalid-argument", "Enter your own Airtel, MTN or Zamtel number.");
-  const routing = await smsRoutingMap(), p = (await smsRouteFor(msisdn)).active;
+  const routing = await smsRoutingMap("promotional"), p = (await smsRouteFor(msisdn, "SMS_PROMO")).active;
   const c = await db.runTransaction(async (tx) => {
     const d = await tx.get(ref);
     if (!d.exists) throw new HttpsError("not-found", "Campaign not found.");
@@ -155,7 +155,7 @@ export async function testCampaign(id: string, to: unknown): Promise<{ ok: boole
 export const confirmText = (count: number) => `SEND ${count}`;
 /** Freezes the audience and starts sending. The typed confirmation carries the recipient count, so a changed group is noticed. */
 export async function startCampaign(id: string, typed: unknown, by: string): Promise<{ recipients: number }> {
-  const ref = campaignRef(id), routing = await smsRoutingMap();
+  const ref = campaignRef(id), routing = await smsRoutingMap("promotional");
   const c = (await ref.get()).data();
   if (!c) throw new HttpsError("not-found", "Campaign not found.");
   const startable = (x: any) => x.status === "draft" || (x.status === "preparing" && Date.now() - x.preparingAtMs > 10 * 60_000);

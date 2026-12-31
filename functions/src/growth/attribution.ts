@@ -153,9 +153,8 @@ export const growth_invite = onCall({ secrets: [...SMS_SECRETS] }, async (req) =
   if (r.ok && req.data?.sendSms === true) {
     const { sendSms } = await import("../sms");
     const me = (await db.doc(`users/${uid}`).get()).data() ?? {};
-    // Promotional: it advertises SeloNaChipa, so a number that opted out of promotional SMS never gets one.
-    const { optedOut } = await import("../smsPromo/consent"), { smsName } = await import("../smsala/text");
-    if (!(await optedOut(msisdn))) await sendSms(msisdn, `${smsName(me.fullName ?? me.storeName ?? "", 60).split(" ")[0] || "A friend"} invited you to SeloNaChipa. Join here: ${linkFor(p.code)} or use code ${p.code} when you sign up.`, { eventType: "FRIEND_INVITE" }).catch(() => undefined);
+    // FRIEND_INVITE keeps this on Beem (smsala/text.ts). Later it moves to the inviter's own phone.
+    await sendSms(msisdn, `${String(me.fullName ?? me.storeName ?? "A friend").split(" ")[0]} invited you to SeloNaChipa. Join here: ${linkFor(p.code)} or use code ${p.code} when you sign up.`, { eventType: "FRIEND_INVITE" }).catch(() => undefined);
   }
   await C.profile(uid).set({ counts: { invitations: FieldValue.increment(r.ok ? 1 : 0) } }, { merge: true });
   return r;

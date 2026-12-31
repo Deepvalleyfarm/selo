@@ -86,16 +86,19 @@ export async function countrySendSms(to: string, text: string, meta: Meta, nowMs
     const lim = limitProblem({ dayMessages: Number(d.get("messages") ?? 0), monthSpendMinor: Number(m.get("spendMinor") ?? 0) }, cfg, segs);
     if (lim) { logger.warn("country sms limit", { country: c.code, lim }); return { ok: false, provider: "none", error: lim, country: c.code }; }
   }
-  const { getProvider, recordHealth } = await import("../rails/store");
+  const { getProvider, recordHealth, smsalaMayCarry } = await import("../rails/store");
   const { mayRepeat, viaProvider } = await import("../rails/sms");
   const chain = [cfg.primary, cfg.autoFailover !== false ? cfg.backup : null].filter(Boolean) as string[];
   let last: CountrySmsResult = { ok: false, provider: "none", error: "no_provider", country: c.code };
   let maybeSent: CountrySmsResult | null = null;
-  for (const pid of chain) {
-    const p = pid === "env" ? "env" as const : await getProvider(pid).catch(() => null);
+  for (const chosen of chain) {
+    let pid = chosen, p = pid === "env" ? "env" as const : await getProvider(pid).catch(() => null);
+    // SMSala only carries what it has confirmed for the network. Anything else goes through Beem, with Beem's own sender.
+    const held = !!p && p !== "env" && p.type === "smsala" && c.code === HOME_COUNTRY && !(await smsalaMayCarry(to, meta.eventType));
+    if (held) { if (chain.includes("env")) continue; pid = "env"; p = "env"; }
     if (!p || (p !== "env" && p.kind !== "sms")) { last = { ok: false, provider: pid, error: "provider_unavailable", country: c.code }; continue; }
     for (let attempt = 1; attempt <= Math.max(1, Math.min(3, cfg.retry?.maxAttempts ?? 1)); attempt++) {
-      const r = await viaProvider(p, { to, text, eventType: meta.eventType, referenceId: meta.referenceId, sensitive: meta.sensitive }, cfg.senderId, c.country?.callingCode || "260");
+      const r = await viaProvider(p, { to, text, eventType: meta.eventType, referenceId: meta.referenceId, sensitive: meta.sensitive }, held ? "" : cfg.senderId, c.country?.callingCode || "260");
       const cost = r.ok ? segs * (cfg.pricing?.perSegmentMinor ?? 0) : 0;
       await recordHealth(p === "env" ? "env_sms" : p.id, r.ok, r.error);
       await logAttempt(c.code, to, meta, pid, attempt, r.ok, r.error, segs, cost, cfg.pricing?.currency ?? "", nowMs);

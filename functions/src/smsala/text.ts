@@ -50,12 +50,23 @@ export function networkOf(msisdn: unknown): Network {
 
 export type MessageType = "1" | "2" | "3";
 export const TYPE_LABEL: Record<MessageType, string> = { "1": "promotional", "2": "transactional", "3": "otp" };
-/** Friend invitations are promotional: they advertise SeloNaChipa to someone who hasn't asked to hear from it. */
+/*
+ * The only place that decides an event's message type. To move an event (for example delivery codes to OTP, if SMSala
+ * confirms that is allowed), add it to the right set here: routing, confirmation checks and sending all follow.
+ */
 const PROMOTIONAL = new Set(["SMS_PROMO", "FRIEND_INVITE"]);
 const OTP = new Set(["OTP_REQUESTED", "GUARDIAN_CONTACT_CODE"]);
 /** Promotional (1), transactional (2) or OTP (3), from the event. Anything not listed is transactional. */
 export const messageTypeFor = (eventType: string | undefined): MessageType =>
   PROMOTIONAL.has(eventType ?? "") ? "1" : OTP.has(eventType ?? "") ? "3" : "2";
+
+/** Never through SMSala, whatever is chosen: friend invitations stay on Beem until the app sends them from the inviter's own phone. */
+const NOT_ON_SMSALA = new Set(["FRIEND_INVITE"]);
+export const smsalaAllowed = (eventType: string | undefined) => !NOT_ON_SMSALA.has(eventType ?? "");
+/** One event of each type, for showing where each kind of SMS goes. */
+export const SAMPLE_EVENT = { otp: "OTP_REQUESTED", transactional: "NOTICE", promotional: "SMS_PROMO" } as const;
+export type TypeName = keyof typeof SAMPLE_EVENT;
+export const TYPE_NAMES = Object.keys(SAMPLE_EVENT) as TypeName[];
 
 export type DlrState = "delivered" | "failed" | "pending";
 const DLR_WORDS = ["none", "enroute", "delivered", "expired", "deleted", "undeliverable", "accepted", "unknown", "rejected"];

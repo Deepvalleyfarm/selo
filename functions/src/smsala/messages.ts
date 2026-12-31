@@ -12,7 +12,7 @@ import { SENSITIVE_EVENTS, redactBody } from "../beem/sms-templates";
 import { getProviderAnyStatus, type RailProvider } from "../rails/store";
 import type { RailSms, RailSmsResult } from "../rails/sms";
 import { SMSALA_BASE_URL, smsalaDetails, smsalaSend, type SmsalaAccount, type SmsalaItem, type SmsalaOutcome } from "./client";
-import { MAX_SMS_LENGTH, gsmLength, gsmParts, messageTypeFor, networkOf, nonGsm, plainText, smsalaDlr, zambianMsisdn, type DlrState, type MessageType } from "./text";
+import { MAX_SMS_LENGTH, gsmLength, gsmParts, messageTypeFor, networkOf, nonGsm, plainText, smsalaAllowed, smsalaDlr, zambianMsisdn, type DlrState, type MessageType } from "./text";
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 export const messageRef = (ref: string) => db.doc(`smsMessages/${ref}`);
@@ -79,6 +79,7 @@ async function recordOutcome(ref: string, o: SmsalaOutcome) {
 
 /** One message through SMSala (used by the SMS rail). */
 export async function viaSmsala(p: RailProvider, m: RailSms, type: MessageType = messageTypeFor(m.eventType)): Promise<RailSmsResult> {
+  if (!smsalaAllowed(m.eventType)) return { ok: false, provider: p.name, error: "This message isn't sent through SMSala" };
   const ref = newRef();
   const o = (await sendBatch(p, [{ ref, to: m.to, text: m.text, type, eventType: m.eventType ?? "NOTICE", referenceId: m.referenceId, sensitive: m.sensitive }])).get(ref)!;
   return { ok: o.state === "accepted", provider: p.name, error: o.error, requestId: o.messageId, messageRef: ref, unconfirmed: o.state === "unconfirmed" };

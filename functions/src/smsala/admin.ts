@@ -5,7 +5,7 @@ import { db } from "../config";
 import type { RailProvider } from "../rails/store";
 import { SMSALA_BASE_URL, smsalaSenders, type ApprovedSender } from "./client";
 import { SMSALA_SENDER, accountOf, prepare } from "./messages";
-import { NETWORKS, TYPE_LABEL, type MessageType } from "./text";
+import { NETWORKS, TYPE_LABEL, type MessageType, type TypeName } from "./text";
 
 const DAY = 86_400_000;
 const TYPES: MessageType[] = ["1", "2", "3"];
@@ -17,7 +17,7 @@ export function cleanSmsalaConfig(c: Record<string, any>): Record<string, any> {
   // The token goes to this address, so it can only be SMSala's.
   let host = ""; try { const u = new URL(baseUrl); if (u.protocol === "https:" && !u.username && !u.port) host = u.hostname; } catch { /* refused below */ }
   if (!/(^|\.)smsala\.com$/.test(host)) throw new HttpsError("invalid-argument", "The address must be an https address on smsala.com.");
-  return { baseUrl: baseUrl.replace(/\/+$/, ""), 
+  return { baseUrl: baseUrl.replace(/\/+$/, ""),
     batchSize: Math.floor(num(c.batchSize, 50, 1, 100, "Batch size")), ratePerSecond: num(c.ratePerSecond, 2, 0.1, 20, "Requests per second") };
 }
 export const newCallbackSecret = () => randomBytes(24).toString("hex");
@@ -29,18 +29,18 @@ export interface SenderCheck { type: string; sender: string; approved: boolean }
 export async function checkSenders(p: RailProvider): Promise<{ ok: boolean; error?: string; checks: SenderCheck[]; approved: ApprovedSender[] }> {
   const r = await smsalaSenders(accountOf(p));
   if (!r.ok) return { ok: false, error: r.error, checks: [], approved: [] };
-  const checks = TYPES.map((t) => { return { type: TYPE_LABEL[t], sender: SMSALA_SENDER, approved: approvedFor(r.senders, SMSALA_SENDER, t) }; });
+  const checks = TYPES.map((t) => ({ type: TYPE_LABEL[t], sender: SMSALA_SENDER, approved: approvedFor(r.senders, SMSALA_SENDER, t) }));
   return { ok: checks.every((c) => c.approved), checks, approved: r.senders.filter((s) => s.senderId.trim() === SMSALA_SENDER && /zambia/i.test(s.country)) };
 }
 
 /** Everything still missing before SMSala can be the production gateway, in plain words. Empty = ready. */
-export async function missingFor(p: RailProvider, o: { needTest: boolean } = { needTest: true }): Promise<string[]> {
+export async function missingFor(p: RailProvider, o: { needTest?: boolean; /** the message types it will carry (default: all) */ types?: TypeName[] } = {}): Promise<string[]> {
   const out: string[] = [];
   if (!p.secrets.apiToken) return ["The SMSala token isn't saved."];
   const c = await checkSenders(p);
   if (c.error) out.push(`Approved senders couldn't be checked: ${c.error}.`);
-  else for (const [i, x] of c.checks.entries()) if (!x.approved) out.push(`Sender "${x.sender}" isn't approved for Zambia for ${SENDER_NAME[TYPES[i]]} SMS.`);
-  if (o.needTest) {
+  else for (const [i, x] of c.checks.entries()) if (!x.approved && (!o.types || o.types.includes(x.type as TypeName))) out.push(`Sender "${x.sender}" isn't approved for Zambia for ${SENDER_NAME[TYPES[i]]} SMS.`);
+  if (o.needTest !== false) {
     const at = Number((await db.doc(`railProviders/${p.id}`).get()).get("lastTest.acceptedAtMs") ?? 0);
     if (Date.now() - at > DAY) out.push("No test SMS was accepted in the last 24 hours. Send one with Test.");
   }

@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { networkOf } from "../smsala/text";
+import { expireCopy } from "../codeCopies";
 
 export interface OtpLog { msisdn: string; pin_id: string | null; event_type: "OTP_REQUESTED" | "OTP_VERIFIED" | "OTP_FAILED"; beem_code: number | null;
   beem_message: string | null; app_context: string; ip_address: string | null; user_agent: string | null; success: boolean; error_detail: string | null }
@@ -63,7 +64,14 @@ export function firestoreStore(db: FirebaseFirestore.Firestore): BeemStore {
       const d = await db.doc(`otp_sessions/${msisdn}`).get();
       return d.exists ? (d.data() as OtpSession) : null;
     },
-    async saveSession(s) { await db.doc(`otp_sessions/${s.msisdn}`).set({ ...s, expiresAt: Timestamp.fromMillis(s.requestedAt + 24 * 3_600_000) }); },
+    async saveSession(s) {
+      const ref = db.doc(`otp_sessions/${s.msisdn}`), w = db.batch(), until = s.codeExpiresAt ?? 0;
+      // The code itself is kept only while it can still be entered.
+      const keep = !!s.codeEnc && !s.verified && s.attempts < 3 && until > Date.now();
+      w.set(ref, { ...s, ...(s.codeEnc && !keep ? { codeEnc: null } : {}), expiresAt: Timestamp.fromMillis(s.requestedAt + 24 * 3_600_000) });
+      if (keep) expireCopy(w, ref, until, ["codeEnc"]);
+      await w.commit();
+    },
     async hit(key, windowMs) {
       const ref = db.doc(`otp_rate/${key.replace(/[^\w.:-]/g, "_")}`);
       return db.runTransaction(async (tx) => {

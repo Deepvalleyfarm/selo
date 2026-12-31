@@ -23,6 +23,7 @@ import {
   applyAttempt, canIssueCode, codeMatches, codeMessage, generateDeliveryCode, hashCode, haversineKm, withinGeofence, type CodeState, type LL,
 } from "./parcel-rules";
 import { openCode, sealCode } from "./rails/store";
+import { expireCopy } from "./codeCopies";
 import { sendSms, sendTemplate } from "./sms";
 import { notify, requireAdmin, requireUser, securityEvent, str } from "./util";
 import { sellerCutInTx, sellerFeeMode, type FeeMode } from "./payouts/withdrawalFees";
@@ -157,6 +158,7 @@ export async function requestDeliveryCodeCore(inp: RequestInput, deps: Deps = li
       lockedAt: null, ackedAt: null, receiverMsisdn: v.receiverMsisdn, extraCodes: cur?.extraCodes ?? 0,
     };
     tx.set(codeRef(inp.kind, inp.id), next);
+    expireCopy(tx, codeRef(inp.kind, inp.id), next.expiresAt);
     const field = statusField(inp.kind);
     tx.update(ref, { [field]: "AWAITING_DELIVERY_CODE", ...(v.status === "IN_TRANSIT" ? { [`timeline.AWAITING_DELIVERY_CODE`]: FieldValue.serverTimestamp() } : {}),
       arrivedAt: d.arrivedAt ?? FieldValue.serverTimestamp(), arrivalGeo: pos.at ?? null,
@@ -229,7 +231,7 @@ export async function verifyDeliveryCodeCore(inp: VerifyInput, deps: Deps = live
     const cur = (cSnap.data() as CodeState | undefined) ?? null;
     const matches = !!cur && codeMatches(secret, inp.id, code, cur.hash);
     const { outcome, next } = applyAttempt(cur, matches, t, cfg);
-    if (next) tx.set(codeRef(inp.kind, inp.id), next, { merge: true });
+    if (next) tx.set(codeRef(inp.kind, inp.id), { ...next, ...(next.state === "sent" ? {} : { enc: FieldValue.delete() }) }, { merge: true });
     tx.set(db.collection("deliveryCodeAttempts").doc(), { kind: inp.kind, orderId: inp.id, riderUid: inp.riderUid, action: "verify", result: outcome.result,
       lat: pos.at?.lat ?? null, lng: pos.at?.lng ?? null, positionSource: pos.source, device: inp.device ?? null, ip: inp.ip ?? null, at: FieldValue.serverTimestamp() });
     if (next) tx.update(ref, { "codeSummary.state": next.state, "codeSummary.attempts": next.attempts });
@@ -466,7 +468,7 @@ export async function senderRespondCore(kind: OrderKind, id: string, uid: string
       tx.update(ref, { codeRecipient: { name: String(alt?.name ?? "").slice(0, 60) || "Alternative contact", msisdn: m, uid: idx?.uid ?? null },
         "unavailable.response": "alt_contact", "unavailable.deadline": Timestamp.fromMillis(now() + cfg.senderResponseMin * 60_000) });
       // the alternative contact gets one extra code beyond the normal limit
-      tx.set(codeRef(kind, id), { extraCodes: FieldValue.increment(1), state: "superseded" }, { merge: true });
+      tx.set(codeRef(kind, id), { extraCodes: FieldValue.increment(1), state: "superseded", enc: FieldValue.delete() }, { merge: true });
     });
     await notify(v.riderUid!, "New contact", "The sender gave another contact. Tap Confirm Delivery to send them a new code.", "ALT_CONTACT");
   } else {
@@ -491,7 +493,7 @@ export async function failDelivery(kind: OrderKind, id: string, reason: string) 
       failureReason: reason, returnStatus: cfg.failedDeliveryAction === "hold_at_hub" ? "HOLD_AT_HUB" : "RETURN_TO_SENDER", escrowStatus: "HELD_PENDING_ADMIN",
       "unavailable.response": d.unavailable?.response ?? "timeout" });
     tx.set(db.doc(`riderWallets/${v.riderUid}`), { pendingNgwee: FieldValue.increment(-share), activeCount: FieldValue.increment(-1) }, { merge: true });
-    tx.set(codeRef(kind, id), { state: "expired" }, { merge: true });
+    tx.set(codeRef(kind, id), { state: "expired", enc: FieldValue.delete() }, { merge: true });
     timeline(tx, kind, id, "DELIVERY_FAILED", { reason });
     return { v, senderMsisdn: kind === "parcel" ? d.senderMsisdn : null };
   });
