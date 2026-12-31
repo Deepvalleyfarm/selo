@@ -24,17 +24,17 @@ async function main(token, get = fetch) {
   let failed = false;
   const api = async (url) => {
     const r = await get(url, { method: "GET", headers: { authorization: `Bearer ${token}` } });
-    if (!r.ok) throw new Error(`HTTP ${r.status} from ${new URL(url).host}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status} from ${new URL(url).host}: ${(await r.json().catch(() => null))?.error?.message ?? "no reason given"}`);
     return r.json();
   };
   const all = async (url, field) => { const out = []; let page = "";
-    do { const r = await api(`${url}${url.includes("?") ? "&" : "?"}pageSize=300${page && `&pageToken=${encodeURIComponent(page)}`}`); out.push(...(r[field] ?? [])); if (r.unreachable?.length) throw new Error("some regions could not be read"); page = r.nextPageToken ?? ""; } while (page);
+    do { const r = await api(page ? `${url}${url.includes("?") ? "&" : "?"}pageToken=${encodeURIComponent(page)}` : url); out.push(...(r[field] ?? [])); if (r.unreachable?.length) throw new Error("some regions could not be read"); page = r.nextPageToken ?? ""; } while (page);
     return out; };
   const show = (title, rows) => { console.log(`\n${title}: ${rows.length}`); for (const r of rows) console.log(`  ${r}`); };
   const section = async (name, f) => { console.log(`\n=== ${name} ===`); try { await f(); } catch (e) { failed = true; console.log(`COULD NOT CHECK: ${e.message}`); } };
 
   await section("Functions", async () => {
-    const live = await all(`https://cloudfunctions.googleapis.com/v2/projects/${PROJECT}/locations/-/functions`, "functions");
+    const live = await all(`https://cloudfunctions.googleapis.com/v2/projects/${PROJECT}/locations/-/functions?pageSize=300`, "functions");
     const mine = live.filter((f) => f.labels?.["firebase-functions-codebase"] === CODEBASE).map((f) => { const p = f.name.split("/"); return { id: `${p[3]}/${p[5]}`, at: f.updateTime ?? "", state: f.state }; });
     let region = "";
     const want = new Set(read("docs/SMSALA_DEPLOY_LIST.md").split("\n").flatMap((l) => { const h = /^## (\S+)/.exec(l); if (h) region = h[1]; return l.startsWith("- ") ? [`${region}/${l.slice(2).trim()}`] : []; }));
