@@ -12,7 +12,7 @@ const when = (ms?: number | null) => (ms ? new Date(ms).toLocaleString("en-GB", 
 const NET: Record<string, string> = { airtel: "Airtel", mtn: "MTN", zamtel: "Zamtel" };
 const SOURCE: Record<string, string> = { paper_form: "Paper form", online_form: "Online form", in_person: "In person", phone_call: "Phone call", sms_or_whatsapp: "SMS or WhatsApp", event: "Event sign-up", web_page: "Web page (selonachipa.com/sms)" };
 const PROVINCES = ["Central", "Copperbelt", "Eastern", "Luapula", "Lusaka", "Muchinga", "Northern", "North-Western", "Southern", "Western"];
-const who = (a: any) => a.mode === "one" ? `One customer, number ending ${String(a.msisdn ?? "").slice(-3)}` : [a.role === "SELLER" ? "Sellers" : a.role === "BUYER" ? "Customers" : "Customers and sellers", a.province ? `in ${a.province}` : "", a.network ? `on ${NET[a.network]}` : ""].filter(Boolean).join(" ");
+const who = (a: any) => a.mode === "one" ? `One customer, number ending ${String(a.msisdn ?? "").slice(-3)}` : [a.role === "SELLER" ? "Sellers" : a.role === "BUYER" ? "Customers" : "Everyone who agreed", a.province ? `in ${a.province}` : "", a.network ? `on ${NET[a.network]}` : ""].filter(Boolean).join(" ");
 const BLANK = { id: undefined as string | undefined, name: "", text: "", audience: { mode: "group", msisdn: "", province: "", network: "", role: "" } as any };
 
 export default function PromoSms() {
@@ -38,11 +38,11 @@ export default function PromoSms() {
   };
   const control = async (id: string, action: string) => { if (action === "cancel" && !confirm("Cancel this campaign? It can't be started again.")) return; if (await run("admin_sms_control", { id, action }, action === "pause" ? "Paused. A batch already on its way will still finish." : action === "resume" ? "Resumed." : "Cancelled.")) load(); };
 
-  return <Page title="Promotional SMS" sub="Only customers whose consent is recorded · every message ends with an opt-out link">
+  return <Page title="Promotional SMS" sub="Only people whose consent is recorded · every message ends with an opt-out link">
     <Msg />
     <div className="kpis">{[["Consent records", d.consentRecords], ["Opted out", d.optOuts], ["Sent today", `${d.sentToday} of ${d.settings.dailyLimit}`]].map(([l, v]) => <div className="kpi" key={l as string}><span>{l}</span><b>{v}</b></div>)}</div>
     <p className="mute">Gateways now: {d.gateway}. A campaign keeps the gateways it starts with.</p>
-    {!d.consentRecords && <div className="banner">No customer has agreed to promotional SMS yet, so there is nobody to send to. Record consent below first.</div>}
+    {!d.consentRecords && <div className="banner">Nobody has agreed to promotional SMS yet, so there is nobody to send to. Record consent below first.</div>}
 
     <Panel title={form.id ? "Edit draft" : "New message"} right={form.id && <button className="link" onClick={() => { setForm(BLANK); setCheck(null); }}>Start a new one</button>}>
       <div className="row"><label>Campaign name<input value={form.name} onChange={(e) => change({ name: e.target.value })} placeholder="Weekend groceries" /></label>
@@ -50,16 +50,17 @@ export default function PromoSms() {
         {form.audience.mode === "one" ? <label>Phone number<input value={form.audience.msisdn} onChange={(e) => aud({ msisdn: e.target.value })} placeholder="0977 123 456" /></label> : <>
           <label>Province<select value={form.audience.province ?? ""} onChange={(e) => aud({ province: e.target.value })}><option value="">All</option>{PROVINCES.map((p) => <option key={p}>{p}</option>)}</select></label>
           <label>Network<select value={form.audience.network ?? ""} onChange={(e) => aud({ network: e.target.value })}><option value="">All</option>{Object.entries(NET).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-          <label>Role<select value={form.audience.role ?? ""} onChange={(e) => aud({ role: e.target.value })}><option value="">Customers and sellers</option><option value="BUYER">Customers</option><option value="SELLER">Sellers</option></select></label></>}</div>
+          <label>Role<select value={form.audience.role ?? ""} onChange={(e) => aud({ role: e.target.value })}><option value="">Everyone</option><option value="BUYER">Customers</option><option value="SELLER">Sellers</option></select></label></>}</div>
+      {form.audience.mode === "group" && <p className="mute">{form.audience.province || form.audience.role ? "This group leaves out people without an account, because their province and role aren't known." : "This group includes people who agreed but have no account. Choosing a province or role leaves them out."}</p>}
       <label>Message<textarea rows={4} style={{ width: "100%" }} value={form.text} onChange={(e) => change({ text: e.target.value })} placeholder="SeloNaChipa: …" /></label>
       <p className="mute">The opt-out link is added to the end and counts towards the length. Emoji can't be sent. If the message doesn't name SeloNaChipa, "SeloNaChipa: " is added to the start, because the sender shows as Selo or Mabala.</p>
       <button className="btn sm" disabled={busy || form.name.trim().length < 3 || form.text.trim().length < 5} onClick={review}>Save draft and check</button>
 
       {check && <>
         <h4>Who gets it</h4>
-        <p><b>{check.recipients}</b> customer{check.recipients === 1 ? "" : "s"} · {check.parts} SMS part{check.parts === 1 ? "" : "s"} each ({check.length} characters) · {check.totalParts} parts in total · estimated cost <b>{check.costNgwee == null ? "not available (set the cost per part below)" : K(check.costNgwee)}</b> · {check.gateway}{check.days > 1 ? ` · about ${check.days} days at the daily limit` : ""}</p>
+        <p><b>{check.recipients}</b> {check.recipients === 1 ? "person" : "people"}: {check.withAccount} with an account, {check.withoutAccount} without · {check.parts} SMS part{check.parts === 1 ? "" : "s"} each ({check.length} characters) · {check.totalParts} parts in total · estimated cost <b>{check.costNgwee == null ? "not available (set the cost per part below)" : K(check.costNgwee)}</b> · {check.gateway}{check.days > 1 ? ` · about ${check.days} days at the daily limit` : ""}</p>
         <p>They will read: "{check.text}" and then the opt-out link.</p>
-        <p className="mute">Left out: {check.leftOut.optedOut} opted out, {check.leftOut.noConsent} without recorded consent, {check.leftOut.notCustomer} not an active customer in this group.</p>
+        <p className="mute">Left out: {check.leftOut.optedOut} opted out, {check.leftOut.noConsent} without recorded consent, {check.leftOut.blocked} suspended or closed accounts, {check.leftOut.otherGroup} outside this group, {check.leftOut.noAccount} without an account (their province and role aren't known).</p>
         <h4>Test it on your phone</h4>
         <div className="row"><label>Your number<input value={me} onChange={(e) => setMe(e.target.value)} placeholder="0977 123 456" /></label>
           <button className="btn sm out" disabled={busy || !me} onClick={async () => { await run("admin_sms_test", { id: form.id, msisdn: me }, "Test finished. The result is shown here."); load(); }}>Send test to myself</button>
@@ -132,7 +133,7 @@ function Consents() {
       {d.days.length > 0 && <><h4>Last 30 days</h4>
         <Table<any> rows={d.days.map((x: any) => ({ ...x, id: `${x.day}|${x.source}` }))} cols={[{ h: "Date", r: (x) => x.day }, { h: "How", r: (x) => SOURCE[x.source] ?? x.source }, { h: "Agreed", r: (x) => x.agreed }, { h: "Stopped since", r: (x) => x.stopped }]} />
         {d.partial && <p className="mute">Only the latest 5,000 people are counted by date.</p>}</>}
-      <p className="mute">Campaigns reach only people who agreed and have an active account. People without an account can agree on the web page, but they are left out until they sign up. Someone who turned promotions off in the app is also left out.</p>
+      <p className="mute">Campaigns reach everyone who agreed, with or without an account. Someone who turned promotions off in the app, or whose account is suspended or closed, is left out.</p>
       <h4>Find one number</h4>
       <div className="row"><label>Phone number<input value={num} onChange={(e) => { setNum(e.target.value); setHit(null); }} placeholder="0977 123 456" /></label><button className="btn sm out" disabled={busy || !num} onClick={find}>Find</button></div>
       {hit && <div><p><b>{hit.agreed ? "Has agreed to promotional SMS" : "Hasn't agreed to promotional SMS"}</b></p>

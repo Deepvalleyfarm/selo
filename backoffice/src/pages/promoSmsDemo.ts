@@ -15,8 +15,8 @@ export const promoSmsDemoFns: Record<string, (d: any) => unknown> = {
   admin_sms_consentRemove: () => ({ ok: true }),
   admin_sms_consentPage: (d) => { const { reason, ...x } = d; void reason; page = x; return { ok: true }; },
   admin_sms_optOut: () => ({ ok: true }),
-  admin_sms_preview: (d) => { const recipients = d.audience?.mode === "one" ? 1 : 420, length = String(d.text ?? "").length + 36, parts = length <= 160 ? 1 : Math.ceil(length / 153);
-    return { recipients, leftOut: { noConsent: 0, optedOut: 12, notCustomer: 3 }, length, parts, totalParts: recipients * parts, costNgwee: settings.costPerPartNgwee == null ? null : recipients * parts * settings.costPerPartNgwee, confirm: `SEND ${recipients}`, text: d.text, gateway: "Airtel → Beem, MTN → SMSala, Zamtel → SMSala", days: 1 }; },
+  admin_sms_preview: (d) => { const filtered = !!(d.audience?.province || d.audience?.role), recipients = d.audience?.mode === "one" ? 1 : 420, outside = filtered || recipients === 1 ? 0 : 38, length = String(d.text ?? "").length + 36, parts = length <= 160 ? 1 : Math.ceil(length / 153);
+    return { recipients, withAccount: recipients - outside, withoutAccount: outside, leftOut: { noConsent: 0, optedOut: 12, blocked: 1, otherGroup: 2, noAccount: filtered ? 38 : 0 }, length, parts, totalParts: recipients * parts, costNgwee: settings.costPerPartNgwee == null ? null : recipients * parts * settings.costPerPartNgwee, confirm: `SEND ${recipients}`, text: d.text, gateway: "Airtel → Beem, MTN → SMSala, Zamtel → SMSala", days: 1 }; },
   admin_sms_save: (d) => { const id = d.id ?? `demo${Date.now()}`, old = campaigns.find((c) => c.id === id);
     const c = { id, name: d.name, text: d.text, parts: 1, length: String(d.text).length + 36, audience: d.audience, status: "draft", gateway: null, counts: { recipients: 0, accepted: 0, refused: 0, unconfirmed: 0, skipped: 0 }, note: null, test: null, createdAtMs: Date.now(), createdBy: "demo", startedAtMs: null, doneAtMs: null };
     if (old) Object.assign(old, c); else campaigns.unshift(c); return { id }; },

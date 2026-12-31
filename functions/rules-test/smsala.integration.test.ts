@@ -250,7 +250,7 @@ describe("promotional SMS", () => {
   it("needs a test of this exact message and the typed count", async () => {
     const c = await draft(); expect(await err(promo("admin_sms_start", { id: c, confirm: "SEND 12" }))).toMatch(/test/);
     await promo("admin_sms_test", { id: c, msisdn: "0977001001" }); expect(sends.at(-1)).toMatchObject({ messageType: "1", messageText: expect.stringMatching(/^SeloNaChipa: Free delivery this weekend\nStop: selonachipa\.com\/o\/\w{11}$/) });
-    expect(await err(promo("admin_sms_start", { id: c, confirm: "SEND 11" }))).toMatch(/12 customers/);
+    expect(await err(promo("admin_sms_start", { id: c, confirm: "SEND 11" }))).toMatch(/12 people/);
     await draft({ id: c, text: "Changed wording here" }); expect(await err(promo("admin_sms_start", { id: c, confirm: "SEND 12" }))).toMatch(/test/);
     await promo("admin_sms_control", { id: c, action: "cancel" });
   });
@@ -294,6 +294,55 @@ describe("promotional SMS", () => {
     await route("env"); await run();
     expect(other).toHaveLength(3); expect(sends.map((x) => x.destinationAddress).some((n) => air.includes(n))).toBe(false); expect(sends).toHaveLength(11);
     expect(await get(c)).toMatchObject({ status: "done", counts: { recipients: 14, accepted: 14 } }); expect(await C.campaignDelivery(c)).toMatchObject({ reported: 11 }); await route(id);
+  });
+  describe("people without an account", () => {
+    const Z = Array.from({ length: 8 }, (_, i) => `26095770${String(1000 + i)}`), aud = { mode: "group", network: "zamtel" }, user = (k: string, n: string, o = {}) => db.doc(`users/z-${T}-${k}`).set({ msisdn: `+${n}`, role: "BUYER", province: "Lusaka", accountStatus: "ACTIVE", ...o });
+    const look = (o = {}) => promo("admin_sms_preview", { text: "Free delivery this weekend", audience: { ...aud, ...o } });
+    const got = () => sends.map((s) => s.destinationAddress).sort();
+    beforeAll(async () => {
+      clock += 14 * 86_400_000; await limits(); await consent(Z.slice(0, 7)); // Z[7] never agreed
+      await user("a", Z[1]); await user("a2", Z[1], { role: "SELLER", province: "Southern" }); // two accounts, one number
+      await user("s", Z[2], { accountStatus: "SUSPENDED" }); await user("s2", Z[2]); // a suspended account beside an active one
+      await user("o", Z[3], { role: "SELLER" }); await user("o2", Z[3]); await db.doc(`growthProfiles/z-${T}-o`).set({ promoOptOut: true }); // turned promotions off in the app
+      await db.doc(`msisdnIndex/+${Z[4]}`).set({ uid: `gone-${T}` }); // registered, but the account is gone
+      await user("p", Z[5], { role: "SELLER", accountStatus: "PENDING_KYC" }); // waiting for approval isn't blocked
+      await user("n", Z[7]);
+    });
+    it("only consent lets a number in; suspended, closed and opted-out accounts stay out; the split is shown", async () => {
+      expect(await look()).toMatchObject({ recipients: 4, withAccount: 2, withoutAccount: 2, confirm: "SEND 4", leftOut: { optedOut: 1, blocked: 2, otherGroup: 0, noAccount: 0 } }); // Z0, Z1, Z5, Z6
+      expect(await look({ province: "Lusaka" })).toMatchObject({ recipients: 2, withoutAccount: 0, leftOut: { optedOut: 1, blocked: 2, noAccount: 2 } });
+      expect(await look({ role: "SELLER", province: "Southern" })).toMatchObject({ recipients: 1, leftOut: { otherGroup: 1, noAccount: 2, optedOut: 1 } });
+      expect(await look({ mode: "one", msisdn: Z[0] })).toMatchObject({ recipients: 1, withoutAccount: 1 });
+      expect(await look({ mode: "one", msisdn: Z[7] })).toMatchObject({ recipients: 0, leftOut: { noConsent: 1 } });
+    });
+    it("each number gets it once, with the Stop link, through its network's gateway, inside the hours and limits", async () => {
+      const c = await start({ audience: aud }), at = clock; clock = Date.parse("2027-01-04T21:00:00+02:00"); await run(); expect(sends).toEqual([]); clock = at;
+      await run(); await run(); expect(got()).toEqual([Z[0], Z[1], Z[5], Z[6]].sort()); expect(sends.every((s) => /\nStop: selonachipa\.com\/o\/\w{11}$/.test(s.messageText) && s.sourceAddress === "Selo")).toBe(true);
+      expect(await get(c)).toMatchObject({ status: "done", counts: { recipients: 4, accepted: 4 } }); expect((await db.doc(`smsCampaigns/${c}/recipients/${Z[0]}`).get()).get("uid")).toBeNull();
+      const d = await start({ audience: aud }); mode = "drop"; await run(); const once = got(); mode = "ok"; await run(); expect(got()).toEqual(once); expect((await get(d)).counts).toMatchObject({ unconfirmed: 4, accepted: 0 }); // never sent again
+      const e = await start({ audience: aud }); await run(); expect(sends).toEqual([]); expect((await get(e)).counts.skipped).toBe(4); // two each this week already
+      clock += 14 * 86_400_000; await limits({ dailyLimit: 3 }); await start({ audience: aud }); await run(); expect(sends).toHaveLength(3); clock += 86_400_000; await run(); expect(sends).toHaveLength(4); await limits();
+    });
+    it("everything is checked again just before sending: Stop, sign-up, suspension and closing", async () => {
+      clock += 14 * 86_400_000; const c = await start({ audience: aud });
+      expect((await http("POST", `/o/${await K.tokenFor(Z[0])}`)).status).toBe(200); // no account, pressed Stop
+      await db.doc(`users/z-${T}-a`).update({ accountStatus: "SUSPENDED" }); // blocked after the start
+      await user("new", Z[6], { accountStatus: "SUSPENDED" }); // had no account at the start
+      await run(); expect(got()).toEqual([Z[5]]); expect((await get(c)).counts).toMatchObject({ recipients: 4, accepted: 1, skipped: 3 });
+      expect((await db.doc(`smsCampaigns/${c}/recipients/${Z[6]}`).get()).get("reason")).toBe("account suspended or closed");
+    });
+    it("signing up later keeps the consent, once, and agrees to nothing else", async () => {
+      const n = "260957702001"; clock += 14 * 86_400_000; await consent([n]); const before = await db.doc(`smsMarketing/${n}`).get(), one = { mode: "one", msisdn: n };
+      expect(await look(one)).toMatchObject({ recipients: 1, withoutAccount: 1 }); const c = await start({ audience: one }); // signs up while the campaign is waiting
+      await db.doc(`msisdnIndex/+${n}`).set({ uid: `z-${T}-late` }); await user("late", n); const acct = (await db.doc(`users/z-${T}-late`).get()).data();
+      await run(); await run(); expect(got()).toEqual([n]); expect((await get(c)).counts.accepted).toBe(1);
+      expect(await look(one)).toMatchObject({ recipients: 1, withAccount: 1, withoutAccount: 0 }); expect((await db.doc(`smsMarketing/${n}`).get()).get("consent")).toEqual(before.get("consent"));
+      expect((await db.doc(`users/z-${T}-late`).get()).data()).toEqual(acct); expect((await db.doc(`growthProfiles/z-${T}-late`).get()).exists).toBe(false);
+    });
+    it("a name placeholder is refused, because nothing fills it in", async () => {
+      for (const t of ["Hello {name}, free delivery", "Hello [First name], free delivery", "Hello <customer_name>, free delivery"]) expect(await err(promo("admin_sms_preview", { text: t, audience: aud }))).toMatch(/person's name/);
+      expect((await promo("admin_sms_preview", { text: "Name your price this weekend", audience: aud })).text).toBe("SeloNaChipa: Name your price this weekend");
+    });
   });
   it("an opt-out by phone number is recorded", async () => { await promo("admin_sms_optOut", { msisdn: "0967009999", reason: "Asked support" }); expect(await K.optedOut("+260967009999")).toBe(true); });
 });

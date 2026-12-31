@@ -119,8 +119,8 @@ export const FNS: Record<string, (d: any, a: Admin) => Promise<unknown>> = {
   },
   async admin_sms_preview(d) {
     const m = promoMessage(d.text), [{ people, leftOut }, s, g] = await Promise.all([findAudience(cleanAudience(d.audience)), promoSettings(), smsRoutingMap("promotional")]);
-    const totalParts = people.length * m.parts;
-    return { recipients: people.length, leftOut, length: m.length, parts: m.parts, totalParts, costNgwee: s.costPerPartNgwee === null ? null : Math.round(totalParts * s.costPerPartNgwee), confirm: confirmText(people.length),
+    const totalParts = people.length * m.parts, withAccount = people.filter((p) => p.uid).length;
+    return { recipients: people.length, withAccount, withoutAccount: people.length - withAccount, leftOut, length: m.length, parts: m.parts, totalParts, costNgwee: s.costPerPartNgwee === null ? null : Math.round(totalParts * s.costPerPartNgwee), confirm: confirmText(people.length),
       text: m.text, gateway: await routingText(g), days: s.dailyLimit ? Math.ceil(people.length / s.dailyLimit) : null };
   },
   async admin_sms_save(d, a) {

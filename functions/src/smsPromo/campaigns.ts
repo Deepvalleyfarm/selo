@@ -51,6 +51,8 @@ export function promoMessage(raw: unknown): { text: string; length: number; part
   if (own.length < 5) throw new HttpsError("invalid-argument", "Write the message.");
   // The sender name differs by gateway ("Selo" or "Mabala"), so the text always says who it is from.
   const text = /selo\s?na\s?chipa/i.test(own) ? own : `SeloNaChipa: ${own}`;
+  // Messages aren't personalised, and many recipients have no account and so no name: this would be sent as typed.
+  if (/[{[<]\s*(?:first|last|full|customer)?[\s_-]*name\s*[}\]>]/i.test(text)) throw new HttpsError("invalid-argument", "Messages can't include each person's name. Write it without one, for example \"Hello from SeloNaChipa\".");
   const odd = nonGsm(text);
   if (odd.length) throw new HttpsError("invalid-argument", `SMS can't carry these characters yet: ${odd.slice(0, 8).join(" ")}. Remove emoji and special letters.`);
   const full = text + optOutText("x".repeat(11)), length = gsmLength(full);
@@ -70,30 +72,55 @@ export function cleanAudience(a: any): Audience {
   if (a.role && !["BUYER", "SELLER"].includes(a.role)) throw new HttpsError("invalid-argument", "Choose customers or sellers.");
   return { mode: "group", province: a.province ? String(a.province).trim().slice(0, 60) : null, network: a.network || null, role: a.role || null };
 }
-export interface Person { msisdn: string; uid: string }
+export interface Person { msisdn: string; /** null = no account */ uid: string | null }
+export interface LeftOut { noConsent: number; optedOut: number; blocked: number; otherGroup: number; noAccount: number }
 const words = (v: unknown) => String(v ?? "").toLowerCase().replace(/\bprovince\b/g, "").replace(/[^a-z]/g, "");
 
-/** Customers in the group with recorded consent and no opt-out. Starts from the consent records, so nobody else is ever listed. */
-export async function findAudience(a: Audience): Promise<{ people: Person[]; leftOut: { noConsent: number; optedOut: number; notCustomer: number } }> {
-  const people: Person[] = [], leftOut = { noConsent: 0, optedOut: 0, notCustomer: 0 };
+type Account = { uid: string; role?: string; province?: string };
+interface Standing { state: "none" | "blocked" | "optedOut" | "account"; accounts: Account[] }
+/**
+ * What the accounts on each number mean for promotional SMS. A number can have several accounts, and the strictest one decides:
+ *   blocked   any of them is suspended (or anything else than active or waiting for approval), or the number is registered but
+ *             its account is gone: a closed account never counts as "no account"
+ *   optedOut  promotions are turned off in the app
+ *   none      the number was never registered
+ */
+export async function standings(numbers: string[]): Promise<Map<string, Standing>> {
+  const chunks = Array.from({ length: Math.ceil(numbers.length / 30) }, (_, i) => numbers.slice(i * 30, i * 30 + 30));
+  const [found, index] = await Promise.all([
+    Promise.all(chunks.map((c) => db.collection("users").where("msisdn", "in", c.map((n) => `+${n}`)).select("msisdn", "province", "role", "accountStatus").get())),
+    numbers.length ? db.getAll(...numbers.map((n) => db.doc(`msisdnIndex/+${n}`))) : []]);
+  const users = found.flatMap((s) => s.docs), registered = new Set(index.filter((d) => d.exists).map((d) => d.id.slice(1)));
+  const profiles = users.length ? await db.getAll(...users.map((u) => db.doc(`growthProfiles/${u.id}`))) : [];
+  const out = new Map<string, Standing>(numbers.map((n) => [n, { state: registered.has(n) ? "blocked" : "none", accounts: [] }]));
+  const seen = new Set<string>();
+  users.forEach((u, i) => {
+    const n = String(u.get("msisdn")).slice(1), status = u.get("accountStatus") ?? "ACTIVE", was = seen.has(n) ? out.get(n)! : null; seen.add(n);
+    if (was?.state === "blocked" || !(status === "ACTIVE" || String(status).startsWith("PENDING_"))) out.set(n, { state: "blocked", accounts: [] });
+    else if (was?.state === "optedOut" || profiles[i].get("promoOptOut") === true) out.set(n, { state: "optedOut", accounts: [] });
+    else out.set(n, { state: "account", accounts: [...(was?.accounts ?? []), { uid: u.id, role: u.get("role"), province: u.get("province") }] });
+  });
+  return out;
+}
+
+/** Everyone in the group with recorded consent and no opt-out, with or without an account. Starts from the consent records, so nobody else is ever listed. */
+export async function findAudience(a: Audience): Promise<{ people: Person[]; leftOut: LeftOut }> {
+  const people: Person[] = [], leftOut: LeftOut = { noConsent: 0, optedOut: 0, blocked: 0, otherGroup: 0, noAccount: 0 };
   const take = async (rows: { msisdn: string; m: Marketing | undefined }[]) => {
     const ok = rows.filter(({ msisdn, m }) => {
       if (a.network && networkOf(msisdn) !== a.network) return false;
       if (hasConsent(m)) return true;
       leftOut[m?.optedOutAtMs ? "optedOut" : "noConsent"]++; return false;
     }).map((r) => r.msisdn);
-    const chunks = Array.from({ length: Math.ceil(ok.length / 30) }, (_, i) => ok.slice(i * 30, i * 30 + 30));
-    const users = (await Promise.all(chunks.map((c) => db.collection("users").where("msisdn", "in", c.map((n) => `+${n}`)).select("msisdn", "province", "role", "accountStatus").get()))).flatMap((s) => s.docs);
-    const profiles = users.length ? await db.getAll(...users.map((u) => db.doc(`growthProfiles/${u.id}`))) : [];
-    const by = new Map<string, Person | "optedOut">();
-    users.forEach((u, i) => {
-      if (u.get("accountStatus") && u.get("accountStatus") !== "ACTIVE") return;
-      if (a.role && u.get("role") !== a.role) return;
-      if (a.province && words(u.get("province")) !== words(a.province)) return;
-      const n = String(u.get("msisdn")).slice(1);
-      if (profiles[i].get("promoOptOut") === true) by.set(n, "optedOut"); else if (!by.has(n)) by.set(n, { msisdn: n, uid: u.id });
-    });
-    for (const n of ok) { const p = by.get(n); if (!p) leftOut.notCustomer++; else if (p === "optedOut") leftOut.optedOut++; else people.push(p); }
+    const by = await standings(ok);
+    for (const n of ok) {
+      const s = by.get(n)!;
+      if (s.state === "blocked" || s.state === "optedOut") { leftOut[s.state]++; continue; }
+      // Province and role are known only from an account.
+      if (s.state === "none") { if (a.role || a.province) leftOut.noAccount++; else people.push({ msisdn: n, uid: null }); continue; }
+      const match = s.accounts.find((x) => (!a.role || x.role === a.role) && (!a.province || words(x.province) === words(a.province)));
+      if (match) people.push({ msisdn: n, uid: match.uid }); else leftOut.otherGroup++;
+    }
   };
   if (a.mode === "one") { await take([{ msisdn: a.msisdn!, m: (await marketingRef(a.msisdn!).get()).data() as Marketing | undefined }]); return { people, leftOut }; }
   let last: FirebaseFirestore.QueryDocumentSnapshot | null = null;
@@ -102,7 +129,7 @@ export async function findAudience(a: Audience): Promise<{ people: Person[]; lef
     if (last) q = q.startAfter(last);
     const s = await q.get();
     await take(s.docs.map((d) => ({ msisdn: d.id, m: d.data() as Marketing })));
-    if (people.length > MAX_RECIPIENTS) throw new HttpsError("failed-precondition", `This group has more than ${MAX_RECIPIENTS} customers. Choose a smaller group.`);
+    if (people.length > MAX_RECIPIENTS) throw new HttpsError("failed-precondition", `This group has more than ${MAX_RECIPIENTS} people. Choose a smaller group.`);
     if (s.size < 600) return { people, leftOut };
     last = s.docs[s.size - 1];
   }
@@ -164,7 +191,7 @@ export async function startCampaign(id: string, typed: unknown, by: string): Pro
   if (!c.test?.ok || c.test.hash !== hashOf(c.text, routing) || Date.now() - c.test.atMs > DAY) throw new HttpsError("failed-precondition", "Send yourself a test of this exact message with the current gateways first (within 24 hours).");
   const { people } = await findAudience(c.audience);
   if (!people.length) throw new HttpsError("failed-precondition", "Nobody in this group has agreed to promotional SMS.");
-  if (String(typed ?? "").trim().toUpperCase() !== confirmText(people.length)) throw new HttpsError("failed-precondition", `This will go to ${people.length} customer${people.length === 1 ? "" : "s"}. Type ${confirmText(people.length)} to confirm.`);
+  if (String(typed ?? "").trim().toUpperCase() !== confirmText(people.length)) throw new HttpsError("failed-precondition", `This will go to ${people.length} ${people.length === 1 ? "person" : "people"}. Type ${confirmText(people.length)} to confirm.`);
   const run = Date.now(), gateway = await routingText(routing);
   await db.runTransaction(async (tx) => {
     const x = (await tx.get(ref)).data()!;
@@ -203,22 +230,23 @@ export async function controlCampaign(id: string, action: "pause" | "resume" | "
 type Claim = { msisdn: string; ref: string; token: string };
 type Claimed = { stop?: "status" | "daily" | "empty"; claims: Claim[] };
 
-/** Claims the next few people. Everything that can change is read again here, in one transaction, just before the send. */
+/** Claims the next few people. Everything that can change is read again here, just before the send: accounts first, then consent, opt-out and limits in the transaction. */
 async function claim(cref: FirebaseFirestore.DocumentReference, gateway: string, size: number, s: PromoSettings, now: number): Promise<Claimed> {
   const next = (await cref.collection("recipients").where("state", "==", "pending").where("gateway", "==", gateway).limit(size).get()).docs;
   if (!next.length) return { stop: "empty", claims: [] };
   const tokens = new Map<string, string>();
   for (const d of next) tokens.set(d.id, await tokenFor(d.id));
+  const standing = await standings(next.map((d) => d.id));
   return db.runTransaction(async (tx) => {
-    const [c, day, ...rest] = await tx.getAll(cref, dayRef(now), ...next.map((d) => d.ref), ...next.map((d) => marketingRef(d.id)), ...next.map((d) => db.doc(`growthProfiles/${d.get("uid")}`)));
+    const [c, day, ...rest] = await tx.getAll(cref, dayRef(now), ...next.map((d) => d.ref), ...next.map((d) => marketingRef(d.id)));
     if (c.get("status") !== "running") return { stop: "status", claims: [] };
     let left = s.dailyLimit - Number(day.get("sent") ?? 0), skipped = 0;
     const claims: Claim[] = [];
     for (let i = 0; i < next.length; i++) {
-      const r = rest[i], m = rest[next.length + i].data() as Marketing | undefined, profile = rest[2 * next.length + i];
+      const r = rest[i], m = rest[next.length + i].data() as Marketing | undefined, account = standing.get(r.id)!.state;
       if (r.get("state") !== "pending") continue;
       const recent = (m?.recentSends ?? []).filter((t) => t > now - WEEK);
-      const why = !hasConsent(m) || profile.get("promoOptOut") === true ? "no consent or opted out" : recent.length >= s.weeklyPerCustomer ? "weekly limit reached" : null;
+      const why = !hasConsent(m) || account === "optedOut" ? "no consent or opted out" : account === "blocked" ? "account suspended or closed" : recent.length >= s.weeklyPerCustomer ? "weekly limit reached" : null;
       if (why) { tx.update(r.ref, { state: "skipped", reason: why, atMs: now }); skipped++; continue; }
       if (left <= 0) continue;
       left--;

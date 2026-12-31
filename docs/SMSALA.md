@@ -76,6 +76,14 @@ Back office → Content → **Promotional SMS** (Super Admin only). Write → ch
 
 - **Consent:** only numbers with a recorded consent (date, source, where the proof is). No existing customer has one. "Deals and promotions"
   notifications, "Let sellers contact me" and accepting the terms are **not** SMS marketing consent and are never used.
+- **Who gets it:** everyone with a valid recorded consent, with or without an account. Each number gets a campaign once, however many accounts it has. The check page shows how many have an account and how
+  many don't. Choosing a province or role leaves out people without an account, because those details aren't known for them.
+- **Accounts that stay out:** if any account on the number is suspended, or promotions are turned off in the app, the number gets nothing. This is checked again just before each send. An account waiting for
+  approval isn't blocked. A number that is still registered but whose account is gone counts as closed, not as "no account".
+- **Deleting an account:** nothing in this repository deletes accounts. Whoever deletes one must also press **Remove consent** for the number, because if the number's registration is deleted too, nothing
+  shows that there ever was an account. The person can agree again later.
+- **Signing up later:** consent belongs to the number, so it carries over by itself. It isn't treated as agreeing to anything else.
+- **Names:** messages aren't personalised, so everyone gets the same text. A placeholder such as `{name}` is refused.
 - **Opt-out:** every message ends with `Stop: selonachipa.com/o/…`. The page has one button and works at once. It is checked again just before each
   send. Codes and order updates are unaffected.
 - **Limits (adjustable):** 08:00–20:00 Zambian time, 1,000 a day, 2 per customer per week. Cost per part is blank until you enter it.
@@ -153,7 +161,7 @@ Don't ask for consent by SMS, and don't count people who switched on "Deals and 
 - Agreeing again after opting out works. The Stop link always wins if it comes later. Turning promotions off in the app also still wins.
 - Limits (Promotional SMS → Web page): 3 codes per number a day and 6 in 30 days, 30 per internet address a day (and 10 in 10 minutes), 500 a day in total. Many phones can share one mobile
   network address, so raise the address limit (up to 50) if people are refused. That limit is only a first barrier, because an address can be faked. The number and daily limits can't be avoided this way.
-- Campaigns still go only to people with an active account. Someone who agrees without one is left out until they sign up.
+- Campaigns reach everyone who agreed, with or without an account (see Promotional SMS).
 - Back office: people who agreed by source and date, find a number, remove its consent. Super Admin only and audited.
 
 **Privacy policy sentence (draft for approval, not published)**, for section 15, Marketing:
