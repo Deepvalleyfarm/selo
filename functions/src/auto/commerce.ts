@@ -24,7 +24,9 @@ import { audit, notify, requireUser } from "../util";
 import {
   RELEASE_HELP, SERVICE_LABEL, buildQuote, canMove, countryCfg, isTrivialCode6, nextInstallment, nextPayment, planPayments, releaseProblems, settlement, splitInstallments, statusHelp, titleOf, txnLimit,
   vehicleStatusFor, type CountryAuto, type OrderStatus, type QuoteLine, type Service, DISPUTE_REASONS, DISPUTE_LABEL,
+  type SaleTerms,
 } from "./core";
+import { dealerServiceRates, legacySaleTerms } from "./commission";
 import { A, autoConfig, currencyFor, idOf, money, newOrderId, shortName, text, timeline } from "./store";
 import { availableAgainAlert, orderSummary } from "./market";
 import { sellerCutInTx, sellerFeeMode, type FeeMode } from "../payouts/withdrawalFees";
@@ -106,11 +108,12 @@ export const auto_quote = onCall(async (req) => {
   const v = (await A.vehicle(vehicleId).get()).data();
   if (!v || v.status !== "AVAILABLE") throw new HttpsError("failed-precondition", v?.status === "RESERVED" ? "Another buyer is paying for this car right now. Save it and we'll tell you if it becomes available." : "This car isn't available.");
   if (v.dealerUid === uid) throw new HttpsError("failed-precondition", "You can't buy your own car.");
-  const c = await cfgFor(v.countryCode);
+  const c = countryCfg(await autoConfig(true), v.countryCode);
   if (!c.enabled) throw new HttpsError("failed-precondition", "Car sales aren't open in this country yet.");
   const thread = (await A.thread(`${vehicleId}_${uid}`).get()).data();
   const negotiated = thread?.accepted && thread.accepted.lockedUntilMs > now() ? thread.accepted : null;
   const price = negotiated ? negotiated.amountMinor : v.priceMinor;
+  const terms: SaleTerms = negotiated ? negotiated.fees ?? await legacySaleTerms(v.countryCode) : c;
   const q = buildQuote({ label: titleOf(v.specs), priceMinor: price }, (v.services ?? []) as Service[], selected);
   const limit = txnLimit(c, msisdn ? network(msisdn) : null);
   const plan = planPayments(q.totalMinor, limit);
@@ -119,7 +122,8 @@ export const auto_quote = onCall(async (req) => {
   const lockedUntilMs = negotiated ? negotiated.lockedUntilMs : now() + c.quoteLockHours * 3_600_000;
   await ref.set({ vehicleId, buyerUid: uid, dealerUid: v.dealerUid, lines: q.lines, vehicleMinor: q.vehicleMinor, servicesMinor: q.servicesMinor, totalMinor: q.totalMinor,
     thirdPartyMinor: q.thirdPartyMinor, currency: v.currency, countryCode: v.countryCode, negotiated: !!negotiated, listPriceMinor: v.priceMinor, lockedUntilMs,
-    status: "OPEN", createdAtMs: now() });
+    // The seller's terms, kept for the life of the sale. An accepted offer keeps the ones it was accepted with.
+    saleTerms: { commissionPct: terms.commissionPct, platformFeeMinor: terms.platformFeeMinor }, serviceCommissionPct: await dealerServiceRates(v.countryCode, v.currency), status: "OPEN", createdAtMs: now() });
   return { quoteId: ref.id, number: `QT-${new Date().getFullYear()}-${ref.id.slice(-5)}`, lines: q.lines.map((l) => ({ ...l, amountText: money(l.amountMinor, v.currency),
     payeeLabel: l.kind === "vehicle" ? v.dealerName : l.payee === "DEALER" ? `${v.dealerName} (dealer)` : `${l.provider || "Third-party provider"} (third party)` })),
     vehicleMinor: q.vehicleMinor, servicesMinor: q.servicesMinor, totalMinor: q.totalMinor, totalText: money(q.totalMinor, v.currency), currency: v.currency,
@@ -144,7 +148,8 @@ export const auto_buy = onCall(PAY, async (req) => {
   if (qs.lockedUntilMs < now()) throw new HttpsError("failed-precondition", "This quotation has expired. Get a new one.");
   const c = await cfgFor(qs.countryCode);
   if (!c.enabled || !c.paymentsEnabled) throw new HttpsError("failed-precondition", "Buying cars with SeloNaChipa escrow isn't switched on in this country yet. You can still contact the dealer.");
-  const id = newOrderId();
+  const id = newOrderId(), sale: SaleTerms = qs.saleTerms ?? await legacySaleTerms(qs.countryCode);
+  const serviceRates = qs.serviceCommissionPct ?? c.serviceCommissionPct ?? {};
   const dealer = (await A.dealer(qs.dealerUid).get()).data();
   if (dealer?.status !== "VERIFIED") throw new HttpsError("failed-precondition", "This seller isn't verified, so the car can't be bought now.");
   await db.runTransaction(async (tx) => {
@@ -161,7 +166,7 @@ export const auto_buy = onCall(PAY, async (req) => {
       number: `VO-${id.slice(2)}`, vehicleId: qs.vehicleId, vehicleTitle: titleOf(v.specs), quoteId, dealerUid: qs.dealerUid, dealerName: v.dealerName,
       buyerUid: uid, buyerName: shortName(u.fullName), buyerMsisdn: u.msisdn ?? null, countryCode: qs.countryCode, currency: qs.currency,
       lines: qs.lines, vehicleMinor: qs.vehicleMinor, servicesMinor: qs.servicesMinor, thirdPartyMinor: qs.thirdPartyMinor, totalMinor: qs.totalMinor, negotiated: qs.negotiated,
-      feeSnapshot: { commissionPct: c.commissionPct, platformFeeMinor: c.platformFeeMinor, serviceCommissionPct: c.serviceCommissionPct ?? {} },
+      feeSnapshot: { commissionPct: sale.commissionPct, platformFeeMinor: sale.platformFeeMinor, serviceCommissionPct: serviceRates },
       receivedMinor: 0, refundedMinor: 0, paymentsConfirmed: 0, paySeq: 0, pendingRef: null, plannedPayments: plan.length, maxTxnMinor: limit,
       status: "RESERVED", escrowStatus: "NONE", reservationUntilMs: now() + c.reservationHours * 3_600_000, disputeOpen: false, hold: null,
       handoverStartedAtMs: null, acceptedAtMs: null, createdAtMs: now(), updatedAtMs: now(), statusAt: { RESERVED: now() },
@@ -442,8 +447,11 @@ function settleInTx(tx: Transaction, id: string, o: any, by: string, lines: Quot
     platformFee: deferred ? 0 : s.platformMinor, commission: deferred ? 0 : s.commissionMinor + s.serviceCommissionMinor, net: credited, balanceDelta: credited,
     commissionDeferredMinor: deferred ? s.platformMinor : 0, item: o.vehicleTitle, currency: o.currency, note: `${o.number} · vehicle sale`, at: FieldValue.serverTimestamp() });
   sellerCutInTx(tx, feeMode, { sellerUid: o.dealerUid, kind: "vehicle", orderId: id, key: id, creditedMinor: s.netMinor, cutMinor: s.platformMinor, currency: o.currency, countryCode: o.countryCode,
-    note: "vehicle commission + platform fee", revenues: [{ id: `rev_release_vehicle_${id}`, data: { source: "vehicle_sales", kind: "vehicle", orderId: id, countryCode: o.countryCode, currency: o.currency,
-      amountNgwee: s.platformMinor, breakdown: { commission: s.commissionMinor, service_commission: s.serviceCommissionMinor, platform_fee: s.platformFeeMinor } } }] });
+    note: "vehicle commission + platform fee", revenues: [{ id: `rev_release_vehicle_${id}`, data: { source: "vehicle_sales", kind: "vehicle", orderId: id, countryCode: o.countryCode, currency: o.currency, providerUid: o.dealerUid, customerUid: o.buyerUid, grossNgwee: s.vehicleMinor,
+      amountNgwee: s.platformMinor - s.serviceCommissionMinor, breakdown: { commission: s.commissionMinor, platform_fee: s.platformFeeMinor } } },
+      // The dealer's services are car services: their own line, shared with the partner and referrer like any other service.
+      { id: `rev_release_vehicle_svc_${id}`, data: { source: "service_commission", kind: "vehicle", orderId: id, countryCode: o.countryCode, currency: o.currency, providerUid: o.dealerUid, customerUid: o.buyerUid,
+        amountNgwee: s.serviceCommissionMinor, grossNgwee: s.dealerServicesMinor, breakdown: { service_commission: s.serviceCommissionMinor } } }] });
   tx.create(db.doc(`escrow_releases/vehicle_${id}`), { kind: "vehicle", orderId: id, dealerUid: o.dealerUid, netMinor: credited, by, at: FieldValue.serverTimestamp() });
   moveOrder(tx, id, o.status, to, { escrowStatus: to === "PARTLY_REFUNDED" ? "PARTLY_REFUNDED" : "RELEASED", settlement: out, settledAtMs: now(), closedAtMs: now(), disputeOpen: false, ...extra }, by, force ? "ESCROW_RELEASED_BY_SELONACHIPA" : "ESCROW_RELEASED", force);
   setVehicle(tx, o.vehicleId, to, id);

@@ -33,7 +33,7 @@ import { assignmentInForce, partnerOperatingAccess, PARTNER_KIND } from "./admin
 import { can } from "./partnerModel";
 import { applyPrecedence, referralLines, type PayerRole, type ReferralLine } from "./modules";
 import {
-  commissionLines, coversStream, DEFAULT_SCHEDULE, reversalAmount, revenueStreams, scheduleAt, scheduleProblems, STREAMS, territoryFor,
+  capShares, commissionLines, coversStream, DEFAULT_SCHEDULE, reversalAmount, revenueStreams, scheduleAt, scheduleProblems, STREAMS, territoryFor,
   type CommissionSchedule, type Stream,
 } from "./partnerModel";
 
@@ -145,10 +145,11 @@ async function locate(r: Record<string, any>): Promise<{ sourceKind: string; sou
     return { sourceKind: "promotion", sourceId: String(r.promoId), point: isPt(loc) ? { lat: Number(loc.lat), lng: Number(loc.lng) } : null, isRestaurant: false };
   }
   if (r.rentalId || (r.source === "vehicle_subscription" && r.vehicleId)) return locateHire(r);
+  if (r.source === "service_commission" || r.source === "vehicle_sales") return locateService(r);
   if (!r.orderId) return null;
   const id = String(r.orderId);
-  // Rides, carpools and vehicle sales carry no territory stamp (yet): they earn on the referral basis only.
-  if (r.kind === "trip" || r.kind === "carpool" || r.kind === "vehicle") return { sourceKind: String(r.kind), sourceId: id, point: null, isRestaurant: false };
+  // Rides and carpools carry no territory stamp (yet): they earn on the referral basis only.
+  if (r.kind === "trip" || r.kind === "carpool") return { sourceKind: String(r.kind), sourceId: id, point: null, isRestaurant: false };
   if (r.kind === "parcel" || r.source === "parcel_fees" || r.source === "linehaul_margin") {
     const p = (await db.doc(`parcels/${id}`).get()).data();
     if (p) return { sourceKind: "parcel", sourceId: id, point: isPt(p.pickup) ? { lat: Number(p.pickup.lat), lng: Number(p.pickup.lng) } : null, isRestaurant: false };
@@ -172,6 +173,15 @@ async function locateHire(r: Record<string, any>): Promise<{ sourceKind: string;
   const g = v?.geofence;
   const point = isPt(g) ? { lat: Number(g.lat), lng: Number(g.lng) } : await townPoint(v?.town ?? op?.town ?? null);
   return { sourceKind: r.rentalId ? "rental" : "hire_vehicle", sourceId: String(r.rentalId ?? vehicleId), point, isRestaurant: false };
+}
+/** Car services and sales: where the car was (mobile, roadside), otherwise the workshop or dealer: its pin, or its town. */
+async function locateService(r: Record<string, any>): Promise<{ sourceKind: string; sourceId: string; point: Point | null; isRestaurant: boolean }> {
+  const at = (g: any) => ({ lat: Number(g.lat), lng: Number(g.lng) });
+  const job = r.jobId ? (await db.doc(`svcJobs/${r.jobId}`).get()).data() : null;
+  const who = r.providerUid ?? (r.orderId ? (await db.doc(`vehicleOrders/${r.orderId}`).get()).get("dealerUid") : null); // older sale records don't name the dealer
+  const p = who ? (await db.doc(`${r.jobId ? "svcProviders" : "dealers"}/${who}`).get()).data() : null;
+  const g = [job?.location, p?.gps].find(isPt);
+  return { sourceKind: r.jobId ? "service" : "vehicle", sourceId: String(r.jobId ?? r.orderId), point: g ? at(g) : await townPoint(p?.town ?? null), isRestaurant: false };
 }
 /** A town name → its city centre (Zones & cities), for records that only know the town. */
 async function townPoint(town: unknown): Promise<Point | null> {
@@ -229,7 +239,13 @@ export async function processRevenue(revenueId: string, r: Record<string, any>, 
     const ctx = await referralContext(customerUids, nowMs);
     referral = referralLines({ source: r.source, streams, parties, countryCode, schedule: schedAny, links: ctx.links, partners: ctx.partners, atMs: nowMs, propertySharePct: r.partnerSharePct ?? null });
   }
-  const lines = applyPrecedence(territoryLines, referral, schedAny?.territoryShareWhenReferredPct ?? 0);
+  let lines = applyPrecedence(territoryLines, referral, schedAny?.territoryShareWhenReferredPct ?? 0);
+  if (["service_commission", "vehicle_sales", "rental_commission"].includes(r.source)) { // shares never exceed the automotive commission
+    const { growthConfig } = await import("../growth/store");
+    const max = amount * (100 - Math.max(0, Math.min(100, (await growthConfig()).allocationCapPct))) / 100;
+    const capped = capShares([...lines, ...referral], max);
+    lines = capped.filter((l) => l.kind !== "referral") as typeof lines; referral = capped.filter((l) => l.kind === "referral") as ReferralLine[];
+  }
   const qualifying = sched ? Math.floor(total * (100 - sched.deductibleCostPct) / 100) : total;
   const holdUntil = nowMs + (sched?.holdDays ?? 14) * DAY;
   const disputed = where ? await sourceState(where.sourceKind, where.sourceId) === "disputed" : false;
@@ -274,6 +290,7 @@ export async function partiesOf(r: Record<string, any>, where: { sourceKind: str
     case "vehicle": { const v = await get(`vehicleOrders/${where.sourceId}`); return { buyer: v.buyerUid ?? null, seller: v.dealerUid ?? null }; }
     case "property": { const t = await get(`propertyTxns/${where.sourceId}`); return { buyer: t.buyerUid ?? null, seller: t.sellerUid ?? null }; }
     case "promotion": { const p = await get(`promotions/${where.sourceId}`); return { seller: r.sellerUid ?? p.sellerUid ?? null }; }
+    case "service": { const j = await get(`svcJobs/${where.sourceId}`); return { buyer: j.customerUid ?? null, seller: j.providerUid ?? null }; }
     case "rental": { const x = await get(`rentals/${where.sourceId}`); return { buyer: x.customerUid ?? null, seller: x.operatorUid ?? r.operatorUid ?? null }; }
     case "hire_vehicle": { const v = await get(`fleetVehicles/${where.sourceId}`); return { seller: r.ownerUid ?? v.ownerUid ?? v.operatorUid ?? null }; }
     default: return {};
@@ -285,6 +302,7 @@ async function sourceState(kind: string, id: string): Promise<"settled" | "dispu
     const st = String((await db.doc(`${SOURCE_COLL[kind]}/${id}`).get()).get("status") ?? "");
     return st === "DISPUTED" ? "disputed" : ["REFUNDED", "CANCELLED"].includes(st) ? "reversed" : "settled";
   }
+  if (kind === "service") return String((await db.doc(`svcJobs/${id}`).get()).get("state") ?? "") === "DISPUTED" ? "disputed" : "settled";
   if (kind === "rental") return String((await db.doc(`rentals/${id}`).get()).get("state") ?? "") === "DISPUTED" ? "disputed" : "settled";
   if (kind === "property") {
     const s = String((await db.doc(`propertyTxns/${id}`).get()).get("status") ?? "");

@@ -20,7 +20,9 @@ import {
   BODY_TYPES, CONDITIONS, CUSTOMS, DRIVETRAINS, FITNESS, FUELS, INSURANCE, MAKES, MAX_PHOTOS, PHOTO_SLOTS, REG_STATUSES, SERVICE_KINDS, SERVICE_LABEL, STEERING, TRANSMISSIONS,
   cleanSpecs, countryCfg, discountOf, fraudSignals, honestyProblems, matches, offerProblems, parseQuery, priceIntel, pricingProblems, serviceProblems, suggestCounter,
   templateAd, titleOf, type Comparable, type Filters, type SearchDoc, type Service, type Source,
+  saleSplit, type SaleTerms,
 } from "./core";
+import { legacySaleTerms, sellerFees } from "./commission";
 import { A, autoConfig, card, countryOn, currencyFor, dealerBadge, dealerPublic, facts, idOf, isListed, maskVin, mediaView, money, publicUrl, shortName, text } from "./store";
 
 const ownsUpload = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`listing-uploads/${uid}/`);
@@ -40,7 +42,7 @@ export const auto_dealerGet = onCall(async (req) => {
   const x = d.data();
   const cc = String(x?.countryCode ?? u.countryCode ?? "ZM");
   return { dealer: x ? { ...x, logoUrl: publicUrl(x.logoPath), coverUrl: publicUrl(x.coverPath), badge: dealerBadge(x) } : null, countryCode: cc,
-    countryOpen: countryCfg(cfg, cc).enabled, requirements: cfg.verification,
+    countryOpen: countryCfg(cfg, cc).enabled, requirements: cfg.verification, fees: await currencyFor(cc).then((cur) => sellerFees(cc, cur, countryCfg(cfg, cc))).catch(() => null),
     sellerType: u.sellerType ?? (u.role === "SELLER" ? "GENERAL" : null), role: u.role ?? null };
 });
 
@@ -556,6 +558,7 @@ export const auto_vehicle = onCall(async (req) => {
     similar: similarQ.docs.filter((x) => x.id !== id).slice(0, 6).map((x) => card(x.id, x.data(), cfg)),
     reviews: revs.docs.map((r) => ({ ...r.data(), buyerUid: undefined })),
     inspections: insp?.docs.map((x) => ({ id: x.id, ...x.data() })) ?? [],
+    fees: owner ? await sellerFees(v.countryCode, v.currency, c) : undefined,
     owner, minPriceMinor: owner ? priv.get("minPriceMinor") ?? null : undefined,
   };
 });
@@ -629,7 +632,7 @@ export function threadSummary(id: string, t: any, as: "BUYER" | "DEALER") {
   const offer = t.offer ? { ...t.offer, expired: t.offer.status === "OPEN" && t.offer.expiresAtMs < now() } : null;
   return { id, vehicleId: t.vehicleId, vehicleTitle: t.vehicleTitle, askingMinor: t.askingMinor, currency: t.currency, buyerName: t.buyerName, dealerName: t.dealerName,
     lastMessage: t.lastMessage ?? "", updatedAtMs: t.updatedAtMs, unread: as === "BUYER" ? t.unreadBuyer ?? 0 : t.unreadDealer ?? 0, offer, round: t.round ?? 0,
-    accepted: t.accepted ?? null, status: t.status, coverUrl: publicUrl(t.coverUrl) };
+    accepted: t.accepted ? { amountMinor: t.accepted.amountMinor, lockedUntilMs: t.accepted.lockedUntilMs, atMs: t.accepted.atMs } : null, status: t.status, coverUrl: publicUrl(t.coverUrl) };
 }
 
 async function openThread(uid: string, vehicleId: string) {
@@ -658,12 +661,19 @@ export const auto_thread = onCall(async (req) => {
   const as = t.buyerUid === uid ? "BUYER" : "DEALER";
   const msgs = await s.ref.collection("messages").orderBy("atMs", "asc").limit(300).get();
   await s.ref.update(as === "BUYER" ? { unreadBuyer: 0 } : { unreadDealer: 0 }).catch(() => undefined);
-  let suggestion: number | null = null;
+  // The dealer sees what they'd receive before accepting: at today's rate, or at the rate saved with an accepted offer.
+  let suggestion: number | null = null, payout: Record<string, unknown> | null = null;
+  if (as === "DEALER") {
+    const cc = String((await A.vehicle(t.vehicleId).get()).get("countryCode") ?? "ZM");
+    const terms: SaleTerms = t.accepted ? t.accepted.fees ?? await legacySaleTerms(cc) : countryCfg(await autoConfig(), cc);
+    const price = Number(t.accepted?.amountMinor ?? (t.offer?.status === "OPEN" ? t.offer.amountMinor : t.askingMinor)), s = saleSplit(price, terms);
+    payout = { priceMinor: price, commissionPct: terms.commissionPct, feesMinor: s.platformMinor, netMinor: s.netMinor, text: `On ${money(price, t.currency)} you receive ${money(s.netMinor, t.currency)} after SeloNaChipa's ${terms.commissionPct}%${terms.platformFeeMinor > 0 ? ` and ${money(terms.platformFeeMinor, t.currency)} fee` : ""}.` };
+  }
   if (as === "DEALER" && t.offer?.status === "OPEN" && t.offer.by === "BUYER") {
     const min = (await A.vehiclePrivate(t.vehicleId).get()).get("minPriceMinor") ?? null;
     suggestion = suggestCounter(t.askingMinor, t.offer.amountMinor, min, t.currency === "ZMW" ? 100_000 : 100);
   }
-  return { thread: { ...threadSummary(s.id, t, as), offers: t.offers ?? [] }, as, messages: msgs.docs.map((m) => ({ id: m.id, ...m.data() })),
+  return { thread: { ...threadSummary(s.id, t, as), offers: t.offers ?? [] }, as, messages: msgs.docs.map((m) => ({ id: m.id, ...m.data() })), payout,
     suggestion: suggestion ? { amountMinor: suggestion, text: money(suggestion, t.currency), note: "Suggestion only. You decide what to offer." } : null };
 });
 
@@ -701,7 +711,7 @@ export const auto_offer = onCall(async (req) => {
   let id = req.data?.threadId ? String(req.data.threadId) : null;
   if (!id) id = (await openThread(uid, idOf(req.data?.vehicleId, "vehicle"))).id;
   const ref = A.thread(id);
-  const cfg = await autoConfig();
+  const cfg = await autoConfig(true);
   const res = await db.runTransaction(async (tx) => {
     const t = (await tx.get(ref)).data();
     if (!t || (t.buyerUid !== uid && t.dealerUid !== uid)) throw new HttpsError("not-found", "Conversation not found.");
@@ -732,7 +742,7 @@ export const auto_offer = onCall(async (req) => {
       if (!open || cur.by === as) throw new HttpsError("failed-precondition", open ? "You can't accept your own offer." : "This offer has expired.");
       const lockedUntilMs = now() + c.quoteLockHours * 3_600_000;
       upd.offer = { ...cur, status: "ACCEPTED", acceptedAtMs: now(), acceptedBy: as };
-      upd.accepted = { amountMinor: cur.amountMinor, lockedUntilMs, atMs: now() };
+      upd.accepted = { amountMinor: cur.amountMinor, lockedUntilMs, atMs: now(), fees: { commissionPct: c.commissionPct, platformFeeMinor: c.platformFeeMinor } };
       upd.status = "ACCEPTED";
       notifyText = `Offer accepted: ${money(cur.amountMinor, v.currency)} for ${t.vehicleTitle}. Price locked for ${c.quoteLockHours} h.`;
     } else if (action === "reject" || action === "withdraw") {
@@ -746,7 +756,7 @@ export const auto_offer = onCall(async (req) => {
     upd[as === "BUYER" ? "unreadDealer" : "unreadBuyer"] = FieldValue.increment(1);
     tx.update(ref, upd);
     tx.set(ref.collection("messages").doc(), { by: as, uid, kind: "OFFER", action, amountMinor: upd.offer?.amountMinor ?? null, text: note || notifyText, atMs: now() });
-    return { to: as === "BUYER" ? t.dealerUid : t.buyerUid, notifyText, accepted: upd.accepted ?? null };
+    return { to: as === "BUYER" ? t.dealerUid : t.buyerUid, notifyText, accepted: upd.accepted ? { amountMinor: upd.accepted.amountMinor, lockedUntilMs: upd.accepted.lockedUntilMs, atMs: upd.accepted.atMs } : null };
   });
   await notify(res.to, "Car negotiation", res.notifyText, "AUTO_OFFER", `selo://cars/thread/${id}`).catch(() => undefined);
   return { threadId: id, accepted: res.accepted };

@@ -36,6 +36,11 @@ export const STREAM_LABEL: Record<Stream, string> = {
   service_commission: "Automotive service commission", provider_subscription: "Provider subscription", charging_commission: "Charging commission",
   installation_referral_fee: "Installation referral fee", referral_commission: "Referral commission",
 };
+/** Car hire and car services carry no commission until a Super Admin sets one (car sales: auto/core.ts COUNTRY_DEFAULTS). Below: the most each can be set to. */
+export const DEFAULT_COMMISSION_PCT = 0;
+export const MAX_COMMISSION_PCT = { sales: 20, rental_commission: 30, service_commission: 30 } as const;
+/** Set by a Super Admin under Automotive commission (auto/commission.ts), not by finance. */
+export const isCommission = (s: string): s is "rental_commission" | "service_commission" => s === "rental_commission" || s === "service_commission";
 /** Billing periods for subscriptions and rental units for commissions. */
 export const SUB_PERIODS = ["MONTHLY", "QUARTERLY", "ANNUAL"] as const;
 export type SubPeriod = (typeof SUB_PERIODS)[number];
@@ -52,6 +57,8 @@ export interface Policy {
   period: string | null;
   fixedMinor: number; pct: number; minMinor: number | null; maxMinor: number | null;
   effectiveFromMs: number; effectiveToMs: number | null; status: PolicyStatus; version: number;
+  /** Car services only: on the price before tax, and also for services a car dealer provides (auto/commission.ts). */
+  beforeTax?: boolean;
   createdBy?: string; approvedBy?: string | null; note?: string | null;
 }
 
@@ -72,7 +79,8 @@ export function cleanPolicy(v: any, nowMs: number): Omit<Policy, "id" | "status"
   if (!Number.isFinite(fixedMinor) || fixedMinor < 0 || fixedMinor > 1e10) return "The fixed amount must be zero or more.";
   if (!Number.isFinite(pct) || pct < 0 || pct > 100) return "The percentage must be between 0 and 100.";
   if (isSub && (pct > 0 || fixedMinor <= 0)) return "A subscription is a fixed price above zero.";
-  if (fixedMinor === 0 && pct === 0) return "Enter a fixed amount, a percentage, or both.";
+  if (isCommission(stream) && pct > MAX_COMMISSION_PCT[stream]) return `This commission can be at most ${MAX_COMMISSION_PCT[stream]}%.`;
+  if (fixedMinor === 0 && pct === 0 && !(isCommission(stream) && v?.pct != null && v?.pct !== "")) return "Enter a fixed amount, a percentage, or both.";
   const minMinor = int(v?.minMinor), maxMinor = int(v?.maxMinor);
   if (minMinor !== null && (!Number.isFinite(minMinor) || minMinor < 0)) return "The minimum must be zero or more.";
   if (maxMinor !== null && (!Number.isFinite(maxMinor) || maxMinor <= 0)) return "The maximum must be above zero.";
@@ -299,7 +307,7 @@ const amt = (x: unknown, max = 1e10) => { const n = Math.round(Number(x ?? 0)); 
 /**
  * Build the quotation on the server: operator's own rate × units + the operator's extras − discount, tax, then the
  * platform booking fee (policy, paid by the customer) and the refundable deposit (kept apart, never income). The
- * commission (policy, deducted from the operator on completion) is previewed here and recorded on completion.
+ * commission (policy, or none; deducted from the operator on completion) is fixed here and recorded on completion.
  */
 export function buildQuote(b: { startMs: number; endMs: number; unit: RentalUnit }, rates: Rates, input: QuoteInput,
   bookingFee: Policy | null, commission: Policy | null): Quote | string {
@@ -330,7 +338,7 @@ export function buildQuote(b: { startMs: number; endMs: number; unit: RentalUnit
   const depositMinor = amt(input.depositMinor);
   if (Number.isNaN(depositMinor)) return "Check the deposit.";
   const bookingFeeMinor = bookingFee ? applyPolicy(bookingFee, rentalTotalMinor) : 0;
-  const commissionPreviewMinor = commission ? Math.min(rentalTotalMinor, applyPolicy(commission, rentalTotalMinor)) : 0;
+  const commissionPreviewMinor = Math.min(rentalTotalMinor, applyPolicy(commission ?? { fixedMinor: 0, pct: DEFAULT_COMMISSION_PCT, minMinor: null, maxMinor: null }, rentalTotalMinor));
   const opt = (x: unknown, max: number) => (x === null || x === undefined || x === "" ? null : (() => { const n = Math.round(Number(x)); return Number.isFinite(n) && n >= 0 && n <= max ? n : null; })());
   return { unit: b.unit, units, rateMinor: rate, baseMinor, lines, discountMinor, subtotalMinor, taxPct: Math.round(taxPct * 100) / 100, taxMinor, rentalTotalMinor,
     bookingFeeMinor, depositMinor, payableMinor: rentalTotalMinor + bookingFeeMinor + depositMinor, commissionPreviewMinor,

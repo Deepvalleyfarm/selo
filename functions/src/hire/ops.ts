@@ -275,7 +275,8 @@ export async function settleHire(id: string, deductionsMinor: number, by: string
         { account: "revenue:rental_commission", creditMinor: s.commissionMinor }, { account: "revenue:booking_fee", creditMinor: s.bookingFeeMinor },
         ...walletLines(r.operatorUid, ag?.status === "ACTIVE" ? ag : null, s.operatorMinor), { account: "liability:refunds_payable", creditMinor: s.refundMinor }] });
     for (const [k, amt] of [["rental_commission", s.commissionMinor], ["booking_fee", s.bookingFeeMinor]] as const) if (amt > 0)
-      tx.set(db.doc(`platformRevenue/rev_hire${k}_${id}`), { source: k, kind: k, rentalId: id, operatorUid: r.operatorUid, currency: r.currency, amountNgwee: amt,
+      tx.set(db.doc(`platformRevenue/rev_hire${k}_${id}`), { source: k, kind: k, rentalId: id, operatorUid: r.operatorUid, countryCode: r.countryCode, currency: r.currency, amountNgwee: amt,
+        ...(k === "rental_commission" ? { providerUid: r.operatorUid, customerUid: r.customerUid, grossNgwee: q.rentalTotalMinor } : {}),
         policy: k === "rental_commission" ? q.commissionPolicy : q.bookingFeePolicy, at: FieldValue.serverTimestamp() });
     const split = ownerSplit(s.operatorMinor, ag?.status === "ACTIVE" ? ag.ownerPct : null);
     tx.set(db.doc(`sellerStats/${r.operatorUid}`), { earningsNgwee: FieldValue.increment(split.operatorMinor), monthNgwee: FieldValue.increment(split.operatorMinor), lastCreditAt: FieldValue.serverTimestamp() }, { merge: true });

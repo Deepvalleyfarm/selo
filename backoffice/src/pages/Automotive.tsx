@@ -4,13 +4,14 @@ import { download, km, when } from "../lib/format";
 import { useSession } from "../lib/session";
 import { Kpi, Panel, Pill, Table, useAction } from "../lib/ui";
 import { useGeo } from "../lib/geo";
+import AutoCommission from "./AutoCommission";
 
 /**
  * Automotive Control Centre: dealer verification, listing moderation, vehicle orders and installments, escrow holds,
  * handover codes, disputes, third-party service payables, inspections, country settings, reconciliation and reports.
  * Every action calls an admin_auto_* callable that checks the admin's role and writes the audit log.
  */
-const SUB = ["Overview", "Dealers", "Listings", "Orders", "Disputes", "Payables", "Inspections", "Settings", "Reports"] as const;
+const SUB = ["Overview", "Dealers", "Listings", "Orders", "Disputes", "Payables", "Inspections", "Commission", "Settings", "Reports"] as const;
 type Sub = typeof SUB[number];
 const words = (s: unknown) => String(s ?? "—").replace(/_/g, " ").toLowerCase();
 const tone = (s: string): "ok" | "warn" | "red" | "info" | "fund" | "grey" =>
@@ -37,6 +38,7 @@ export default function Automotive() {
     {sub === "Disputes" && <Disputes />}
     {sub === "Payables" && <Payables />}
     {sub === "Inspections" && <Inspections />}
+    {sub === "Commission" && <AutoCommission />}
     {sub === "Settings" && <Settings />}
     {sub === "Reports" && <Reports />}
   </>;
@@ -318,8 +320,6 @@ function Settings() {
       </div>
       <div className="grid2">
         {F("Max per mobile money payment", "maxTxnMinor", "Installments are split at this amount (e.g. K10,000 → K24,000 = 10k + 10k + 4k). Confirm with the provider before enabling payments.", true)}
-        {F("Commission on the car price (%)", "commissionPct")}
-        {F("Platform fee per sale", "platformFeeMinor", undefined, true)}
         {F("Reservation (hours)", "reservationHours", "How long the buyer has to pay in full.")}
         {F("Offer expiry (hours)", "offerExpiryHours")}
         {F("Quotation / price lock (hours)", "quoteLockHours")}
@@ -330,6 +330,7 @@ function Settings() {
         {F("Acceptance reminders (days)", "acceptanceWindowDays", "Reminders only: money is never released on a timer.")}
       </div>
     </Panel>
+    <p className="mute">The commission is set under the Commission tab.</p>
     <Panel title="Verification documents required">
       {(["DEALERSHIP", "PRIVATE"] as const).map((k) => <Field key={k} label={k === "DEALERSHIP" ? "Dealerships" : "Private sellers"} help="Comma-separated document keys.">
         <input value={(c.verification?.[k] ?? []).join(", ")} disabled={!sa} onChange={(e) => setC({ ...c, verification: { ...c.verification, [k]: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) } })} /></Field>)}

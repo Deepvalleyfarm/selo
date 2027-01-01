@@ -26,7 +26,7 @@ const K = (n: number, cur = "ZMW") => moneyText(n, cur);
 
 export interface Party { actor: Actor; uid: string; role: GrowthRole }
 export interface Source {
-  calcId: string; sourceKind: "order" | "parcel" | "promotion" | "property"; sourceId: string; category: Category; parties: Party[];
+  calcId: string; sourceKind: "order" | "parcel" | "promotion" | "property" | "service" | "vehicle" | "hire"; sourceId: string; category: Category; parties: Party[];
   /**
    * Real Estate sales: the referrer's share is a fixed percentage of SeloNaChipa's commission, set in the Real Estate fees and
    * locked when the offer was accepted. It replaces the category rate and the pool cap for this one source, and the commission
@@ -109,7 +109,7 @@ export async function accrue(s: Source, cfg?: GrowthConfig): Promise<{ status: s
 
   // Fee-discount benefit (campaign): part of the merchant's own platform fees comes back as credits.
   const merchant = parties.find((p) => p.actor === "merchant");
-  const fd = merchant && !ov && cfg.accrualEnabled && !selfDealing ? await (await import("./campaigns")).activeFeeDiscount(merchant.uid).catch(() => null) : null;
+  const fd = merchant && !ov && s.category !== "service" && cfg.accrualEnabled && !selfDealing ? await (await import("./campaigns")).activeFeeDiscount(merchant.uid).catch(() => null) : null;
   const nowMs = Date.now(), month = monthKey(nowMs);
   const availableAt = Timestamp.fromMillis(nowMs + cfg.settlementDelayHours * 3_600_000);
   return db.runTransaction(async (tx) => {
@@ -397,9 +397,21 @@ export const onGrowthParcel = onDocumentWritten({ document: "parcels/{id}", data
   } catch (err) { logger.error("growth parcel", id, err); throw err; }
 });
 
+/** Cars: the commission on a completed sale, hire or service job, or on the services a dealer provided with a sale. */
+export function serviceSource(r: Record<string, any>): Source | null {
+  const id = r.jobId ?? r.rentalId ?? r.orderId, amount = Number(r.amountNgwee ?? 0);
+  if (!["service_commission", "vehicle_sales", "rental_commission"].includes(r.source) || !id || !(amount > 0) || !r.providerUid || !r.customerUid) return null;
+  const gross = Number(r.grossNgwee ?? 0);
+  return { calcId: `${r.source === "vehicle_sales" ? "carsale" : r.rentalId ? "hire" : "service"}_${id}`, sourceKind: r.jobId ? "service" : r.rentalId ? "hire" : "vehicle", sourceId: String(id), category: "service", currency: String(r.currency ?? "ZMW"), countryCode: String(r.countryCode ?? "ZM"),
+    parties: [{ actor: "customer", uid: r.customerUid, role: "BUYER" }, { actor: "merchant", uid: r.providerUid, role: "SELLER" }],
+    revenueNgwee: amount, collectedNgwee: gross, creditFundedNgwee: 0, grossNgwee: gross };
+}
+
 /** Paid promotions (Boosts, Feed Stories) earn on payment; refunds (rev_refund_…) reverse. Registration fees never earn. */
 export const onGrowthRevenue = onDocumentCreated({ document: "platformRevenue/{id}", database: DB_ID }, async (e) => {
   const r = e.data?.data();
+  const svc = r ? serviceSource(r) : null;
+  if (svc) { await accrue(svc); return; }
   if (!r || !["boost", "feed_story"].includes(r.source) || !r.promoId) return;
   const id = e.params.id;
   if (id.startsWith("rev_refund_") || Number(r.amountNgwee) < 0) { await reverseSource(`promotion_${r.promoId}`, "the promotion was refunded"); return; }
@@ -415,6 +427,9 @@ export const onGrowthRevenue = onDocumentCreated({ document: "platformRevenue/{i
 /** Is the source still settled (not refunded / disputed) at approval time? */
 async function stillSettled(kind: string, id: string) {
   if (kind === "property") { const t = (await db.doc(`propertyTxns/${id}`).get()).data(); return !!t && ["SETTLED", "PARTLY_REFUNDED"].includes(String(t.status)); }
+  if (kind === "hire") return (await db.doc(`rentals/${id}`).get()).get("state") === "COMPLETED";
+  if (kind === "service") return (await db.doc(`svcJobs/${id}`).get()).get("state") === "SETTLED";
+  if (kind === "vehicle") return ["COMPLETED", "PARTLY_REFUNDED"].includes(String((await db.doc(`vehicleOrders/${id}`).get()).get("status")));
   if (kind === "promotion") { const p = (await db.doc(`promotions/${id}`).get()).data(); return !!p && !["REFUNDED", "CANCELLED"].includes(String(p.status)); }
   const d = (await db.doc(`${kind === "parcel" ? "parcels" : "orders"}/${id}`).get()).data();
   return !!d && (kind === "parcel" ? d.status : d.state) === "COMPLETED";
