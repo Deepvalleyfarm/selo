@@ -98,6 +98,9 @@ service cloud.firestore {
     }
     // 🔒 Parcels v2 §9: delivery-code state (HMAC only) is never readable or writable by any client, admins included.
     match /orders/{id}/deliveryCode/{doc} { allow read, write: if false; }
+    // Large orders paid in parts: the wallets used and the buyer's release code stay on the server (progress is on the order).
+    match /orders/{id}/payments/{doc} { allow read, write: if false; }
+    match /orders/{id}/releaseCode/{doc} { allow read, write: if false; }
     // Collection pickup code: only the buyer sees it (the restaurant only holds its hash).
     match /orders/{id}/buyerOnly/{doc} { allow read: if signedIn() && get(/databases/$(database)/documents/orders/$(id)).data.buyerUid == request.auth.uid; allow write: if false; }
     match /orders/{id}/timeline/{e} {

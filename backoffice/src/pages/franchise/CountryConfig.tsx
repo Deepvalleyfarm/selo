@@ -73,6 +73,7 @@ export function CountryConfig({ sa, countries }: { sa: boolean; countries: any[]
             <tr><th>Rider shares</th><td>platform {d.commerce.riderPlatformFeePct}% · Social Fund {d.commerce.socialFundPct}% of the delivery fee</td></tr>
             <tr><th>Buyer fees</th><td>service {d.commerce.buyerServiceFeePct}% · payment processing {d.commerce.paymentProcessingPct}%</td></tr>
             <tr><th>Minimum order</th><td>{d.commerce.minOrderMinor ? money(d.commerce.minOrderMinor, cur, p) : "none"}</td></tr>
+            <tr><th>Mobile money limit</th><td>{d.commerce.maxPaymentMinor ? <>{money(d.commerce.maxPaymentMinor, cur, p)} per payment; larger orders are paid in parts</> : "not set: every order is one payment"}{Object.entries(d.commerce.maxPaymentByProvider ?? {}).map(([n, v]) => ` · ${n} ${money(v as number, cur, p)}`)}</td></tr>
           </tbody></table></div>}
         {cc !== "ZM" && <p style={mute}>Orders are priced, paid, held and paid out in {cur || "the country's currency"}. Buyer, seller and the paying wallet must be in {c.name}. Parcels and the optional extras below are switched on separately.</p>}
       </Panel>
@@ -252,7 +253,7 @@ function CommerceDrawer({ cc, c, com, onClose }: { cc: string; c: any; com: any;
   const major = (m: number | undefined, dflt = "") => m == null ? dflt : String(m / 10 ** P);
   const [f, setF] = useState({ base: major(com?.deliveryBaseMinor), perKm: major(com?.deliveryPerKmMinor), min: major(com?.deliveryMinMinor, "0"), fee: major(com?.sellerPlatformFeeMinor),
     minOrder: major(com?.minOrderMinor, "0"), service: String(com?.buyerServiceFeePct ?? 0), riderPct: String(com?.riderPlatformFeePct ?? 8), fund: String(com?.socialFundPct ?? 5),
-    processing: String(com?.paymentProcessingPct ?? 0) });
+    processing: String(com?.paymentProcessingPct ?? 0), maxPay: major(com?.maxPaymentMinor || undefined), maxBy: Object.entries(com?.maxPaymentByProvider ?? {}).map(([k, v]) => `${k}=${(v as number) / 10 ** P}`).join(", ") });
   const [enabled, setEnabled] = useState<boolean>(com?.enabled ?? false), [reason, setReason] = useState(""), [confirm, setConfirm] = useState(false);
   const { busy, run, Msg } = useAction();
   const changesLive = !!com?.enabled !== enabled;
@@ -262,13 +263,15 @@ function CommerceDrawer({ cc, c, com, onClose }: { cc: string; c: any; com: any;
     <p style={mute}>All amounts in {cur}. Delivery fee = the larger of (base + distance × per km) and the minimum.</p>
     {fld("base", `Delivery base fee (${cur})`)}{fld("perKm", `Delivery per km (${cur})`)}{fld("min", `Minimum delivery fee (${cur})`)}
     {fld("fee", `Seller platform fee per order (${cur})`)}{fld("minOrder", `Minimum order (${cur}, 0 = none)`)}
+    {fld("maxPay", `Most one mobile money payment can be (${cur}, empty = no limit). Larger orders are paid in parts`)}{fld("maxBy", "Lower limits by network (optional, e.g. tnm=500000, airtel=750000)")}
     {fld("riderPct", "Rider platform fee % of delivery")}{fld("fund", "Rider Social Fund % of delivery")}{fld("service", "Buyer service fee %")}{fld("processing", "Payment processing fee %")}
     <label className="check"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Buying and selling open in {c.name}</label>
     {changesLive && <div className="banner err" style={{ display: "block" }}>This {enabled ? "starts" : "stops"} real orders and payments in {c.name}. Make sure the change is approved before you save.
       <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} /> I confirm this approved production change</label></div>}
     <div className="field"><label htmlFor="cm-r">Reason (audit log)</label><input id="cm-r" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
     <button className="btn" disabled={busy || (changesLive && !confirm)} onClick={async () => { if (await run("admin_countryCommerce_save", { code: cc, enabled, reason, confirmProductionChange: confirm,
-      deliveryBaseMinor: minor(f.base), deliveryPerKmMinor: minor(f.perKm), deliveryMinMinor: minor(f.min), sellerPlatformFeeMinor: minor(f.fee), minOrderMinor: minor(f.minOrder),
+      deliveryBaseMinor: minor(f.base), deliveryPerKmMinor: minor(f.perKm), deliveryMinMinor: minor(f.min), sellerPlatformFeeMinor: minor(f.fee), minOrderMinor: minor(f.minOrder), maxPaymentMinor: minor(f.maxPay) || 0,
+      maxPaymentByProvider: Object.fromEntries(f.maxBy.split(/[,;]/).map((x) => x.split("=").map((y) => y.trim())).filter(([k, v]) => k && Number(v) > 0).map(([k, v]) => [k.toLowerCase(), minor(v)])),
       buyerServiceFeePct: Number(f.service), riderPlatformFeePct: Number(f.riderPct), socialFundPct: Number(f.fund), paymentProcessingPct: Number(f.processing) }, "Local prices saved.")) onClose(); }}>Save local prices</button><Msg />
   </div></Drawer>;
 }

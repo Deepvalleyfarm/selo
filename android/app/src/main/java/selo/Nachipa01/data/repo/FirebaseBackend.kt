@@ -74,7 +74,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "auto_generateAd" to 180L, "fashion_enhance" to 120L, "motion_applyLocal" to 120L, "auto_vehiclePromo" to 120L, "re_listingPromo" to 120L)
 
     private suspend fun call(name: String, data: Map<String, Any?>): Map<*, *> = try {
-        val c = (if (name == "auto_api" || name == "ads_api") autoFunctions.getHttpsCallable(name).apply { setTimeout(120, java.util.concurrent.TimeUnit.SECONDS) }
+        val c = (if (name == "auto_api" || name == "ads_api" || name == "order_api") autoFunctions.getHttpsCallable(name).apply { setTimeout(120, java.util.concurrent.TimeUnit.SECONDS) }
             else functions.getHttpsCallable(name)).apply { SLOW_CALLS[name]?.let { setTimeout(it, java.util.concurrent.TimeUnit.SECONDS) } }
         c.call(data).await().getData() as? Map<*, *> ?: emptyMap<String, Any>()
     } catch (e: FirebaseFunctionsException) {
@@ -393,6 +393,15 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         fulfilment = getString("fulfilment") ?: "delivery", kitchenStatus = getString("kitchen.status"), branchName = getString("branchName"),
         packedAt = getTimestamp("packedAt")?.toDate()?.time, sellerConfirmedAt = getTimestamp("sellerConfirmedAt")?.toDate()?.time,
         createdAtMs = getTimestamp("createdAt")?.toDate()?.time,
+        payPlan = (get("payPlan") as? Map<String, Any?>)?.let { p ->
+            fun n(k: String) = (p[k] as? Number)?.toLong()
+            val pending = p["pending"] as? Map<*, *>
+            selo.Nachipa01.data.model.PayPlan(n("totalMinor") ?: 0, n("receivedMinor") ?: 0, n("nextMinor") ?: 0, n("limitMinor"), n("minMinor") ?: 10_000, p["status"] as? String ?: "OPEN",
+                (pending?.get("amountMinor") as? Number)?.toLong(), (pending?.get("atMs") as? Number)?.toLong() ?: 0, n("deadlineMs") ?: 0,
+                (p["history"] as? List<Map<*, *>>).orEmpty().map { ((it["amountMinor"] as? Number)?.toLong() ?: 0) to ((it["atMs"] as? Number)?.toLong() ?: 0) })
+        },
+        handoverKind = getString("handover.kind"), handoverStarted = get("handover.startedAtMs") != null, handoverCodeState = getString("handover.code.state"),
+        paidByBuyerCode = getString("releaseRule") == "BUYER_CODE",
     )
 
     override fun listings(category: String?): Flow<List<Listing>> {
@@ -423,7 +432,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "dropoffGeo" to req.dropoffPlace?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "addressId" to req.dropoffPlace?.addressId, "dropoffLandmark" to req.dropoffPlace?.landmark,
         "pickupSms" to req.pickupSms, "smsCouponCode" to req.smsCouponCode, "shareId" to req.shareId, "useGrowthCredits" to req.useGrowthCredits,
         "vehicleCategory" to req.vehicleCategory, "expectedDeliveryNgwee" to req.expectedDeliveryNgwee, "promoCode" to req.promoCode,
+        "partPay" to true, // this app can pay in parts; without it the server refuses orders above the limit
     ))["orderId"] as String
+    override suspend fun orderAction(action: String, orderId: String, data: Map<String, Any?>): Map<*, *> = call("order_api", data + mapOf("action" to action, "orderId" to orderId))
 
     /** Growth Network callables (growth_*): the screens read the maps directly; the server does every calculation. */
     override suspend fun growth(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
@@ -471,8 +482,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     } ?: emptyFlow()
 
     override fun sellerOrders(): Flow<List<Order>> = uid()?.let { u ->
-        db.collection("orders").whereEqualTo("sellerUid", u).whereIn("state", listOf("ESCROW_LOCKED", "BROADCASTING", "RIDER_ASSIGNED"))
-            .live().map { s -> s.documents.map { it.toOrder() } }.catch { emit(emptyList()) }
+        db.collection("orders").whereEqualTo("sellerUid", u).whereIn("state", listOf("INITIATED", "ESCROW_LOCKED", "BROADCASTING", "RIDER_ASSIGNED"))
+            // Unpaid orders stay hidden; part-paid ones are shown as "not yet released".
+            .live().map { s -> s.documents.map { it.toOrder() }.filter { it.state != OrderState.INITIATED || it.partPaid } }.catch { emit(emptyList()) }
     } ?: flowOf(emptyList())
 
     override suspend fun confirmPack(orderId: String): ConfirmPackResult {
@@ -1214,6 +1226,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val fb = r["feeBreakdown"] as? Map<*, *>
         val promo = r["promo"] as? Map<*, *>
         val rest = r["restaurant"] as? Map<*, *>
+        val pay = r["payment"] as? Map<*, *>
         fun l(k: String) = (r[k] as? Number)?.toLong() ?: 0
         @Suppress("UNCHECKED_CAST")
         return OrderQuoteResult(l("goodsNgwee"), l("deliveryNgwee"), l("serviceFeeNgwee"), l("processingFeeNgwee"), l("totalNgwee"), (r["distanceKm"] as? Number)?.toDouble() ?: 0.0,
@@ -1228,7 +1241,10 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             vehicleOptions = (r["vehicleOptions"] as? List<Map<*, *>>).orEmpty().mapNotNull { o -> (o["categoryId"] as? String)?.let { VehicleOption(it, o["label"] as? String ?: it, (o["deliveryNgwee"] as? Number)?.toLong() ?: 0) } },
             deliverySurcharges = (fb?.get("surcharges") as? List<Map<*, *>>).orEmpty().map { (it["label"] as? String ?: "Surcharge") to ((it["ngwee"] as? Number)?.toLong() ?: 0) },
             promoCode = promo?.get("code") as? String, promoMessage = promo?.get("message") as? String, promoProblem = r["promoProblem"] as? String,
-            normalDeliveryNgwee = (promo?.get("normalDeliveryNgwee") as? Number)?.toLong())
+            normalDeliveryNgwee = (promo?.get("normalDeliveryNgwee") as? Number)?.toLong(),
+            handover = r["handover"] as? String, handoverProblem = r["handoverProblem"] as? String,
+            payments = (pay?.get("payments") as? Number)?.toInt() ?: 1, payLimitNgwee = (pay?.get("limitMinor") as? Number)?.toLong(),
+            firstPaymentNgwee = (pay?.get("firstMinor") as? Number)?.toLong() ?: l("totalNgwee"), payHours = (pay?.get("hours") as? Number)?.toInt() ?: 72)
     }
     override suspend fun orderPickupCode(orderId: String): String? = call("order_pickupCode", mapOf("orderId" to orderId))["code"] as? String
 

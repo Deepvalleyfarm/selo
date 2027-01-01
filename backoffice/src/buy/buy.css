@@ -18,3 +18,9 @@ input,textarea{width:100%;padding:12px;border-radius:12px;border:1.5px solid var
 @media (prefers-color-scheme:dark){.escrow{background:#06281f;color:#a7f3d0}}
 .err{color:var(--brand);font-weight:600;margin-top:8px}.row{display:flex;justify-content:space-between;margin:4px 0}.total{font-weight:800;border-top:1px solid var(--line);padding-top:6px}
 .steps{display:flex;flex-direction:column;gap:6px}.step{display:flex;gap:8px;align-items:center}.dot{flex:0 0 12px;width:12px;height:12px;border-radius:50%;background:var(--line)}.dot.on{background:var(--ok)}
+
+/* Large orders: payment progress and the release code */
+.parts { border: 1px solid #e5e5ea; border-radius: 12px; padding: 12px; margin: 10px 0; }
+.bar { height: 10px; border-radius: 6px; background: #e5e5ea; overflow: hidden; margin: 6px 0; }
+.bar i { display: block; height: 100%; background: #10b981; }
+.code { font-size: 34px; font-weight: 900; letter-spacing: 8px; margin: 8px 0; }

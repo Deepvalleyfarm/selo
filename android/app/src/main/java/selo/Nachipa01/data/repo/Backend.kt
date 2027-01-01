@@ -44,7 +44,9 @@ data class CheckoutRequest(val items: List<OrderItem>, val sellerUid: String, va
     /** Vehicle chosen at checkout (null = smallest suitable) and the delivery price the buyer saw; the server refuses a stale price. */
     val vehicleCategory: String? = null, val expectedDeliveryNgwee: Long? = null,
     /** Delivery promotion code the buyer applied at checkout; the server checks it again. */
-    val promoCode: String? = null)
+    val promoCode: String? = null,
+    /** A car or property handed over in person: no delivery address is sent. */
+    val handover: String? = null)
 
 
 /** Everything the screens need. FirebaseBackend talks to project Mabala; DemoBackend serves sample data. */
@@ -52,6 +54,8 @@ interface Backend {
     val isDemo: Boolean
     /** Growth Network (growth_* callables). The server does every calculation; demo mode shows sample data. */
     suspend fun growth(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoGrowth.answer(name)
+    /** Large orders and handovers (order_api): pay, cancel, extend, startHandover, newCode, code, release. */
+    suspend fun orderAction(action: String, orderId: String, data: Map<String, Any?> = emptyMap()): Map<*, *>
     /** Seller–agent agency (agency_* callables): agreements, the agent's My Sales & Transactions, the seller's agent-attributed sales. */
     suspend fun agency(name: String, data: Map<String, Any?> = emptyMap()): Map<*, *> = DemoAgency.answer(name, data)
     /** Motion Studio (motion_* callables): animated ads from a listing's media. Demo mode shows the catalogue and a sample. */
