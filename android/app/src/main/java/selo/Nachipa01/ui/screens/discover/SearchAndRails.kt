@@ -80,7 +80,10 @@ fun RailRow(rail: Rail, onOpen: (Listing) -> Unit) {
 fun HomeRails(onOpen: (Listing) -> Unit) {
     val app = LocalAppState.current
     var rails by remember { mutableStateOf<List<Rail>>(emptyList()) }
-    LaunchedEffect(Unit) { rails = runCatching { app.backend.homeRails() }.getOrDefault(emptyList()) }
+    LaunchedEffect(Unit) {
+        launch { runCatching { app.backend.savedHomeRails() }.getOrNull()?.let { if (rails.isEmpty()) rails = it } }
+        runCatching { app.backend.homeRails() }.onSuccess { rails = it }   // on failure the saved rows stay
+    }
     rails.filter { it.items.isNotEmpty() }.forEach { r ->
         RailRow(r) { l -> app.track(BehaviourEvent("listing_view", l.id, l.sellerUid, l.category, l.mediaType, source = "rail")); onOpen(l) }
     }

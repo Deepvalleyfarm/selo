@@ -44,6 +44,8 @@ describe("services: providers", () => {
     await call(V.admin_svc_configSave, "s", { countries: { ZM: true } }, SUPER);
     await call(V.svc_providerSave, prov, { businessName: "Mwila Auto", town: "Lusaka", categories: ["brakes", "mechanical", "roadside"], mobile: true, roadside: true, gps: lusaka, radiusKm: 30 });
     await expect(call(V.svc_providerSubmit, prov, {})).rejects.toThrow(/Upload/);
+    expect((await call(V.svc_aiDescribe, prov, { businessName: "Mwila Auto", town: "Lusaka", categories: ["brakes", "not-real"], mobile: true })).description).toBe("Mwila Auto offers brakes in Lusaka. We come to you. Send a request with your car's details for a quotation.");
+    await expect(call(V.svc_aiDescribe, prov, { businessName: "Mwila Auto", categories: [] })).rejects.toThrow(/services first/);
     await call(V.svc_providerSave, prov, { docs: { idFront: kyc(prov, "f"), idBack: kyc(prov, "b") } });
     expect((await call(V.svc_providerSubmit, prov, {})).status).toBe("PENDING");
     await call(V.admin_svc_providerDecide, "c", { uid: prov, status: "VERIFIED", evQualified: true }, COMP);

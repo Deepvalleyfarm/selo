@@ -7,6 +7,7 @@
  * Silent SOS and the distress PIN can't be closed from the device: someone may be forcing the person to.
  */
 
+import { smsName } from "../smsala/text";
 export const INCIDENT_STATES = ["open", "acknowledged", "assigned", "escalated", "resolved", "false_alarm"] as const;
 export type IncidentState = (typeof INCIDENT_STATES)[number];
 export const TERMINAL: IncidentState[] = ["resolved", "false_alarm"];
@@ -155,7 +156,7 @@ export function contactProblem(c: { name?: unknown; phone: string | null; relati
 }
 
 export const contactInviteSms = (who: string, whoMsisdn: string, code: string) =>
-  `SeloNaChipa: ${who} (${whoMsisdn}) wants to add you as an emergency contact. You'd get an SMS with their location if they press SOS. If you agree, give them this code: ${code}. Ignore this message to say no.`;
+  `SeloNaChipa: ${smsName(who, 24)} (${whoMsisdn}) wants to add you as an emergency contact. If you agree, give them this code: ${code}. Or ignore this.`;
 
 /** Google Maps link for an exact position (opens the Maps app on any phone). Null when there is no position. */
 export const mapsLink = (lat: number, lng: number) => `https://maps.google.com/?q=${lat.toFixed(6)},${lng.toFixed(6)}`;

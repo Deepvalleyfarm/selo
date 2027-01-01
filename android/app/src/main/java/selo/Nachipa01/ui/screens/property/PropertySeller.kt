@@ -580,6 +580,13 @@ fun PropertySellerListingScreen(id: String, onBack: () -> Unit, open: (String) -
                 Column(Modifier.weight(1f)) { Text("Video ad · Selo AI Studio", fontWeight = FontWeight.Bold)
                     Sub("Real estate templates — listing card, photo gallery, lightbox, just listed, open house, to let, luxury, land — made from your photos and details.") }
                 Icon(Icons.Outlined.ChevronRight, null, tint = Selo.Mute) } }
+        if (c["raw"].mp()["media"].mp()["promo"].mp().isNotEmpty()) SeloCard {
+            Text("Your video ad is on this listing", fontWeight = FontWeight.Bold); Sub("Buyers can watch it on the property's page.")
+            var sure by remember { mutableStateOf(false) }
+            if (!sure) TextButton({ sure = true }) { Text("Remove video ad", color = Selo.Red) }
+            else { Text("Remove it? Your photos stay.", fontSize = 13.sp); Row { TextButton({ sure = false }) { Text("Keep it", color = Selo.Mute) }
+                TextButton({ act.run("re_listingPromo", mapOf("listingId" to id, "remove" to true), "Video ad removed.") { sure = false; tick++ } }) { Text("Yes, remove", color = Selo.Red, fontWeight = FontWeight.Bold) } } }
+        }
         OutlineButton("Offers on this property") { open("propertySeller/offers") }
         if (st in listOf("DRAFT", "ACTIVE", "PAUSED", "SOLD", "RENTED", "EXPIRED", "REJECTED", "PENDING_PAYMENT")) TextButton({ act.run("re_listingStatus", mapOf("id" to id, "action" to "archive"), "Archived.") { onBack() } }) { Text("Archive", color = Selo.Mute) }
     }

@@ -4,6 +4,7 @@
  * partner's name, territories, business modules, dashboard address and referral code. Written directly as PDF (no
  * dependencies): Helvetica, filled shapes for the brand header, bars, numbered steps and tables.
  */
+import { wordmarkPdf } from "../brand";
 import { PARTNERSHIP } from "./partnerSite";
 
 export interface PackInput {
@@ -38,6 +39,7 @@ class Doc {
   get ops() { return this.pages[this.pages.length - 1]; }
   page() { this.pages.push([]); this.y = H - M; }
   rect(x: number, y: number, w: number, h: number, c: RGB) { this.ops.push(`${c.join(" ")} rg ${x} ${y} ${w} ${h} re f`); }
+  logo(x: number, y: number, width: number) { this.ops.push(wordmarkPdf(x, y, width)); }
   text(x: number, y: number, s: string, size: number, c: RGB = INK, bold = false) { this.ops.push(`BT ${c.join(" ")} rg /${bold ? "F2" : "F1"} ${size} Tf ${x} ${y} Td (${esc(s)}) Tj ET`); }
   need(h: number) { if (this.y - h < M + 40) { this.page(); this.y = H - M - 10; } }
   gap(h: number) { this.y -= h; }
@@ -94,9 +96,8 @@ class Doc {
     const objs: string[] = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${this.pages.map((_, i) => `${5 + i * 2} 0 R`).join(" ")}] /Count ${n} >>`,
       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"];
     this.pages.forEach((ops, i) => {
-      const chrome = i === 0 ? [] : [`${INK.join(" ")} rg 0 ${H - 34} ${W} 34 re f`, `${RED.join(" ")} rg 0 ${H - 37} ${W} 3 re f`,
-        `BT 1 1 1 rg /F2 12 Tf ${M} ${H - 23} Td (Selo) Tj ET`, `BT 1 0.3 0.4 rg /F2 12 Tf ${M + 27} ${H - 23} Td (NaChipa) Tj ET`,
-        `BT 1 0.54 0.61 rg /F1 8 Tf ${W - M - 150} ${H - 22} Td (TERRITORY PARTNER ONBOARDING PACK) Tj ET`];
+      const chrome = i === 0 ? [] : [`${RED.join(" ")} rg 0 ${H - 36} ${W} 36 re f`, wordmarkPdf(M, H - 25, 82),
+        `BT 1 1 1 rg /F1 8 Tf ${W - M - 150} ${H - 22} Td (TERRITORY PARTNER ONBOARDING PACK) Tj ET`];
       const foot = [`${LINE.join(" ")} rg ${M} 44 ${W - 2 * M} 0.8 re f`, `BT ${MUTE.join(" ")} rg /F1 8 Tf ${M} 32 Td (${esc(this.footer)}) Tj ET`,
         `BT ${MUTE.join(" ")} rg /F1 8 Tf ${W - M - 50} 32 Td (Page ${i + 1} of ${n}) Tj ET`];
       const stream = [...chrome, ...ops, ...foot].join("\n");
@@ -118,11 +119,11 @@ export function onboardingPack(p: PackInput): Buffer {
   const d = new Doc(`SeloNaChipa Partnership Team  |  ${PARTNERSHIP.email}  |  ${PARTNERSHIP.phone}  |  ${PARTNERSHIP.web}`);
   const has = (m: string) => p.modules.some((x) => x.toLowerCase() === m.toLowerCase());
   // Cover
-  d.rect(0, H - 300, W, 300, INK); d.rect(0, H - 306, W, 6, RED);
-  d.text(M, H - 80, "Selo", 34, WHITE, true); d.text(M + 73, H - 80, "NaChipa", 34, [1, 0.3, 0.4], true);
-  d.text(M, H - 104, "TERRITORY PARTNERSHIPS", 10, [1, 0.54, 0.61]);
+  d.rect(0, H - 306, W, 306, RED);
+  d.logo(M, H - 84, 210);
+  d.text(M, H - 106, "TERRITORY PARTNERSHIPS", 10, WHITE);
   d.text(M, H - 170, "Welcome, Territory Partner", 28, WHITE, true);
-  d.text(M, H - 200, "Your onboarding pack", 16, [1, 0.54, 0.61], true);
+  d.text(M, H - 200, "Your onboarding pack", 16, WHITE, true);
   d.text(M, H - 250, `Prepared for ${p.partnerName}`, 12, WHITE);
   d.text(M, H - 268, `Issued ${p.issuedOn}`, 10, [0.8, 0.8, 0.86]);
   d.y = H - 340;

@@ -2,7 +2,8 @@ package selo.Nachipa01.domain
 
 /**
  * Selo AI on the phone: a first listing draft from the offline image labels (ML Kit) and the seller's own words, used
- * whenever cloud auto-fill isn't available — so sellers always get a head start and never see a service error.
+ * whenever cloud auto-fill isn't available — so sellers always get a head start and never see a service error. It says only
+ * what it knows: never that something is tested, fresh, delivered or in good order.
  */
 object LocalDraft {
     data class Draft(val title: String, val description: String, val category: String, val tags: List<String>)
@@ -19,14 +20,13 @@ object LocalDraft {
             specific.isNotEmpty() -> specific.take(2).joinToString(" & ") { it.replaceFirstChar { c -> c.uppercase() } }
             else -> cat
         }.take(60)
-        val what = title.lowercase()
         val description = when (cat) {
-            "Fast food" -> "Freshly made $what, prepared to order. Order now for delivery or collection — hot, tasty and ready when you are."
-            "Fresh produce", "Groceries" -> "Fresh $what, carefully selected and well kept. Order today for quick delivery across town."
-            "Electronics", "Phones & accessories" -> "$title in good working order, tested before sale. Ask any questions in chat — delivery available."
-            "Fashion" -> "Stylish $what, ready to wear. Message for sizes and colours — delivery available."
-            "Beauty" -> "Quality $what for your beauty routine. Order now and get it delivered to your door."
-            else -> "$title available now. Message the seller for details — delivery available."
+            "Fast food" -> "$title. See the photo for how it's served, and message us to order."
+            "Fresh produce", "Groceries" -> "$title. See the photo, and message us about quantity and pack size."
+            "Electronics", "Phones & accessories" -> "$title. See the photos for its condition, and ask us about the model and specifications."
+            "Fashion" -> "$title. See the photos for the colour and style, and message us for sizes."
+            "Beauty" -> "$title. See the photo, and message us about the size and how to use it."
+            else -> "$title. See the photos, and message us for details."
         }
         return Draft(title, description, cat, specific.take(5).map { it.lowercase() })
     }

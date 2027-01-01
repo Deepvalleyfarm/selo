@@ -3,6 +3,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { HttpsError } from "firebase-functions/v2/https";
 import { db } from "../config";
+import { imagePart, parseModelJson } from "../truth";
 
 export const MAX_BYTES = 8 * 1024 * 1024;
 /** Only our own storage and image service are fetched (never an arbitrary URL from the app). */
@@ -32,7 +33,7 @@ export async function logRun(uid: string, kind: "analyse" | "enhance" | "prepare
 /** Photos + prompt → the AI's JSON. Low thinking and medium image detail: describing a garment needs no long reasoning. */
 export async function askAi(images: Buffer[], prompt: string, o: { timeoutMs: number; budgetMs: number; retries: number }): Promise<unknown> {
   const { generate } = await import("../gemini");
-  const contents = [{ role: "user", parts: [...images.map((b) => ({ inlineData: { mimeType: "image/jpeg", data: b.toString("base64") } })), { text: prompt }] }];
+  const contents = [{ role: "user", parts: [...images.map((b) => (imagePart(b))), { text: prompt }] }];
   const base = { responseMimeType: "application/json", httpOptions: { timeout: o.timeoutMs } };
   // "LOW", not "MINIMAL": gemini-3.8-flash refuses MINIMAL.
   const fast = { ...base, thinkingConfig: { thinkingLevel: "LOW" }, mediaResolution: "MEDIA_RESOLUTION_MEDIUM" };
@@ -41,5 +42,5 @@ export async function askAi(images: Buffer[], prompt: string, o: { timeoutMs: nu
     if (!/INVALID_ARGUMENT|\b400\b/.test(String(e?.message ?? e)) || !/thinking|media.?resolution/i.test(String(e?.message ?? e))) throw e;
     return generate({ config: base, contents }, { retries: o.retries, budgetMs: o.budgetMs });
   });
-  try { return JSON.parse(r.text ?? "{}"); } catch { throw new HttpsError("unavailable", "The AI returned something unexpected. Try again."); }
+  try { return parseModelJson(r.text); } catch { throw new HttpsError("unavailable", "The AI returned something unexpected. Try again."); }
 }

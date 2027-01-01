@@ -243,6 +243,14 @@ fun ServiceProviderSetupScreen(onBack: () -> Unit, go: (String) -> Unit) {
             H("Services", 13)
             @OptIn(ExperimentalLayoutApi::class) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 d["categories"].l().forEach { c -> SeloChip(c["name"].s(), c["id"].s() in cats) { val k = c["id"].s(); if (k in cats) cats.remove(k) else cats.add(k) } } }
+            OutlineButton(if (act.busy) "Working…" else "Write \"About your services\" for me (AI draft)") {
+                if (cats.isEmpty()) app.fail("Choose your services first.")
+                else act.run("svc_aiDescribe", mapOf("businessName" to name, "town" to town, "hours" to hours, "mobile" to mobile, "roadside" to roadside, "categories" to cats.toList(), "notes" to about)) { r ->
+                    val t = r["description"].s()
+                    if (t.isBlank()) app.fail("The assistant couldn't write this. Please write it yourself.")
+                    else { about = t; app.info(r["note"]?.s()?.takeIf { it.isNotBlank() } ?: "Draft written. Check it and edit anything that isn't right.") }
+                }
+            }
         }
         SeloCard { H("Documents"); listOf("idFront" to "ID · front", "idBack" to "ID · back", "registration" to "Company registration", "tradeCertificate" to "Trade certificate (optional)", "hvQualification" to "High-voltage (EV) qualification (optional)")
             .forEach { (k, l) -> DocTile(l, docs[k] != null, Modifier.fillMaxWidth()) { docKey = k; pick() } } }

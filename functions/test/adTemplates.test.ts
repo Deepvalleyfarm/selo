@@ -31,16 +31,23 @@ describe("ad studio promo templates", () => {
   });
 
   it("builds the AdDesign.toJson shape from the listing", () => {
-    const d = buildTemplateDesign(AD_TEMPLATES[0], { ...pizza, discountPct: 20 });
+    const d = buildTemplateDesign(AD_TEMPLATES[0], { ...pizza, promoLabel: "Buy one get one free", discountPct: 20 });
     expect(Object.keys(d).sort()).toEqual(["aspect", "effects", "endCard", "intensity", "look", "name", "scene", "sceneColour", "sceneColour2", "shots", "text", "transition"].sort());
     expect(d.shots).toHaveLength(4);
     d.shots.forEach((s, i) => { expect(s.source).toBe(i); expect(s.scene).toBeNull(); });
     expect(d.text).toMatchObject({ brand: "Mama's Kitchen", headline: "Buy one, get one free", price: "K199.20", oldPrice: "K249.00", offer: "20%", layout: "poster", showPrice: true });
   });
 
+  it("a template never adds an offer, free item, stock level or service the listing doesn't have", () => {
+    for (const t of AD_TEMPLATES.filter((x) => x.id !== "day_bogo")) {
+      const { headline, description, details } = buildTemplateDesign(t, pizza).text;
+      expect(`${headline} ${description} ${details}`).not.toMatch(/free|combo|drinks|stock|limited|today|deal|saving|install|durable|get one/i);
+    }
+  });
+
   it("menu board uses up to six photos; combo fills the product name", () => {
     expect(buildTemplateDesign(AD_TEMPLATES[4], pizza).shots).toHaveLength(6);
-    expect(buildTemplateDesign(AD_TEMPLATES[3], pizza).text.headline).toBe("Large Pepperoni Pizza combo");
+    expect(buildTemplateDesign(AD_TEMPLATES[3], pizza).text.headline).toBe("Large Pepperoni Pizza");
     const noPhotos = buildTemplateDesign(AD_TEMPLATES[1], { title: "Wrap", priceNgwee: 0 });
     expect(noPhotos.shots).toHaveLength(1); expect(noPhotos.text.showPrice).toBe(false);
   });

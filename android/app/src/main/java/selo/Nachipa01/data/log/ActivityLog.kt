@@ -18,12 +18,13 @@ import selo.Nachipa01.BuildConfig
 object ActivityLog {
     private val queue = ArrayDeque<Map<String, Any?>>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var functions: FirebaseFunctions? = null
+    private var functions: (() -> FirebaseFunctions)? = null
     @Volatile private var msisdn: String? = null
     @Volatile private var screen: String? = null
     private var started = false
 
-    fun init(f: FirebaseFunctions) {
+    /** [f] is asked for only when the first batch is sent. */
+    fun init(f: () -> FirebaseFunctions) {
         functions = f
         if (started) return
         started = true
@@ -54,9 +55,10 @@ object ActivityLog {
     }
 
     suspend fun flush() {
-        val f = functions ?: return
+        val service = functions ?: return
         val batch = synchronized(queue) { List(minOf(50, queue.size)) { queue.removeFirst() } }
         if (batch.isEmpty()) return
+        val f = service()
         val payload = mapOf("events" to batch, "msisdn" to msisdn,
             "device" to mapOf("app" to BuildConfig.VERSION_NAME, "os" to "Android ${Build.VERSION.RELEASE}", "model" to "${Build.MANUFACTURER} ${Build.MODEL}"))
         val ok = runCatching { f.getHttpsCallable("app_logEvents").call(payload).await() }.isSuccess ||

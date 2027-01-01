@@ -266,8 +266,8 @@ fun AiProcessingScreen(onReady: () -> Unit, onFail: () -> Unit) {
                 photoByUri = if (video) emptyMap() else media.map { it.toString() }.zip(mediaPaths).toMap())
             draft.onSuccess { d ->
                 app.aiDraft.value = d; app.aiFallback.value = null
-                app.listingForm.value = StoreLocation.applyTo(ctx, app.session.value?.uid, ListingForm(d.title, d.description, Fees.plain(d.priceNgwee, grouping = false), d.category.ifBlank { category ?: "" }, d.condition,
-                    tags = d.tags, priceHint = if (d.priceHighNgwee > 0) "AI suggests ${Fees.formatK(d.priceLowNgwee)}–${Fees.formatK(d.priceHighNgwee)} from ${d.comparables} listings in ${d.priceScope.ifBlank { "Zambia" }}" else null,
+                app.listingForm.value = StoreLocation.applyTo(ctx, app.session.value?.uid, ListingForm(d.title, d.description, aiPrice(d), d.category.ifBlank { category ?: "" }, d.condition,
+                    tags = d.tags, priceHint = if (d.priceHighNgwee > 0) aiPriceHint(d) else null,
                     aiUsed = true, province = "Lusaka", district = app.session.value?.area ?: ""))
             }.onFailure { e ->
                 // Selo AI on the phone takes over: a first draft from the offline image labels — no service errors shown.
@@ -533,13 +533,21 @@ private fun RetryAutofill() {
                     val cur = app.listingForm.value ?: ListingForm()
                     app.aiDraft.value = d; app.aiFallback.value = null
                     app.listingForm.value = cur.copy(title = cur.title.ifBlank { d.title }, description = cur.description.ifBlank { d.description },
-                        price = cur.price.ifBlank { Fees.plain(d.priceNgwee, grouping = false) }, category = d.category.ifBlank { cur.category }, condition = cur.condition.ifBlank { d.condition },
+                        price = cur.price.ifBlank { aiPrice(d) }, category = d.category.ifBlank { cur.category }, condition = cur.condition.ifBlank { d.condition },
                         tags = cur.tags.ifEmpty { d.tags }, aiUsed = true, reviewed = cur.reviewed - setOf("title", "description", "price", "category", "condition", "tags"),
-                        priceHint = if (d.priceHighNgwee > 0) "AI suggests ${Fees.formatK(d.priceLowNgwee)}–${Fees.formatK(d.priceHighNgwee)} from ${d.comparables} listings in ${d.priceScope.ifBlank { "Zambia" }}" else cur.priceHint)
+                        priceHint = if (d.priceHighNgwee > 0) aiPriceHint(d) else cur.priceHint)
                     app.ok("Auto-filled — check each field.")
                 }
                 .onFailure { app.info("Selo AI's draft is still in place — adjust it and carry on.") }
             busy = false
         }
     }
+}
+
+/** The AI's price as typed text; empty (never "0") when it couldn't tell, so the seller fills it in. */
+internal fun aiPrice(d: selo.Nachipa01.data.repo.AiDraft) = if (d.priceNgwee > 0) Fees.plain(d.priceNgwee, grouping = false) else ""
+/** Says where the price range comes from: similar listings when there are any, otherwise the AI's own estimate. */
+internal fun aiPriceHint(d: selo.Nachipa01.data.repo.AiDraft): String {
+    val range = "${Fees.formatK(d.priceLowNgwee)}–${Fees.formatK(d.priceHighNgwee)}"
+    return if (d.comparables > 0) "AI suggests $range, checked against ${d.comparables} listing${if (d.comparables == 1) "" else "s"} in ${d.priceScope.ifBlank { "Zambia" }}" else "AI estimate: $range. Check it before you post."
 }

@@ -44,20 +44,7 @@ async function marketPrice(category: string, province?: string) {
 /** Up to n items spread evenly across the list (first and last kept). */
 export const evenly = <T>(xs: T[], n: number): T[] => xs.length <= n ? xs : Array.from({ length: n }, (_, i) => xs[Math.round((i * (xs.length - 1)) / (n - 1))]);
 
-/**
- * Gemini call for auto-fill with retries: overloaded (503), rate-limited (429) and transient network errors are
- * retried with back-off, then a lighter fallback model is tried. JSON that comes back wrapped in a code fence is accepted.
- */
-export function parseModelJson(text: string | undefined) {
-  const t = String(text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
-  const start = t.indexOf("{"), end = t.lastIndexOf("}");
-  return JSON.parse(start >= 0 && end > start ? t.slice(start, end + 1) : t);
-}
-async function autofillModel(parts: { inlineData?: { mimeType: string; data: string }; text?: string }[]) {
-  const { generate } = await import("./gemini");
-  const res = await generate({ contents: [{ role: "user", parts }], config: { responseMimeType: "application/json", temperature: 0.4 } });
-  try { return parseModelJson(res.text); } catch { throw new HttpsError("unavailable", "Auto-fill couldn't read your media. Tap \"Try auto-fill again\" or fill in the details yourself."); }
-}
+export { parseModelJson } from "./truth";
 
 export const listing_runAiPipeline = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 90, memory: "1GiB" }, async (req) => {
   const { uid } = requireUser(req, "SELLER", "AGENT");
@@ -76,20 +63,16 @@ export const listing_runAiPipeline = onCall({ secrets: [...SMS_SECRETS, GEMINI_A
   const got = await Promise.allSettled(frames.map((p) => bucket.file(p.replace(/^\//, "")).download().then(([b]) => b)));
   const bufs = got.flatMap((r) => (r.status === "fulfilled" && r.value.length ? [r.value] : []));
   if (!bufs.length && prompt.length < 8) throw new HttpsError("unavailable", "Your photos are still uploading. Tap \"Try auto-fill again\" in a moment.");
-  const parts: { inlineData?: { mimeType: string; data: string }; text?: string }[] = bufs.map((b) => ({ inlineData: { mimeType: "image/jpeg", data: b.toString("base64") } }));
-  parts.push({ text: `You write product listings for SeloNaChipa, a Zambian marketplace. The ${frames.length} images are ${mediaType === "video" ? "frames from the seller's product video, in order" : "the seller's product photos"}.
-Seller location: ${seller.district ?? seller.area ?? "Lusaka"}, ${seller.province ?? "Lusaka"} Province.
-On-device labels: ${labels.map((l) => `${l.text} (${Math.round(l.confidence * 100)}%)`).join(", ") || "none"}.
-Seller notes: "${prompt}".
-Describe: the product type, visible attributes (colour, size, quantity, condition), how and where it is used, and price it for the Zambian market in Kwacha.
-Return JSON only: {"title": string (max 60 chars), "description": string (3 to 5 sentences, plain English), "category": one of ${JSON.stringify(CATEGORIES)},
-"condition": one of ${JSON.stringify(CONDITIONS)}, "tags": string[] (3-6 lowercase words), "priceLowKwacha": number, "priceHighKwacha": number, "priceKwacha": number,
-"safe": boolean (false if illegal, dangerous, counterfeit or adult goods)}.` });
-
-  let out: { title: string; description: string; category: string; condition: string; tags: string[]; priceLowKwacha: number; priceHighKwacha: number; priceKwacha: number; safe: boolean };
-  try { out = await autofillModel(parts); }
-  catch (e) {
-    if (e instanceof HttpsError) throw e;
+  const place = `${seller.district ?? seller.area ?? "Lusaka"}, ${seller.province ?? "Lusaka"} Province`;
+  const { autofillFacts, autofillPrompt, suggestedPrice } = await import("./describe");
+  const { fit, imagePart, keepTrue, untrue } = await import("./truth");
+  let out: any;
+  try {
+    out = (await (await import("./aiwriter")).writeChecked({ feature: "autofill", parts: bufs.map(imagePart), temperature: 0.2, budgetMs: 38_000, // the app waits 45 s
+      prompt: autofillPrompt({ images: bufs.length, mediaType, place, labels: labels.map((l) => `${l.text} (${Math.round(l.confidence * 100)}%)`).join(", "), notes: prompt, categories: CATEGORIES, conditions: CONDITIONS }),
+      check: (j) => (j.safe === false ? [] : [...(String(j.title ?? "").trim() ? [] : ["The title is empty."]), ...(String(j.description ?? "").trim() ? [] : ["The description is empty."]),
+        ...(CATEGORIES.includes(j.category) ? [] : ["The category isn't in the list."]), ...untrue(`${j.title}. ${j.description}`, autofillFacts(prompt, j))]) })).answer;
+  } catch (e) {
     logger.error("listing auto-fill failed", String((e as Error)?.message ?? e).slice(0, 500));
     throw new HttpsError("unavailable", "The AI is busy right now. Tap \"Try auto-fill again\", or fill in the details yourself.");
   }
@@ -98,15 +81,16 @@ Return JSON only: {"title": string (max 60 chars), "description": string (3 to 5
     throw new HttpsError("failed-precondition", "This item can't be listed. Our team will review it.");
   }
   const category = CATEGORIES.includes(out.category) ? out.category : "Other";
-  const k = (n: number) => Math.round((Number(n) || 0) * 100);
+  const k = (n: unknown) => Math.round((Number(n) || 0) * 100);
   const market = await marketPrice(category, seller.province);
-  // Blend: market median wins when there's enough local data; the LLM estimate fills gaps.
-  const priceNgwee = market.medianNgwee ? Math.round(market.medianNgwee * 0.7 + k(out.priceKwacha) * 0.3) : k(out.priceKwacha);
+  const price = suggestedPrice({ low: k(out.priceLowKwacha), price: k(out.priceKwacha), high: k(out.priceHighKwacha) }, market);
+  // Anything the photos or the seller don't support is left out; the seller sees an empty box rather than a wrong fact.
+  const facts = autofillFacts(prompt, out), removed: string[] = [];
   return {
-    title: String(out.title ?? "").slice(0, 80), description: String(out.description ?? "").slice(0, 1200), category,
-    condition: CONDITIONS.includes(out.condition) ? out.condition : "Good", tags: (out.tags ?? []).slice(0, 6).map(String),
-    priceNgwee, priceLowNgwee: market.lowNgwee ?? k(out.priceLowKwacha), priceHighNgwee: market.highNgwee ?? k(out.priceHighKwacha),
-    comparables: market.samples ?? 0, priceScope: market.scope,
+    title: fit(keepTrue(String(out.title ?? ""), facts, removed), 60), description: fit(keepTrue(String(out.description ?? ""), facts, removed), 1200, true), category,
+    condition: CONDITIONS.includes(out.condition) ? out.condition : "Good", tags: (Array.isArray(out.tags) ? out.tags : []).map((t: unknown) => fit(t, 30).toLowerCase()).filter((t: string) => t && !untrue(t, facts).length).slice(0, 6),
+    priceNgwee: price.priceNgwee, priceLowNgwee: price.lowNgwee, priceHighNgwee: price.highNgwee,
+    comparables: price.usedMarket ? market.samples ?? 0 : 0, priceScope: market.scope, removed: [...new Set(removed)],
   };
 });
 

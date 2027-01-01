@@ -85,7 +85,7 @@ private fun BuyerHome(onParcel: () -> Unit, onCategory: (String) -> Unit, onOrde
             Column(Modifier.fillMaxWidth().background(Selo.Red).statusBarsPadding().padding(16.dp).height(64.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ app.navRequest.value = "account?r=profile" }) { Avatar(app.session.value?.photoUrl, app.session.value?.fullName ?: "", 32.dp) }
-                    Spacer(Modifier.weight(1f)); LogoTile(); Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.weight(1f)); Wordmark(onRed = true, height = 21.dp); Spacer(Modifier.weight(1f))
                     IconButton({ app.navRequest.value = "account?r=inbox" }) { Icon(Icons.Outlined.Notifications, "Notifications", tint = Color.White) }
                 }
             }

@@ -14,6 +14,8 @@
  * rider SOS works exactly as before.
  */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { openCode, sealCode } from "../rails/store";
+import { expireCopy } from "../codeCopies";
 import bcrypt from "bcryptjs";
 import { FieldValue, Timestamp, type DocumentReference } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
@@ -66,11 +68,16 @@ async function sendContactCode(uid: string, who: { fullName?: string; msisdn?: s
   const c = (await ref.get()).data() ?? {};
   const sentToday = c.codeDay === day ? Number(c.codesToday ?? 0) : 0;
   if (sentToday >= cfg.sms.otpPerContactPerDay) throw new HttpsError("resource-exhausted", "We've sent this contact enough codes today. Try again tomorrow.");
-  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-  await ref.update({ codeHash: codeHash(ref.id, code), codeExpiresAt: Timestamp.fromMillis(Date.now() + CONTACT_CODE_MINUTES * 60_000), codeAttempts: 0,
+  // Resending while the code is valid repeats the same code (wrong tries still count).
+  const again = c.codeHash && ((c.codeExpiresAt as Timestamp | undefined)?.toMillis() ?? 0) > Date.now() && Number(c.codeAttempts ?? 0) < CONTACT_CODE_ATTEMPTS ? openCode(c.codeEnc, 6) : null;
+  const code = again ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const until = Date.now() + CONTACT_CODE_MINUTES * 60_000, w = db.batch();
+  expireCopy(w, ref, until, ["codeEnc"]);
+  w.update(ref, { codeHash: codeHash(ref.id, code), codeEnc: again ? c.codeEnc : sealCode(code), codeExpiresAt: Timestamp.fromMillis(until), codeAttempts: again ? Number(c.codeAttempts ?? 0) : 0,
     codeDay: day, codesToday: sentToday + 1, lastCodeAt: FieldValue.serverTimestamp() });
+  await w.commit();
   const r = await sendSms(phone, contactInviteSms(who.fullName || "A SeloNaChipa user", who.msisdn ?? "", code), { eventType: "GUARDIAN_CONTACT_CODE", referenceId: `${uid}/${ref.id}`, sensitive: true });
-  if (!r.ok) throw new HttpsError("unavailable", "We couldn't text that number just now. Check it and try again.");
+  if (!r.ok && !r.unconfirmed) throw new HttpsError("unavailable", "We couldn't text that number just now. Check it and try again.");
 }
 
 export const guardian_status = onCall(async (req) => {
@@ -132,7 +139,7 @@ export const guardian_contactVerify = onCall(async (req) => {
       tx.update(ref, { codeAttempts: FieldValue.increment(1) });
       return { status: c.status, wrongCode: true, attemptsLeft: CONTACT_CODE_ATTEMPTS - Number(c.codeAttempts ?? 0) - 1 };
     }
-    tx.update(ref, { status: "verified", verifiedAt: FieldValue.serverTimestamp(), codeHash: FieldValue.delete(), codeExpiresAt: FieldValue.delete(), imported: FieldValue.delete() });
+    tx.update(ref, { status: "verified", verifiedAt: FieldValue.serverTimestamp(), codeHash: FieldValue.delete(), codeEnc: FieldValue.delete(), codeExpiresAt: FieldValue.delete(), imported: FieldValue.delete() });
     return { status: "verified" };
   }).then((r) => { if ((r as any).wrongCode) throw new HttpsError("invalid-argument", `That code is wrong. ${(r as any).attemptsLeft} attempts left.`); return r; });
 });

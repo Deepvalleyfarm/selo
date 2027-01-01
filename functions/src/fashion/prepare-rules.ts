@@ -5,7 +5,7 @@
  * version for each quick prompt in the app, is written when the listing gets its photos and only looked up on the tap.
  */
 import { createHash } from "node:crypto";
-import { cleanFashionDraft, fashionPrompt, type FashionDraft } from "./ai-rules";
+import { cleanFashionDraft, fashionPrompt, fillDraft, type FashionDraft } from "./ai-rules";
 
 /** The quick prompts in the app (FashionStudio.PROMPTS in Fashion.kt). A reworded prompt simply runs live. */
 export const QUICK_PROMPTS = ["Create a premium advertisement", "Make it look like a professional fashion catalogue",
@@ -47,11 +47,11 @@ const COPY = ["title", "description", "whatsapp", "facebook", "tiktok"] as const
 export function preparedDrafts(raw: any, title = ""): Record<string, FashionDraft> {
   if (!raw || typeof raw !== "object" || typeof raw.title !== "string" || typeof raw.description !== "string") return {};
   const out: Record<string, FashionDraft> = { base: cleanFashionDraft(raw, title) };
-  QUICK_PROMPTS.forEach((_, i) => {
+  QUICK_PROMPTS.forEach((said, i) => {
     const v = raw.versions?.[`p${i}`];
-    if (COPY.every((k) => typeof v?.[k] === "string" && v[k].trim())) out[`p${i}`] = cleanFashionDraft({ ...raw, ...Object.fromEntries(COPY.map((k) => [k, v[k]])) }, title);
+    if (COPY.every((k) => typeof v?.[k] === "string" && v[k].trim())) out[`p${i}`] = cleanFashionDraft({ ...raw, ...Object.fromEntries(COPY.map((k) => [k, v[k]])) }, title, said);
   });
-  return Object.fromEntries(Object.entries(out).filter(([, d]) => d.title && d.description));
+  return Object.fromEntries(Object.entries(out).map(([k, d]) => [k, fillDraft(d)]));
 }
 
 /** The prepared draft that answers this request exactly, or null when it has to be written live. */

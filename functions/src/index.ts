@@ -60,6 +60,7 @@ export * from "./logistics/phase7";
 export * from "./logistics/subdomains";
 export { admin_navStats, nav_route, onOrderNavLearn, onParcelNavLearn } from "./nav/selonav";
 export * from "./rails/admin";
+export { admin_sms_api, scheduled_sms } from "./smsPromo";
 export { payments_webhook } from "./rails/payments";
 export * from "./growth";
 export { onMotionJob, motion_poll, motion_catalogue, motion_create, motion_status, motion_list, motion_apply, motion_applyLocal, motion_localDesign } from "./motion/motion";

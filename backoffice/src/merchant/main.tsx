@@ -1,3 +1,4 @@
+import { Wordmark } from "../lib/Wordmark";
 import { StrictMode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PageGuard } from "../lib/PageGuard";
@@ -52,7 +53,7 @@ function Login() {
   const [msisdn, setMsisdn] = useState(""), [pin, setPin] = useState(""), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null);
   const submit = async (e: React.FormEvent) => { e.preventDefault(); setBusy(true); setErr(null); try { await signIn(msisdn, pin); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } };
   return <Centered>
-    <div className="bar" /><h1>Restaurant Headquarters</h1>
+    <div className="logo"><Wordmark tone="white" height={22} /></div><h1>Restaurant Headquarters</h1>
     <p className="mute">Sign in with your SeloNaChipa mobile number and PIN. Your phone stays signed in.</p>
     <form onSubmit={submit} className="stack">
       <label>Mobile number<input inputMode="tel" autoComplete="username" value={msisdn} onChange={(e) => setMsisdn(e.target.value)} placeholder="097 123 4567" required /></label>

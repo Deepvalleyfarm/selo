@@ -8,6 +8,7 @@
  *
  * Off by default (config/trips.enabled + a per-country switch), and it needs a published vehicle tariff to price trips.
  */
+import { smsName } from "../smsala/text";
 import { ensureRiderPhoto } from "../riderPhoto";
 import { randomBytes, randomInt } from "node:crypto";
 import { FieldValue, Timestamp, type Transaction } from "firebase-admin/firestore";
@@ -173,9 +174,9 @@ function bookingOptions(mob: Awaited<ReturnType<typeof loadMobility>>, cc: strin
 }
 
 /** A text to the person travelling when someone else booked for them (they may not have the app). Never throws. */
-async function smsTraveller(t: any, id: string, text: string, event: string) {
+async function smsTraveller(t: any, id: string, text: string, event: string, sensitive = false) {
   if (!t.bookedFor?.msisdn) return;
-  try { const { sendSms } = await import("../sms"); await sendSms(t.bookedFor.msisdn, text, { eventType: event, referenceId: id }); }
+  try { const { sendSms } = await import("../sms"); await sendSms(t.bookedFor.msisdn, text, { eventType: event, referenceId: id, sensitive }); }
   catch (e) { logger.warn("trip traveller sms", id, String(e)); }
 }
 
@@ -320,9 +321,9 @@ export const trip_request = onCall(PAY, async (req) => {
   const price = mode === "OFFERS" ? "the fare you accept" : formatMoney(fees.fareNgwee, q.currency);
   await notify(uid, win ? "Ride scheduled" : mode === "OFFERS" ? "Waiting for driver offers" : "Finding your driver",
     `${win ? `Pickup ${when}. ` : ""}Nothing is charged now. ${payer === "PASSENGER" ? "The passenger pays" : "You pay"} ${price} when the driver has arrived and checked the PIN.`, win ? "TRIP_SCHEDULED" : "TRIP_SEARCHING", `selo://trips/${id}`);
-  if (bookedFor) await smsTraveller({ bookedFor }, id, `SeloNaChipa: ${u.fullName || "Someone"} booked you a ride${win ? ` for ${when}` : ""} from ${pickup.label} to ${dropoff.label}. `
+  if (bookedFor) await smsTraveller({ bookedFor }, id, `SeloNaChipa: ${smsName(u.fullName || "Someone", 30)} booked you a ride${win ? ` for ${when}` : ""} from ${smsName(pickup.label, 40)} to ${smsName(dropoff.label, 40)}. `
     + `Your boarding PIN is ${boardingPin}: give it to the driver only after checking the plate we send you. ${payer === "PASSENGER" ? `You'll get a mobile money prompt to pay ${price} at pickup.` : "The ride is paid by the booker."} Trip: ${base()}/r/`
-    + `${(await tref(id).get()).get("shareToken")}`, "TRIP_BOOKED_FOR_YOU");
+    + `${(await tref(id).get()).get("shareToken")}`, "TRIP_BOOKED_FOR_YOU", true); // contains the boarding PIN: masked in the SMS log
   if (!win) await offerTrip(id);
   return { tripId: id, fareNgwee: fees.fareNgwee, currency: q.currency, payAt: "BOARDING", status, mode };
 });
@@ -1211,13 +1212,19 @@ export async function releaseTrip(id: string, by: string) {
 /* ------------------------------------------------------------------ public trip link */
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+/** /r/{token}: a shared trip or, when no trip has that token, a payment receipt (the app shares both under /r/). */
 export const trip_view = onRequest(async (req, res) => {
   const token = String(req.path.split("/").pop() ?? "").slice(0, 40);
   const q = token ? await db.collection("trips").where("shareToken", "==", token).limit(1).get() : null;
   const t = q?.docs[0]?.data();
+  if (!t) {
+    const receipt = await (await import("../payments/receipts")).receiptPage(token);
+    if (receipt) { res.set("Cache-Control", "private, max-age=300").set("X-Robots-Tag", "noindex").send(receipt); return; }
+    res.status(404).set("Cache-Control", "no-store").send("This link has expired or isn't valid."); return;
+  }
   const ended = t && ["COMPLETED", "CANCELLED", "NO_DRIVER"].includes(t.status);
   const endedMs = t?.timeline?.[t.status]?.toMillis?.() ?? 0;
-  if (!t || (ended && Date.now() - endedMs > 6 * 3_600_000)) { res.status(404).set("Cache-Control", "no-store").send("This trip link has expired."); return; }
+  if (ended && Date.now() - endedMs > 6 * 3_600_000) { res.status(404).set("Cache-Control", "no-store").send("This trip link has expired."); return; }
   const live = t.riderUid && !ended ? (await db.doc(`riderLocations/${t.riderUid}`).get()).data() : null;
   const M = await import("../guardian/model"), G = await import("../guardian");
   const emergency = M.numbersLine(M.numbersFor(await G.loadGuardian(), t.countryCode));

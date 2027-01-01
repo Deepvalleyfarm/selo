@@ -122,3 +122,23 @@ export async function videoBgPrediction(id: string): Promise<{ status: string; o
   const r = await json(await call(`${REPLICATE}/predictions/${encodeURIComponent(id)}`, { method: "GET", headers: replicateHeaders() }), "Replicate prediction");
   return { status: String(r.status), output: r.output, error: r.error ? String(r.error).slice(0, 200) : undefined };
 }
+
+/**
+ * Has the image service make a picture now, so nobody opens one that isn't there yet. Heavy work (background removal)
+ * answers "still processing" (423) at first, so it's asked again until it's ready or [budgetMs] has passed.
+ *   ready    the picture is there        refused  the picture can't be made        waiting  slow service or network: may still appear
+ */
+export async function imageReady(url: string, budgetMs: number, o: { get?: typeof fetch; pauseMs?: number } = {}): Promise<"ready" | "refused" | "waiting"> {
+  const end = Date.now() + budgetMs;
+  while (Date.now() < end) {
+    try {
+      const r = await (o.get ?? fetch)(url, { signal: AbortSignal.timeout(Math.max(1, end - Date.now())) });
+      const why = r.headers.get("x-cld-error") ?? "";
+      await r.body?.cancel().catch(() => undefined);
+      if (r.status === 200) return "ready";
+      if (r.status !== 202 && r.status !== 420 && r.status !== 423 && r.status !== 429 && r.status < 500 && !/processing|background/i.test(why)) { console.error("image refused", r.status, why.slice(0, 200)); return "refused"; }
+    } catch { /* network or time limit: tried again while there's time */ }
+    await new Promise((res) => setTimeout(res, Math.min(o.pauseMs ?? 2_000, Math.max(0, end - Date.now()))));
+  }
+  return "waiting";
+}

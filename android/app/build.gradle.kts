@@ -29,8 +29,8 @@ android {
         applicationId = "selo.Nachipa01"
         minSdk = 26
         targetSdk = 36
-        versionCode = 104
-        versionName = "7.60.0"
+        versionCode = 105
+        versionName = "7.61.0"
         vectorDrawables { useSupportLibrary = true }
         // Named Firestore database shared with the web back office
         buildConfigField("String", "FIRESTORE_DB_ID", "\"ai-studio-611c950c-febe-47c1-afff-35dcb0788339\"")
@@ -63,6 +63,16 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (System.getenv("SELO_KEYSTORE") != null) signingConfig = signingConfigs.getByName("release")
+        }
+        // Same code as release (shrunk, not debuggable), signed with the debug key and measurable: used by startup.sh only, never published.
+        create("benchmark") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            signingConfig = signingConfigs.getByName("debug")
+            isProfileable = true
+            ndk { abiFilters.clear(); abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+            // -PprofileRun: readable names, needed while recording the Baseline Profile.
+            if (project.hasProperty("profileRun")) { isMinifyEnabled = false; isShrinkResources = false }
         }
     }
     compileOptions {
