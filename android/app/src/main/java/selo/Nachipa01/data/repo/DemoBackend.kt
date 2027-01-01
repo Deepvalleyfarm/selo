@@ -541,6 +541,12 @@ class DemoBackend : Backend {
         delay(300); if (currentPin.length != 5) throw BackendException("Current PIN is incorrect.")
         Validation.pinProblem(newPin)?.let { throw BackendException(it) }
     }
+    override suspend fun deletionCheck(): DeletionCheck { delay(300); return DeletionCheck() }
+    override suspend fun deleteAccount(pin: String, acceptSmallBalance: Boolean): DeletionResult {
+        delay(600); if (pin.length != 5) throw BackendException("Incorrect PIN.")
+        session = null; return DeletionResult.Deleted
+    }
+    override suspend fun cancelDeletion() { delay(300) }
     override suspend fun updateSecurityQuestions(pin: String, answers: List<QuestionAnswer>) {
         delay(300); if (pin.length != 5) throw BackendException("Current PIN is incorrect.")
         if (answers.size != 3 || answers.any { it.answer.trim().length < 2 }) throw BackendException("Answer all three questions.")

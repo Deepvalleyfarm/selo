@@ -27,6 +27,11 @@ service cloud.firestore {
       match /private/{doc} { allow read, write: if false; }
     }
     match /msisdnIndex/{id} { allow read, write: if false; }
+    // Account deletion (functions/src/accountDeletion.ts): the log for staff; the kept copy and web sessions for no one.
+    match /accountDeletions/{id} { allow read: if adminIn(['compliance', 'support']); allow write: if false; }
+    match /closedAccounts/{id} { allow read, write: if false; }
+    match /accountDeletionSessions/{id} { allow read, write: if false; }
+    match /accountDeletionRate/{id} { allow read, write: if false; }
 
     match /stores/{uid} { allow read: if signedIn(); allow write: if me(uid) && role() == 'SELLER'; }
     match /agentLinks/{id} { allow read: if signedIn() && (resource.data.agentUid == request.auth.uid || resource.data.sellerUid == request.auth.uid) || admin(); }

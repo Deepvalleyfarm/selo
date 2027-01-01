@@ -164,6 +164,14 @@ interface Backend {
     suspend fun studioApply(listingId: String, apply: Boolean)
     suspend fun setPayoutWallet(msisdn: String)
     suspend fun changePin(currentPin: String, newPin: String)
+    /** What would be deleted, what is still open and any money left (account_deletion on the server). */
+    suspend fun deletionCheck(): DeletionCheck
+    /** Deletes the account for good and ends the session on this phone. The PIN is checked on the server. */
+    suspend fun deleteAccount(pin: String, acceptSmallBalance: Boolean): DeletionResult
+    /** "Keep my account": withdraws a deletion asked for on the website. */
+    suspend fun cancelDeletion()
+    /** Which app versions still work (platformConfig/appVersion). No limit when missing, unreadable or offline. */
+    fun updatePolicy(): Flow<selo.Nachipa01.domain.UpdatePolicy> = kotlinx.coroutines.flow.flowOf(selo.Nachipa01.domain.UpdatePolicy.NONE)
     suspend fun updateSecurityQuestions(pin: String, answers: List<QuestionAnswer>)
     suspend fun reportIncident(r: IncidentReport): String
     /** Live chat availability: online flag and average reply time in minutes. */

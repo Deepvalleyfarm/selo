@@ -508,7 +508,7 @@ export const seller_bulkListings = onCall(async (req) => {
 
 /** Keeps the buyer profile (read by the feed and the event trigger) in step with the user's region, age band and consent. */
 export const onUserProfileWrite = onDocumentWritten({ document: "users/{uid}", database: DB_ID }, async (e) => {
-  const a = e.data?.after?.data(); if (!a) return;
+  const a = e.data?.after?.data(); if (!a || a.accountStatus === "DELETED") return;
   const b = e.data?.before?.data() ?? {};
   if (["province", "district", "ageBand", "leadConsent"].every((k) => a[k] === b[k])) return;
   await db.doc(`buyerProfiles/${e.params.uid}`).set({ province: a.province ?? null, district: a.district ?? null, ageBand: a.ageBand ?? null,

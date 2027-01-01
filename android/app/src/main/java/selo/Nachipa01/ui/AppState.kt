@@ -21,6 +21,7 @@ import selo.Nachipa01.data.repo.Backend
 class AppState(val backend: Backend) : ViewModel() {
     val session = mutableStateOf<SessionUser?>(null)
     val config: StateFlow<PlatformConfig> = backend.config().stateIn(viewModelScope, SharingStarted.Eagerly, PlatformConfig())
+    val updatePolicy: StateFlow<selo.Nachipa01.domain.UpdatePolicy> = backend.updatePolicy().stateIn(viewModelScope, SharingStarted.Eagerly, selo.Nachipa01.domain.UpdatePolicy.NONE)
     val adverts: StateFlow<List<Advert>> = backend.adverts().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** The session saved on this phone, read in the background from the moment the app starts (null: show log in). */
@@ -53,6 +54,14 @@ class AppState(val backend: Backend) : ViewModel() {
         pinLockedUntil.value = 0L
         cart.clear(); saveCart()
         persistForget()
+    }
+
+    /** The account was deleted on the server: nothing of it stays on this phone's screens, and the welcome screen opens. */
+    fun accountDeleted() {
+        session.value = null
+        forgetRememberedUser()
+        info("Your account is deleted.")
+        navRequest.value = "welcome"
     }
 
     fun signedIn(user: SessionUser) {
