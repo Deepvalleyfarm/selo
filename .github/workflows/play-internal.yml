@@ -96,8 +96,14 @@ jobs:
           umask 077
           if ! printf %s "$SELO_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.jks" 2>/dev/null; then
             echo "::error::SELO_KEYSTORE_B64 isn't base64. It must hold the keystore file itself, not its name."; exit 1; fi
+          # Says which value is wrong, without showing any of them.
+          kind=$(head -c 4 "$RUNNER_TEMP/release.jks" | od -An -tx1 | tr -d ' \n')
+          case "$kind" in feedfeed|30*) ;; *)
+            echo "::error::SELO_KEYSTORE_B64 decodes, but not to a keystore file. Encode the keystore file itself (docs/PLAY_RELEASE.md)."; exit 1;; esac
+          if ! keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass:env SELO_KEYSTORE_PASSWORD > /dev/null 2>&1; then
+            echo "::error::The keystore file is there, but it doesn't open: SELO_KEYSTORE_PASSWORD is wrong, or the file was cut short."; exit 1; fi
           if ! keytool -list -v -keystore "$RUNNER_TEMP/release.jks" -storepass:env SELO_KEYSTORE_PASSWORD -alias "$SELO_KEY_ALIAS" > "$RUNNER_TEMP/cert.txt" 2>/dev/null; then
-            echo "::error::The keystore doesn't open. Check SELO_KEYSTORE_B64, SELO_KEYSTORE_PASSWORD and SELO_KEY_ALIAS."; exit 1; fi
+            echo "::error::The keystore opens, but it has no key with the name in SELO_KEY_ALIAS."; exit 1; fi
           if ! grep -qF "$RELEASE_CERT_SHA256" "$RUNNER_TEMP/cert.txt"; then
             echo "::error::This is a different signing key. People with the current app couldn't update, so the build stops."; exit 1; fi
       - name: Build the signed bundle
