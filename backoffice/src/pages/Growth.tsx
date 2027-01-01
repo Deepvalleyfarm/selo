@@ -166,7 +166,7 @@ function Config() {
     </Panel>
     <Panel title="Eligible contribution — costs taken off revenue">
       <div className="row">
-        <Num label="VAT" suffix="%" value={c.costs.vatPct} onChange={(v) => set("costs.vatPct", v)} />
+        <Num label="VAT" suffix="%" step={0.1} value={c.costs.vatPct} onChange={(v) => set("costs.vatPct", v)} />
         <Check label="Fees include VAT" on={c.costs.vatInclusive} set={(v) => set("costs.vatInclusive", v)} />
         <Num label="Payment processing cost" suffix="% of money collected" step={0.1} value={c.costs.collectionCostPct} onChange={(v) => set("costs.collectionCostPct", v)} />
         <Kw label="Variable cost per transaction (SMS, maps…)" ngwee={c.costs.variableCostNgwee} onChange={(v) => set("costs.variableCostNgwee", v)} />

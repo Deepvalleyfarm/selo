@@ -52,7 +52,7 @@ const growthDemoCfg = { enabled: true, accrualEnabled: true, campaignsEnabled: t
   categories: { product: { enabled: true, l1Pct: 5, l2Pct: 2, actors: ["customer", "merchant"] }, restaurant: { enabled: true, l1Pct: 5, l2Pct: 2, actors: ["customer", "merchant"] },
     delivery: { enabled: true, l1Pct: 3, l2Pct: 1, actors: ["rider"] }, parcel: { enabled: true, l1Pct: 5, l2Pct: 2, actors: ["customer", "rider"] },
     promotion: { enabled: true, l1Pct: 5, l2Pct: 2, actors: ["merchant"] }, subscription: { enabled: false, l1Pct: 0, l2Pct: 0, actors: ["merchant"] } },
-  costs: { vatPct: 16, vatInclusive: true, collectionCostPct: 2.5, variableCostNgwee: 50 }, settlementDelayHours: 72, minRewardNgwee: 10, maxRewardPerTxNgwee: 5000,
+  costs: { vatPct: 16.5, vatInclusive: true, collectionCostPct: 2.5, variableCostNgwee: 50 }, settlementDelayHours: 72, minRewardNgwee: 10, maxRewardPerTxNgwee: 5000,
   maxRewardPerUserMonthNgwee: 50000, monthlyBudgetNgwee: 500000, totalBudgetNgwee: 5000000, rewardExpiryDays: 180, autoApprove: true, manualReviewAboveNgwee: 2000,
   qualification: { BUYER: 1, SELLER: 1, RIDER: 5, RESTAURANT: 1, inactiveDays: 60 },
   redemption: { enabled: true, maxPctOfOrder: 50, categories: { product: true, restaurant: true, parcel: true, delivery: true, promotion: true, subscription: false } },

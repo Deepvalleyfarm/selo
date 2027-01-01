@@ -54,7 +54,7 @@ Composite indexes are in `firebase/firestore.indexes.json`.
 ```
 Eligible contribution = platform revenue on the transaction (platformRevenue, refunds netted)
                         − pass-through (parcel insurance premiums)
-                        − VAT (16 %, inclusive)
+                        − VAT (16.5 % from 1 January 2027, inclusive; the rate saved in Growth settings wins)
                         − payment processing (2.5 % of money collected)
                         − variable cost (K0.50)
                         − reward credits used to pay  (no commission on credit-funded value)

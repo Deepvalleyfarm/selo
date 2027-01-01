@@ -12,7 +12,7 @@ const checklist = (c: any, smsOk: boolean, payOk: boolean) => [
   { key: "settlement", label: "Settlement currency and payout timing set", ok: !!c.settlement?.currency, requiredFor: "active" },
   { key: "commerce", label: "Local prices set: delivery and platform fees in the country's currency", ok: c.code === "ZM", requiredFor: "active" },
 ];
-const zm = { code: "ZM", name: "Zambia", currency: "ZMW", precision: 2, timezone: "Africa/Lusaka", callingCode: "+260", language: "en", tax: { mode: "exclusive", ratePct: 16, label: "VAT" },
+const zm = { code: "ZM", name: "Zambia", currency: "ZMW", precision: 2, timezone: "Africa/Lusaka", callingCode: "+260", language: "en", tax: { mode: "exclusive", ratePct: 16.5, label: "VAT" },
   operatingStatus: "active", supportedCurrencies: ["ZMW"], settlement: { currency: "ZMW", payoutDelayDays: 0 }, delivery: { enabled: true, distanceUnit: "km" },
   compliance: { kycDocuments: ["NRC", "PACRA certificate", "TPIN"], legalReview: { status: "not_started" } } };
 const demoOnly = () => { throw new Error("Demo mode: changes are not saved. Connect the back office to Firebase to configure countries."); };

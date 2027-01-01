@@ -70,7 +70,7 @@ export const GROWTH_DEFAULTS: GrowthConfig = {
     // Car services: a share of SeloNaChipa's commission, for whoever invited the customer or the provider. Same rates as products.
     service: cat(5, 2, ["customer", "merchant"]),
   },
-  costs: { vatPct: 16, vatInclusive: true, collectionCostPct: 2.5, variableCostNgwee: 50 },
+  costs: { vatPct: 16.5, vatInclusive: true, collectionCostPct: 2.5, variableCostNgwee: 50 },
   settlementDelayHours: 72,
   minRewardNgwee: 10,
   maxRewardPerTxNgwee: 5_000,

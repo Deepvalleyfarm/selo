@@ -33,11 +33,15 @@ describe("growth config", () => {
 
 describe("eligible contribution", () => {
   it("nets tax, processing, variable cost, pass-through and credits", () => {
-    const c = contribution({ revenueNgwee: 11_600, collectedNgwee: 100_000, creditFundedNgwee: 0 }, cfg.costs);
-    expect(c.taxNgwee).toBe(1_600); // 16% VAT inside K116
+    const c = contribution({ revenueNgwee: 11_650, collectedNgwee: 100_000, creditFundedNgwee: 0 }, cfg.costs);
+    expect(c.taxNgwee).toBe(1_650); // 16.5% VAT inside K116.50
     expect(c.processingNgwee).toBe(2_500);
     expect(c.variableNgwee).toBe(50);
-    expect(c.eligibleNgwee).toBe(11_600 - 1_600 - 2_500 - 50);
+    expect(c.eligibleNgwee).toBe(11_650 - 1_650 - 2_500 - 50);
+  });
+  it("a VAT rate saved in Growth settings wins over the default", () => {
+    expect(withDefaults({}).costs.vatPct).toBe(16.5);
+    expect(contribution({ revenueNgwee: 11_600, collectedNgwee: 0, creditFundedNgwee: 0 }, withDefaults({ costs: { vatPct: 16 } }).costs).taxNgwee).toBe(1_600);
   });
   it("never goes negative; credit-funded value earns nothing", () => {
     expect(contribution({ revenueNgwee: 100, collectedNgwee: 100_000, creditFundedNgwee: 0 }, cfg.costs).eligibleNgwee).toBe(0);
