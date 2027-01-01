@@ -138,7 +138,8 @@ export async function sendPickupSms(kind: Kind, id: string, deps: PickupDeps = l
     const r = kind === "order"
       ? await deps.send("ORDER_PICKED_UP", to, [d.sellerName || "the seller", d.riderFullName || d.riderName || "your rider", etaText], id)
       : await deps.send("PARCEL_PICKED_UP", to, [d.senderName || "the sender", d.riderFullName || d.riderName || "your rider", etaText], id);
-    if (r.ok) { await docRef.update({ "pickupSms.status": "SENT", "pickupSms.sentAt": deps.now(), "pickupSms.etaText": etaText, "pickupSms.error": null }); return "sent"; }
+    // Unconfirmed (a timeout): it has probably gone, so no failure and no coupon.
+    if (r.ok || r.unconfirmed) { await docRef.update({ "pickupSms.status": "SENT", "pickupSms.sentAt": deps.now(), "pickupSms.etaText": etaText, "pickupSms.error": r.ok ? null : "not confirmed by the gateway" }); return "sent"; }
     await recordFailure(kind, id, d, to, r.error ?? "rejected by the SMS gateway", deps.now());
     await docRef.update({ "pickupSms.status": "FAILED", "pickupSms.error": r.error ?? "rejected", "pickupSms.etaText": etaText });
     return "failed";

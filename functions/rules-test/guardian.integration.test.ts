@@ -12,6 +12,7 @@
  */
 process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || "demo-selo";
 process.env.SELO_SMS_SINK = "1";
+process.env.OPEN_API_ENC_KEY ??= "it-enc-key-0123456789";
 process.env.LIPILA_BASE_URL = "https://lipila.test";
 process.env.LIPILA_API_KEY = "test-key";
 process.env.LIPILA_CALLBACK_URL = "https://example.test/lipila_webhook";
@@ -111,6 +112,8 @@ describe("emergency contacts", () => {
     const sms = sink.filter((s) => s.to === C1).pop()!;
     expect(sms.text).toMatch(/Bupe Banda .* wants to add you as an emergency contact/);
     expect((await errOf(call(G.guardian_contactVerify, as(buyer, { contactId: r.contactId, code: "000000" }))))?.message).toMatch(/wrong. 4 attempts left/);
+    const firstCode = lastCode(C1), had = sink.length;
+    await call(G.guardian_contactResend, as(buyer, { contactId: r.contactId })); expect(sink.length).toBe(had + 1); expect(lastCode(C1)).toBe(firstCode);
     expect((await call(G.guardian_contactVerify, as(buyer, { contactId: r.contactId, code: lastCode(C1) }))).status).toBe("verified");
     const st = await call(G.guardian_status, as(buyer));
     expect(st.on).toBe(true);

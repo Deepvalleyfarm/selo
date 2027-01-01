@@ -6,6 +6,7 @@
  * the buyer can see, explicit buyer acceptance, release on every condition, settlement to the dealer's Selo Ledger,
  * disputes that freeze the escrow, and refunds. Nothing here trusts a client for an amount, a status or a payment.
  */
+import { expireCopy } from "../codeCopies";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
@@ -345,12 +346,13 @@ async function issueCode(id: string, o: any, c: CountryAuto, by: string, reuse: 
     const code = newCode6();
     const expiresAtMs = now() + c.codeExpiryHours * 3_600_000;
     tx.set(cs.ref, { hash: codeHash(id, code), ...seal(code), expiresAtMs, attempts: 0, locked: false, used: false, issues: (cur?.issues ?? 0) + 1, issuedAtMs: now(), buyerUid: o.buyerUid });
+    expireCopy(tx, cs.ref, expiresAtMs, ["enc", "iv", "tag"]);
     timeline(tx, id, "CODE_ISSUED", by);
     return { code, expiresAtMs };
   });
   if (o.buyerMsisdn) {
     const { sendSms } = await import("../sms");
-    await sendSms(o.buyerMsisdn, `SeloNaChipa: your car handover code for ${o.number} is ${res.code}. Give it to the dealer ONLY after you have inspected and accepted the car in the app. Never share it before.`,
+    await sendSms(o.buyerMsisdn, `SeloNaChipa: your car handover code for ${o.number} is ${res.code}. Give it to the dealer ONLY after you have inspected and accepted the car in the app.`,
       { eventType: "auto_handover_code", referenceId: id, sensitive: true }).catch(() => undefined);
   }
   await notify(o.buyerUid, "Your handover code", "Open the order to see your code. Give it to the dealer only after you accept the car.", "AUTO_CODE", dl(id)).catch(() => undefined);
@@ -472,7 +474,7 @@ export const auto_confirmDelivery = onCall(PAY, async (req) => {
     if (k.expiresAtMs < now()) return { ok: false as const, error: "The code has expired. Ask the buyer to tap 'Send code again'." };
     if (!sameHash(k.hash, codeHash(id, code))) {
       const attempts = (k.attempts ?? 0) + 1, locked = attempts >= c.codeMaxAttempts;
-      tx.update(cs.ref, { attempts, locked, lastWrongAtMs: now() });
+      tx.update(cs.ref, { attempts, locked, lastWrongAtMs: now(), ...(locked ? { enc: FieldValue.delete(), iv: FieldValue.delete(), tag: FieldValue.delete() } : {}) });
       timeline(tx, id, locked ? "CODE_LOCKED" : "CODE_WRONG", uid, { attempts });
       return { ok: false as const, error: locked ? "Wrong code. The code is now locked and SeloNaChipa will review this handover." : `Wrong code. ${c.codeMaxAttempts - attempts} ${c.codeMaxAttempts - attempts === 1 ? "try" : "tries"} left.`, locked };
     }

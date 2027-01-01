@@ -10,6 +10,8 @@ const GLOBAL_CONFIG = ["rules-test/tariffs.integration.test.ts"];
 // driver offline): run them one at a time, after everything else, so they never race each other.
 const EXCLUSIVE = ["rules-test/guardian.integration.test.ts", "rules-test/mobility.integration.test.ts",
   "rules-test/mobility-phasecd.integration.test.ts", "rules-test/mobility-ridemap.integration.test.ts",
+  // makes SMSala the production SMS gateway (railsConfig/sms), which every SMS uses while it runs
+  "rules-test/smsala.integration.test.ts",
   // turns the pickup-reach rule on (config/mobility) and places drivers near a pickup
   "rules-test/pickupReach.integration.test.ts",
   // opens the paid blue tick for ZM (config/sellerBadge) and clears legacy ticks on listings

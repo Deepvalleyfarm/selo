@@ -219,6 +219,16 @@ service cloud.firestore {
     match /smsUsage/{id} { allow read, write: if false; }
     match /smsAttempts/{id} { allow read, write: if false; }
     match /smsIdem/{id} { allow read, write: if false; }
+    // SMSala messages, code results and promotional SMS (consent, opt-out links, campaigns): server only
+    match /otpConsentSessions/{id} { allow read, write: if false; }
+    match /smsConsentDays/{id} { allow read, write: if false; }
+    match /codeCopies/{id} { allow read, write: if false; }
+    match /smsMessages/{id} { allow read, write: if false; }
+    match /smsCodeStats/{id} { allow read, write: if false; }
+    match /smsMarketing/{id} { allow read, write: if false; }
+    match /smsOptLinks/{id} { allow read, write: if false; }
+    match /smsPromoDays/{id} { allow read, write: if false; }
+    match /smsCampaigns/{id=**} { allow read, write: if false; }
     match /fxRates/{id} { allow read, write: if false; }
     match /consolidatedReports/{id} { allow read, write: if false; }
     match /orgAudit/{id} { allow read: if orgRoleIn(resource.data.orgId, ['owner', 'corporate_admin']) || adminIn(['operations', 'compliance']); allow write: if false; }

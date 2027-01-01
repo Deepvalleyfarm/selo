@@ -18,11 +18,12 @@ const call = <X = any>(fn: unknown, role: string, data: Record<string, unknown> 
 const errOf = async (p: Promise<unknown>) => { try { await p; return null; } catch (e: any) { return { code: e.code, message: String(e.message) }; } };
 
 const calls: { url: string; body: any }[] = [];
-let primaryDown: "no" | "network" | "reject" = "no", gwDown = false;
+let primaryDown: "no" | "network" | "dropped" | "reject" = "no", gwDown = false;
 const transport = (async (url: any, init: any) => {
   const u = String(url); const body = init?.body ? JSON.parse(init.body) : null; calls.push({ url: u, body });
   if (u.startsWith("https://sms-a.test")) {
-    if (primaryDown === "network") throw new TypeError("fetch failed");
+    if (primaryDown === "network") throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }); // never connected: nothing was sent
+    if (primaryDown === "dropped") throw new TypeError("fetch failed"); // may already have gone
     if (primaryDown === "reject") return new Response(JSON.stringify({ sent: false }), { status: 400 });
     return new Response(JSON.stringify({ sent: true }), { status: 200 });
   }
@@ -150,6 +151,9 @@ describe("per-country SMS (§11)", () => {
     const r = await SMS.sendSms(num("881234567"), "Failover please", { eventType: "NOTICE", referenceId: `f1-${T}` });
     expect(r.ok).toBe(true);
     expect(calls.map((c) => c.url)).toEqual(["https://sms-a.test/sms", "https://sms-a.test/sms", "https://sms-b.test/sms"]);
+    primaryDown = "dropped"; calls.length = 0;
+    expect(await SMS.sendSms(num("881234567"), "Dropped once", { eventType: "NOTICE", referenceId: `f3-${T}` })).toMatchObject({ ok: false, unconfirmed: true });
+    expect(calls.map((c) => c.url)).toEqual(["https://sms-a.test/sms"]); // not sent twice
     primaryDown = "reject"; calls.length = 0;
     await SMS.sendSms(num("881234567"), "Rejected once", { eventType: "NOTICE", referenceId: `f2-${T}` });
     expect(calls.map((c) => c.url)).toEqual(["https://sms-a.test/sms", "https://sms-b.test/sms"]);
