@@ -101,7 +101,7 @@ object DemoAuto {
         "hire_bookings" -> mapOf("bookings" to emptyList<Any>())
         "hire_operatorGet" -> mapOf("operator" to null, "countryCode" to "ZM", "open" to true, "requiredDocs" to mapOf("INDIVIDUAL" to listOf("idFront", "idBack", "proofOfAddress"),
             "COMPANY" to listOf("idFront", "idBack", "registration", "proofOfAddress")))
-        "hire_myVehicles" -> mapOf("vehicles" to emptyList<Any>(), "feeNote" to "SeloNaChipa takes 10% of the hire charges when a hire completes. Example: on K3,000.00 you receive K2,700.00. The deposit isn't charged.")
+        "hire_myVehicles" -> mapOf("vehicles" to emptyList<Any>(), "feeNote" to "SeloNaChipa takes 10% of the hire charges before tax when a hire completes. Example: on K3,000.00 you receive K2,700.00. The deposit isn't charged.")
         "hire_subscriptionQuote" -> mapOf("currency" to "ZMW", "options" to emptyList<Any>(), "message" to "Demo mode: subscription prices are set by SeloNaChipa in the back office.")
         else -> mapOf("ok" to true, "message" to "Demo mode — nothing was sent.", "id" to "demo1", "threadId" to "demo1_b", "status" to "AVAILABLE")
     }

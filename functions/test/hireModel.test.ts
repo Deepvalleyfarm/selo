@@ -108,7 +108,8 @@ describe("bookings and quotations", () => {
     expect(q.rentalTotalMinor).toBe(q.subtotalMinor + q.taxMinor);
     expect(q.bookingFeeMinor).toBe(1000);
     expect(q.payableMinor).toBe(q.rentalTotalMinor + 1000 + 100_000);
-    expect(q.commissionPreviewMinor).toBe(Math.round(q.rentalTotalMinor * 0.1));
+    expect(q.commissionPreviewMinor).toBe(28_500); // 10% of K2,850 before tax; the operator keeps the tax in full
+    expect(q.operatorNetPreviewMinor).toBe(285_000 - 28_500 + q.taxMinor);
     expect(q.operatorNetPreviewMinor).toBe(q.rentalTotalMinor - q.commissionPreviewMinor);
     expect(q.terms).toEqual({ mileageKmPerDay: 200, excessPerKmMinor: 500, lateReturnPerHourMinor: null });
     expect(q.commissionPolicy).toEqual({ id: "com", version: 1 });

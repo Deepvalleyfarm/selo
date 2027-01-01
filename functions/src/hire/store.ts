@@ -75,7 +75,7 @@ export async function hireFeeNote(cc: string, categoryId: string | null = null, 
   if (!local) return null;
   const p = await policyFor("rental_commission", cc, local.currency, categoryId, unit) ?? { fixedMinor: 0, pct: DEFAULT_COMMISSION_PCT, minMinor: null, maxMinor: null };
   const fee = Math.min(300_000, applyPolicy(p, 300_000));
-  return `SeloNaChipa takes ${p.pct}%${p.fixedMinor ? ` plus ${money(p.fixedMinor, local.currency)}` : ""} of the hire charges when a hire completes. Example: on ${money(300_000, local.currency)} you receive ${money(300_000 - fee, local.currency)}. The deposit isn't charged.`;
+  return `SeloNaChipa takes ${p.pct}%${p.fixedMinor ? ` plus ${money(p.fixedMinor, local.currency)}` : ""} of the hire charges before tax when a hire completes. Example: on ${money(300_000, local.currency)} you receive ${money(300_000 - fee, local.currency)}. The deposit isn't charged.`;
 }
 
 export const money = (minor: number, currency: string) => formatMoney(Math.round(minor), currency);

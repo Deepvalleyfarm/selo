@@ -305,7 +305,7 @@ const amt = (x: unknown, max = 1e10) => { const n = Math.round(Number(x ?? 0)); 
 /**
  * Build the quotation on the server: operator's own rate × units + the operator's extras − discount, tax, then the
  * platform booking fee (policy, paid by the customer) and the refundable deposit (kept apart, never income). The
- * commission (policy, or the default 10%; deducted from the operator on completion) is fixed here and recorded on completion.
+ * commission (policy, or the default 10%, on the price before tax; deducted from the operator on completion) is fixed here and recorded on completion.
  */
 export function buildQuote(b: { startMs: number; endMs: number; unit: RentalUnit }, rates: Rates, input: QuoteInput,
   bookingFee: Policy | null, commission: Policy | null): Quote | string {
@@ -336,7 +336,7 @@ export function buildQuote(b: { startMs: number; endMs: number; unit: RentalUnit
   const depositMinor = amt(input.depositMinor);
   if (Number.isNaN(depositMinor)) return "Check the deposit.";
   const bookingFeeMinor = bookingFee ? applyPolicy(bookingFee, rentalTotalMinor) : 0;
-  const commissionPreviewMinor = Math.min(rentalTotalMinor, applyPolicy(commission ?? { fixedMinor: 0, pct: DEFAULT_COMMISSION_PCT, minMinor: null, maxMinor: null }, rentalTotalMinor));
+  const commissionPreviewMinor = Math.min(subtotalMinor, applyPolicy(commission ?? { fixedMinor: 0, pct: DEFAULT_COMMISSION_PCT, minMinor: null, maxMinor: null }, subtotalMinor)); // before tax: the operator keeps the tax in full
   const opt = (x: unknown, max: number) => (x === null || x === undefined || x === "" ? null : (() => { const n = Math.round(Number(x)); return Number.isFinite(n) && n >= 0 && n <= max ? n : null; })());
   return { unit: b.unit, units, rateMinor: rate, baseMinor, lines, discountMinor, subtotalMinor, taxPct: Math.round(taxPct * 100) / 100, taxMinor, rentalTotalMinor,
     bookingFeeMinor, depositMinor, payableMinor: rentalTotalMinor + bookingFeeMinor + depositMinor, commissionPreviewMinor,

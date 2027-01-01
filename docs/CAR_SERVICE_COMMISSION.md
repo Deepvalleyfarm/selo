@@ -5,7 +5,7 @@ SeloNaChipa earns **10%** of car sales, car hire and car services by default. It
 | | 10% of | Limit | Where the rate is stored | Who changes it |
 |---|---|---|---|---|
 | Car sales | The agreed car price. The extra fee per sale is K0 by default. | 0–20% | `autoConfig/main` → `countries.{cc}.commissionPct`, `platformFeeMinor` | Super Admin, at once |
-| Car hire | The hire charges, including any tax the operator adds. Not the deposit or the booking fee. | 0–30% | The active `rental_commission` policy with no category or rental type. None = 10%. | Super Admin, then a second admin approves |
+| Car hire | The hire charges before tax, after any discount. Not the deposit or the booking fee. | 0–30% | The active `rental_commission` policy with no category or rental type. None = 10%. | Super Admin, then a second admin approves |
 | Car services (mechanics, workshops, roadside, EV) and services a dealer provides with a sale | The price before tax | 0–30% | The active `service_commission` policy with no category. None = 10%. | Super Admin, then a second admin approves |
 
 ## The screen
@@ -36,7 +36,7 @@ Give sellers and operators notice before raising a rate. The Seller Terms (4.2) 
 - **Car hire.** Stored with the quotation. A new version of a quotation uses the rate at that time.
 - **Services.** Stored with the quotation, and extra work on the same job keeps it. Jobs from before the 10% rule keep their old terms.
 
-Tax on a service quotation is passed to the provider in full. A third party's service on a car sale (insurance, road tax and so on) is owed to that provider in full and carries no commission.
+Tax on a hire or service quotation is passed to the operator or provider in full and carries no commission. A third party's service on a car sale (insurance, road tax and so on) is owed to that provider in full and carries no commission.
 
 ## Sharing the 10%
 
