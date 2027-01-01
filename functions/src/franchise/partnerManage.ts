@@ -165,6 +165,7 @@ async function partner_manage_kyc(req: Req) {
 async function partner_manage_account(req: Req) {
   const uid = str(req.data?.uid, 128), suspend = req.data?.suspend !== false;
   const { m, u, decision, actor, by } = await context(req, uid);
+  if (["DELETING", "DELETED"].includes(String(u.accountStatus))) throw new HttpsError("failed-precondition", "This account was deleted by its owner.");
   const reason = str(req.data?.reason, 300);
   if (suspend) {
     must(decision, "suspend");

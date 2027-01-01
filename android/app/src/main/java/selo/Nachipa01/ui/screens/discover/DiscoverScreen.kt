@@ -226,7 +226,7 @@ private fun DetailsSheet(l: Listing, onBuy: () -> Unit, onAddToCart: () -> Unit,
     }
     selo.Nachipa01.ui.components.ProductActions(l, Modifier.fillMaxWidth(), qty = qty)
     OutlineButton("Enquire", onClick = onEnquire)
-    NoteBox("Pay safely with Selo Escrow: the seller is paid only after a rider collects your order.", Tone.OK, Icons.Outlined.Shield)
+    NoteBox("Pay safely with Selo Escrow: the seller is paid only after a rider collects your order. For orders above K10,000, cars and property, only after you give your code.", Tone.OK, Icons.Outlined.Shield)
 }
 
 @Composable

@@ -21,6 +21,12 @@ if (hasGoogleServices) {
     apply(plugin = "com.google.gms.google-services")
 }
 
+// Google Play needs a higher versionCode for every upload. The Play workflow passes one (SELO_VERSION_CODE); a build
+// without it is a local or direct build and keeps the number below, which must stay under the workflow's range.
+val releaseVersionCode: Int? = System.getenv("SELO_VERSION_CODE")?.trim()?.takeIf { it.isNotEmpty() }?.let { v ->
+    v.toIntOrNull()?.takeIf { it in 108..2_100_000_000 } ?: throw GradleException("SELO_VERSION_CODE must be a whole number from 108 to 2100000000, not \"$v\".")
+}
+
 android {
     namespace = "selo.Nachipa01"
     compileSdk = 36
@@ -29,8 +35,8 @@ android {
         applicationId = "selo.Nachipa01"
         minSdk = 26
         targetSdk = 36
-        versionCode = 105
-        versionName = "7.61.0"
+        versionCode = releaseVersionCode ?: 107
+        versionName = "7.63.0"
         vectorDrawables { useSupportLibrary = true }
         // Named Firestore database shared with the web back office
         buildConfigField("String", "FIRESTORE_DB_ID", "\"ai-studio-611c950c-febe-47c1-afff-35dcb0788339\"")
@@ -139,6 +145,8 @@ dependencies {
     // SMS Retriever / SMS User Consent: auto-read the Beem OTP (no SMS permission needed)
     implementation("com.google.android.gms:play-services-auth-api-phone:18.1.0")
     implementation("com.android.installreferrer:installreferrer:2.2")
+    // Google Play in-app updates (PlayUpdates.kt)
+    implementation("com.google.android.play:app-update:2.1.0")
     // Fused location (on-device, free): reliable "use my location" with a GPS-on prompt
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")

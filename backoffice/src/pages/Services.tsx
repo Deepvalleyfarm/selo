@@ -8,7 +8,7 @@ import { Kpi, Panel, Pill, Table, useAction } from "../lib/ui";
 /**
  * Automotive Services Marketplace (Automotive Phase 5): provider verification (with 10-minute document links and the
  * high-voltage EV qualification), jobs, disputes (partial or full refund), settings and country switches. Commission
- * is 10% unless a policy is approved under Car Hire & Fleet → Pricing (stream "Automotive service commission").
+ * is set under Automotive → Commission; without a rate there is none.
  */
 const SUB = ["Providers", "Jobs", "Disputes", "EV stations", "Settings"] as const;
 type Sub = (typeof SUB)[number];

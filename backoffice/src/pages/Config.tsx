@@ -62,6 +62,10 @@ const GROUPS: Record<string, Def[]> = {
     ["pickupSmsFeeNgwee", "Pickup SMS fee", "ngwee", "opt-in at checkout / parcel creation · 150 = K1.50 · an SMS coupon waives it"],
   ],
   "Payments (Lipila)": [
+    ["maxPaymentKwacha", "Most one mobile money payment can be", "ZMW", "Zambia. Orders above this are paid in parts and stay in escrow until fully paid"],
+    ["maxPaymentAirtelKwacha", "Airtel limit", "ZMW", "0 = use the limit above; can only be lower"], ["maxPaymentMtnKwacha", "MTN limit", "ZMW", "0 = use the limit above; can only be lower"],
+    ["maxPaymentZamtelKwacha", "Zamtel limit", "ZMW", "0 = use the limit above; can only be lower"],
+    ["partPayHours", "Time to finish paying in parts", "h", "goods; for new orders; sellers can give more time"], ["partPayHandoverHours", "Time to finish paying: cars and property", "h", "for new orders; 168 h is 7 days"], ["partPayGraceHours", "Extra time after that", "h", "then the order closes and the buyer is fully refunded"],
     ["withdrawalWebhookTimeoutSec", "Wait for Lipila callback before reconciling", "s", "then status lookup; inconclusive → manual review"],
   ],
   Dispatch: [

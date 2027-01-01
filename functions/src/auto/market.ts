@@ -211,7 +211,8 @@ export const auto_vehicleSave = onCall(async (req) => {
     for (const s of (d.services as Partial<Service>[]).slice(0, 20)) {
       const svc: Service = { id: /^[a-z0-9_]{2,30}$/.test(String(s.id)) ? String(s.id) : `svc_${out.length + 1}_${Math.random().toString(36).slice(2, 6)}`, kind: s.kind as any,
         name: text(s.name ?? (s.kind ? SERVICE_LABEL[s.kind as keyof typeof SERVICE_LABEL] : ""), 60), description: text(s.description, 200), priceMinor: Math.round(Number(s.priceMinor)),
-        provider: text(s.provider, 60), payee: s.payee === "THIRD_PARTY" ? "THIRD_PARTY" : "DEALER", mandatory: s.mandatory === true, days: Math.round(Number(s.days ?? 0)), active: s.active !== false };
+        provider: text(s.provider, 60), payee: s.payee === "THIRD_PARTY" ? "THIRD_PARTY" : "DEALER", mandatory: s.mandatory === true && s.kind !== "delivery", // transport is always the buyer's choice
+        days: Math.round(Number(s.days ?? 0)), active: s.active !== false };
       const sp = serviceProblems(svc);
       if (sp.length) throw new HttpsError("invalid-argument", `${svc.name || "Service"}: ${sp[0]}`);
       out.push(svc);

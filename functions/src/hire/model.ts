@@ -36,8 +36,8 @@ export const STREAM_LABEL: Record<Stream, string> = {
   service_commission: "Automotive service commission", provider_subscription: "Provider subscription", charging_commission: "Charging commission",
   installation_referral_fee: "Installation referral fee", referral_commission: "Referral commission",
 };
-/** What SeloNaChipa earns on car sales, car hire and car services when nothing else is set, and the most each can be set to. */
-export const DEFAULT_COMMISSION_PCT = 10;
+/** Car hire and car services carry no commission until a Super Admin sets one (car sales: auto/core.ts COUNTRY_DEFAULTS). Below: the most each can be set to. */
+export const DEFAULT_COMMISSION_PCT = 0;
 export const MAX_COMMISSION_PCT = { sales: 20, rental_commission: 30, service_commission: 30 } as const;
 /** Set by a Super Admin under Automotive commission (auto/commission.ts), not by finance. */
 export const isCommission = (s: string): s is "rental_commission" | "service_commission" => s === "rental_commission" || s === "service_commission";
@@ -57,6 +57,8 @@ export interface Policy {
   period: string | null;
   fixedMinor: number; pct: number; minMinor: number | null; maxMinor: number | null;
   effectiveFromMs: number; effectiveToMs: number | null; status: PolicyStatus; version: number;
+  /** Car services only: on the price before tax, and also for services a car dealer provides (auto/commission.ts). */
+  beforeTax?: boolean;
   createdBy?: string; approvedBy?: string | null; note?: string | null;
 }
 
@@ -305,7 +307,7 @@ const amt = (x: unknown, max = 1e10) => { const n = Math.round(Number(x ?? 0)); 
 /**
  * Build the quotation on the server: operator's own rate × units + the operator's extras − discount, tax, then the
  * platform booking fee (policy, paid by the customer) and the refundable deposit (kept apart, never income). The
- * commission (policy, or the default 10%, on the price before tax; deducted from the operator on completion) is fixed here and recorded on completion.
+ * commission (policy, or none, on the price before tax; deducted from the operator on completion) is fixed here and recorded on completion.
  */
 export function buildQuote(b: { startMs: number; endMs: number; unit: RentalUnit }, rates: Rates, input: QuoteInput,
   bookingFee: Policy | null, commission: Policy | null): Quote | string {

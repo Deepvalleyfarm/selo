@@ -114,8 +114,7 @@ beforeAll(async () => {
 
 describe("configuration (Control Centre)", () => {
   it("ships switched off; opening needs TURN ON and payments need ENABLE PAYMENTS (super admin only)", async () => {
-    expect((await call(AD.admin_auto_config, as("finance"))).config.countries.ZM).toMatchObject({ commissionPct: 10, platformFeeMinor: 0 });
-    // As a country saved before the 10% default: it keeps 3% and K100 until a Super Admin changes them.
+    expect((await call(AD.admin_auto_config, as("finance"))).config.countries.ZM).toMatchObject({ commissionPct: 3, platformFeeMinor: K(100) });
     await db.doc("autoConfig/main").set({ countries: { ZM: { enabled: false, paymentsEnabled: false, commissionPct: 3, platformFeeMinor: K(100) } } }); (await import("../src/auto/store")).clearAutoCache();
     const cfg = (await call(AD.admin_auto_config, as("finance"))).config;
     expect(cfg.countries.ZM).toMatchObject({ enabled: false, paymentsEnabled: false, maxTxnMinor: K(10_000) });
@@ -372,7 +371,7 @@ describe("optional services, disputes, code lock", () => {
     expect(q.plan).toEqual([K(10_000), K(10_000), K(8_700)]);
     const code = await fundAndAccept(b, d, orderId);
     const r = await call(C.auto_confirmDelivery, user(d, "SELLER", { orderId, code }));
-    expect(r.settlement).toMatchObject({ vehicleMinor: K(24_000), dealerServicesMinor: K(1_500), thirdPartyMinor: K(3_200), serviceCommissionMinor: K(150), netMinor: K(24_000) + K(1_500) - K(720) - K(150) - K(100) });
+    expect(r.settlement).toMatchObject({ vehicleMinor: K(24_000), dealerServicesMinor: K(1_500), thirdPartyMinor: K(3_200), serviceCommissionMinor: 0, netMinor: K(24_000) + K(1_500) - K(720) - K(100) });
     const pay = (await db.collection("vehicleServicePayables").where("orderId", "==", orderId).get()).docs.map((x) => x.data());
     expect(pay).toEqual([expect.objectContaining({ provider: "Insurer Ltd", amountMinor: K(3_200), status: "OWED" })]);
   });

@@ -2,7 +2,7 @@
  * Automotive Services Marketplace (Automotive Phase 5). Firestore (server-only):
  *   svcConfig/main · svcProviders/{uid} (+ /catalog/{id}) · svcSubPayments/{key} · svcJobs/{id} (+ /card/{auto})
  * Money: the customer pays into escrow (SELO-SVP-…); extra work is approved and paid separately; on confirmation (or
- * automatically after the window) the commission (10% of the price before tax, or the approved `service_commission` policy) goes to platform revenue and the rest
+ * automatically after the window) the commission (the approved `service_commission` policy, or none) goes to platform revenue and the rest
  * to the provider's Selo Ledger balance. Disputes are decided by staff (refund part or all). Nothing is priced unless
  * Super Admin set a policy; the module is off per country until opened.
  */
@@ -64,7 +64,7 @@ export const svc_providerGet = onCall(async (req) => {
   const cc = String(u.get("countryCode") ?? "ZM");
   const terms = commissionTerms(await policyFor("service_commission", cc, (await localOf(cc)).currency, null, null), null)!;
   return { provider: p.data() ?? null, catalog: items.docs.map((d) => ({ id: d.id, ...d.data() })), open: c.countries[cc] === true, categories: categories(c.hidden),
-    commissionPct: terms.fixedMinor || terms.minMinor || terms.maxMinor ? null : terms.pct };
+    commissionPct: terms.beforeTax && terms.pct > 0 && !terms.fixedMinor && !terms.minMinor && !terms.maxMinor ? terms.pct : null };
 });
 
 export const svc_providerSave = onCall(async (req) => {

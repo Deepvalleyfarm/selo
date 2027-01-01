@@ -93,7 +93,7 @@ export const admin_hire_policySave = onCall(async (req) => {
     version = Number(old.version ?? 1) + 1;
   }
   const ref = H.policies().doc();
-  await ref.set({ ...p, status: "DRAFT", version, supersedes, createdBy: a.uid, createdByEmail: a.email, createdByRole: a.role, approvedBy: null, createdAtMs: now(), updatedAtMs: now(),
+  await ref.set({ ...p, ...(p.stream === "service_commission" ? { beforeTax: true } : {}), status: "DRAFT", version, supersedes, createdBy: a.uid, createdByEmail: a.email, createdByRole: a.role, approvedBy: null, createdAtMs: now(), updatedAtMs: now(),
     history: [{ status: "DRAFT", by: a.uid, atMs: now() }] });
   await audit(a, "hire.policy.draft", `commercialPolicies/${ref.id}`, null, { ...p, version, supersedes }, ip(req));
   return { id: ref.id, version };

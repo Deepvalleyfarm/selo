@@ -67,7 +67,7 @@ export const GROWTH_DEFAULTS: GrowthConfig = {
     // Real Estate: the buyer's direct referrer earns a share of SeloNaChipa's commission on a settled sale. The share itself is
     // set per country in the Real Estate fees (re.share.buyer_referrer_pct) and passed with each sale; this switch turns it on or off.
     property: cat(15, 0, ["customer"]),
-    // Car services: a share of SeloNaChipa's 10%, for whoever invited the customer or the provider. Same rates as products.
+    // Car services: a share of SeloNaChipa's commission, for whoever invited the customer or the provider. Same rates as products.
     service: cat(5, 2, ["customer", "merchant"]),
   },
   costs: { vatPct: 16, vatInclusive: true, collectionCostPct: 2.5, variableCostNgwee: 50 },

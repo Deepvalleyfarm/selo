@@ -1,12 +1,14 @@
-# Automotive commission: SeloNaChipa's 10%
+# Automotive commission
 
-SeloNaChipa earns **10%** of car sales, car hire and car services by default. It comes out of the seller's, operator's or provider's share. The customer pays the agreed price and nothing extra.
+SeloNaChipa's commission comes out of the seller's, operator's or provider's share. The customer pays the agreed price and nothing extra.
 
-| | 10% of | Limit | Where the rate is stored | Who changes it |
+**Installing this screen changed no rate.** One change favours operators: hire commission no longer counts the tax they add. Until a Super Admin changes them: car sales 3% of the car price plus K100 per sale (or what was saved for the country), and car hire and car services only what was already approved under Pricing, which is nothing when no rate was approved. The planned 10% is not in force: the Seller Terms (4.2) and the Rider and Agent Terms (5.3) promise 14 days' notice first.
+
+| | Percentage of | Limit | Where the rate is stored | Who changes it |
 |---|---|---|---|---|
-| Car sales | The agreed car price. The extra fee per sale is K0 by default. | 0–20% | `autoConfig/main` → `countries.{cc}.commissionPct`, `platformFeeMinor` | Super Admin, at once |
-| Car hire | The hire charges before tax, after any discount. Not the deposit or the booking fee. | 0–30% | The active `rental_commission` policy with no category or rental type. None = 10%. | Super Admin, then a second admin approves |
-| Car services (mechanics, workshops, roadside, EV) and services a dealer provides with a sale | The price before tax | 0–30% | The active `service_commission` policy with no category. None = 10%. | Super Admin, then a second admin approves |
+| Car sales | The agreed car price. An extra fee per sale can be added (K100 by default). | 0–20% | `autoConfig/main` → `countries.{cc}.commissionPct`, `platformFeeMinor` | Super Admin, at once |
+| Car hire | The hire charges before tax, after any discount. Not the deposit or the booking fee. | 0–30% | The active `rental_commission` policy with no category or rental type. None = no commission. | Super Admin, then a second admin approves |
+| Car services (mechanics, workshops, roadside, EV) and services a dealer provides with a sale | The price before tax. A rate approved before this screen existed stays on the price including tax, and dealer services then keep the country's own table (none by default) | 0–30% | The active `service_commission` policy with no category. None = no commission. | Super Admin, then a second admin approves |
 
 ## The screen
 
@@ -24,8 +26,8 @@ Subscription, booking and cancellation fees for car hire are separate. They have
 
 The defaults apply only where nothing was saved. For each open country, look at Automotive → Commission:
 
-1. **Car sales** reads 10% with an extra fee of 0. A country whose Automotive settings were ever saved holds the old 3% and K100 and keeps them until a Super Admin changes them here.
-2. **Car hire** and **Car services** read 10%, with no fixed amount, minimum or maximum. If a policy with another rate is active, set 10% and have a second admin approve it.
+1. **Car sales** reads 3% + K100, or the rate saved for the country.
+2. **Car hire** and **Car services** read 0%, or the rate finance had approved.
 3. No exceptions are listed under a rate. Retire any in Car Hire & Fleet → Pricing.
 
 Give sellers and operators notice before raising a rate. The Seller Terms (4.2) promise at least 14 days. A change can't be scheduled on this screen: it applies when saved or approved.
@@ -34,24 +36,24 @@ Give sellers and operators notice before raising a rate. The Seller Terms (4.2) 
 
 - **Car sales.** The rate and fee are stored when the seller accepts an offer, and with every quotation and order. A part-paid car keeps its own. A quotation or accepted offer from before this change that has none stored uses the rate saved for the country, or the old 3% and K100 if nothing was saved.
 - **Car hire.** Stored with the quotation. A new version of a quotation uses the rate at that time.
-- **Services.** Stored with the quotation, and extra work on the same job keeps it. Jobs from before the 10% rule keep their old terms.
+- **Services.** Stored with the quotation, and extra work on the same job keeps it. Jobs quoted before this screen keep their old terms.
 
-Tax on a hire or service quotation is passed to the operator or provider in full and carries no commission. A third party's service on a car sale (insurance, road tax and so on) is owed to that provider in full and carries no commission.
+Tax on a hire quotation is passed to the operator in full and carries no commission, whenever the rate was approved. With a rate set on this screen, the same goes for tax on a service quotation. A third party's service on a car sale (insurance, road tax and so on) is owed to that provider in full and carries no commission.
 
-## Sharing the 10%
+## Sharing the commission
 
 The shares are a percentage **of the commission**, not of the price. Existing rules decide them:
 
 1. **Territory Partner.** The Automotive rate of the country's commission schedule (20% recommended) for the partner running the area where the car was (hire, mobile and roadside) or where the workshop or dealer is. Car sales now count here too; before, they paid referral partners only.
 2. **Referral partner.** The partner the *provider* is linked to earns the referral rate instead. A referral share takes precedence over the territory share. The territory partner then keeps only the percentage set in the schedule (0% by default). Needs the country's referral commission switch.
 3. **A person who referred the customer, seller, operator or provider** (Growth). Up to 5% to a direct referrer in Growth Rewards, on the commission after tax and processing costs. Needs the Growth accrual switch, which is off by default. It is added to a partner's share, not instead of it.
-4. Nobody applies: SeloNaChipa keeps the full 10%.
+4. Nobody applies: SeloNaChipa keeps the full commission.
 
 All partner shares on one sale, hire or job together are capped at what is left of the commission after the most Growth can pay. The shares can't exceed the commission or touch the provider's share.
 
 ## Examples
 
-At 10%, with the recommended 20% partner share:
+If a Super Admin sets 10%, with the recommended 20% partner share:
 
 | | Customer pays | Seller, operator or provider | Commission | Partner | SeloNaChipa keeps |
 |---|---|---|---|---|---|

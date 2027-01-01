@@ -21,7 +21,7 @@ export async function reconcileCollections(nowMs = Date.now()) {
     const s = await lipila.status("collection", ref).catch(() => null);
     if (s && (isSuccessful(s.status) || isFailed(s.status)))
       await db.doc(`lipila_webhook_events/recon_${ref}_${s.status.replace(/\W+/g, "_")}`).create({ webhookId: null, referenceId: ref, identifier: ref, status: s.status,
-        message: s.message ?? null, type: "Collection", currency: "ZMW", amount: (d.get("totalNgwee") ?? 0) / 100, accountNumber: String(d.get("walletMsisdn") ?? "").replace(/\D/g, ""),
+        message: s.message ?? null, type: "Collection", currency: "ZMW", amount: (d.get("payPlan.pending.amountMinor") ?? d.get("totalNgwee") ?? 0) / 100, accountNumber: String(d.get("walletMsisdn") ?? "").replace(/\D/g, ""),
         paymentType: "", rawPayload: s.raw ?? null, source: "reconciliation", processedAt: FieldValue.serverTimestamp(), processed: false }).catch(() => undefined);
   }
 }

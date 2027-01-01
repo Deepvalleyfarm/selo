@@ -115,7 +115,7 @@ describe("bookings and quotations", () => {
     expect(q.commissionPolicy).toEqual({ id: "com", version: 1 });
     // no policies set: no fee, no commission (never invented)
     const bare = buildQuote({ startMs: start, endMs: end, unit: "DAY" }, { DAY: 80_000 }, {}, null, null);
-    expect(bare).toMatchObject({ bookingFeeMinor: 0, commissionPreviewMinor: 24_000, operatorNetPreviewMinor: 216_000, payableMinor: 240_000 });
+    expect(bare).toMatchObject({ bookingFeeMinor: 0, commissionPreviewMinor: 0, operatorNetPreviewMinor: 240_000, payableMinor: 240_000 });
     expect(buildQuote({ startMs: start, endMs: end, unit: "DAY" }, { DAY: 80_000 }, { discountMinor: 999_999 }, null, null)).toMatch(/discount/);
     expect(buildQuote({ startMs: start, endMs: end, unit: "DAY" }, { DAY: 80_000 }, { chauffeurMinor: -1 }, null, null)).toMatch(/chauffeur/);
   });

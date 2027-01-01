@@ -1,0 +1,9 @@
+@import "../buy/buy.css";
+main{max-width:640px}
+h2{font-size:1.05rem;margin:4px 0 6px}.card h2:not(:first-child){margin-top:16px}
+.card p{margin:6px 0}ul{margin:6px 0;padding-left:20px}li{margin:4px 0}
+a,.link{color:var(--brand)}
+@media (prefers-color-scheme:dark){a,.link,.err{color:#ff7a8a}}
+.check{display:flex;gap:8px;align-items:flex-start;font-weight:400}.check input{width:20px;height:20px;flex:0 0 20px;margin:0;accent-color:var(--brand)}
+.link{background:none;border:0;padding:12px 0 0;font:inherit;font-weight:600;cursor:pointer}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--brand);outline-offset:2px}

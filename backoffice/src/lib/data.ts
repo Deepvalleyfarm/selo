@@ -271,9 +271,9 @@ const demoFns: Record<string, (d: any) => unknown> = {
     const cols = [["Date/Time", "processedAt"], ["Reference ID", "referenceId"], ["Internal ID", "identifier"], ["External ID (MNO)", "externalId"], ["Mobile Number", "accountNumber"], ["Amount", "amount"],
       ["Currency", "currency"], ["Status", "status"], ["Payment Type", "paymentType"], ["Transaction Type", "type"], ["Message", "message"], ["Narration", "referenceData"]];
     return { filename: `selonachipa-transactions-${new Date().toISOString().slice(0, 10)}.csv`, csv: "\uFEFF" + [cols.map((c) => c[0]).join(","), ...rows.map((r) => cols.map(([, k]) => cell(r[k])).join(","))].join("\r\n"), rows: rows.length }; },
-  admin_auto_commission: () => ({ countryCode: "ZM", countries: ["ZM"], currency: "ZMW", countryReady: true, canEdit: true, defaultPct: 10, rates: [
+  admin_auto_commission: () => ({ countryCode: "ZM", countries: ["ZM"], currency: "ZMW", countryReady: true, canEdit: true, defaultPct: 0, rates: [
     { kind: "sales", pct: 3, feeMinor: 10_000, source: "saved", text: "3% + K 100.00", extras: true, pending: null, exceptions: [], maxPct: 20, base: "the agreed car price", exampleMinor: 18_500_000, needsApproval: false },
-    { kind: "hire", pct: 10, feeMinor: null, source: "default", text: "10% (default)", extras: false, pending: null, exceptions: [], maxPct: 30, base: "the hire charges before tax (not the deposit or booking fee)", exampleMinor: 300_000, needsApproval: true },
+    { kind: "hire", pct: 0, feeMinor: null, source: "default", text: "0% (default)", extras: false, pending: null, exceptions: [], maxPct: 30, base: "the hire charges before tax (not the deposit or booking fee)", exampleMinor: 300_000, needsApproval: true },
     { kind: "services", pct: 8, feeMinor: null, source: "saved", text: "8%", extras: false, exceptions: [], maxPct: 30, base: "the price before tax", exampleMinor: 100_000, needsApproval: true,
       pending: { id: "p1", text: "10%", by: "demo.super@example.com", mine: false, atMs: Date.now() - 3_600_000, note: "One rate for all cars" } }],
     otherFees: [{ id: "f1", label: "Vehicle subscription", text: "0% + K 250.00", categoryId: null, period: "MONTHLY" }],

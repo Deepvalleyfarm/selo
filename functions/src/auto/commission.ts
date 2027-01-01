@@ -1,11 +1,14 @@
 /**
  * Automotive commission: one back office screen for what SeloNaChipa earns on car sales, car hire and car services, per
- * country (docs/CAR_SERVICE_COMMISSION.md). Default 10%, always taken from the seller's, operator's or provider's share.
+ * country (docs/CAR_SERVICE_COMMISSION.md). Until a Super Admin changes them: sales 3% + 100 per sale, hire and services as
+ * approved under Pricing (none without an approved price). Always taken from the seller's, operator's or provider's share.
  *
  * Each rate has one home, and this is the only place that changes it:
  *   sales     autoConfig/main countries.{cc}.commissionPct + platformFeeMinor (versioned; Super Admin; at once)
  *   hire      commercialPolicies, stream rental_commission   (Super Admin proposes; a second admin approves)
- *   services  commercialPolicies, stream service_commission  (the same; also used for services a car dealer provides)
+ *   services  commercialPolicies, stream service_commission  (the same). A rate set here is on the price before tax and also
+ *             covers services a car dealer provides (`beforeTax`). One approved earlier stays on the price including tax, and
+ *             dealer services then keep the country's own table (none by default).
  * A new rate reaches only new offers, quotations and bookings: each of those stores the terms it was made with.
  */
 import { FieldValue } from "firebase-admin/firestore";
@@ -16,7 +19,7 @@ import { DEFAULT_COMMISSION_PCT, MAX_COMMISSION_PCT, STREAM_LABEL, resolvePolicy
 import { H, clearHireCache, hireConfig, localOf, now, policyFor, text } from "../hire/store";
 import { audit, requireAdmin } from "../util";
 import { AUTO_DEFAULTS, COUNTRY_DEFAULTS, LEGACY_SALE_TERMS, autoWithDefaults, countryCfg, saleSplit, type SaleTerms } from "./core";
-import { A, clearAutoCache, money } from "./store";
+import { A, autoConfig, clearAutoCache, money } from "./store";
 
 export const KINDS = ["sales", "hire", "services"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -34,10 +37,12 @@ const isPlain = (p: Pick<Policy, "categoryId" | "period">) => !p.categoryId && !
 
 /* ------------------------------------------------------------------ what sellers and operators are told */
 
-/** The services rate now, for services a dealer provides with a car. */
-export async function dealerServicePct(cc: string, currency: string): Promise<number> {
-  return (await policyFor("service_commission", cc, currency, null, null, now(), true))?.pct ?? DEFAULT_COMMISSION_PCT;
+/** The rates now for services a dealer provides with a car: the services rate once it is set on this screen, until then the country's table. */
+export async function dealerServiceRates(cc: string, currency: string): Promise<Record<string, number>> {
+  const p = await policyFor("service_commission", cc, currency, null, null, now(), true);
+  return p?.beforeTax ? { default: p.pct } : countryCfg(await autoConfig(true), cc).serviceCommissionPct ?? {};
 }
+const ratesText = (t: Record<string, number>) => Object.entries(t).filter(([, v]) => Number(v) > 0).map(([k, v]) => k === "default" ? `${v}%` : `${k.replace(/_/g, " ")} ${v}%`).join(", ");
 /** Terms of an offer or quotation made before terms were stored with it: what was saved for the country, else the old 3% + K100. */
 export async function legacySaleTerms(cc: string): Promise<SaleTerms> {
   const x = (await A.config().get()).get(`countries.${cc}`) ?? {};
@@ -45,9 +50,9 @@ export async function legacySaleTerms(cc: string): Promise<SaleTerms> {
 }
 /** Fees shown to a car seller before listing or accepting, with a worked example in their currency. */
 export async function sellerFees(cc: string, currency: string, terms: SaleTerms) {
-  const s = saleSplit(EXAMPLE.sales, terms), servicePct = await dealerServicePct(cc, currency);
-  return { commissionPct: terms.commissionPct, platformFeeMinor: terms.platformFeeMinor, servicePct,
-    note: `SeloNaChipa takes ${terms.commissionPct}% of the car price${terms.platformFeeMinor > 0 ? ` plus ${money(terms.platformFeeMinor, currency)}` : ""} when a sale completes. Example: on ${money(EXAMPLE.sales, currency)} you receive ${money(s.netMinor, currency)}. Services you add pay ${servicePct}%. Listing is free.` };
+  const s = saleSplit(EXAMPLE.sales, terms), services = ratesText(await dealerServiceRates(cc, currency));
+  return { commissionPct: terms.commissionPct, platformFeeMinor: terms.platformFeeMinor,
+    note: `SeloNaChipa takes ${terms.commissionPct}% of the car price${terms.platformFeeMinor > 0 ? ` plus ${money(terms.platformFeeMinor, currency)}` : ""} when a sale completes. Example: on ${money(EXAMPLE.sales, currency)} you receive ${money(s.netMinor, currency)}. ${services ? `Commission on services you add: ${services}. ` : ""}Listing is free.` };
 }
 
 /* ------------------------------------------------------------------ the screen */
@@ -72,12 +77,13 @@ export const admin_auto_commission = onCall(async (req) => {
     const list = mine.filter((p) => p.stream === STREAM[kind]);
     const p = resolvePolicy(list, { stream: STREAM[kind], countryCode: cc, currency: cur }, t);
     const pending = list.find((x) => x.status === "PENDING_APPROVAL" && isPlain(x));
-    return { kind, pct: p?.pct ?? DEFAULT_COMMISSION_PCT, feeMinor: null, source: p ? "saved" : "default", text: terms(p, cur), extras: !!p && (p.fixedMinor > 0 || p.minMinor != null || p.maxMinor != null),
+    return { kind, pct: p?.pct ?? DEFAULT_COMMISSION_PCT, feeMinor: null, source: p ? "saved" : "default", ...(kind === "services" && p && !p.beforeTax ? { base: "the price including tax. A new rate will be on the price before tax" } : {}),
+      ...(kind === "services" ? { dealerText: ratesText(p?.beforeTax ? { default: p.pct } : c.serviceCommissionPct ?? {}) || "none" } : {}), text: terms(p, cur), extras: !!p && (p.fixedMinor > 0 || p.minMinor != null || p.maxMinor != null),
       pending: pending ? { id: pending.id, text: terms(pending, cur), by: pending.createdByEmail ?? pending.createdBy, mine: pending.createdBy === a.uid, atMs: pending.createdAtMs, note: pending.note ?? null } : null,
       exceptions: list.filter((x) => x.status === "ACTIVE" && !isPlain(x) && (x.effectiveToMs == null || x.effectiveToMs > t)).map((x) => ({ id: x.id, categoryId: x.categoryId ?? null, period: x.period ?? null, text: terms(x, cur) })) };
   };
   const rates = [{ kind: "sales" as const, pct: c.commissionPct, feeMinor: c.platformFeeMinor, source: saved.commissionPct != null ? "saved" : "default", text: saleText(c, cur), extras: c.platformFeeMinor > 0, pending: null, exceptions: [] },
-    rate("hire"), rate("services")].map((r) => ({ ...r, maxPct: LIMIT[r.kind], base: BASE[r.kind], exampleMinor: EXAMPLE[r.kind], needsApproval: r.kind !== "sales" && hc.makerChecker }));
+    rate("hire"), rate("services")].map((r) => ({ base: BASE[r.kind], ...r, maxPct: LIMIT[r.kind], exampleMinor: EXAMPLE[r.kind], needsApproval: r.kind !== "sales" && hc.makerChecker }));
   const history: HistoryRow[] = [];
   for (const v of vers.docs) {
     const b = v.get(`before.countries.${cc}`) as SaleTerms | undefined, n = v.get(`config.countries.${cc}`) as SaleTerms | undefined;
@@ -133,9 +139,9 @@ export const admin_auto_commissionSave = onCall(async (req) => {
     const was = resolvePolicy(list, { stream, countryCode: cc, currency }, now());
     if (terms(was, currency) !== expected) throw stale();
     if (list.some((p) => p.status === "PENDING_APPROVAL")) throw new HttpsError("failed-precondition", "Another change is waiting for approval. Approve or reject it first.");
-    if (was && terms(was, currency) === `${pct}%`) throw new HttpsError("failed-precondition", "That's already the rate.");
+    if (was && terms(was, currency) === `${pct}%` && (kind === "hire" || was.beforeTax)) throw new HttpsError("failed-precondition", "That's already the rate.");
     const status = makerChecker ? "PENDING_APPROVAL" : "ACTIVE", at = now();
-    tx.create(ref, { stream, countryCode: cc, currency, categoryId: null, period: null, fixedMinor: 0, pct, minMinor: null, maxMinor: null, effectiveFromMs: at, effectiveToMs: null, note, status,
+    tx.create(ref, { stream, countryCode: cc, currency, categoryId: null, period: null, fixedMinor: 0, pct, minMinor: null, maxMinor: null, ...(kind === "services" ? { beforeTax: true } : {}), effectiveFromMs: at, effectiveToMs: null, note, status,
       version: Number(was?.version ?? 0) + 1, supersedes: was?.id ?? null, previousText: terms(was, currency), createdBy: a.uid, createdByEmail: a.email, createdByRole: a.role, createdAtMs: at, updatedAtMs: at,
       approvedBy: null, ...(makerChecker ? {} : { approvedAtMs: at }), history: [{ status, by: a.uid, atMs: at }] });
     if (!makerChecker && was) tx.update(H.policy(was.id), { status: "RETIRED", retiredBy: a.uid, retiredAtMs: at, supersededBy: ref.id, updatedAtMs: at, history: FieldValue.arrayUnion({ status: "RETIRED", by: a.uid, atMs: at }) });

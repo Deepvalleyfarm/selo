@@ -10,7 +10,7 @@ import { canTransition, haversineKm, type OrderState } from "./domain";
 type Ts = { toMillis(): number } | null | undefined;
 export type OrderLike = {
   state?: string; packedAt?: unknown; sellerConfirmedAt?: unknown; orgId?: string | null; isParcel?: boolean;
-  createdAt?: Ts; riderUid?: string | null; zoneId?: string | null; pickupGeo?: { lat: number; lng: number } | null;
+  createdAt?: Ts; /** Paid in parts: when the last part arrived. */ fundedAt?: Ts; fulfilment?: string | null; payPlan?: { receivedMinor?: number } | null; riderUid?: string | null; zoneId?: string | null; pickupGeo?: { lat: number; lng: number } | null;
   declinedBy?: string[]; notifiedRiders?: string[]; dispatchDiag?: { inZone?: number; nearby?: number } | null;
   /** Local-currency commerce: riders only see orders in their own country (absent = Zambia). */
   countryCode?: string | null;
@@ -50,7 +50,7 @@ export function confirmPlan(o: OrderLike): ConfirmPlan {
     case "ESCROW_LOCKED": return o.orgId ? { action: "refuse", message: "Restaurant orders are confirmed from the kitchen screen." } : { action: "release" };
     case "BROADCASTING": return o.riderUid ? { action: "already" } : { action: "rebroadcast" };
     case "RIDER_ASSIGNED": return o.packedAt ? { action: "already" } : { action: "mark_packed" };
-    case "INITIATED": return { action: "refuse", message: "This order isn't paid yet." };
+    case "INITIATED": return { action: "refuse", message: (o.payPlan?.receivedMinor ?? 0) > 0 ? "The buyer has paid part of this order. Wait until it's fully paid before you pack it." : "This order isn't paid yet." };
     case "REFUNDED": case "CANCELLED": return { action: "refuse", message: "This order was cancelled and the buyer refunded." };
     default: return { action: "already" };
   }
@@ -64,8 +64,8 @@ export const DEFAULT_UNCONFIRMED_CANCEL_MIN = 60;
  * `cancelMin` minutes ago. Restaurant orders follow the kitchen's own timeout; parcels have no seller step.
  */
 export function shouldAutoCancel(o: OrderLike, nowMs: number, cancelMin = DEFAULT_UNCONFIRMED_CANCEL_MIN): boolean {
-  if (o.state !== "ESCROW_LOCKED" || o.orgId || o.isParcel || isSellerConfirmed(o)) return false;
-  const placed = o.createdAt?.toMillis?.();
+  if (o.state !== "ESCROW_LOCKED" || o.orgId || o.isParcel || o.fulfilment === "handover" || isSellerConfirmed(o)) return false;
+  const placed = (o.fundedAt ?? o.createdAt)?.toMillis?.(); // paid in parts: the hour starts when the order is fully paid
   if (!placed) return false;
   return nowMs - placed >= cancelMin * 60_000;
 }

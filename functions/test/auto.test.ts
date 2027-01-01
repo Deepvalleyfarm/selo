@@ -177,6 +177,6 @@ describe("specifications and AI advert honesty", () => {
 describe("configuration", () => {
   it("defaults are valid and countries start switched off", () => {
     expect(autoConfigProblems(AUTO_DEFAULTS)).toEqual([]);
-    expect(countryCfg(AUTO_DEFAULTS, "ZM")).toMatchObject({ enabled: false, paymentsEnabled: false, maxTxnMinor: K(10_000), commissionPct: 10, platformFeeMinor: 0 });
+    expect(countryCfg(AUTO_DEFAULTS, "ZM")).toMatchObject({ enabled: false, paymentsEnabled: false, maxTxnMinor: K(10_000), commissionPct: 3, platformFeeMinor: K(100) });
   });
 });

@@ -102,6 +102,9 @@ describe("car hire: setup", () => {
     // The commission isn't finance's to set: a Super Admin proposes it, a second admin approves.
     await expect(call(A.admin_hire_policySave, "fin1", FIN1, { stream: "rental_commission", countryCode: "ZM", currency: "ZMW", pct: 10 })).rejects.toThrow(/Super Admin/);
     await expect(call(A.admin_hire_policySave, "sup", SUPER, { stream: "rental_commission", countryCode: "ZM", currency: "ZMW", pct: 10 })).rejects.toThrow(/Automotive commission/);
+    const CM = await import("../src/auto/commission");
+    const { id: cid } = await call(CM.admin_auto_commissionSave, "sup", SUPER, { countryCode: "ZM", kind: "hire", pct: 10, reason: "Launch rate", confirm: "SET 10%", expected: "0% (default)" });
+    await call(A.admin_hire_policyDecide, "fin1", FIN1, { id: cid, decision: "approve" });
     const audits = await db.collection("auditLogs").where("target", "==", `commercialPolicies/${id}`).get();
     expect(audits.size).toBeGreaterThanOrEqual(3);
   });

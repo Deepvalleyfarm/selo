@@ -67,6 +67,10 @@ data class OrderQuoteResult(
     val deliverySurcharges: List<Pair<String, Long>> = emptyList(),
     /** Delivery promotion code (e.g. SELOTEST1): applied by the server, with its message; or why it can't be used. */
     val promoCode: String? = null, val promoMessage: String? = null, val promoProblem: String? = null, val normalDeliveryNgwee: Long? = null,
+    /** "car" or "property": handed over in person, without delivery; and why it can't be paid for here, if so. */
+    val handover: String? = null, val handoverProblem: String? = null,
+    /** How it is paid: 1 = one payment; more = in parts, each at most [payLimitNgwee], with [payHours] to finish. */
+    val payments: Int = 1, val payLimitNgwee: Long? = null, val firstPaymentNgwee: Long = totalNgwee, val payHours: Int = 72,
 )
 
 /** A delivery vehicle the buyer can choose at checkout, with its delivery fee for this order. */

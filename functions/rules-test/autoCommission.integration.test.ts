@@ -24,6 +24,8 @@ async function car(price = 185_000, extra: any = {}) {
     specs: { make: "Toyota", model: "Hilux", year: 2018, body: "Pickup" }, media: {}, services: [], updatedAtMs: Date.now(), createdAtMs: Date.now(), ...extra });
   return id;
 }
+const hire = async (id: string) => db.doc(`rentals/${id}`).set({ state: "PENDING_OPERATOR", vehicleId: "none", vehicleTitle: "Hilux", operatorUid: op, operatorName: "Op", customerUid: cust, customerName: "C", countryCode: "ZM", currency: "ZMW",
+  startMs: Date.now() + 86_400_000, endMs: Date.now() + 4 * 86_400_000, unit: "DAY", rates: { DAY: 100_000 }, categoryId: "suv", days: [], confirmByMs: Date.now() + 3_600_000, createdAtMs: Date.now(), updatedAtMs: Date.now() });
 const order = async (id: string) => (await db.doc(`vehicleOrders/${id}`).get()).data()!;
 /** Pays in full (server side), accepts, and releases with the code. */
 async function complete(id: string) {
@@ -52,10 +54,45 @@ afterAll(async () => {
   (await import("../src/auto/store")).clearAutoCache(); (await import("../src/hire/store")).clearHireCache();
 });
 
+/** One line per rate that SeloNaChipa charges now, from real quotations: car sale, a dealer's own service, hire, car service. */
+async function charges() {
+  const v = await car(100_000, { services: [{ id: "s1", kind: "delivery", label: "Transport", priceMinor: K(1_000), payee: "DEALER", mode: "OPTIONAL", status: "ACTIVE" }] });
+  const { quoteId } = await call(CO.auto_quote, us(buyer, { vehicleId: v })), q = (await (await import("../src/auto/store")).A.quote(quoteId).get()).data()!;
+  const hid = `HRCH${++n}${T}`.toUpperCase(); await hire(hid); const h = (await call(HB.hire_quote, us(op, { id: hid, quote: {} }))).quote;
+  const { commissionTerms, buildSvcQuote } = await import("../src/svc/model"), { policyFor } = await import("../src/hire/store"), { applyPolicy } = await import("../src/hire/model");
+  const s = buildSvcQuote({ lines: [{ kind: "labour", label: "Work", amountMinor: 100_000 }], taxPct: 16 }, null, commissionTerms(await policyFor("service_commission", "ZM", "ZMW", "brakes", null, Date.now(), true), null), applyPolicy) as any;
+  return { sale: q.saleTerms, dealerServices: q.serviceCommissionPct, hire: h.commissionPreviewMinor, service: s.commissionPreviewMinor };
+}
+const openSales = async (x: any = {}) => { await db.doc("autoConfig/main").set({ countries: { ZM: { enabled: true, paymentsEnabled: true, ...x } } }); (await import("../src/auto/store")).clearAutoCache(); };
+const pol = async (stream: string, x: any) => { await db.doc(`commercialPolicies/${stream}_${T}`).set({ stream, countryCode: "ZM", currency: "ZMW", categoryId: null, period: null, fixedMinor: 0, minMinor: null, maxMinor: null, effectiveFromMs: 1, effectiveToMs: null, status: "ACTIVE", version: 1, createdBy: "fin", ...x }); (await import("../src/hire/store")).clearHireCache(); };
+
+describe("deploying changes no rate", () => {
+  it("nothing saved: car sales 3% + K100, and nothing on dealer services, hire or car services", async () => {
+    await openSales();
+    expect(await charges()).toEqual({ sale: { commissionPct: 3, platformFeeMinor: K(100) }, dealerServices: {}, hire: 0, service: 0 });
+    expect((await call(MK.auto_dealerGet, us(dealer, {}, "SELLER"))).fees.note).toMatch(/3% of the car price plus .*100.*179,350/);
+    expect((await call(HB.hire_booking, us(op, { id: (await db.collection("rentals").where("operatorUid", "==", op).limit(1).get()).docs[0].id }))).booking.feeNote).toBeNull();
+  });
+  it("rates saved before this release stay as they were, tax rule and dealer services included", async () => {
+    await openSales({ commissionPct: 4.5, platformFeeMinor: K(20), serviceCommissionPct: { delivery: 5 } });
+    await pol("rental_commission", { pct: 7 }); await pol("service_commission", { pct: 8 });
+    const before = { sale: { commissionPct: 4.5, platformFeeMinor: K(20) }, dealerServices: { delivery: 5 }, hire: 21_000, service: 9_280 }; // 8% of K1,160 including tax
+    expect(await charges()).toEqual(before);
+    // saving the Automotive settings page changes none of them either
+    const cfg = (await call(AD.admin_auto_config, FIN())).config;
+    await call(AD.admin_auto_configSave, S1({ config: { ...cfg, countries: { ZM: { ...cfg.countries.ZM, commissionPct: 10, platformFeeMinor: 0, serviceCommissionPct: { delivery: 10 } } } }, note: "unrelated" }));
+    expect(await charges()).toEqual(before);
+  });
+  it("a Super Admin's change, once approved, applies to new quotations", async () => {
+    await set("sales", 10); for (const k of ["hire", "services"]) { const { id } = await set(k, 10); await call(HA.admin_hire_policyDecide, S2({ id, decision: "approve" })); }
+    expect(await charges()).toEqual({ sale: { commissionPct: 10, platformFeeMinor: 0 }, dealerServices: { default: 10 }, hire: 30_000, service: 10_000 });
+  });
+});
+
 describe("the screen", () => {
-  it("starts at 10% for all three, with no fee per sale, and is reachable through the back office router", async () => {
+  it("shows the three rates, and is reachable through the back office router", async () => {
     const v = await call(API.admin_auto_api, FIN({ fn: "admin_auto_commission", data: { countryCode: "ZM" } }));
-    expect(v.rates.map((r: any) => [r.kind, r.pct, r.feeMinor, r.source])).toEqual([["sales", 10, 0, "default"], ["hire", 10, null, "default"], ["services", 10, null, "default"]]);
+    expect(v.rates.map((r: any) => [r.kind, r.pct, r.feeMinor, r.source])).toEqual([["sales", 10, 0, "saved"], ["hire", 10, null, "saved"], ["services", 10, null, "saved"]]);
     expect(v.canEdit).toBe(false);
   });
   it("only a Super Admin changes a rate, whichever endpoint is used; others may look", async () => {
@@ -81,7 +118,7 @@ describe("the screen", () => {
     expect(await rate("hire")).toMatchObject({ pct: 12, pending: null });
     const s = await set("services", 8); await call(HA.admin_hire_policyDecide, S2({ id: s.id, decision: "reject", note: "no" })); expect((await rate("services")).pct).toBe(10);
     const h = (await view()).history;
-    expect(h.find((x: any) => x.kind === "hire")).toMatchObject({ before: "10% (default)", after: "12%", by: "sup1@test", approvedBy: "fin@test", reason: "Test change", status: "ACTIVE" });
+    expect(h.find((x: any) => x.kind === "hire")).toMatchObject({ before: "10%", after: "12%", by: "sup1@test", approvedBy: "fin@test", reason: "Test change", status: "ACTIVE" });
     expect(h.find((x: any) => x.kind === "services")).toMatchObject({ after: "8%", status: "REJECTED" });
     await expect(call(HA.admin_hire_policyRetire, S1({ id }))).rejects.toThrow(/Automotive commission/); await expect(call(HA.admin_hire_policyRetire, FIN({ id }))).rejects.toThrow(/Super Admin/);
     const audits = await db.collection("auditLogs").where("target", "==", `commercialPolicies/${id}`).get(); expect(audits.size).toBe(2);
@@ -97,7 +134,7 @@ describe("the screen", () => {
 describe("car sales", () => {
   let agreed = "", quoted = "";
   it("K185,000 at 10%: K18,500 and K166,500, and both ledgers balance", async () => {
-    await db.doc("autoConfig/main").set({ countries: { ZM: { enabled: true, paymentsEnabled: true } } }); (await import("../src/auto/store")).clearAutoCache();
+    await openSales({ commissionPct: 10, platformFeeMinor: 0 });
     expect((await call(MK.auto_dealerGet, us(dealer, {}, "SELLER"))).fees.note).toMatch(/10% of the car price when.*185,000.*166,500/);
     const v = await car(), q = await call(CO.auto_quote, us(buyer, { vehicleId: v }));
     expect(JSON.stringify(q)).not.toMatch(/commission/i); // the buyer isn't shown, or charged, the seller's commission
@@ -159,13 +196,11 @@ describe("car sales", () => {
   it("the Automotive settings page can't change the commission", async () => {
     const cfg = (await call(AD.admin_auto_config, FIN())).config;
     await call(AD.admin_auto_configSave, S1({ config: { ...cfg, countries: { ZM: { ...cfg.countries.ZM, commissionPct: 1, platformFeeMinor: 1 } } }, note: "unrelated" }));
-    expect(await rate("sales")).toMatchObject({ pct: 10, feeMinor: 0 });
+    expect(await rate("sales")).toMatchObject({ pct: 3, feeMinor: K(100) });
   });
 });
 
 describe("car hire", () => {
-  const hire = async (id: string) => db.doc(`rentals/${id}`).set({ state: "PENDING_OPERATOR", vehicleId: "none", vehicleTitle: "Hilux", operatorUid: op, operatorName: "Op", customerUid: cust, customerName: "C", countryCode: "ZM", currency: "ZMW",
-    startMs: Date.now() + 86_400_000, endMs: Date.now() + 4 * 86_400_000, unit: "DAY", rates: { DAY: 100_000 }, categoryId: "suv", days: [], confirmByMs: Date.now() + 3_600_000, createdAtMs: Date.now(), updatedAtMs: Date.now() });
   it("a quotation keeps the rate it was made with; K3,000 at 12% pays the operator K2,640", async () => {
     const id = `HRAC${T}`.toUpperCase(); await hire(id);
     expect((await call(HB.hire_booking, us(op, { id }))).booking.feeNote).toMatch(/12%.*3,000.*2,640/); expect((await call(HB.hire_booking, us(cust, { id }))).booking.feeNote).toBeNull();

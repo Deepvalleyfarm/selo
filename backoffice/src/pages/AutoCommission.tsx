@@ -66,7 +66,7 @@ function Rate({ r, d, cc, busy, run, load, decide }: any) {
   return <Panel title={TITLE[r.kind]} right={<Pill tone={r.source === "saved" ? "info" : "grey"}>{r.source === "saved" ? "saved" : "default"}</Pill>}>
     <div style={{ fontSize: 26, fontWeight: 800 }}>{r.text.replace(" (default)", "")}</div>
     <p className="mute">of {r.base}</p>
-    {r.kind === "services" && <p className="mute">Also applies to services a car dealer provides with a sale (the percentage only).</p>}
+    {r.kind === "services" && <p className="mute">A rate saved here also covers services a car dealer provides with a sale. Now on those: {r.dealerText ?? "none"}.</p>}
     {r.exceptions.length > 0 && <div className="banner"><div>Different rates still apply to: {r.exceptions.map((e: any) => `${[e.categoryId, e.period].filter(Boolean).map(words).join(", ")}: ${e.text}`).join("; ")}. Retire them in Car Hire &amp; Fleet → Pricing to use one rate.</div></div>}
     {r.pending ? <div className="banner"><div><b>{r.pending.text}</b> is waiting for approval. Sent by {r.pending.by}, {when(r.pending.atMs)}.{r.pending.note && ` Reason: ${r.pending.note}`}
       <div className="row" style={{ marginTop: 6 }}><button className="btn sm" disabled={busy || r.pending.mine} title={r.pending.mine ? "A second admin must approve this" : ""} onClick={() => decide(r.pending.id, "approve")}>Approve</button>
