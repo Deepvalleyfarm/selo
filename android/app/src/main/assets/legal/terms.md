@@ -1,6 +1,6 @@
 # Selonachipa Terms of Use
 
-_Last updated: 27 November 2026_
+_Last updated: 1 January 2027_
 
 **Terms of Use and Licence Agreement for the Selonachipa Mobile Application and Platform**
 
@@ -154,7 +154,7 @@ The Company may amend these documents at any time. New versions take effect when
 
 7.6. Under the Data Protection Act you have the right to access, correct and, where the law allows, delete your personal data, and to object to certain processing. You may lodge a complaint with the Office of the Data Protection Commissioner.
 
-7.7. When you delete the app, the Company keeps your account data for 1 (one) year, or longer where the law requires. If you re-register with the same phone number within that period, your account will be restored.
+7.7. Removing the app from your phone does not delete your account. When you delete your account, it is closed permanently and cannot be restored. The Company keeps a copy of your account data for 1 (one) year, and transaction, tax and fraud-related records for up to 10 (ten) years, or longer where the law requires. If you register again with the same phone number, a new account is created.
 
 7.8. The Platform may collect anonymised statistical data about how it is used and send it to the Company automatically.
 
