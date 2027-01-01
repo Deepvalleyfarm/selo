@@ -9,6 +9,8 @@ describe("services marketplace rules", () => {
       null, { fixedMinor: 0, pct: 10, minMinor: null, maxMinor: null }, applyPolicy);
     if (typeof q === "string") throw new Error(q);
     expect(q).toMatchObject({ subtotalMinor: 75_000, taxMinor: 12_000, totalMinor: 87_000, payableMinor: 87_000, commissionPreviewMinor: 8_700, providerNetPreviewMinor: 78_300, warrantyDays: 90 });
+    // a rate set under Automotive commission is on the price before tax
+    expect(buildSvcQuote({ lines: [{ kind: "labour", label: "Work", amountMinor: 75_000 }], taxPct: 16 }, null, { fixedMinor: 0, pct: 10, minMinor: null, maxMinor: null, beforeTax: true }, applyPolicy)).toMatchObject({ commissionPreviewMinor: 7_500, providerNetPreviewMinor: 79_500 });
     expect((buildSvcQuote({ lines: [{ kind: "labour", label: "x", amountMinor: 100 }] }, null, null, applyPolicy) as any).commissionPreviewMinor).toBe(0);
     expect(buildSvcQuote({ lines: [] }, null, null, applyPolicy)).toMatch(/at least one line/);
     expect(buildSvcQuote({ lines: [{ kind: "magic", label: "x", amountMinor: 1 }] }, null, null, applyPolicy)).toMatch(/Check each line/);

@@ -99,6 +99,7 @@ object DemoData {
  */
 class DemoBackend : Backend {
     override val isDemo = true
+    private val DEMO_LIMIT = 1_000_000L // K10,000, the mobile money limit
     /** Demo: no country is activated in a back office here, so only Zambia is offered. */
     override suspend fun signupCountries() = listOf(selo.Nachipa01.domain.Dialing.ZAMBIA)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -195,7 +196,48 @@ class DemoBackend : Backend {
         if (orders.value[id]?.state == OrderState.AWAITING_DELIVERY_CODE) { advance(id, OrderState.DELIVERED); selo.Nachipa01.push.DeliveryCodeStore.clear("order", id) }
     }
 
+    /** The mobile money limit in the demo (K10,000), with the server's rule that no balance under K100 is left. */
+    private fun demoNext(left: Long, ask: Long? = null): Long {
+        val a = minOf(left, DEMO_LIMIT, ask ?: Long.MAX_VALUE); val rest = left - a
+        return if (rest in 1 until 10_000) (left - 10_000).coerceAtLeast(1) else a
+    }
+    private fun demoParts(q: OrderQuoteResult): OrderQuoteResult {
+        var left = q.totalNgwee; var n = 0; while (left > 0) { left -= demoNext(left); n++ }
+        return q.copy(payments = n.coerceAtLeast(1), payLimitNgwee = DEMO_LIMIT, firstPaymentNgwee = demoNext(q.totalNgwee))
+    }
+    private fun demoPay(o: Order, amount: Long, wallet: String) {
+        val now = System.currentTimeMillis()
+        put(o.copy(walletMsisdn = wallet, paymentStatus = "PENDING", paymentFailure = null, payPlan = o.payPlan!!.copy(pendingNgwee = amount, pendingAtMs = now)))
+        scope.launch {
+            delay(2500)
+            val x = orders.value[o.id] ?: return@launch; val p = x.payPlan ?: return@launch
+            if (x.state != OrderState.INITIATED) return@launch
+            val got = p.receivedNgwee + amount; val left = p.totalNgwee - got
+            put(x.copy(paymentStatus = if (left <= 0) "PAID" else "PART_PAID", payPlan = p.copy(receivedNgwee = got, nextNgwee = if (left > 0) demoNext(left) else 0, pendingNgwee = null, payments = p.payments + (amount to System.currentTimeMillis()))))
+            if (left <= 0) { advance(o.id, OrderState.ESCROW_LOCKED); if (o.handoverKind != null) { delay(4000); orders.value[o.id]?.let { put(it.copy(handoverStarted = true, handoverCodeState = "sent")) } } }
+        }
+    }
+    override suspend fun orderAction(action: String, orderId: String, data: Map<String, Any?>): Map<*, *> {
+        delay(250)
+        val o = orders.value[orderId] ?: return mapOf("ok" to true)
+        val p = o.payPlan
+        when (action) {
+            "pay" -> { val left = p!!.remainingNgwee; if (left <= 0) throw BackendException("Nothing left to pay."); demoPay(o, demoNext(left, (data["amountNgwee"] as? Number)?.toLong()), data["walletMsisdn"] as String) }
+            "cancel" -> put(o.copy(state = OrderState.CANCELLED))
+            "code" -> return mapOf("code" to "482915", "state" to "active")
+        }
+        return mapOf("ok" to true)
+    }
+
     override suspend fun checkout(req: CheckoutRequest): String {
+        val total = if (req.handover != null) req.items.sumOf { it.unitNgwee * it.qty } else Fees.quote(req.items.sumOf { it.unitNgwee * it.qty }, req.distanceKm, PlatformConfig(paymentProcessingPct = 1.0)).totalNgwee
+        if (req.handover != null || total > DEMO_LIMIT) {
+            val id = "SNC-${(48_200..48_999).random()}"; val g = req.items.sumOf { it.unitNgwee * it.qty }; val f = Fees.quote(g, req.distanceKm, PlatformConfig(paymentProcessingPct = 1.0))
+            val o = Order(id, "demo-buyer", req.sellerUid, req.sellerName, null, null, req.items, g, if (req.handover != null) 0 else f.deliveryNgwee, total, OrderState.INITIATED, "Lusaka Central", req.dropoff, "",
+                walletMsisdn = req.walletMsisdn, handoverKind = req.handover, paidByBuyerCode = true, fulfilment = if (req.handover != null) "handover" else "delivery",
+                payPlan = selo.Nachipa01.data.model.PayPlan(total, 0, demoNext(total), DEMO_LIMIT, deadlineMs = System.currentTimeMillis() + (if (req.handover != null) 168 else 72) * 3_600_000L))
+            put(o); demoPay(o, demoNext(total), req.walletMsisdn); return id
+        }
         val q = Fees.quote(req.items.sumOf { it.unitNgwee * it.qty }, req.distanceKm, PlatformConfig(paymentProcessingPct = 1.0))
         val id = "SNC-${(48_200..48_999).random()}"
         put(Order(id, "demo-buyer", req.sellerUid, req.sellerName.ifBlank { "Mama Bupe's Veg" }, null, null, req.items, q.goodsNgwee, q.deliveryNgwee, q.totalNgwee,
@@ -499,6 +541,12 @@ class DemoBackend : Backend {
         delay(300); if (currentPin.length != 5) throw BackendException("Current PIN is incorrect.")
         Validation.pinProblem(newPin)?.let { throw BackendException(it) }
     }
+    override suspend fun deletionCheck(): DeletionCheck { delay(300); return DeletionCheck() }
+    override suspend fun deleteAccount(pin: String, acceptSmallBalance: Boolean): DeletionResult {
+        delay(600); if (pin.length != 5) throw BackendException("Incorrect PIN.")
+        session = null; return DeletionResult.Deleted
+    }
+    override suspend fun cancelDeletion() { delay(300) }
     override suspend fun updateSecurityQuestions(pin: String, answers: List<QuestionAnswer>) {
         delay(300); if (pin.length != 5) throw BackendException("Current PIN is incorrect.")
         if (answers.size != 3 || answers.any { it.answer.trim().length < 2 }) throw BackendException("Answer all three questions.")
@@ -522,6 +570,10 @@ class DemoBackend : Backend {
     override suspend fun deleteMyAddress(id: String) { delay(150); v64.deleteMine(id) }
     override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place?, pickupSms: Boolean, smsCouponCode: String?, fulfilment: String, vehicleCategory: String?, promoCode: String?): OrderQuoteResult {
         delay(250)
+        // Cars and property: handed over in person, no address and no delivery fee (the server decides this for real).
+        val kind = all().firstOrNull { it.id == items.singleOrNull()?.listingId }?.category?.let { when (it.lowercase()) { "cars" -> "car"; "property" -> "property"; else -> null } }
+        if (kind != null) { val g = items.sumOf { it.unitNgwee * it.qty }
+            return demoParts(OrderQuoteResult(g, 0, 0, 0, g, 0.0, false, 0, handover = kind)) }
         if (dropoff == null) throw BackendException("Choose a delivery address.")
         if (!dropoff.inServiceArea) throw BackendException("That address is outside our delivery area.")
         val listings = all()
@@ -536,10 +588,10 @@ class DemoBackend : Backend {
         val delivery = if (promoOk) 100L else q.deliveryNgwee
         val processing = if (promoOk) Math.round((q.goodsNgwee + 100 + q.serviceFeeNgwee) * 0.01) else q.processingFeeNgwee
         val total = q.totalNgwee - q.deliveryNgwee - q.processingFeeNgwee + delivery + processing
-        return OrderQuoteResult(q.goodsNgwee, delivery, q.serviceFeeNgwee, processing, total + sms.first - sms.second, d.distanceKm, d.approximate, d.durationMin + 10, unavailable,
+        return demoParts(OrderQuoteResult(q.goodsNgwee, delivery, q.serviceFeeNgwee, processing, total + sms.first - sms.second, d.distanceKm, d.approximate, d.durationMin + 10, unavailable,
             pickupSmsFeeNgwee = sms.first, smsCouponDiscountNgwee = sms.second, smsCouponProblem = sms.third,
             promoCode = code.takeIf { promoOk }, promoMessage = if (promoOk) "Promotion successfully applied. Your delivery fee is K1.00." else null,
-            promoProblem = if (code != null && !promoOk) "That promotion code isn't valid." else null, normalDeliveryNgwee = q.deliveryNgwee.takeIf { promoOk })
+            promoProblem = if (code != null && !promoOk) "That promotion code isn't valid." else null, normalDeliveryNgwee = q.deliveryNgwee.takeIf { promoOk }))
     }
 
     override suspend fun createShareLink(listingId: String, channel: String): Pair<String, String> {

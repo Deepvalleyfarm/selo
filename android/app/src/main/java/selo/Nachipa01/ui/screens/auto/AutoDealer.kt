@@ -119,7 +119,7 @@ fun DealerOnboardScreen(kindArg: String, onBack: () -> Unit, open: (String) -> U
                 (need + if (dealer) listOf("tpin") else listOf("logbook")).forEach { k ->
                     DocTile((DOC_LABEL[k] ?: k.replace('_', ' ')) + (if (busyUpload == k) " · uploading…" else if (k in need) " · required" else ""), docs[k] != null, Modifier.fillMaxWidth()) { docKey = k; pickDoc() }
                 }
-                NoteBox("Listing cars is free. SeloNaChipa takes a commission only when a sale completes through escrow.", Tone.INFO)
+                NoteBox(r["fees"].m()["note"]?.s() ?: "Listing cars is free. SeloNaChipa takes a commission only when a sale completes through escrow.", Tone.INFO)
                 PrimaryButton("Submit for verification", enabled = need.all { docs[it] != null } && busyUpload == null, loading = act.busy, whyDisabled = "Upload each required document.") {
                     save(mapOf("docs" to docs.toMap(), "reapply" to (d["status"] == "REJECTED"))) {
                         act.run("auto_dealerSubmit", emptyMap(), "Submitted. We'll review within 24–48 hours.") { open("dealerHome") } } }
@@ -349,6 +349,11 @@ fun AddVehicleScreen(idArg: String, onBack: () -> Unit, open: (String) -> Unit) 
                     SeloField("Selling price (K)", price, { price = it.filter(Char::isDigit) }, keyboard = KeyboardType.Number)
                     SeloField("Previous price, if discounted (K, optional)", was, { was = it.filter(Char::isDigit) }, keyboard = KeyboardType.Number)
                     Sub("A discount is shown only if it's real: up to the country's maximum, and a “was” price you never listed at is marked as seller-stated.")
+                    existing?.get("fees").m().takeIf { it.isNotEmpty() }?.let { fee ->
+                        price.toLongOrNull()?.takeIf { it > 0 }?.let { k -> // the server works out the real amounts when the sale completes
+                            val gross = k * 100; val take = minOf(gross, Math.round(gross * (fee["commissionPct"] as? Number ?: 0).toDouble() / 100) + fee["platformFeeMinor"].n())
+                            KvRow("SeloNaChipa ${wdPct(fee["commissionPct"])}%", "− " + money(take, "ZMW")); KvRow("You receive", money(gross - take, "ZMW"), strong = true) }
+                        Sub(fee["note"].s()) }
                     SwitchRow("Open to offers (negotiable)", negotiable, { negotiable = it })
                     Sub(if (negotiable) "Buyers can send you an offer. Each offer expires if you don't answer in time; you accept, decline or counter, and so can the buyer."
                         else "Fixed price: buyers can buy or message you, but can't send offers.")

@@ -96,6 +96,7 @@ export const admin_suspendUser = onCall(async (req) => {
   const suspend = req.data?.suspend !== false;
   const user = (await db.doc(`users/${uid}`).get()).data();
   if (!user) throw new HttpsError("not-found", "User not found.");
+  if (["DELETING", "DELETED"].includes(user.accountStatus)) throw new HttpsError("failed-precondition", "This account was deleted by its owner.");
   await db.doc(`users/${uid}`).update({ accountStatus: suspend ? "SUSPENDED" : "ACTIVE" });
   if (suspend) { await getAuth().revokeRefreshTokens(uid); await db.doc(`riderPresence/${uid}`).set({ isOnline: false }, { merge: true }); await (await import("./geozones/ingest")).markRiderOffline(uid, "suspended").catch(() => undefined); }
   await audit(a, suspend ? "user.suspend" : "user.reactivate", `users/${uid}`, { accountStatus: user.accountStatus }, { accountStatus: suspend ? "SUSPENDED" : "ACTIVE" }, ip(req));
@@ -135,13 +136,20 @@ export const admin_resolveDispute = onCall({ secrets: [...SMS_SECRETS, LIPILA_AP
   const dRef = db.doc(`disputes/${id}`);
   const d = (await dRef.get()).data();
   if (!d) throw new HttpsError("not-found", "Dispute not found.");
-  if (outcome === "refund") await refund(d.orderId, "Dispute resolved in your favour");
+  if (outcome === "refund") {
+    const done = await refund(d.orderId, "Dispute resolved in your favour");
+    // Large orders are still in escrow while disputed: a refund that didn't happen must not close the case.
+    if (!done && d.kind === "order" && (await db.doc(`orders/${d.orderId}`).get()).get("releaseRule") === "BUYER_CODE") throw new HttpsError("failed-precondition", "This order's money was already released or refunded, so it can't be refunded from escrow.");
+  }
   else if (outcome === "release") await overrideDeliveryCore(d.kind === "parcel" ? "parcel" : "order", d.orderId, a,
     `Dispute ${id} resolved in the rider's favour. ${String(req.data?.notes ?? "")}`.trim(), [`dispute:${id}`]);
   else if (outcome === "split") {
     const o = (await db.doc(`orders/${d.orderId}`).get()).data()!;
     const buyerShare = Math.round(Number(req.data?.buyerShareNgwee) || 0);
     if (buyerShare <= 0 || buyerShare > o.totalNgwee) throw new HttpsError("invalid-argument", "Enter the buyer's share.");
+    if (o.fulfilment === "handover" && o.sellerPayoutStatus === "HELD") await (await import("./payments/orderPlan")).settleByDecision(d.orderId, `admin:${a.email}`, `Dispute ${id}: split`, buyerShare);
+    else if (o.releaseRule === "BUYER_CODE" && o.sellerPayoutStatus === "HELD") throw new HttpsError("failed-precondition", "All the money for this order is still in escrow. Choose a full refund or a release.");
+    else
     await disburse(`SELO-REF-${d.orderId}-P`, "refund", o.buyerUid, buyerShare, o.walletMsisdn, d.orderId);
   } else throw new HttpsError("invalid-argument", "Choose an outcome.");
   await dRef.update({ status: "RESOLVED", resolution: outcome, notes: req.data?.notes ?? null, resolvedBy: a.email, resolvedAt: FieldValue.serverTimestamp() });

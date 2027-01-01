@@ -24,7 +24,7 @@ import { writeLedger } from "../ledger";
 import { sellerCutInTx, sellerFeeMode } from "../payouts/withdrawalFees";
 import { isFailed, isSuccessful, lipila } from "../lipila";
 import { notify, requireUser } from "../util";
-import { splitInstallments } from "../auto/core";
+import { nextPayment, splitInstallments } from "../auto/core";
 import {
   HOLDING, PAYABLE, PLAN_PRESETS, RELEASE_HELP, SERVICE_LABEL, TXN_HELP, applySchedule, buildPlan, canMove, cancellationSplit, countryCfg, depositReturn,
   moveInCharges, offerProblems, planProblems, releaseProblems, rentalCommission, saleCommission, settleSale, txnLimit,
@@ -336,10 +336,10 @@ export const re_pay = onCall(PAY, async (req) => {
     }
     const left = owed(t, purpose);
     if (left <= 0) throw new HttpsError("failed-precondition", "Nothing left to pay.");
-    const def = Math.min(limit, Math.max(1, suggested(t, purpose, c.graceDays) || left));
-    const amt = asked && asked > 0 ? Math.min(asked, left, limit) : Math.min(def, left);
+    // Never above the limit or the balance, and never leaving a remainder too small to pay (auto/core.ts nextPayment).
     const min = Math.min(left, 10_000);
-    if (amt < min) throw new HttpsError("invalid-argument", `The smallest payment is ${money(min, t.currency)}.`);
+    const amt = nextPayment(left, 0, limit, asked && asked > 0 ? asked : suggested(t, purpose, c.graceDays));
+    if (asked && asked > 0 && asked < min) throw new HttpsError("invalid-argument", `The smallest payment is ${money(min, t.currency)}.`);
     const seq = Number(t.paySeq ?? 0) + 1;
     if (seq > 9999) throw new HttpsError("resource-exhausted", "Too many payment attempts. Contact support.");
     const ref = `SELO-RE-${id}-${seq}`;

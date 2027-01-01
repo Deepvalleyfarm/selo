@@ -71,10 +71,10 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     /** AI and media calls run longer than the 70 s default: wait as long as the server allows them. */
     private val SLOW_CALLS = mapOf("motion_create" to 60L, "ad_generate" to 150L, "listing_runAiPipeline" to 75L, "studio_start" to 120L, "listing_publish" to 90L,
-        "auto_generateAd" to 180L, "fashion_enhance" to 120L, "motion_applyLocal" to 120L, "auto_vehiclePromo" to 120L, "re_listingPromo" to 120L)
+        "auto_generateAd" to 180L, "fashion_enhance" to 120L, "motion_applyLocal" to 120L, "auto_vehiclePromo" to 120L, "re_listingPromo" to 120L, "account_deletion" to 300L)
 
     private suspend fun call(name: String, data: Map<String, Any?>): Map<*, *> = try {
-        val c = (if (name == "auto_api" || name == "ads_api") autoFunctions.getHttpsCallable(name).apply { setTimeout(120, java.util.concurrent.TimeUnit.SECONDS) }
+        val c = (if (name == "auto_api" || name == "ads_api" || name == "order_api" || name == "account_deletion") autoFunctions.getHttpsCallable(name).apply { setTimeout(120, java.util.concurrent.TimeUnit.SECONDS) }
             else functions.getHttpsCallable(name)).apply { SLOW_CALLS[name]?.let { setTimeout(it, java.util.concurrent.TimeUnit.SECONDS) } }
         c.call(data).await().getData() as? Map<*, *> ?: emptyMap<String, Any>()
     } catch (e: FirebaseFunctionsException) {
@@ -165,6 +165,18 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         kotlinx.coroutines.flow.flow { afterFirstAnswer(); emitAll(db.collection("platformConfig").document("default").live()) }.flowOn(kotlinx.coroutines.Dispatchers.IO)
             .map { PlatformConfig.fromMap(it.data ?: emptyMap()) }
             .catch { emit(PlatformConfig()) }
+
+    /**
+     * Only what the server says right now counts: a copy from the phone's cache, no connection, a missing document or a
+     * refused read all mean "no limit", so nobody is locked out because of a setting that can't be checked.
+     */
+    override fun updatePolicy(): Flow<selo.Nachipa01.domain.UpdatePolicy> = kotlinx.coroutines.flow.callbackFlow {
+        val reg = db.collection("platformConfig").document("appVersion")
+            .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { s, _ ->
+                trySend(if (s == null || s.metadata.isFromCache) selo.Nachipa01.domain.UpdatePolicy.NONE else selo.Nachipa01.domain.UpdatePolicy.from(s.data))
+            }
+        awaitClose { reg.remove() }
+    }
 
     override fun adverts(): Flow<List<Advert>> =
         kotlinx.coroutines.flow.flow { afterFirstAnswer(); emitAll(db.collection("contentBlocks").whereEqualTo("type", "advert").whereEqualTo("active", true)
@@ -393,6 +405,15 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         fulfilment = getString("fulfilment") ?: "delivery", kitchenStatus = getString("kitchen.status"), branchName = getString("branchName"),
         packedAt = getTimestamp("packedAt")?.toDate()?.time, sellerConfirmedAt = getTimestamp("sellerConfirmedAt")?.toDate()?.time,
         createdAtMs = getTimestamp("createdAt")?.toDate()?.time,
+        payPlan = (get("payPlan") as? Map<String, Any?>)?.let { p ->
+            fun n(k: String) = (p[k] as? Number)?.toLong()
+            val pending = p["pending"] as? Map<*, *>
+            selo.Nachipa01.data.model.PayPlan(n("totalMinor") ?: 0, n("receivedMinor") ?: 0, n("nextMinor") ?: 0, n("limitMinor"), n("minMinor") ?: 10_000, p["status"] as? String ?: "OPEN",
+                (pending?.get("amountMinor") as? Number)?.toLong(), (pending?.get("atMs") as? Number)?.toLong() ?: 0, n("deadlineMs") ?: 0,
+                (p["history"] as? List<Map<*, *>>).orEmpty().map { ((it["amountMinor"] as? Number)?.toLong() ?: 0) to ((it["atMs"] as? Number)?.toLong() ?: 0) })
+        },
+        handoverKind = getString("handover.kind"), handoverStarted = get("handover.startedAtMs") != null, handoverCodeState = getString("handover.code.state"),
+        paidByBuyerCode = getString("releaseRule") == "BUYER_CODE",
     )
 
     override fun listings(category: String?): Flow<List<Listing>> {
@@ -423,7 +444,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "dropoffGeo" to req.dropoffPlace?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "addressId" to req.dropoffPlace?.addressId, "dropoffLandmark" to req.dropoffPlace?.landmark,
         "pickupSms" to req.pickupSms, "smsCouponCode" to req.smsCouponCode, "shareId" to req.shareId, "useGrowthCredits" to req.useGrowthCredits,
         "vehicleCategory" to req.vehicleCategory, "expectedDeliveryNgwee" to req.expectedDeliveryNgwee, "promoCode" to req.promoCode,
+        "partPay" to true, // this app can pay in parts; without it the server refuses orders above the limit
     ))["orderId"] as String
+    override suspend fun orderAction(action: String, orderId: String, data: Map<String, Any?>): Map<*, *> = call("order_api", data + mapOf("action" to action, "orderId" to orderId))
 
     /** Growth Network callables (growth_*): the screens read the maps directly; the server does every calculation. */
     override suspend fun growth(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
@@ -471,8 +494,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     } ?: emptyFlow()
 
     override fun sellerOrders(): Flow<List<Order>> = uid()?.let { u ->
-        db.collection("orders").whereEqualTo("sellerUid", u).whereIn("state", listOf("ESCROW_LOCKED", "BROADCASTING", "RIDER_ASSIGNED"))
-            .live().map { s -> s.documents.map { it.toOrder() } }.catch { emit(emptyList()) }
+        db.collection("orders").whereEqualTo("sellerUid", u).whereIn("state", listOf("INITIATED", "ESCROW_LOCKED", "BROADCASTING", "RIDER_ASSIGNED"))
+            // Unpaid orders stay hidden; part-paid ones are shown as "not yet released".
+            .live().map { s -> s.documents.map { it.toOrder() }.filter { it.state != OrderState.INITIATED || it.partPaid } }.catch { emit(emptyList()) }
     } ?: flowOf(emptyList())
 
     override suspend fun confirmPack(orderId: String): ConfirmPackResult {
@@ -1046,6 +1070,26 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             r["block"] as? String, a?.let { ActiveWithdrawal(it["id"] as String, it["status"] as? String ?: "", (it["amountNgwee"] as? Number)?.toLong() ?: 0, it["message"] as? String) })
     }
     override suspend fun setPayoutWallet(msisdn: String) { call("wallet_setPayout", mapOf("msisdn" to msisdn)) }
+    override suspend fun deletionCheck(): DeletionCheck = call("account_deletion", mapOf("action" to "check")).let { r ->
+        DeletionCheck(deletionBlockers(r["blockers"]), (r["balanceNgwee"] as? Number)?.toLong() ?: 0, r["smallBalance"] == true,
+            (r["creditsNgwee"] as? Number)?.toLong() ?: 0, (r["scheduledForMs"] as? Number)?.toLong(), (r["retainDays"] as? Number)?.toInt() ?: 365)
+    }
+    override suspend fun deleteAccount(pin: String, acceptSmallBalance: Boolean): DeletionResult {
+        val r = call("account_deletion", mapOf("action" to "delete", "pin" to pin, "acceptSmallBalance" to acceptSmallBalance))
+        return when (r["status"]) {
+            "DELETED" -> {
+                // Not logout(): that would write this phone's push settings to an account that no longer exists.
+                selo.Nachipa01.push.RiderOnlineService.stop(appContext); selo.Nachipa01.push.JobAlert.dismiss(appContext)
+                runCatching { com.google.firebase.messaging.FirebaseMessaging.getInstance().deleteToken().await() }
+                auth.signOut(); session = null; selo.Nachipa01.domain.Fees.currency = "ZMW"; selo.Nachipa01.domain.Cities.useCountry(null, null)
+                DeletionResult.Deleted
+            }
+            "SMALL_BALANCE" -> DeletionResult.SmallBalance((r["balanceNgwee"] as? Number)?.toLong() ?: 0)
+            "BLOCKED" -> DeletionResult.Blocked(deletionBlockers(r["blockers"]))
+            else -> throw BackendException("Something went wrong. Please try again.")
+        }
+    }
+    override suspend fun cancelDeletion() { call("account_deletion", mapOf("action" to "cancel")) }
     override suspend fun changePin(currentPin: String, newPin: String) { call("auth_changePin", mapOf("currentPin" to currentPin, "newPin" to newPin)) }
     override suspend fun updateSecurityQuestions(pin: String, answers: List<QuestionAnswer>) {
         call("auth_updateSecurityQuestions", mapOf("pin" to pin, "answers" to answers.map { mapOf("questionId" to it.questionId, "answer" to it.answer) }))
@@ -1214,6 +1258,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val fb = r["feeBreakdown"] as? Map<*, *>
         val promo = r["promo"] as? Map<*, *>
         val rest = r["restaurant"] as? Map<*, *>
+        val pay = r["payment"] as? Map<*, *>
         fun l(k: String) = (r[k] as? Number)?.toLong() ?: 0
         @Suppress("UNCHECKED_CAST")
         return OrderQuoteResult(l("goodsNgwee"), l("deliveryNgwee"), l("serviceFeeNgwee"), l("processingFeeNgwee"), l("totalNgwee"), (r["distanceKm"] as? Number)?.toDouble() ?: 0.0,
@@ -1228,7 +1273,10 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             vehicleOptions = (r["vehicleOptions"] as? List<Map<*, *>>).orEmpty().mapNotNull { o -> (o["categoryId"] as? String)?.let { VehicleOption(it, o["label"] as? String ?: it, (o["deliveryNgwee"] as? Number)?.toLong() ?: 0) } },
             deliverySurcharges = (fb?.get("surcharges") as? List<Map<*, *>>).orEmpty().map { (it["label"] as? String ?: "Surcharge") to ((it["ngwee"] as? Number)?.toLong() ?: 0) },
             promoCode = promo?.get("code") as? String, promoMessage = promo?.get("message") as? String, promoProblem = r["promoProblem"] as? String,
-            normalDeliveryNgwee = (promo?.get("normalDeliveryNgwee") as? Number)?.toLong())
+            normalDeliveryNgwee = (promo?.get("normalDeliveryNgwee") as? Number)?.toLong(),
+            handover = r["handover"] as? String, handoverProblem = r["handoverProblem"] as? String,
+            payments = (pay?.get("payments") as? Number)?.toInt() ?: 1, payLimitNgwee = (pay?.get("limitMinor") as? Number)?.toLong(),
+            firstPaymentNgwee = (pay?.get("firstMinor") as? Number)?.toLong() ?: l("totalNgwee"), payHours = (pay?.get("hours") as? Number)?.toInt() ?: 72)
     }
     override suspend fun orderPickupCode(orderId: String): String? = call("order_pickupCode", mapOf("orderId" to orderId))["code"] as? String
 

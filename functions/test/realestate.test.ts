@@ -164,8 +164,9 @@ describe("instalments against the schedule (only confirmed money counts)", () =>
     expect(late.missed).toBe(2);
   });
   it("per-payment cap is the lower of the provider and the country limit", () => {
-    const c = { ...ZM, maxTxnByProvider: { mtn: K(50_000) } };
-    expect(txnLimit(c, "MTN")).toBe(K(50_000));
+    const c = { ...ZM, maxTxnByProvider: { mtn: K(5_000) } };
+    expect(ZM.maxTxnMinor).toBe(K(10_000)); // the mobile money limit
+    expect(txnLimit(c, "MTN")).toBe(K(5_000));
     expect(txnLimit(c, "airtel")).toBe(ZM.maxTxnMinor);
   });
 });

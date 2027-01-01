@@ -362,6 +362,7 @@ export const auth_loginWithPin = onCall(async (req) => {
   if (lockedMs > Date.now())
     throw new HttpsError("resource-exhausted", `Too many attempts. Locked until ${new Date(lockedMs).toLocaleTimeString("en-GB", { timeZone: "Africa/Lusaka", hour: "2-digit", minute: "2-digit" })}.`);
   if (user.accountStatus === "SUSPENDED") throw new HttpsError("permission-denied", "This account is suspended. Contact support.");
+  if (user.accountStatus === "DELETING" || user.accountStatus === "DELETED") throw new HttpsError("unauthenticated", generic);
 
   // Guardian distress PIN: signs in exactly like the real PIN (normal home screen) and quietly raises a silent incident.
   const pinOk = await bcrypt.compare(req.data.pin, sec.pinHash);
@@ -380,6 +381,8 @@ export const auth_loginWithPin = onCall(async (req) => {
       : `${generic} ${cfg.pinMaxAttempts - failed} attempts left.`);
   }
   await secRef.update({ failedPinAttempts: 0, pinLockedUntil: null });
+  // A deletion asked for without the PIN is waiting: the owner is back, so the account stays.
+  if (user.deletionDueAtMs) await (await import("./accountDeletion")).cancelScheduled(uid, "login").catch((e) => logger.error("login: scheduled deletion not cancelled", { uid, error: String(e) }));
   await ensureAuthUser(uid, role, user.fullName, user.accountStatus !== "SUSPENDED");
   // A temporary PIN (sent by email to a new Territory Partner): valid for a limited time, on the partner dashboard only,
   // and the only thing it allows is setting their own PIN (auth_changePin).

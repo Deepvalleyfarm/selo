@@ -452,7 +452,7 @@ private fun BuyerReview(s: RegState) {
     Tick(s, "terms", "I have read and accept the Terms of Use")
     Tick(s, "privacy", "I accept the Privacy Policy")
     Tick(s, "updates", "I agree to receive order updates in the app")
-    NoteBox("Payments are protected by Selo Escrow: sellers are paid only after a rider collects your order.")
+    NoteBox("Payments are protected by Selo Escrow: sellers are paid only after a rider collects your order. For large orders, cars and property, only after you give your code.")
 }
 
 @OptIn(ExperimentalLayoutApi::class)

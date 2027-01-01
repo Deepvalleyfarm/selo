@@ -317,9 +317,11 @@ export const admin_auto_config = onCall(async (req) => {
 export const admin_auto_configSave = onCall(async (req) => {
   const a = requireAdmin(req, "super_admin");
   const next: AutoConfig = autoWithDefaults(req.data?.config);
+  const cur = await autoConfig(true);
+  // The commission and fee per sale are set only under Automotive commission: this save always keeps the current ones.
+  for (const [cc, c] of Object.entries(next.countries)) next.countries[cc] = { ...c, commissionPct: countryCfg(cur, cc).commissionPct, platformFeeMinor: countryCfg(cur, cc).platformFeeMinor, serviceCommissionPct: countryCfg(cur, cc).serviceCommissionPct ?? {} };
   const problems = autoConfigProblems(next);
   if (problems.length) throw new HttpsError("invalid-argument", problems.join(" "));
-  const cur = await autoConfig(true);
   const confirm = String(req.data?.confirm ?? "").trim().toUpperCase();
   for (const [cc, c] of Object.entries(next.countries)) {
     const was = countryCfg(cur, cc);
@@ -331,7 +333,7 @@ export const admin_auto_configSave = onCall(async (req) => {
   const note = text(req.data?.note, 300);
   const batch = db.batch();
   batch.set(A.config(), { ...JSON.parse(JSON.stringify(next)), version, updatedBy: a.uid, updatedAtMs: now() });
-  batch.set(A.version(version), { version, config: JSON.parse(JSON.stringify(next)), before: JSON.parse(JSON.stringify(cur)), by: a.uid, atMs: now(), note });
+  batch.set(A.version(version), { version, config: JSON.parse(JSON.stringify(next)), before: JSON.parse(JSON.stringify(cur)), by: a.uid, byEmail: a.email, atMs: now(), note });
   await batch.commit();
   clearAutoCache();
   await audit(a, "auto_config_saved", "autoConfig/main", cur, next);

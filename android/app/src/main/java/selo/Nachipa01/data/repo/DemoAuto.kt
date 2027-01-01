@@ -77,7 +77,8 @@ object DemoAuto {
             "settlement" to mapOf("vehicleMinor" to 27_500_000, "dealerServicesMinor" to 150_000, "thirdPartyMinor" to 320_000, "commissionMinor" to 825_000, "serviceCommissionMinor" to 0,
                 "platformFeeMinor" to 10_000, "netMinor" to 27_135_000, "platformMinor" to 835_000, "preview" to true, "thirdParty" to listOf(mapOf("label" to "Comprehensive insurance", "provider" to "Insurer Ltd", "amountMinor" to 320_000))))
         "auto_orders" -> mapOf("orders" to listOf(order))
-        "auto_dealerGet" -> mapOf("dealer" to null, "countryCode" to "ZM", "countryOpen" to true, "requirements" to mapOf("DEALERSHIP" to listOf("registration_certificate", "rep_id", "yard_photo"), "PRIVATE" to listOf("owner_id")), "sellerType" to "GENERAL", "role" to "SELLER")
+        "auto_dealerGet" -> mapOf("dealer" to null, "countryCode" to "ZM", "countryOpen" to true, "requirements" to mapOf("DEALERSHIP" to listOf("registration_certificate", "rep_id", "yard_photo"), "PRIVATE" to listOf("owner_id")), "sellerType" to "GENERAL", "role" to "SELLER",
+            "fees" to mapOf("commissionPct" to 3, "platformFeeMinor" to 10_000, "note" to "SeloNaChipa takes 3% of the car price plus K100.00 when a sale completes. Example: on K185,000.00 you receive K179,350.00. Listing is free."))
         "auto_dealerDashboard" -> mapOf("dealer" to mapOf("status" to "VERIFIED", "kind" to "DEALERSHIP", "name" to "Kabwe Motors", "rating" to mapOf("sum" to 108, "count" to 23)), "currency" to "ZMW",
             "ledgerBalanceMinor" to 48_210_000, "inEscrowMinor" to 18_000_000, "counts" to mapOf("active" to 14, "reserved" to 2, "awaitingDelivery" to 1, "drafts" to 1, "paused" to 0, "soldThisMonth" to 3,
                 "enquiries" to 5, "openOffers" to 2, "disputes" to 0, "views" to 1_284), "salesThisMonthMinor" to 81_000_000, "commissionThisMonthMinor" to 2_460_000, "netThisMonthMinor" to 78_510_000,

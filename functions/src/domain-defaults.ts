@@ -26,6 +26,9 @@ export const DEFAULT_CONFIG = {
   boostLocalPerDay: 20, boostRegionalPerDay: 45, boostNationalPerDay: 90, storyPrice24h: 10, boostFrequencyCap: 3, boostSlotsPerPage: 2,
   /** Feed/search lift for listings by blue-tick sellers or agents (0–0.5; 0 turns it off). */
   verifiedRankBoost: 0.15,
+  // Orders above maxPaymentKwacha are paid in parts, each at most that much (a network's own limit, 0 = none, can only lower it).
+  // Part-paid orders have partPayHours to finish (cars and property: partPayHandoverHours), then partPayGraceHours, then close with a full refund.
+  maxPaymentKwacha: 10_000, maxPaymentAirtelKwacha: 0, maxPaymentMtnKwacha: 0, maxPaymentZamtelKwacha: 0, partPayHours: 72, partPayHandoverHours: 168, partPayGraceHours: 24,
   unpaidOrderCancelMin: 30, signupOtpRequired: true,
   // Lipila withdrawals: wait this long for the callback before reconciling with a status lookup
   withdrawalWebhookTimeoutSec: 300,

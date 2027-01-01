@@ -305,6 +305,7 @@ private fun QuoteForm(b: Map<String, Any?>, act: Act, done: () -> Unit) = SeloCa
     if (b["chauffeur"] == true) F("chauffeur", "Driver charge (${cur ?: "ZMW"})")
     if (b["delivery"] != null) F("delivery", "Delivery & collection")
     F("outOfTown", "Out-of-town charge (optional)"); F("driver", "Additional driver (optional)"); F("discount", "Discount (optional)")
+    b["feeNote"]?.let { Sub(it.s()) }
     F("tax", "Tax % (optional)"); F("deposit", "Refundable deposit (blank = vehicle default)")
     F("km", "Mileage per day (km)", KeyboardType.Number); F("excess", "Extra per km (optional)"); F("late", "Late return per hour (optional)")
     SeloField("Note to the customer", f["note"] ?: "", { f["note"] = it }, singleLine = false)
@@ -397,6 +398,7 @@ fun HireFleetScreen(onBack: () -> Unit, go: (String) -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { OutlineButton("Dashboard", Modifier.weight(1f)) { go("hireDashboard") }; PrimaryButton("Add a vehicle", Modifier.weight(1f)) { go("hireVehicleEdit/new") } }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SeloChip("Walk-in hire", false) { go("hireWalkIn") }; SeloChip("Assistant", false) { go("hireAssistant") }; SeloChip("Team", false) { go("hireTeam") }; SeloChip("Profitability", false) { go("hireProfit") }; SeloChip("Owner agreements", false) { go("hireAgreements") } }
+        d?.get("feeNote")?.let { NoteBox(it.s(), Tone.INFO) }
         if (d == null) Loading(err, retry)
         else if (d["vehicles"].l().isEmpty()) NoteBox("No vehicles yet. Add one, submit it for review, then choose a listing subscription.")
         else d["vehicles"].l().forEach { v ->
@@ -522,6 +524,7 @@ fun HireVehicleEditScreen(idArg: String, onBack: () -> Unit, done: () -> Unit) {
                 DocTile((VEH_DOCS[k] ?: k) + (if (uploading == k) " · uploading…" else if (k in listOf("ownership", "insurance", "authority") && !got) " · required" else ""), got, Modifier.fillMaxWidth()) { docKey = k; pickDoc() }
             }
         }
+        mine?.get("feeNote")?.let { NoteBox(it.s(), Tone.INFO) }
         PrimaryButton("Save vehicle", loading = act.busy || uploading != null, enabled = cat.isNotBlank() && (f["rate_DAY"] ?: f["rate_HOUR"] ?: "").isNotBlank(), whyDisabled = "Choose a category and set a rate.") {
             scope.launch {
                 val uploaded = runCatching { if (newPhotos.isEmpty()) emptyList() else app.backend.uploadMedia(newPhotos.toList()) {} }.getOrElse { app.fail(it.message); return@launch }

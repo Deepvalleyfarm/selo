@@ -40,7 +40,7 @@ export default function CarHire() {
   return <>
     <h2 style={{ margin: "4px 0 10px" }}>Vehicle Rental &amp; Fleet Management</h2>
     <div className="banner"><div>Car hire stays <b>off</b> in every country until a Super Admin turns it on (Settings), and online booking payments have a separate switch.
-      Prices, commissions and fees are never built in: finance sets them under <b>Pricing</b>, and a second finance admin approves each one. Paid money is <b>held</b> until the return is accepted;
+      Prices and fees are never built in: finance sets them under <b>Pricing</b>, and a second finance admin approves each one. The commission is under <b>Automotive → Commission</b>. Paid money is <b>held</b> until the return is accepted;
       then the operator's share goes to their Selo Ledger balance and the rest of the deposit back to the customer.</div></div>
     <div className="tabs" role="tablist">{SUB.map((t) => <button key={t} role="tab" aria-selected={sub === t} className={sub === t ? "on" : ""} onClick={() => setSub(t)}>{t}</button>)}</div>
     {sub === "Overview" && <Overview go={setSub} />}
@@ -250,7 +250,7 @@ function Pricing() {
   const minor = (v: string) => (v === "" ? null : Math.round(Number(v) * 100));
   const save = async () => {
     const r = await run("admin_hire_policySave", { stream: f.stream, countryCode: f.countryCode.toUpperCase(), currency: f.currency.toUpperCase(), categoryId: f.categoryId || null,
-      period: f.period || null, fixedMinor: minor(f.fixed) ?? 0, pct: f.pct === "" ? 0 : Number(f.pct), minMinor: minor(f.min), maxMinor: minor(f.max),
+      period: f.period || null, fixedMinor: minor(f.fixed) ?? 0, pct: f.pct === "" ? null : Number(f.pct), minMinor: minor(f.min), maxMinor: minor(f.max),
       effectiveFromMs: f.from ? Date.parse(f.from) : undefined, effectiveToMs: f.to ? Date.parse(f.to) : null, note: f.note || null, supersedes: f.supersedes || null },
       "Draft saved. Send it for approval when it's right.");
     if (r) { setF(blank); load(); }
@@ -261,6 +261,7 @@ function Pricing() {
   const catName = (id?: string | null) => (id ? cats.d?.categories?.find((c: any) => c.id === id)?.name ?? id : "all categories");
   const periods = f.stream === "vehicle_subscription" ? ["MONTHLY", "QUARTERLY", "ANNUAL"] : f.stream === "rental_commission" ? ["", "HOUR", "DAY", "WEEK", "MONTH"] : [""];
   const rows = (d?.policies ?? []).map((p: any) => ({ ...p }));
+  const commission = ["rental_commission", "service_commission"].includes(f.stream);
   return <>
     <Msg />
     <div className="banner"><div>Each price is a <b>draft</b> until another finance admin approves it{cfg.d?.config?.makerChecker === false ? " (maker-checker is off)" : ""}.
@@ -283,10 +284,11 @@ function Pricing() {
           {rows.filter((p: any) => p.status === "ACTIVE").map((p: any) => <option key={p.id} value={p.id}>{label(p.stream)} · {p.countryCode} · {catName(p.categoryId)} · {words(p.period ?? "all")} · v{p.version}</option>)}</select></Field>
         <Field label="Note"><input value={f.note} onChange={set("note")} maxLength={200} /></Field>
       </div>
-      <button className="btn" disabled={busy || !admin} onClick={save}>Save draft</button>
+      {commission && <div className="banner"><div>A country's commission is set under <b>Automotive → Commission</b>. Here a Super Admin can add a different rate for one category or rental type.</div></div>}
+      <button className="btn" disabled={busy || !admin || (commission && (admin.role !== "super_admin" || (!f.categoryId && !f.period)))} onClick={save}>Save draft</button>
     </Panel>
     <Panel title="Prices, commissions and fees" right={<select value={stream} onChange={(e) => setStream(e.target.value)}><option value="">all</option>{streams.map((s: any) => <option key={s.id} value={s.id}>{s.label}</option>)}</select>}>
-      {!d ? <Loading err={err} /> : <Table<any> rows={rows} empty="No prices yet. Nothing is charged until a price here is approved." cols={[
+      {!d ? <Loading err={err} /> : <Table<any> rows={rows} empty="No prices yet. Only the commission applies until a price here is approved." cols={[
         { h: "For", r: (r) => <>{label(r.stream)}<div className="mute">{r.countryCode} · {catName(r.categoryId)} · {words(r.period ?? "all")}</div></> },
         { h: "Amount", r: (r) => <>{r.fixedMinor ? km(r.fixedMinor, r.currency) : ""}{r.fixedMinor && r.pct ? " + " : ""}{r.pct ? `${r.pct}%` : ""}
           <div className="mute">{r.minMinor != null ? `min ${km(r.minMinor, r.currency)} ` : ""}{r.maxMinor != null ? `max ${km(r.maxMinor, r.currency)}` : ""}</div></> },

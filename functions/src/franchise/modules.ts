@@ -178,7 +178,7 @@ export function payerOf(source: string | undefined, stream: Stream): PayerRole |
     // Car hire: the operator pays the listing subscription and the rental commission; the renter pays the booking and cancellation fees.
     case "vehicle_subscription": case "rental_commission": return "seller";
     case "booking_fee": case "cancellation": return "buyer";
-    case "vehicle_sales": case "property_sales": case "property_rental_commission": case "property_service_commission": return "seller";
+    case "service_commission": case "vehicle_sales": case "property_sales": case "property_rental_commission": case "property_service_commission": return "seller";
     case "boost": case "feed_story": return "seller";
     default: return null;
   }

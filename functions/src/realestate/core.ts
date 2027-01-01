@@ -213,7 +213,8 @@ export const COUNTRY_DEFAULTS: CountryRe = {
   verified: { individualMinor: 240_000, corporateMinor: 600_000, graceDays: 14, reminderDays: [30, 7, 1], promoPct: 0, validityDays: 365 },
   commission: { salePct: 2, saleFixedMinor: 0, bands: [], rentalPct: 5, rentalBasis: "FIRST_MONTH", servicePct: 10 },
   share: { growthPartnerPct: 25, buyerReferrerPct: 15 },
-  maxTxnMinor: 10_000_000, maxTxnByProvider: {},
+  maxTxnMinor: 1_000_000, maxTxnByProvider: {}, // K10,000: the usual mobile money limit; change it per country and network in the back office
+ 
   offerHours: [24, 48, 72], maxInstalments: 12, graceDays: 7, missedToCancel: 2, reservationMaxDays: 30,
   docTypes: [],
 };

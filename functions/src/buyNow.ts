@@ -16,6 +16,7 @@ import { HttpsError, onRequest } from "firebase-functions/v2/https";
 import { onCall } from "./activity";
 import { TRACKING_BASE_URL, db } from "./config";
 import { requireUser, str } from "./util";
+import { escrowPromise } from "./payments/partPay";
 
 export const PACKAGE = "selo.Nachipa01";
 /** SHA-256 fingerprints of the app's signing certificates (comma-separated), published for App Link verification. */
@@ -25,8 +26,8 @@ const read = (p: { value(): string }, env: string) => { try { return p.value() |
 export const publicBase = () => { let t = ""; try { t = TRACKING_BASE_URL.value(); } catch { t = process.env.TRACKING_BASE_URL ?? ""; } return (t || "https://selonachipa.com/t/").replace(/\/t\/?$/, ""); };
 
 export const buyLink = (base: string, listingId: string, shareId: string) => `${base}/l/${encodeURIComponent(listingId)}?buy=1&s=${encodeURIComponent(shareId)}`;
-export const shareText = (title: string, priceNgwee: number, url: string) =>
-  `${title} — K${(priceNgwee / 100).toFixed(2)} on SeloNaChipa\n🛡️ Pay safely with Selo Escrow: your money is held until a rider collects your order. No app needed.\n🛒 Buy now: ${url}`;
+export const shareText = (title: string, priceNgwee: number, url: string, promise = "your money is held until a rider collects your order") =>
+  `${title} — K${(priceNgwee / 100).toFixed(2)} on SeloNaChipa\n🛡️ Pay safely with Selo Escrow: ${promise}. No app needed.\n🛒 Buy now: ${url}`;
 /** What the Play Store passes to the app after install, so it can open this listing's checkout. */
 export const installReferrer = (listingId: string, shareId: string | null) => `listing=${listingId}${shareId ? `&s=${shareId}` : ""}&buy=1`;
 export const playStoreUrl = (listingId: string, shareId: string | null) =>
@@ -49,7 +50,7 @@ export const listing_shareLink = onCall(async (req) => {
   await db.doc(`shareLinks/${shareId}`).set({ listingId, sharerUid: uid, sharerRole: role, sellerUid: l.get("sellerUid") ?? null, agentUid: l.get("agentUid") ?? null,
     channel, clicks: 0, installs: 0, orders: 0, createdAt: FieldValue.serverTimestamp() });
   const url = buyLink(publicBase(), listingId, shareId);
-  return { shareId, url, text: shareText(String(l.get("title") ?? ""), Number(l.get("priceNgwee") ?? 0), url) };
+  return { shareId, url, text: shareText(String(l.get("title") ?? ""), Number(l.get("priceNgwee") ?? 0), url, escrowPromise(l.data() ?? {})) };
 });
 
 /** /.well-known/assetlinks.json — lets Android verify that /l/ links belong to the app (Hosting skips dot-folders, so a function serves it). */
