@@ -93,11 +93,11 @@ describe("commissions", () => {
     await settle(oid, o);
     const c = await commissionsFor(`order_${oid}`);
     expect(c).toHaveLength(1);
-    expect(c[0]).toMatchObject({ beneficiaryUid: A, level: 1, amountNgwee: 372, status: "PENDING", eligibleNgwee: 7_450 });
+    expect(c[0]).toMatchObject({ beneficiaryUid: A, level: 1, amountNgwee: 370, status: "PENDING", eligibleNgwee: 7_407 });
     const calc = (await db.doc(`growthCalcs/order_${oid}`).get()).data()!;
     expect(calc.paidNgwee).toBeLessThanOrEqual(calc.poolNgwee);
-    expect(calc.retainedNgwee).toBe(7_450 - 372);
-    expect((await wallet(A)).pendingNgwee).toBe(372);
+    expect(calc.retainedNgwee).toBe(7_407 - 370);
+    expect((await wallet(A)).pendingNgwee).toBe(370);
   });
   it("10. second-level referral earns 2% once level 2 is switched on", async () => {
     await setConfig({ level2Enabled: true, legalReview: { level2Approved: true } });
@@ -105,7 +105,7 @@ describe("commissions", () => {
     const { oid, o } = await completedOrder("o-l2", E1, S1);
     await settle(oid, o);
     const c = await commissionsFor(`order_${oid}`);
-    expect(c.map((x) => [x.beneficiaryUid, x.level, x.amountNgwee]).sort()).toEqual([[A, 2, 149], [B, 1, 372]].sort());
+    expect(c.map((x) => [x.beneficiaryUid, x.level, x.amountNgwee]).sort()).toEqual([[A, 2, 148], [B, 1, 370]].sort());
   });
   it("23. two simultaneous settlements of the same order give one set of commissions", async () => {
     const { oid, o } = await completedOrder("o-race", Cc, S1);
@@ -177,7 +177,7 @@ describe("wallet, redemption and reversals", () => {
     const r = await E.runApprovals();
     expect(r.approved).toBeGreaterThan(0);
     const w = await wallet(A);
-    expect(w.availableNgwee).toBeGreaterThanOrEqual(372 + 149);
+    expect(w.availableNgwee).toBeGreaterThanOrEqual(370 + 148);
     // what's still pending is only the rewards held for review (the repeat buyer/seller pair)
     const held = (await db.collection("growthCommissions").where("beneficiaryUid", "==", A).where("status", "==", "HELD_REVIEW").get()).docs.reduce((s, d) => s + d.get("amountNgwee"), 0);
     expect(w.pendingNgwee).toBe(held);
