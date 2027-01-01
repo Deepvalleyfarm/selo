@@ -26,7 +26,7 @@ export type Kind = (typeof KINDS)[number];
 const STREAM = { hire: "rental_commission", services: "service_commission" } as const;
 const LIMIT: Record<Kind, number> = { sales: MAX_COMMISSION_PCT.sales, hire: MAX_COMMISSION_PCT.rental_commission, services: MAX_COMMISSION_PCT.service_commission };
 const EXAMPLE: Record<Kind, number> = { sales: 18_500_000, hire: 300_000, services: 100_000 };
-export const BASE: Record<Kind, string> = { sales: "the agreed car price", hire: "the hire charges, including any tax the operator adds (not the deposit or booking fee)", services: "the price before tax" };
+export const BASE: Record<Kind, string> = { sales: "the agreed car price", hire: "the hire charges before tax (not the deposit or booking fee)", services: "the price before tax" };
 
 /** A rate typed in the back office: 0 to the limit, two decimals. */
 export function ratePctProblem(kind: Kind, pct: number): string | null {

@@ -205,7 +205,7 @@ describe("car hire: booking", () => {
     await call(B.hire_respond, op, U, { id: rid, action: "confirm" });
     const { quote } = await call(B.hire_quote, op, U, { id: rid, quote: { chauffeurMinor: 30000, taxPct: 16, payableMinor: 1, bookingFeeMinor: 0 } });
     const sub = 240000 + 30000, tax = Math.round(sub * 0.16);
-    expect(quote).toMatchObject({ rentalTotalMinor: sub + tax, bookingFeeMinor: 1500, depositMinor: 100000, payableMinor: sub + tax + 1500 + 100000, commissionPreviewMinor: Math.round((sub + tax) * 0.1) });
+    expect(quote).toMatchObject({ rentalTotalMinor: sub + tax, bookingFeeMinor: 1500, depositMinor: 100000, payableMinor: sub + tax + 1500 + 100000, commissionPreviewMinor: 27_000, operatorNetPreviewMinor: sub + tax - 27_000 });
     const v = await call(B.hire_booking, cust, U, { id: rid });
     expect(v.booking.quote.commissionPreviewMinor).toBeUndefined(); // the customer doesn't see the operator's commission
     await call(B.hire_quote, op, U, { id: rid, quote: { chauffeurMinor: 30000, taxPct: 16, discountMinor: 20000 } }); // revision → v2

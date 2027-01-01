@@ -52,7 +52,7 @@ const growthDemoCfg = { enabled: true, accrualEnabled: true, campaignsEnabled: t
   categories: { product: { enabled: true, l1Pct: 5, l2Pct: 2, actors: ["customer", "merchant"] }, restaurant: { enabled: true, l1Pct: 5, l2Pct: 2, actors: ["customer", "merchant"] },
     delivery: { enabled: true, l1Pct: 3, l2Pct: 1, actors: ["rider"] }, parcel: { enabled: true, l1Pct: 5, l2Pct: 2, actors: ["customer", "rider"] },
     promotion: { enabled: true, l1Pct: 5, l2Pct: 2, actors: ["merchant"] }, subscription: { enabled: false, l1Pct: 0, l2Pct: 0, actors: ["merchant"] } },
-  costs: { vatPct: 16, vatInclusive: true, collectionCostPct: 2.5, variableCostNgwee: 50 }, settlementDelayHours: 72, minRewardNgwee: 10, maxRewardPerTxNgwee: 5000,
+  costs: { vatPct: 16.5, vatInclusive: true, collectionCostPct: 2.5, variableCostNgwee: 50 }, settlementDelayHours: 72, minRewardNgwee: 10, maxRewardPerTxNgwee: 5000,
   maxRewardPerUserMonthNgwee: 50000, monthlyBudgetNgwee: 500000, totalBudgetNgwee: 5000000, rewardExpiryDays: 180, autoApprove: true, manualReviewAboveNgwee: 2000,
   qualification: { BUYER: 1, SELLER: 1, RIDER: 5, RESTAURANT: 1, inactiveDays: 60 },
   redemption: { enabled: true, maxPctOfOrder: 50, categories: { product: true, restaurant: true, parcel: true, delivery: true, promotion: true, subscription: false } },
@@ -273,7 +273,7 @@ const demoFns: Record<string, (d: any) => unknown> = {
     return { filename: `selonachipa-transactions-${new Date().toISOString().slice(0, 10)}.csv`, csv: "\uFEFF" + [cols.map((c) => c[0]).join(","), ...rows.map((r) => cols.map(([, k]) => cell(r[k])).join(","))].join("\r\n"), rows: rows.length }; },
   admin_auto_commission: () => ({ countryCode: "ZM", countries: ["ZM"], currency: "ZMW", countryReady: true, canEdit: true, defaultPct: 0, rates: [
     { kind: "sales", pct: 3, feeMinor: 10_000, source: "saved", text: "3% + K 100.00", extras: true, pending: null, exceptions: [], maxPct: 20, base: "the agreed car price", exampleMinor: 18_500_000, needsApproval: false },
-    { kind: "hire", pct: 0, feeMinor: null, source: "default", text: "0% (default)", extras: false, pending: null, exceptions: [], maxPct: 30, base: "the hire charges, including any tax the operator adds (not the deposit or booking fee)", exampleMinor: 300_000, needsApproval: true },
+    { kind: "hire", pct: 0, feeMinor: null, source: "default", text: "0% (default)", extras: false, pending: null, exceptions: [], maxPct: 30, base: "the hire charges before tax (not the deposit or booking fee)", exampleMinor: 300_000, needsApproval: true },
     { kind: "services", pct: 8, feeMinor: null, source: "saved", text: "8%", extras: false, exceptions: [], maxPct: 30, base: "the price before tax", exampleMinor: 100_000, needsApproval: true,
       pending: { id: "p1", text: "10%", by: "demo.super@example.com", mine: false, atMs: Date.now() - 3_600_000, note: "One rate for all cars" } }],
     otherFees: [{ id: "f1", label: "Vehicle subscription", text: "0% + K 250.00", categoryId: null, period: "MONTHLY" }],

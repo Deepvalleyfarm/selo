@@ -211,6 +211,12 @@ describe("car hire", () => {
     const s = await (HO as any).settleHire(id, 0, "test", "Test");
     expect(s?.s ?? s).toMatchObject({ commissionMinor: 36_000, operatorMinor: 264_000 });
     const j = (await db.doc(`ledger_journal/hst_${id}`).get()).get("lines"); expect(j.reduce((a: number, l: any) => a + l.debitMinor - l.creditMinor, 0)).toBe(0);
+    // With 16% tax the customer pays K3,480; the commission stays 10% of K3,000, and the operator gets the tax in full.
+    const id3 = `${id}T`; await hire(id3); const t = (await call(HB.hire_quote, us(op, { id: id3, quote: { taxPct: 16 } }))).quote;
+    expect(t).toMatchObject({ rentalTotalMinor: 348_000, taxMinor: 48_000, commissionPreviewMinor: 30_000, operatorNetPreviewMinor: 318_000 });
+    await db.doc(`rentals/${id3}`).update({ state: "RETURN_INSPECTION" }); await HO.settleHire(id3, 0, "test", "Test");
+    const j3 = (await db.doc(`ledger_journal/hst_${id3}`).get()).get("lines"); expect(j3.reduce((a: number, l: any) => a + l.debitMinor - l.creditMinor, 0)).toBe(0);
+    expect((await db.doc(`platformRevenue/rev_hirerental_commission_${id3}`).get()).get("amountNgwee")).toBe(30_000);
     const id2 = `${id}B`; await hire(id2); expect((await call(HB.hire_quote, us(op, { id: id2, quote: {} }))).quote.commissionPreviewMinor).toBe(30_000);
   });
 });

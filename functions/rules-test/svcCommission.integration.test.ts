@@ -106,8 +106,8 @@ describe("the 10% and who shares it", () => {
     expect(res.map((x) => x.status)).toEqual(["accrued", "duplicate"]);
     const got = (await db.collection("growthCommissions").where("calcId", "==", src.calcId).get()).docs.map((d) => d.data());
     expect(got).toHaveLength(1); expect(got[0]).toMatchObject({ beneficiaryUid: sponsor, category: "service" });
-    // K100 − 16/116 tax − 2.5% of K1,000 − K0.50 = K60.71 eligible; 5% = K3.03
-    expect(got[0].amountNgwee).toBe(303);
+    // K100 − 16.5/116.5 tax − 2.5% of K1,000 − K0.50 = K60.34 eligible; 5% = K3.01
+    expect(got[0].amountNgwee).toBe(301);
     expect(got[0].amountNgwee + lines.reduce((a, l) => a + l.amountNgwee, 0)).toBeLessThan(10_000);
   });
 });

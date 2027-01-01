@@ -492,12 +492,12 @@ function Countries({ rows, sa, reload }: { rows: any[]; sa: boolean; reload: () 
           onBlur={() => setE({ ...e, currency: isoCurrency(e.code, e.currency) })} /></div>
       </div>
       <h4>Tax on partner subscriptions</h4>
-      {e.code === "ZM" && <button className="btn ghost" type="button" onClick={() => setE({ ...e, tax: { mode: "exclusive", ratePct: 16, label: "VAT" } })}>Use recommended Zambia VAT (16%, added on top)</button>}
+      {e.code === "ZM" && <button className="btn ghost" type="button" onClick={() => setE({ ...e, tax: { mode: "exclusive", ratePct: 16.5, label: "VAT" } })}>Use recommended Zambia VAT (16.5%, added on top)</button>}
       <p style={{ color: "var(--mute)" }}>Confirm the rate with your tax adviser before saving. Until it is set, subscriptions in this country can't be invoiced.</p>
       <div className="toolbar">
         <div className="field"><label htmlFor="tx">Mode</label><select id="tx" value={e.tax.mode} onChange={(x) => setE({ ...e, tax: { ...e.tax, mode: x.target.value } })}>{Object.entries(TAX).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
         {["inclusive", "exclusive"].includes(e.tax.mode) && <><div className="field"><label htmlFor="txl">Label</label><input id="txl" size={6} value={e.tax.label} onChange={(x) => setE({ ...e, tax: { ...e.tax, label: x.target.value } })} placeholder="VAT" /></div>
-          <div className="field"><label htmlFor="txr">Rate %</label><input id="txr" type="number" min={0} max={50} size={4} value={e.tax.ratePct} onChange={(x) => setE({ ...e, tax: { ...e.tax, ratePct: Number(x.target.value) } })} /></div></>}
+          <div className="field"><label htmlFor="txr">Rate %</label><input id="txr" type="number" min={0} max={50} step="0.01" size={4} value={e.tax.ratePct} onChange={(x) => setE({ ...e, tax: { ...e.tax, ratePct: Number(x.target.value) } })} /></div></>}
       </div>
       <h4>Renewal and grace</h4>
       <div className="toolbar">

@@ -2,12 +2,12 @@
 
 SeloNaChipa's commission comes out of the seller's, operator's or provider's share. The customer pays the agreed price and nothing extra.
 
-**Installing this screen changed no rate.** Until a Super Admin changes them: car sales 3% of the car price plus K100 per sale (or what was saved for the country), and car hire and car services only what was already approved under Pricing, which is nothing when no rate was approved. The planned 10% is not in force: the Seller Terms (4.2) and the Rider and Agent Terms (5.3) promise 14 days' notice first.
+**Installing this screen changed no rate.** One change favours operators: hire commission no longer counts the tax they add. Until a Super Admin changes them: car sales 3% of the car price plus K100 per sale (or what was saved for the country), and car hire and car services only what was already approved under Pricing, which is nothing when no rate was approved. The planned 10% is not in force: the Seller Terms (4.2) and the Rider and Agent Terms (5.3) promise 14 days' notice first.
 
 | | Percentage of | Limit | Where the rate is stored | Who changes it |
 |---|---|---|---|---|
 | Car sales | The agreed car price. An extra fee per sale can be added (K100 by default). | 0–20% | `autoConfig/main` → `countries.{cc}.commissionPct`, `platformFeeMinor` | Super Admin, at once |
-| Car hire | The hire charges, including any tax the operator adds. Not the deposit or the booking fee. | 0–30% | The active `rental_commission` policy with no category or rental type. None = no commission. | Super Admin, then a second admin approves |
+| Car hire | The hire charges before tax, after any discount. Not the deposit or the booking fee. | 0–30% | The active `rental_commission` policy with no category or rental type. None = no commission. | Super Admin, then a second admin approves |
 | Car services (mechanics, workshops, roadside, EV) and services a dealer provides with a sale | The price before tax. A rate approved before this screen existed stays on the price including tax, and dealer services then keep the country's own table (none by default) | 0–30% | The active `service_commission` policy with no category. None = no commission. | Super Admin, then a second admin approves |
 
 ## The screen
@@ -38,7 +38,7 @@ Give sellers and operators notice before raising a rate. The Seller Terms (4.2) 
 - **Car hire.** Stored with the quotation. A new version of a quotation uses the rate at that time.
 - **Services.** Stored with the quotation, and extra work on the same job keeps it. Jobs quoted before this screen keep their old terms.
 
-With a rate set on this screen, tax on a service quotation is passed to the provider in full. A third party's service on a car sale (insurance, road tax and so on) is owed to that provider in full and carries no commission.
+Tax on a hire quotation is passed to the operator in full and carries no commission, whenever the rate was approved. With a rate set on this screen, the same goes for tax on a service quotation. A third party's service on a car sale (insurance, road tax and so on) is owed to that provider in full and carries no commission.
 
 ## Sharing the commission
 

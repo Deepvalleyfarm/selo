@@ -6,7 +6,7 @@ Follows Franchise Phases 3–4 (docs/FRANCHISE-PHASE3-4.md). Server: `functions/
 | # | Recommendation | What was built |
 |---|---|---|
 | 1 | Deploy | Functions, Firestore rules and indexes, and the back office (includes the Business portal) are deployed with this change. |
-| 2 | Zambia VAT 16%, added on top | A **"Use recommended Zambia VAT (16%, added on top)"** button under Countries & tax fills the form. A Super Admin must still press Save, after the tax adviser confirms. Nothing is set in production automatically. |
+| 2 | Zambia VAT 16.5% from 1 January 2027 (16% before), added on top | A **"Use recommended Zambia VAT (16.5%, added on top)"** button under Countries & tax fills the form. A Super Admin must still press Save, after the tax adviser confirms. Nothing is set in production automatically. |
 | 3 | Starting fee rule | A **"Use recommended starting rule"** button under Fee rules fills S K15,000 · M K30,000 · L K60,000 · XL K150,000, 10% off 3+ territories, 5% off renewals. A Super Admin reviews it and presses Save. A territory inside a larger territory held by the same partner is set to "Included in the parent's fee" on that territory. The pilot partner's price goes in as a negotiated fee, with a reason, at approval. |
 | 4 | Lipila mobile money only | Subscriptions and commission payouts both use Lipila. Payout references are `SELO-FPO-…` and go through the existing webhook. |
 | 5 | Name: "Territory Partner" | The organisation kind is `territory_partner`, and every label was renamed. |
