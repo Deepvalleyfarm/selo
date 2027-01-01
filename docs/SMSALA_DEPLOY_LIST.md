@@ -1,7 +1,7 @@
-# Functions to deploy for the SMSala release
+# Functions to deploy
 
-Every exported function includes the SMS code, so all of them are listed. New: `admin_sms_api` and `scheduled_sms`.
-Deploy them all before making SMSala the production gateway (see SMSALA.md).
+Every exported function shares code, so a release deploys all of them. New in 7.63.0, all in europe-west1:
+`order_api`, `account_deletion` and `scheduled_accountDeletions`.
 
 ## us-central1 (878)
 
@@ -884,14 +884,17 @@ Deploy them all before making SMSala the production gateway (see SMSALA.md).
 - wfees_ruleSave
 - wfees_settingsSave
 
-## europe-west1 (9)
+## europe-west1 (12)
 
+- account_deletion
 - admin_auto_api
 - admin_sms_api
 - ads_api
 - auto_api
 - onFashionListing
 - onFashionStudioOpen
+- order_api
+- scheduled_accountDeletions
 - scheduled_automotive
 - scheduled_sms
 - site_api
