@@ -31,7 +31,9 @@ const EXCLUSIVE = ["rules-test/guardian.integration.test.ts", "rules-test/mobili
   // switches Growth rewards on (growthConfig/main) for car services
   "rules-test/svcCommission.integration.test.ts",
   // sets the car sale, hire and service commissions (autoConfig/main, hireConfig/main, commercialPolicies)
-  "rules-test/autoCommission.integration.test.ts"];
+  "rules-test/autoCommission.integration.test.ts",
+  // both switch on a test email provider (railsConfig/email); partners.integration checks the answer without one
+  "rules-test/partnerSite.integration.test.ts", "rules-test/partnerFlow.integration.test.ts"];
 export default defineConfig({
   test: {
     testTimeout: 20000,
