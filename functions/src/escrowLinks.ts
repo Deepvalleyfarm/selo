@@ -32,12 +32,15 @@ export const escrow_listing = onCall(async (req) => {
   const p = publicListing(d) as Record<string, any>;
   const sid = cleanShareId(req.data?.shareId);
   if (sid && req.data?.view === true) await db.doc(`shareLinks/${sid}`).update({ checkoutViews: FieldValue.increment(1) }).catch(() => undefined);
+  // A car or property is handed over in person: the page skips the delivery address and shows no delivery fee.
+  const { handoverOf } = await import("./payments/partPay");
+  const handover = handoverOf([{ id, title: p.title, description: p.description, category: p.category, subcategory: String(d.get("subcategory") ?? ""), priceNgwee: p.priceNgwee }], [1]).kind;
   const variants = (p.variants ?? []).map((v: any) => ({ id: v.id, colour: v.colour, size: v.size, sizeSystem: v.sizeSystem, priceNgwee: v.priceNgwee, inStock: v.stock > 0, few: v.stock > 0 && v.stock <= 3 }));
   const offer = Math.max(0, Math.round(p.priceNgwee * (1 - (p.discountPct ?? 0) / 100) - (p.discountNgwee ?? 0)));
   return { id: p.id, title: p.title, description: p.description, category: p.category, condition: p.condition, priceNgwee: p.priceNgwee, offerNgwee: offer,
     currency: p.currency, countryCode: p.countryCode, sellerName: p.sellerName, sellerVerified: p.sellerVerified, mediaType: p.mediaType, videoUrl: p.videoUrl,
     photoUrls: (p.photoUrls ?? []).filter((u: string) => /^https:\/\//.test(u)), thumbUrl: p.thumbUrl, location: [p.location, p.district, p.province].filter(Boolean).join(", "),
-    inStock: p.stockTracked ? p.stock > 0 : true, variants, sizes: p.variantSizes ?? [], colours: p.variantColours ?? [], sizeChart: p.fashion?.sizeChart ?? [], promo: p.promo };
+    handover, inStock: d.get("escrowHold.orderId") ? false : p.stockTracked ? p.stock > 0 : true, variants, sizes: p.variantSizes ?? [], colours: p.variantColours ?? [], sizeChart: p.fashion?.sizeChart ?? [], promo: p.promo };
 });
 
 /**

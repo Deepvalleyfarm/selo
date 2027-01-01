@@ -16,7 +16,8 @@ import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { db } from "../config";
 import { formatMoney } from "../country/commerce";
-import { DEFAULT_HIRE, mergeHire, resolvePolicy, type HireConfig, type Policy, type Stream } from "./model";
+import { publicUrl } from "../media/publicUrl";
+import { DEFAULT_COMMISSION_PCT, DEFAULT_HIRE, applyPolicy, mergeHire, resolvePolicy, type HireConfig, type Policy, type Stream } from "./model";
 
 export const H = {
   config: () => db.doc("hireConfig/main"),
@@ -68,6 +69,16 @@ export async function policyFor(stream: Stream, cc: string, currency: string, ca
   return resolvePolicy(await activePolicies(force), { stream, countryCode: cc, currency, categoryId, period }, atMs);
 }
 
+/** What the operator is told before listing a vehicle or sending a quotation. */
+export async function hireFeeNote(cc: string, categoryId: string | null = null, unit: string | null = null): Promise<string | null> {
+  const local = await localOf(cc).catch(() => null);
+  if (!local) return null;
+  const p = await policyFor("rental_commission", cc, local.currency, categoryId, unit) ?? { fixedMinor: 0, pct: DEFAULT_COMMISSION_PCT, minMinor: null, maxMinor: null };
+  const fee = Math.min(300_000, applyPolicy(p, 300_000));
+  if (fee <= 0) return null;
+  return `SeloNaChipa takes ${p.pct}%${p.fixedMinor ? ` plus ${money(p.fixedMinor, local.currency)}` : ""} of the hire charges when a hire completes. Example: on ${money(300_000, local.currency)} you receive ${money(300_000 - fee, local.currency)}. The deposit isn't charged.`;
+}
+
 export const money = (minor: number, currency: string) => formatMoney(Math.round(minor), currency);
 export const now = () => Date.now();
 export const text = (v: unknown, max = 500) => String(v ?? "").replace(/[\u0000-\u0008\u000b-\u001f]/g, " ").trim().slice(0, max);
@@ -83,12 +94,7 @@ export function idOf(v: unknown, what = "id"): string {
 export const ownsUpload = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`listing-uploads/${uid}/`);
 export const ownsKyc = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`kyc/${uid}/`);
 
-export function publicUrl(path: string | null | undefined): string | null {
-  if (!path) return null;
-  if (/^https?:\/\//.test(path)) return path;
-  const bucket = process.env.STORAGE_BUCKET || process.env.FIREBASE_STORAGE_BUCKET || `${process.env.GCLOUD_PROJECT ?? "mabala-f2d65"}.appspot.com`;
-  return `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(path.replace(/^\//, ""))}?alt=media`;
-}
+export { publicUrl };
 
 export function timeline(tx: Transaction | FirebaseFirestore.WriteBatch, rentalId: string, event: string, by: string, extra: Record<string, unknown> = {}) {
   (tx as Transaction).set(db.collection(`rentals/${rentalId}/timeline`).doc(), { event, by, ...extra, atMs: Date.now(), at: FieldValue.serverTimestamp() });
@@ -145,7 +151,7 @@ export async function actingOperator(uid: string, perm: import("./model").StaffP
 }
 
 export function rentalView(id: string, r: any, as: "customer" | "operator" | "admin") {
-  const base: any = { id, state: r.state, vehicleId: r.vehicleId, vehicleTitle: r.vehicleTitle, coverUrl: r.coverUrl ?? null, categoryName: r.categoryName ?? null,
+  const base: any = { id, state: r.state, vehicleId: r.vehicleId, vehicleTitle: r.vehicleTitle, coverUrl: publicUrl(r.coverUrl), categoryName: r.categoryName ?? null,
     operatorUid: r.operatorUid, operatorName: r.operatorName, customerName: r.customerName, countryCode: r.countryCode, currency: r.currency,
     startMs: r.startMs, endMs: r.endMs, unit: r.unit, chauffeur: !!r.chauffeur, delivery: r.delivery ?? null, note: r.note ?? null,
     estimateMinor: r.estimateMinor, quote: r.quote ?? null, quoteVersion: r.quoteVersion ?? 0, deadlineMs: r.deadlineMs ?? null,

@@ -2,7 +2,7 @@
  * Automotive Services Marketplace (Automotive Phase 5). Firestore (server-only):
  *   svcConfig/main · svcProviders/{uid} (+ /catalog/{id}) · svcSubPayments/{key} · svcJobs/{id} (+ /card/{auto})
  * Money: the customer pays into escrow (SELO-SVP-…); extra work is approved and paid separately; on confirmation (or
- * automatically after the window) the commission (policy `service_commission`) goes to platform revenue and the rest
+ * automatically after the window) the commission (the approved `service_commission` policy, or none) goes to platform revenue and the rest
  * to the provider's Selo Ledger balance. Disputes are decided by staff (refund part or all). Nothing is priced unless
  * Super Admin set a policy; the module is off per country until opened.
  */
@@ -12,7 +12,9 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions/v2";
 import { onCall } from "../activity";
-import { LIPILA_API_KEY, SMS_SECRETS, db } from "../config";
+import { GEMINI_API_KEY, LIPILA_API_KEY, SMS_SECRETS, db } from "../config";
+import { shopFacts, shopPrompt, shopTemplate, trustedText, type ServiceShop } from "../describe";
+import { untrue } from "../truth";
 import { operatorLabel } from "../domain";
 import { disburse } from "../escrow";
 import { postJournal, writeLedger } from "../ledger";
@@ -20,7 +22,7 @@ import { lipila } from "../lipila";
 import { audit, notify, requireAdmin, requireUser } from "../util";
 import { applyPolicy, distanceKm, subscriptionWindow, SUB_PERIODS, type SubPeriod } from "../hire/model";
 import { activePolicies, idOf, localOf, money, newId, now, ownsKyc, ownsUpload, policyFor, publicUrl, text } from "../hire/store";
-import { CATEGORY_IDS, EV_ONLY, JOB_LABEL, MODES, SERVICE_CATEGORIES, buildSvcQuote, canMoveJob, nearestProviders, settleSvc, type JobState, type Mode } from "./model";
+import { CATEGORY_IDS, EV_ONLY, JOB_LABEL, MODES, SERVICE_CATEGORIES, buildSvcQuote, canMoveJob, commissionTerms, nearestProviders, settleSvc, type JobState, type Mode } from "./model";
 
 const PAY = { secrets: [...SMS_SECRETS, LIPILA_API_KEY] };
 const S = {
@@ -60,7 +62,9 @@ export const svc_providerGet = onCall(async (req) => {
   const [p, c, u] = await Promise.all([S.provider(uid).get(), cfg(), db.doc(`users/${uid}`).get()]);
   const items = await S.provider(uid).collection("catalog").limit(100).get();
   const cc = String(u.get("countryCode") ?? "ZM");
-  return { provider: p.data() ?? null, catalog: items.docs.map((d) => ({ id: d.id, ...d.data() })), open: c.countries[cc] === true, categories: categories(c.hidden) };
+  const terms = commissionTerms(await policyFor("service_commission", cc, (await localOf(cc)).currency, null, null), null)!;
+  return { provider: p.data() ?? null, catalog: items.docs.map((d) => ({ id: d.id, ...d.data() })), open: c.countries[cc] === true, categories: categories(c.hidden),
+    commissionPct: terms.beforeTax && terms.pct > 0 && !terms.fixedMinor && !terms.minMinor && !terms.maxMinor ? terms.pct : null };
 });
 
 export const svc_providerSave = onCall(async (req) => {
@@ -88,6 +92,28 @@ export const svc_providerSave = onCall(async (req) => {
   const identity = cur && JSON.stringify(cur.docs ?? {}) !== JSON.stringify(docs);
   await S.provider(uid).set({ ...upd, ...(identity && cur?.status === "VERIFIED" ? { status: "PENDING", reviewReason: "Documents changed" } : {}) }, { merge: true });
   return { ok: true };
+});
+
+/** "Write it for me" on the car services profile, from what's on the screen. Runs inside auto_api (no new deployed function). */
+export const svc_aiDescribe = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 60 }, async (req) => {
+  const { uid } = requireUser(req);
+  const d = req.data ?? {};
+  const names = new Map<string, string>(SERVICE_CATEGORIES.map(([id, name]) => [id, name]));
+  const shop: ServiceShop = { businessName: text(d.businessName ?? "", 80), town: text(d.town ?? "", 60), hours: text(d.hours ?? "", 120), mobile: d.mobile === true, roadside: d.roadside === true, notes: text(d.notes ?? "", 600),
+    services: (Array.isArray(d.categories) ? d.categories : []).map((x: unknown) => names.get(String(x))).filter((x: string | undefined): x is string => !!x).slice(0, 23) };
+  if (!shop.services.length) throw new HttpsError("invalid-argument", "Choose your services first.");
+  const tpl = shopTemplate(shop), facts = shopFacts(shop);
+  const { adQuota, adQuotaReturn } = await import("../adgen");
+  if (!(await adQuota(`svc_${uid}`, 30))) return { description: tpl, source: "TEMPLATE", note: "You've used the writing assistant 30 times today, so here's a factual description from your details." };
+  try {
+    const r = await (await import("../aiwriter")).writeChecked({ feature: "services", parts: [], prompt: shopPrompt(shop), budgetMs: 40_000,
+      check: (j) => (String(j?.description ?? "").trim() ? untrue(j.description, facts) : ["The description is empty."]) });
+    const t = trustedText(r.answer.description, facts, tpl, 800);
+    return { description: t.text, source: t.source, note: t.source === "AI" ? null : "The assistant's text included something not in your details, so a factual version is shown." };
+  } catch (e) {
+    logger.info("svc ai", String((e as Error)?.message ?? e).slice(0, 160)); await adQuotaReturn(`svc_${uid}`);
+    return { description: tpl, source: "TEMPLATE", note: "The writing assistant isn't available right now, so here's a factual description from your details." };
+  }
 });
 
 export const svc_providerSubmit = onCall(async (req) => {
@@ -281,7 +307,8 @@ export const svc_quote = onCall(async (req) => {
   const { uid } = requireUser(req);
   const id = idOf(req.data?.id, "job");
   const j0 = (await jobFor(uid, id)).j;
-  const com = await policyFor("service_commission", j0.countryCode, j0.currency, j0.category, null, now(), true);
+  const policy = await policyFor("service_commission", j0.countryCode, j0.currency, j0.category, null, now(), true);
+  const com = commissionTerms(policy, j0.state === "IN_PROGRESS" ? { terms: j0.quote?.commissionTerms } : null);
   const q = buildSvcQuote(req.data?.quote, null, com, applyPolicy);
   if (typeof q === "string") throw new HttpsError("invalid-argument", q);
   const c = await cfg();
@@ -421,7 +448,8 @@ export async function settleJob(id: string, refundMinor: number, by: string, not
     if (!s.check) throw new Error(`service ${id}: settlement does not balance`);
     tx.create(S.guard(id), { kind: "service", jobId: id, ...s, by, atMs: now() });
     if (s.commissionMinor > 0) { writeLedger(tx, { kind: "service", orderId: id, type: "RELEASED", leg: "commission", amountNgwee: s.commissionMinor, party: "platform", by, note });
-      tx.set(db.doc(`platformRevenue/rev_svccom_${id}`), { source: "service_commission", kind: "service_commission", jobId: id, providerUid: j.providerUid, currency: j.currency, amountNgwee: s.commissionMinor, at: FieldValue.serverTimestamp() }); }
+      tx.set(db.doc(`platformRevenue/rev_svccom_${id}`), { source: "service_commission", kind: "service", jobId: id, providerUid: j.providerUid, customerUid: j.customerUid, category: j.category,
+        countryCode: j.countryCode, currency: j.currency, amountNgwee: s.commissionMinor, grossNgwee: j.paid.totalMinor - s.refundMinor, at: FieldValue.serverTimestamp() }); }
     if (s.bookingFeeMinor > 0) writeLedger(tx, { kind: "service", orderId: id, type: "RELEASED", leg: "booking_fee", amountNgwee: s.bookingFeeMinor, party: "platform", by, note });
     if (s.providerMinor > 0) {
       writeLedger(tx, { kind: "service", orderId: id, type: "RELEASED", leg: "service_payment", amountNgwee: s.providerMinor, party: "provider", partyUid: j.providerUid, by, note });
@@ -518,7 +546,7 @@ export const svc_job = onCall(async (req) => {
   const { getStorage } = await import("firebase-admin/storage");
   const sign = async (p: string) => (await getStorage().bucket().file(p).getSignedUrl({ action: "read", expires: now() + 10 * 60_000 }).catch(() => [null]))[0];
   const quote = j.quote ? { ...j.quote } : null;
-  if (quote && !isProvider) { delete quote.commissionPreviewMinor; delete quote.providerNetPreviewMinor; }
+  if (quote && !isProvider) { delete quote.commissionPreviewMinor; delete quote.providerNetPreviewMinor; delete quote.commissionTerms; }
   return { job: { id, state: j.state, label: JOB_LABEL[j.state as JobState], category: j.category, mode: j.mode, currency: j.currency, vehicle: j.vehicle, description: j.description,
     location: isProvider || j.customerUid === uid ? j.location : null, preferredAtMs: j.preferredAtMs, providerUid: j.providerUid, providerName: j.providerName ?? null,
     providerPhone: ["PAID", "IN_PROGRESS", "AWAITING_APPROVAL", "COMPLETED_BY_PROVIDER"].includes(j.state) || isProvider ? j.providerPhone ?? null : null,
@@ -550,7 +578,9 @@ export const scheduled_svc = onSchedule({ schedule: "every 10 minutes", timeoutS
 
 /* ------------------------------------------------------------------ admin */
 
-export const admin_svc_config = onCall(async (req) => { requireAdmin(req, "operations", "finance", "analyst"); return { config: await cfg(), categories: SERVICE_CATEGORIES.map(([id, name]) => ({ id, name })) }; });
+export const admin_svc_config = onCall(async (req) => { requireAdmin(req, "operations", "finance", "analyst");
+  return { config: await cfg(), categories: SERVICE_CATEGORIES.map(([id, name]) => ({ id, name })) };
+});
 export const admin_svc_configSave = onCall(async (req) => {
   const a = requireAdmin(req);
   if (a.role !== "super_admin") throw new HttpsError("permission-denied", "Only a Super Admin can change service settings.");

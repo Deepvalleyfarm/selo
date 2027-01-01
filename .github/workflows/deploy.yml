@@ -5,6 +5,11 @@ name: Deploy to Firebase (mabala-f2d65)
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: "check = compare live Firebase with this branch and change nothing (scripts/release-check.mjs)"
+        type: choice
+        options: [deploy, check]
+        default: deploy
       only:
         description: "What to deploy (firebase deploy --only)"
         # Storage rules are NOT deployed from here: the default bucket is shared with Mabala, and its
@@ -15,7 +20,28 @@ on:
 concurrency: deploy-production
 
 jobs:
+  # Read-only: it never runs firebase deploy.
+  check:
+    if: inputs.mode == 'check'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+        working-directory: functions
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Compare live Firebase with this checkout
+        run: node scripts/release-check.mjs
+
   deploy:
+    if: inputs.mode == 'deploy'
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -49,4 +75,14 @@ jobs:
           echo "::error::Storage rules for mabala-f2d65 are owned by the Mabala repo (storage.rules). Update SeloNachipa's section there instead."
           exit 1
       - name: Deploy
-        run: npx --yes firebase-tools@15.37.0 deploy --project mabala-f2d65 --only "${{ inputs.only }}" --non-interactive --force
+        # Firestore goes first and without --force: with it, live indexes and field settings that aren't in the file are deleted.
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -euo pipefail
+          fb() { npx --yes firebase-tools@15.37.0 deploy --project mabala-f2d65 --non-interactive --only "$@"; }
+          list=$(tr -d '[:space:]' <<< "$ONLY" | tr ',' '\n')
+          store=$(grep -E '^firestore(:|$)' <<< "$list" | paste -sd, - || true)
+          rest=$(grep -vE '^firestore(:|$)' <<< "$list" | paste -sd, - || true)
+          if [ -n "$store" ]; then fb "$store"; fi
+          if [ -n "$rest" ]; then fb "$rest" --force; fi

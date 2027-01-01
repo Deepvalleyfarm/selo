@@ -57,10 +57,13 @@ fun FashionPreviewsScreen(listingId: String, onBack: () -> Unit) {
     }
     LaunchedEffect(jobId) {
         val id = jobId ?: return@LaunchedEffect
+        var misses = 0 // a dropped connection must not leave the progress bar standing still for good
         while (true) {
             val j = runCatching { app.backend.ads("colourways_status", mapOf("jobId" to id)) }.getOrNull()
             if (j != null) job = j
-            if (j == null || j["status"] != "processing") break
+            misses = if (j == null) misses + 1 else 0
+            if (misses >= 12) { job = null; msg = "We lost the connection. Your work continues; open this screen again to see it."; break }
+            if (j != null && j["status"] != "processing") break
             delay(5000)
         }
     }

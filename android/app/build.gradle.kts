@@ -24,7 +24,7 @@ if (hasGoogleServices) {
 // Google Play needs a higher versionCode for every upload. The Play workflow passes one (SELO_VERSION_CODE); a build
 // without it is a local or direct build and keeps the number below, which must stay under the workflow's range.
 val releaseVersionCode: Int? = System.getenv("SELO_VERSION_CODE")?.trim()?.takeIf { it.isNotEmpty() }?.let { v ->
-    v.toIntOrNull()?.takeIf { it in 104..2_100_000_000 } ?: throw GradleException("SELO_VERSION_CODE must be a whole number from 104 to 2100000000, not \"$v\".")
+    v.toIntOrNull()?.takeIf { it in 108..2_100_000_000 } ?: throw GradleException("SELO_VERSION_CODE must be a whole number from 108 to 2100000000, not \"$v\".")
 }
 
 android {
@@ -35,8 +35,8 @@ android {
         applicationId = "selo.Nachipa01"
         minSdk = 26
         targetSdk = 36
-        versionCode = releaseVersionCode ?: 103
-        versionName = "7.59.0"
+        versionCode = releaseVersionCode ?: 107
+        versionName = "7.63.0"
         vectorDrawables { useSupportLibrary = true }
         // Named Firestore database shared with the web back office
         buildConfigField("String", "FIRESTORE_DB_ID", "\"ai-studio-611c950c-febe-47c1-afff-35dcb0788339\"")
@@ -69,6 +69,16 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (System.getenv("SELO_KEYSTORE") != null) signingConfig = signingConfigs.getByName("release")
+        }
+        // Same code as release (shrunk, not debuggable), signed with the debug key and measurable: used by startup.sh only, never published.
+        create("benchmark") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            signingConfig = signingConfigs.getByName("debug")
+            isProfileable = true
+            ndk { abiFilters.clear(); abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+            // -PprofileRun: readable names, needed while recording the Baseline Profile.
+            if (project.hasProperty("profileRun")) { isMinifyEnabled = false; isShrinkResources = false }
         }
     }
     compileOptions {

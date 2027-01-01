@@ -44,6 +44,8 @@ describe("services: providers", () => {
     await call(V.admin_svc_configSave, "s", { countries: { ZM: true } }, SUPER);
     await call(V.svc_providerSave, prov, { businessName: "Mwila Auto", town: "Lusaka", categories: ["brakes", "mechanical", "roadside"], mobile: true, roadside: true, gps: lusaka, radiusKm: 30 });
     await expect(call(V.svc_providerSubmit, prov, {})).rejects.toThrow(/Upload/);
+    expect((await call(V.svc_aiDescribe, prov, { businessName: "Mwila Auto", town: "Lusaka", categories: ["brakes", "not-real"], mobile: true })).description).toBe("Mwila Auto offers brakes in Lusaka. We come to you. Send a request with your car's details for a quotation.");
+    await expect(call(V.svc_aiDescribe, prov, { businessName: "Mwila Auto", categories: [] })).rejects.toThrow(/services first/);
     await call(V.svc_providerSave, prov, { docs: { idFront: kyc(prov, "f"), idBack: kyc(prov, "b") } });
     expect((await call(V.svc_providerSubmit, prov, {})).status).toBe("PENDING");
     await call(V.admin_svc_providerDecide, "c", { uid: prov, status: "VERIFIED", evQualified: true }, COMP);
@@ -92,6 +94,33 @@ describe("services: workshop job end to end", () => {
     expect(Number((await db.doc(`sellerStats/${prov}`).get()).get("earningsNgwee"))).toBe(before + 135_000);
     expect(balanced((await db.doc(`ledger_journal/sst_${id}`).get()).data())).toBe(true);
     await expect(call(V.svc_confirm, cust, { id })).rejects.toThrow(/nothing to confirm/);
+  });
+});
+
+describe("services: no commission without a rate, and agreed terms", () => {
+  const H = () => import("../src/hire/store");
+  it("no rate means no commission; a rate set by a Super Admin is before tax; extra work keeps the job's terms; older jobs stay as they were", async () => {
+    const pol = db.doc(`commercialPolicies/svccom_${run}`);
+    await pol.update({ status: "RETIRED" }); (await H()).clearHireCache();
+    const start = async () => { const id = (await call(V.svc_request, cust, { providerUid: prov, category: "brakes", mode: "WORKSHOP", description: "Rate check" })).id;
+      const { quote } = await call(V.svc_quote, prov, { id, quote: { lines: [{ kind: "labour", label: "Work", amountMinor: 100_000 }], taxPct: 16 } });
+      await call(V.svc_accept, cust, { id, version: 1 }); await pay(id); await call(V.svc_start, prov, { id }); return { id, quote }; };
+    const extra = async (id: string) => (await call(V.svc_quote, prov, { id, reason: "More work needed", quote: { lines: [{ kind: "labour", label: "More", amountMinor: 50_000 }] } })).quote.commissionPreviewMinor;
+    const none = await start();
+    expect(none.quote).toMatchObject({ totalMinor: 116_000, commissionPreviewMinor: 0, providerNetPreviewMinor: 116_000 });
+    await pol.update({ status: "ACTIVE", pct: 10, beforeTax: true }); (await H()).clearHireCache();
+    const a = await start(), b = await start();
+    expect(a.quote).toMatchObject({ totalMinor: 116_000, commissionPreviewMinor: 10_000, providerNetPreviewMinor: 106_000 });
+    expect((await call(V.svc_job, cust, { id: a.id })).job.quote.commissionTerms).toBeUndefined();
+    const { FieldValue } = await import("firebase-admin/firestore");
+    await db.doc(`svcJobs/${b.id}`).update({ "quote.commissionTerms": FieldValue.delete() }); // quoted before the rule
+    await pol.update({ status: "RETIRED" }); (await H()).clearHireCache();
+    expect(await extra(b.id)).toBe(0);
+    await pol.update({ status: "ACTIVE", pct: 25 }); (await H()).clearHireCache();
+    expect(await extra(a.id)).toBe(5_000);
+    expect(await call(V.admin_svc_config, "o", {}, OPS)).not.toHaveProperty("commissionPolicies"); // the rate has one screen: Automotive commission
+    expect(await extra(none.id)).toBe(0);
+    await pol.update({ pct: 10, beforeTax: FieldValue.delete() }); (await H()).clearHireCache();
   });
 });
 

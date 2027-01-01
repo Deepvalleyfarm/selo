@@ -11,6 +11,7 @@
  *   manifest closed with the parcel received → line-haul released (operator payout + SeloNaChipa margin)
  *   delivery code (door) or hub collection code → last-mile rider, service fee and insurance released
  */
+import { smsName } from "../smsala/text";
 import { createHash } from "node:crypto";
 import { FieldValue, Timestamp, type Transaction } from "firebase-admin/firestore";
 import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
@@ -333,14 +334,18 @@ export async function dispatchLastMile(parcelId: string) {
   await broadcastParcel(parcelId);
 }
 
-/** Hub collection: a one-time 5-digit code by SMS to the receiver; only its hash is stored. */
+/** Hub collection: a one-time 5-digit code by SMS to the receiver; stored as a hash, plus encrypted so a resend repeats it. */
 async function sendCollectionCode(parcelId: string) {
   const p = (await parcelRef(parcelId).get()).data();
   if (!p) return;
-  const code = generateDeliveryCode();
-  await db.doc(`parcels/${parcelId}/private/hubCollect`).set({ hash: hash(`${parcelId}|${code}`), attempts: 0, issuedAt: FieldValue.serverTimestamp() });
+  const ref = db.doc(`parcels/${parcelId}/private/hubCollect`), cur = (await ref.get()).data();
+  // Resending repeats the same code unless it was locked by wrong tries.
+  const { openCode, sealCode } = await import("../rails/store");
+  const again = cur && Number(cur.attempts ?? 0) < 5 ? openCode(cur.enc, 5) : null;
+  const code = again ?? generateDeliveryCode();
+  await ref.set({ hash: hash(`${parcelId}|${code}`), enc: again ? cur!.enc : sealCode(code), attempts: again ? Number(cur!.attempts ?? 0) : 0, issuedAt: FieldValue.serverTimestamp() });
   const { sendSms } = await import("../sms");
-  await sendSms(p.receiver.msisdn, `SeloNaChipa: parcel ${parcelId} is ready to collect at ${p.intertown.destHubName}. Collection code ${code}. Bring ID. Don't share the code until you have the parcel.`, { eventType: "HUB_COLLECTION", referenceId: parcelId, sensitive: true })
+  await sendSms(p.receiver.msisdn, `SeloNaChipa: collection code ${code} for parcel ${parcelId}, ready at ${smsName(p.intertown.destHubName, 30)}. Bring ID. Don't share the code until you have the parcel.`, { eventType: "HUB_COLLECTION", referenceId: parcelId, sensitive: true })
     .catch(() => undefined);
   if (p.receiver?.uid) await notify(p.receiver.uid, "Parcel ready to collect", `At ${p.intertown.destHubName}. Your collection code was sent by SMS.`, "PARCEL_UPDATE", `selo://parcels/${parcelId}`).catch(() => undefined);
 }
@@ -356,7 +361,7 @@ export const hub_collect = onCall({ secrets: SECRETS }, async (req) => {
     if (!p || p.intertown?.destHubId !== hubId || p.status !== "AT_DESTINATION_HUB" || p.leg !== "hub_collect") throw new HttpsError("failed-precondition", "This parcel isn't waiting for collection here.");
     if (!c || g.exists) throw new HttpsError("failed-precondition", "No collection code is active. Resend it.");
     if ((c.attempts ?? 0) >= 5) throw new HttpsError("resource-exhausted", "Too many wrong codes. Resend a new code to the receiver.");
-    if (c.hash !== hash(`${parcelId}|${code}`)) { tx.update(cs.ref, { attempts: (c.attempts ?? 0) + 1 }); return { ok: false, left: 4 - (c.attempts ?? 0) }; }
+    if (c.hash !== hash(`${parcelId}|${code}`)) { tx.update(cs.ref, { attempts: (c.attempts ?? 0) + 1, ...((c.attempts ?? 0) >= 4 ? { enc: FieldValue.delete() } : {}) }); return { ok: false, left: 4 - (c.attempts ?? 0) }; }
     const f = p.fees, sending = f.sendingNgwee - (p.creditAppliedNgwee ?? 0);
     const L = (leg: any, amount: number) => amount > 0 && writeLedger(tx, { kind: "parcel", orderId: parcelId, type: "RELEASED", leg, party: "platform", amountNgwee: amount, by: a.uid, note: "hub collection" });
     L("sending_fee", sending); L("insurance", f.insuranceNgwee);

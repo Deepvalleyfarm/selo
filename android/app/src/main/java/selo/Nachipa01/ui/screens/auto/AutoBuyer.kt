@@ -244,6 +244,7 @@ fun CarThreadScreen(key: String, onBack: () -> Unit, open: (String) -> Unit) {
                 }
             } else OutlineButton("Withdraw my offer") { act.run("auto_offer", mapOf("threadId" to tid, "action" to "withdraw")) { tick++ } }
         }
+        r["payout"].m().takeIf { it.isNotEmpty() }?.let { p -> NoteBox(p["text"].s(), Tone.INFO) }
         r["suggestion"].m().takeIf { it.isNotEmpty() }?.let { s -> NoteBox("Suggested counter: ${s["text"]}. ${s["note"]}", Tone.FUND, Icons.Outlined.AutoAwesome) }
         if (t["accepted"] == null || t["accepted"].m().isEmpty()) SeloCard {
             val counter = offer.isNotEmpty() && offer["status"] == "OPEN" && offer["by"] != me

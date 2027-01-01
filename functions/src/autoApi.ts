@@ -2,7 +2,7 @@
  * Automotive callables behind three deployed functions (Cloud Run quota: each deployed function is its own service).
  *
  *   auto_api        { fn: "hire_…" | "svc_…" | "ev_…", data }   → the app's car hire, services and EV calls
- *   admin_auto_api  { fn: "admin_hire_…" | "admin_svc_…" | "admin_ev_…" | "admin_auto_reconcileAll", data } → back office
+ *   admin_auto_api  { fn: "admin_hire_…" | "admin_svc_…" | "admin_ev_…" | "admin_auto_reconcileAll" | "admin_auto_commission(Save)", data } → back office
  *   scheduled_automotive (every 10 minutes)                      → expiry, overdue, auto-settlement, track purge,
  *                                                                  service jobs; compliance once a day (06:xx Lusaka)
  *
@@ -17,12 +17,13 @@ import { DELIVERY_CODE_SECRET, GEMINI_API_KEY, LIPILA_API_KEY, SMS_SECRETS } fro
 import * as Hire from "./hire";
 import * as Svc from "./svc";
 import * as Ev from "./ev";
+import * as Commission from "./auto/commission";
 
 type Callable = { run: (req: any) => Promise<unknown> | unknown; __endpoint?: { callableTrigger?: unknown } };
-const all: Record<string, unknown> = { ...Hire, ...Svc, ...Ev };
+const all: Record<string, unknown> = { ...Hire, ...Svc, ...Ev, ...Commission };
 const pick = (re: RegExp) => Object.fromEntries(Object.entries(all).filter(([k, v]) => re.test(k) && typeof (v as Callable)?.run === "function" && (v as Callable).__endpoint?.callableTrigger)) as Record<string, Callable>;
 export const USER_FNS = pick(/^(hire|svc|ev)_/);
-export const ADMIN_FNS = pick(/^admin_(hire|svc|ev)_|^admin_auto_reconcileAll$/);
+export const ADMIN_FNS = pick(/^admin_(hire|svc|ev)_|^admin_auto_(reconcileAll|commission|commissionSave)$/);
 
 /**
  * Region: us-central1 is at its Cloud Run quota for this project (it also hosts Mabala), so these run in europe-west1

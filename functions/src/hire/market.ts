@@ -6,7 +6,9 @@ import { getStorage } from "firebase-admin/storage";
 import { HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
 import { onCall } from "../activity";
-import { LIPILA_API_KEY, SMS_SECRETS, db } from "../config";
+import { GEMINI_API_KEY, LIPILA_API_KEY, SMS_SECRETS, db } from "../config";
+import { cleanHireCar, hireFacts, hirePrompt, hireTemplate, trustedText } from "../describe";
+import { untrue } from "../truth";
 import { operatorLabel } from "../domain";
 import { lipila } from "../lipila";
 import { postJournal } from "../ledger";
@@ -15,7 +17,7 @@ import {
   FLEET_LOCKED, FUELS, MAX_PERIODS, OPERATOR_DOCS, fleetAccess, OPERATOR_KINDS, OWNERSHIP, SUB_PERIODS, TRANSMISSIONS, cleanRates, daysBetween, regKey, subscriptionWindow,
   type OperatorKind, type RentalUnit, type SubPeriod,
 } from "./model";
-import { H, hireConfig, idOf, isListed, localOf, money, newId, now, operatorPublic, ownsKyc, ownsUpload, policyFor, publicUrl, text, vehiclePublic } from "./store";
+import { H, hireConfig, hireFeeNote, idOf, isListed, localOf, money, newId, now, operatorPublic, ownsKyc, ownsUpload, policyFor, publicUrl, text, vehiclePublic } from "./store";
 
 const PAY = { secrets: [...SMS_SECRETS, LIPILA_API_KEY] };
 const MAX_PHOTOS = 8;
@@ -48,7 +50,7 @@ export const hire_operatorGet = onCall(async (req) => {
   const staffOp = sd?.active === true && sd.operatorUid ? (await H.operator(String(sd.operatorUid)).get()).data() : undefined;
   const access = fleetAccess(x, sd ? { active: sd.active, role: sd.role, operatorStatus: staffOp?.status } : null);
   return { operator: x ? { ...x, logoUrl: publicUrl(x.logoPath) } : null, countryCode: u.countryCode, open: c.countries[u.countryCode] === true,
-    requiredDocs: OPERATOR_DOCS, kinds: OPERATOR_KINDS,
+    feeNote: await hireFeeNote(String(u.countryCode ?? "ZM")), requiredDocs: OPERATOR_DOCS, kinds: OPERATOR_KINDS,
     access: { ...access, operatorName: access.role && access.role !== "owner" ? (staffOp?.businessName || staffOp?.contactName || null) : null } };
 });
 
@@ -202,6 +204,30 @@ export const hire_vehicleSave = onCall(async (req) => {
   return { id, status: !cur ? "DRAFT" : identityChanged && cur.status === "APPROVED" ? "PENDING_REVIEW" : cur.status };
 });
 
+/**
+ * "Write it for me" on the hire vehicle form: a description from the details on the screen (saved or not). The operator
+ * checks it and saves it with the vehicle. Runs inside auto_api, so it needs no new deployed function.
+ */
+export const hire_aiDescribe = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 60 }, async (req) => {
+  const { uid } = requireUser(req);
+  const op = (await H.operator(uid).get()).data();
+  if (!op) throw new HttpsError("failed-precondition", "Set up your car hire operator profile first.");
+  const car = cleanHireCar(req.data);
+  if (!car.make || !car.model) throw new HttpsError("invalid-argument", "Enter the make and model first.");
+  const tpl = hireTemplate(car), facts = hireFacts(car);
+  const { adQuota, adQuotaReturn } = await import("../adgen");
+  if (!(await adQuota(`hire_${uid}`, 30))) return { description: tpl, source: "TEMPLATE", note: "You've used the writing assistant 30 times today, so here's a factual description from your details." };
+  try {
+    const r = await (await import("../aiwriter")).writeChecked({ feature: "hire", parts: [], prompt: hirePrompt(car), budgetMs: 40_000,
+      check: (j) => (String(j?.description ?? "").trim() ? untrue(j.description, facts) : ["The description is empty."]) });
+    const t = trustedText(r.answer.description, facts, tpl, 1000);
+    return { description: t.text, source: t.source, note: t.source === "AI" ? null : "The assistant's text included something not in your details, so a factual version is shown." };
+  } catch (e) {
+    logger.info("hire ai", String((e as Error)?.message ?? e).slice(0, 160)); await adQuotaReturn(`hire_${uid}`);
+    return { description: tpl, source: "TEMPLATE", note: "The writing assistant isn't available right now, so here's a factual description from your details." };
+  }
+});
+
 export const hire_vehicleSubmit = onCall(async (req) => {
   const { uid } = requireUser(req);
   const id = idOf(req.data?.id, "vehicle");
@@ -234,7 +260,8 @@ export const hire_myVehicles = onCall(async (req) => {
   const { uid } = requireUser(req);
   const s = await H.vehicles().where("ownerUid", "==", uid).limit(300).get();
   const t = now();
-  return { vehicles: s.docs.map((d) => { const v = d.data(); return { ...vehiclePublic(d.id, v, t), registration: v.registration, status: v.status, reviewNote: v.reviewNote ?? null,
+  const u = await userOf(uid);
+  return { feeNote: await hireFeeNote(String(u.countryCode ?? "ZM")), vehicles: s.docs.map((d) => { const v = d.data(); return { ...vehiclePublic(d.id, v, t), registration: v.registration, status: v.status, reviewNote: v.reviewNote ?? null,
     sub: v.sub ?? null, docs: Object.keys(v.docs ?? {}), photoPaths: (v.photos ?? []).map((p: any) => p.path) }; }).sort((a, b) => a.title.localeCompare(b.title)) };
 });
 

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Icon, Logo } from "./lib/icons";
+import { Icon } from "./lib/icons";
+import { Wordmark } from "./lib/Wordmark";
 import { useCollection } from "./lib/data";
 import { isDemo } from "./lib/firebase";
 import { useSession } from "./lib/session";
@@ -18,7 +19,7 @@ const NAV: [string, [string, string, string, string?, string?][]][] = [
   ["MONEY", [["/payouts", "coins", "Escrow & payouts", "payouts"], ["/disputes", "gavel", "Disputes", "disputes"], ["/agency", "coins", "Agency commissions & fees"], ["/withdrawal-fees", "coins", "Seller withdrawal fees"], ["/social-fund", "heart", "Social Fund"], ["/rider-cover", "heart", "Rider cover (insurer)"], ["/sms-coupons", "coins", "SMS coupons"], ["/delivery-promos", "coins", "Delivery promotions"], ["/promotions", "report", "Boosts & revenue"], ["/escrow-ledger", "log", "Escrow ledger"], ["/overrides", "gavel", "Override log"],
     ["/withdrawals", "coins", "Withdrawals", "withdrawals"], ["/transactions", "report", "Transactions (Lipila)", "", "super"]]],
   ["DISCOVERY", [["/engagement", "report", "Engagement & outcomes"], ["/algorithm", "sliders", "Discovery algorithm"], ["/leads", "users", "Buyer leads"]]],
-  ["CONTENT", [["/listings", "flag", "Listings moderation", "moderation"], ["/fashion", "image", "Fashion"], ["/content", "image", "Banners & content"], ["/notify", "send", "Notifications"], ["/support", "users", "Support inbox"]]],
+  ["CONTENT", [["/listings", "flag", "Listings moderation", "moderation"], ["/fashion", "image", "Fashion"], ["/content", "image", "Banners & content"], ["/notify", "send", "Notifications"], ["/promo-sms", "send", "Promotional SMS", "", "super"], ["/support", "users", "Support inbox"]]],
   ["SYSTEM", [["/config", "sliders", "Configuration"], ["/tariffs", "coins", "Delivery tariffs"], ["/reports", "report", "Reports"], ["/audit", "log", "Audit log"], ["/activity", "log", "Activity log"], ["/admins", "lock", "Admin users"], ["/maps-usage", "pin", "Google Maps usage"], ["/providers", "sliders", "Payment, SMS & email providers"], ["/beem", "send", "Beem OTP & SMS", "", "super"], ["/integrations", "sliders", "Developer & Platform Integrations", "open", "super"]]],
 ];
 
@@ -47,7 +48,7 @@ export default function Layout() {
   if (!allowed(loc.pathname)) return <Navigate to={admin?.scoped ? "/franchise" : "/riders"} replace />;
   return <div className="app">
     <nav className="side" aria-label="Back office">
-      <div className="brandrow"><span className="logo"><Logo /></span>SeloNaChipa Admin</div>
+      <div className="brandrow"><Wordmark tone="white" height={18} /><span>Admin</span></div>
       {NAV.filter(([, items]) => items.some((it) => allowed(it[0]))).map(([g, items]) => <div key={g} style={{ display: "contents" }}>
         <div className="grp">{g}</div>
         {items.filter((it) => (it[4] !== "super" || admin?.role === "super_admin") && allowed(it[0])).map(([to, icon, label, c]) => <NavLink key={to} to={to} end={to === "/admin" || to === "/franchise" || to === "/car-hire" || to === "/auto-services"}>

@@ -76,8 +76,13 @@ Listing title: ${j.title}\nCategory: ${j.category}\nDescription: ${j.description
 ${transcript ? `What the seller says in the video: "${transcript.slice(0, 1200)}"` : ""}`;
   try {
     const r = await (await import("../gemini")).generate({ contents: [{ role: "user", parts: [{ text: prompt }] }],
-      config: { responseMimeType: "application/json", temperature: 0.6 } });
-    return cleanScript(JSON.parse(r.text ?? "{}"), j.title);
+      config: { responseMimeType: "application/json", temperature: 0.6 } }, { budgetMs: 180_000 });
+    const { parseModelJson, keepTrue } = await import("../truth");
+    const s = cleanScript(parseModelJson(r.text), j.title);
+    // Only what the listing or the seller's own voice says is read out or shown.
+    const facts = { said: `${j.title} . ${j.category} . ${j.description} . ${transcript} . ${j.discountPct ? `${j.discountPct}% off discount` : ""}`, prices: [(j.priceNgwee ?? 0) / 100] };
+    const voice = keepTrue(s.voiceover, facts);
+    return { ...s, headline: keepTrue(s.headline, facts) || String(j.title).slice(0, 40), voiceover: voice.split(" ").length >= 8 ? voice : `${j.title}. Now ${price}. Order on SeloNaChipa.` };
   } catch (e) {
     logger.warn("studio brief fell back", String(e));
     return cleanScript({ headline: j.title, voiceover: `${j.title}. Now ${price}. Order on SeloNaChipa.` }, j.title);

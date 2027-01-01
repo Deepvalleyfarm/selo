@@ -13,8 +13,8 @@ import GrowthTp from "./GrowthTp";
 const TABS = ["Overview", "Configuration", "Network", "Review queue", "Campaigns", "Risk", "Reports", "Reconciliation & audit", "Partner referrals"] as const;
 type Tab = typeof TABS[number];
 const ROLES = ["BUYER", "SELLER", "RIDER", "RESTAURANT"];
-const CATS = ["product", "restaurant", "delivery", "parcel", "promotion", "subscription"];
-const CAT_LABEL: Record<string, string> = { product: "Product sales", restaurant: "Restaurant orders", delivery: "Delivery services", parcel: "Parcels", promotion: "Promotions (Boosts, Stories)", subscription: "Registration / subscription fees" };
+const CATS = ["product", "restaurant", "delivery", "parcel", "promotion", "service", "subscription"];
+const CAT_LABEL: Record<string, string> = { product: "Product sales", restaurant: "Restaurant orders", delivery: "Delivery services", parcel: "Parcels", promotion: "Promotions (Boosts, Stories)", service: "Cars: sales, hire and services", subscription: "Registration / subscription fees" };
 const ask = (msg: string, min = 10) => { const r = prompt(`${msg}\n\nReason (kept in the audit log, at least ${min} characters):`); return r && r.trim().length >= min ? r.trim() : null; };
 const pct = (v: unknown) => `${Number(v ?? 0)}%`;
 

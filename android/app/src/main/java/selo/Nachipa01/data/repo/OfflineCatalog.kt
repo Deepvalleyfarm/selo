@@ -18,13 +18,17 @@ object OfflineCatalog {
     private val io = Executors.newSingleThreadExecutor()
     private val items = LinkedHashMap<String, Map<String, Any?>>() // id → record, newest last
     val offline = MutableStateFlow(false)
+    private val loaded = kotlinx.coroutines.CompletableDeferred<Unit>()
+    /** Waits for the saved products to be read (a moment after app start). */
+    suspend fun ready() = loaded.await()
 
     fun init(ctx: Context) {
         file = File(ctx.filesDir, "offline_catalog.json")
+        // Off the main thread: registering is a call to another process and held up app start.
         // Back online: hide the banner straight away (the next screen refresh loads live data).
-        runCatching { ctx.getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+        io.execute { runCatching { ctx.getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: android.net.Network) { offline.value = false }
-        }) }
+        }) } }
         // Parsed off the main thread so a large saved catalogue doesn't slow app start.
         Thread {
             val saved = runCatching { JSONArray(file!!.readText()).let { a -> List(a.length()) { a.getJSONObject(it).toMap() } } }.getOrDefault(emptyList())
@@ -34,6 +38,7 @@ object OfflineCatalog {
                 saved.forEach { m -> (m["id"] as? String)?.let { id -> items[id] = m } }
                 items.putAll(fresh)
             }
+            loaded.complete(Unit)
         }.start()
     }
 

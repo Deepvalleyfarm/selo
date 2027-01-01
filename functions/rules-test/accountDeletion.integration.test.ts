@@ -56,6 +56,7 @@ describe("in the app", () => {
     await db.doc(`orders/o-${a.uid}`).set({ buyerUid: a.uid, sellerUid: "s", state: "COMPLETED", totalNgwee: 100 });
     await db.doc(`notifications/${a.uid}/items/x`).set({ title: "hi" });
     await db.doc(`vehicleSaves/${a.uid}_car1`).set({ at: 1 });
+    await db.doc(`smsMarketing/${a.msisdn.slice(1)}`).set({ consent: { atMs: 5, source: "web_page" }, consentAtMs: 5, optedOutAtMs: 3, token: "t" });
     expect(await call({ action: "check" }, a)).toMatchObject({ blockers: [], balanceNgwee: 0, scheduledForMs: null, retainDays: 365 });
     expect(await call({ action: "delete", pin: PIN }, a)).toEqual({ status: "DELETED" });
     expect(auth.users.has(a.uid)).toBe(false);
@@ -66,6 +67,7 @@ describe("in the app", () => {
     const kept = (await get(`closedAccounts/${a.uid}`))!;
     expect(kept).toMatchObject({ profile: { fullName: "Test Person" }, kyc: { idNumber: "test-id" } });
     expect(JSON.stringify(kept)).not.toContain("pinHash");
+    expect(await get(`smsMarketing/${a.msisdn.slice(1)}`)).toMatchObject({ consent: null, consentAtMs: null, optedOutAtMs: 3 }); // no more promotional SMS
     expect(files.prefixes.length).toBeGreaterThan(0);
     for (const p of files.prefixes) expect(p).toContain(`/${a.uid}/`);
     expect(files.prefixes.some((p) => p.startsWith("kyc/"))).toBe(false);
@@ -101,8 +103,9 @@ describe("in the app", () => {
     await db.doc(`listings/mine-${a.uid}`).set({ sellerUid: a.uid, status: "live" });
     await db.doc(`listings/other-${a.uid}`).set({ sellerUid: "other-seller", status: "live" });
     await db.doc(`stores/${a.uid}`).set({ name: "Shop" });
+    await db.doc(`fashionDrafts/mine-${a.uid}`).set({ drafts: "x" });
     expect((await call({ action: "delete", pin: PIN }, a)).status).toBe("DELETED");
-    expect(await get(`listings/mine-${a.uid}`)).toBeUndefined(); expect(await get(`stores/${a.uid}`)).toBeUndefined();
+    expect(await get(`listings/mine-${a.uid}`)).toBeUndefined(); expect(await get(`stores/${a.uid}`)).toBeUndefined(); expect(await get(`fashionDrafts/mine-${a.uid}`)).toBeUndefined();
     expect(await get(`listings/other-${a.uid}`)).toMatchObject({ status: "live" });
     expect(files.prefixes).toContain(`listing-media/mine-${a.uid}/`);
   });

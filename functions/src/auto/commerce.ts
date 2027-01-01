@@ -6,6 +6,7 @@
  * the buyer can see, explicit buyer acceptance, release on every condition, settlement to the dealer's Selo Ledger,
  * disputes that freeze the escrow, and refunds. Nothing here trusts a client for an amount, a status or a payment.
  */
+import { expireCopy } from "../codeCopies";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
@@ -21,9 +22,11 @@ import { codeSecret } from "../deliveryConfirmation";
 import { hashCode } from "../parcel-rules";
 import { audit, notify, requireUser } from "../util";
 import {
-  RELEASE_HELP, SERVICE_LABEL, buildQuote, canMove, countryCfg, isTrivialCode6, nextInstallment, releaseProblems, settlement, splitInstallments, statusHelp, titleOf, txnLimit,
+  RELEASE_HELP, SERVICE_LABEL, buildQuote, canMove, countryCfg, isTrivialCode6, nextInstallment, nextPayment, planPayments, releaseProblems, settlement, splitInstallments, statusHelp, titleOf, txnLimit,
   vehicleStatusFor, type CountryAuto, type OrderStatus, type QuoteLine, type Service, DISPUTE_REASONS, DISPUTE_LABEL,
+  type SaleTerms,
 } from "./core";
+import { dealerServiceRates, legacySaleTerms } from "./commission";
 import { A, autoConfig, currencyFor, idOf, money, newOrderId, shortName, text, timeline } from "./store";
 import { availableAgainAlert, orderSummary } from "./market";
 import { sellerCutInTx, sellerFeeMode, type FeeMode } from "../payouts/withdrawalFees";
@@ -50,13 +53,13 @@ export const HANDOVER_CHECKLIST = [
 /* ------------------------------------------------------------------ delivery code storage */
 
 const codeKey = () => createHash("sha256").update(`${codeSecret()}|vehicle-handover-code`).digest();
-function seal(code: string) {
+export function seal(code: string) {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", codeKey(), iv);
   const enc = Buffer.concat([c.update(code, "utf8"), c.final()]);
   return { enc: enc.toString("base64"), iv: iv.toString("base64"), tag: c.getAuthTag().toString("base64") };
 }
-function unseal(s: { enc: string; iv: string; tag: string }): string | null {
+export function unseal(s: { enc: string; iv: string; tag: string }): string | null {
   try {
     const d = createDecipheriv("aes-256-gcm", codeKey(), Buffer.from(s.iv, "base64"));
     d.setAuthTag(Buffer.from(s.tag, "base64"));
@@ -65,7 +68,7 @@ function unseal(s: { enc: string; iv: string; tag: string }): string | null {
 }
 export function newCode6(): string { for (;;) { const c = String(randomInt(0, 1_000_000)).padStart(6, "0"); if (!isTrivialCode6(c)) return c; } }
 const codeHash = (orderId: string, code: string) => hashCode(codeSecret(), `vehicle:${orderId}`, code);
-function sameHash(a: string, b: string) { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); }
+export function sameHash(a: string, b: string) { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); }
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -105,25 +108,27 @@ export const auto_quote = onCall(async (req) => {
   const v = (await A.vehicle(vehicleId).get()).data();
   if (!v || v.status !== "AVAILABLE") throw new HttpsError("failed-precondition", v?.status === "RESERVED" ? "Another buyer is paying for this car right now. Save it and we'll tell you if it becomes available." : "This car isn't available.");
   if (v.dealerUid === uid) throw new HttpsError("failed-precondition", "You can't buy your own car.");
-  const c = await cfgFor(v.countryCode);
+  const c = countryCfg(await autoConfig(true), v.countryCode);
   if (!c.enabled) throw new HttpsError("failed-precondition", "Car sales aren't open in this country yet.");
   const thread = (await A.thread(`${vehicleId}_${uid}`).get()).data();
   const negotiated = thread?.accepted && thread.accepted.lockedUntilMs > now() ? thread.accepted : null;
   const price = negotiated ? negotiated.amountMinor : v.priceMinor;
+  const terms: SaleTerms = negotiated ? negotiated.fees ?? await legacySaleTerms(v.countryCode) : c;
   const q = buildQuote({ label: titleOf(v.specs), priceMinor: price }, (v.services ?? []) as Service[], selected);
   const limit = txnLimit(c, msisdn ? network(msisdn) : null);
-  const plan = splitInstallments(q.totalMinor, limit);
+  const plan = planPayments(q.totalMinor, limit);
   if (plan.length > c.maxInstallments) throw new HttpsError("failed-precondition", `This would take ${plan.length} payments; the most allowed is ${c.maxInstallments}. Contact the dealer.`);
   const ref = A.quote(`QT${Date.now().toString(36).toUpperCase()}${randomBytes(2).toString("hex").toUpperCase()}`);
   const lockedUntilMs = negotiated ? negotiated.lockedUntilMs : now() + c.quoteLockHours * 3_600_000;
   await ref.set({ vehicleId, buyerUid: uid, dealerUid: v.dealerUid, lines: q.lines, vehicleMinor: q.vehicleMinor, servicesMinor: q.servicesMinor, totalMinor: q.totalMinor,
     thirdPartyMinor: q.thirdPartyMinor, currency: v.currency, countryCode: v.countryCode, negotiated: !!negotiated, listPriceMinor: v.priceMinor, lockedUntilMs,
-    status: "OPEN", createdAtMs: now() });
+    // The seller's terms, kept for the life of the sale. An accepted offer keeps the ones it was accepted with.
+    saleTerms: { commissionPct: terms.commissionPct, platformFeeMinor: terms.platformFeeMinor }, serviceCommissionPct: await dealerServiceRates(v.countryCode, v.currency), status: "OPEN", createdAtMs: now() });
   return { quoteId: ref.id, number: `QT-${new Date().getFullYear()}-${ref.id.slice(-5)}`, lines: q.lines.map((l) => ({ ...l, amountText: money(l.amountMinor, v.currency),
     payeeLabel: l.kind === "vehicle" ? v.dealerName : l.payee === "DEALER" ? `${v.dealerName} (dealer)` : `${l.provider || "Third-party provider"} (third party)` })),
     vehicleMinor: q.vehicleMinor, servicesMinor: q.servicesMinor, totalMinor: q.totalMinor, totalText: money(q.totalMinor, v.currency), currency: v.currency,
     negotiated: !!negotiated, lockedUntilMs, payments: plan.length, perPaymentMaxMinor: limit, perPaymentMaxText: money(limit, v.currency), plan,
-    services: ((v.services ?? []) as Service[]).filter((s) => s.active).map((s) => ({ ...s, priceText: money(s.priceMinor, v.currency), kindLabel: SERVICE_LABEL[s.kind], selected: s.mandatory || selected.includes(s.id) })),
+    services: ((v.services ?? []) as Service[]).filter((s) => s.active).map((s) => ({ ...s, priceText: money(s.priceMinor, v.currency), kindLabel: SERVICE_LABEL[s.kind], selected: (s.mandatory && s.kind !== "delivery") || selected.includes(s.id) })),
     paymentsEnabled: c.paymentsEnabled, reservationHours: c.reservationHours,
     note: "Services are shown separately from the car price. Services from third parties are provided and issued by them, not by SeloNaChipa." };
 });
@@ -143,7 +148,8 @@ export const auto_buy = onCall(PAY, async (req) => {
   if (qs.lockedUntilMs < now()) throw new HttpsError("failed-precondition", "This quotation has expired. Get a new one.");
   const c = await cfgFor(qs.countryCode);
   if (!c.enabled || !c.paymentsEnabled) throw new HttpsError("failed-precondition", "Buying cars with SeloNaChipa escrow isn't switched on in this country yet. You can still contact the dealer.");
-  const id = newOrderId();
+  const id = newOrderId(), sale: SaleTerms = qs.saleTerms ?? await legacySaleTerms(qs.countryCode);
+  const serviceRates = qs.serviceCommissionPct ?? c.serviceCommissionPct ?? {};
   const dealer = (await A.dealer(qs.dealerUid).get()).data();
   if (dealer?.status !== "VERIFIED") throw new HttpsError("failed-precondition", "This seller isn't verified, so the car can't be bought now.");
   await db.runTransaction(async (tx) => {
@@ -155,12 +161,12 @@ export const auto_buy = onCall(PAY, async (req) => {
     if (!qs.negotiated && v.priceMinor !== qs.vehicleMinor) throw new HttpsError("failed-precondition", "The price changed. Get a new quotation.");
     if (mine.size >= 3) throw new HttpsError("resource-exhausted", "You already have 3 car purchases in progress.");
     const limit = c.maxTxnMinor;
-    const plan = splitInstallments(qs.totalMinor, limit);
+    const plan = planPayments(qs.totalMinor, limit);
     tx.create(A.order(id), {
       number: `VO-${id.slice(2)}`, vehicleId: qs.vehicleId, vehicleTitle: titleOf(v.specs), quoteId, dealerUid: qs.dealerUid, dealerName: v.dealerName,
       buyerUid: uid, buyerName: shortName(u.fullName), buyerMsisdn: u.msisdn ?? null, countryCode: qs.countryCode, currency: qs.currency,
       lines: qs.lines, vehicleMinor: qs.vehicleMinor, servicesMinor: qs.servicesMinor, thirdPartyMinor: qs.thirdPartyMinor, totalMinor: qs.totalMinor, negotiated: qs.negotiated,
-      feeSnapshot: { commissionPct: c.commissionPct, platformFeeMinor: c.platformFeeMinor, serviceCommissionPct: c.serviceCommissionPct ?? {} },
+      feeSnapshot: { commissionPct: sale.commissionPct, platformFeeMinor: sale.platformFeeMinor, serviceCommissionPct: serviceRates },
       receivedMinor: 0, refundedMinor: 0, paymentsConfirmed: 0, paySeq: 0, pendingRef: null, plannedPayments: plan.length, maxTxnMinor: limit,
       status: "RESERVED", escrowStatus: "NONE", reservationUntilMs: now() + c.reservationHours * 3_600_000, disputeOpen: false, hold: null,
       handoverStartedAtMs: null, acceptedAtMs: null, createdAtMs: now(), updatedAtMs: now(), statusAt: { RESERVED: now() },
@@ -201,8 +207,8 @@ export const auto_pay = onCall(PAY, async (req) => {
     }
     const next = nextInstallment(o.totalMinor, o.receivedMinor, limit);
     if (next <= 0) throw new HttpsError("failed-precondition", "Nothing left to pay.");
-    const amt = asked && asked > 0 ? Math.min(asked, next) : next;
-    if (amt < Math.min(next, 10_000)) throw new HttpsError("invalid-argument", `The smallest payment is ${money(Math.min(next, 10_000), o.currency)}.`);
+    const amt = nextPayment(o.totalMinor, o.receivedMinor, limit, asked);
+    if (asked && asked > 0 && asked < Math.min(next, 10_000)) throw new HttpsError("invalid-argument", `The smallest payment is ${money(Math.min(next, 10_000), o.currency)}.`);
     const seq = Number(o.paySeq ?? 0) + 1;
     if (seq > 999) throw new HttpsError("resource-exhausted", "Too many payment attempts on this order. Contact support.");
     const ref = `SELO-VEH-${id}-${seq}`;
@@ -345,12 +351,13 @@ async function issueCode(id: string, o: any, c: CountryAuto, by: string, reuse: 
     const code = newCode6();
     const expiresAtMs = now() + c.codeExpiryHours * 3_600_000;
     tx.set(cs.ref, { hash: codeHash(id, code), ...seal(code), expiresAtMs, attempts: 0, locked: false, used: false, issues: (cur?.issues ?? 0) + 1, issuedAtMs: now(), buyerUid: o.buyerUid });
+    expireCopy(tx, cs.ref, expiresAtMs, ["enc", "iv", "tag"]);
     timeline(tx, id, "CODE_ISSUED", by);
     return { code, expiresAtMs };
   });
   if (o.buyerMsisdn) {
     const { sendSms } = await import("../sms");
-    await sendSms(o.buyerMsisdn, `SeloNaChipa: your car handover code for ${o.number} is ${res.code}. Give it to the dealer ONLY after you have inspected and accepted the car in the app. Never share it before.`,
+    await sendSms(o.buyerMsisdn, `SeloNaChipa: your car handover code for ${o.number} is ${res.code}. Give it to the dealer ONLY after you have inspected and accepted the car in the app.`,
       { eventType: "auto_handover_code", referenceId: id, sensitive: true }).catch(() => undefined);
   }
   await notify(o.buyerUid, "Your handover code", "Open the order to see your code. Give it to the dealer only after you accept the car.", "AUTO_CODE", dl(id)).catch(() => undefined);
@@ -440,8 +447,11 @@ function settleInTx(tx: Transaction, id: string, o: any, by: string, lines: Quot
     platformFee: deferred ? 0 : s.platformMinor, commission: deferred ? 0 : s.commissionMinor + s.serviceCommissionMinor, net: credited, balanceDelta: credited,
     commissionDeferredMinor: deferred ? s.platformMinor : 0, item: o.vehicleTitle, currency: o.currency, note: `${o.number} · vehicle sale`, at: FieldValue.serverTimestamp() });
   sellerCutInTx(tx, feeMode, { sellerUid: o.dealerUid, kind: "vehicle", orderId: id, key: id, creditedMinor: s.netMinor, cutMinor: s.platformMinor, currency: o.currency, countryCode: o.countryCode,
-    note: "vehicle commission + platform fee", revenues: [{ id: `rev_release_vehicle_${id}`, data: { source: "vehicle_sales", kind: "vehicle", orderId: id, countryCode: o.countryCode, currency: o.currency,
-      amountNgwee: s.platformMinor, breakdown: { commission: s.commissionMinor, service_commission: s.serviceCommissionMinor, platform_fee: s.platformFeeMinor } } }] });
+    note: "vehicle commission + platform fee", revenues: [{ id: `rev_release_vehicle_${id}`, data: { source: "vehicle_sales", kind: "vehicle", orderId: id, countryCode: o.countryCode, currency: o.currency, providerUid: o.dealerUid, customerUid: o.buyerUid, grossNgwee: s.vehicleMinor,
+      amountNgwee: s.platformMinor - s.serviceCommissionMinor, breakdown: { commission: s.commissionMinor, platform_fee: s.platformFeeMinor } } },
+      // The dealer's services are car services: their own line, shared with the partner and referrer like any other service.
+      { id: `rev_release_vehicle_svc_${id}`, data: { source: "service_commission", kind: "vehicle", orderId: id, countryCode: o.countryCode, currency: o.currency, providerUid: o.dealerUid, customerUid: o.buyerUid,
+        amountNgwee: s.serviceCommissionMinor, grossNgwee: s.dealerServicesMinor, breakdown: { service_commission: s.serviceCommissionMinor } } }] });
   tx.create(db.doc(`escrow_releases/vehicle_${id}`), { kind: "vehicle", orderId: id, dealerUid: o.dealerUid, netMinor: credited, by, at: FieldValue.serverTimestamp() });
   moveOrder(tx, id, o.status, to, { escrowStatus: to === "PARTLY_REFUNDED" ? "PARTLY_REFUNDED" : "RELEASED", settlement: out, settledAtMs: now(), closedAtMs: now(), disputeOpen: false, ...extra }, by, force ? "ESCROW_RELEASED_BY_SELONACHIPA" : "ESCROW_RELEASED", force);
   setVehicle(tx, o.vehicleId, to, id);
@@ -472,7 +482,7 @@ export const auto_confirmDelivery = onCall(PAY, async (req) => {
     if (k.expiresAtMs < now()) return { ok: false as const, error: "The code has expired. Ask the buyer to tap 'Send code again'." };
     if (!sameHash(k.hash, codeHash(id, code))) {
       const attempts = (k.attempts ?? 0) + 1, locked = attempts >= c.codeMaxAttempts;
-      tx.update(cs.ref, { attempts, locked, lastWrongAtMs: now() });
+      tx.update(cs.ref, { attempts, locked, lastWrongAtMs: now(), ...(locked ? { enc: FieldValue.delete(), iv: FieldValue.delete(), tag: FieldValue.delete() } : {}) });
       timeline(tx, id, locked ? "CODE_LOCKED" : "CODE_WRONG", uid, { attempts });
       return { ok: false as const, error: locked ? "Wrong code. The code is now locked and SeloNaChipa will review this handover." : `Wrong code. ${c.codeMaxAttempts - attempts} ${c.codeMaxAttempts - attempts === 1 ? "try" : "tries"} left.`, locked };
     }

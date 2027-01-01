@@ -3,6 +3,7 @@
  * Money: sender pays delivery fee + sending (service) fee (+ insurance) into escrow; the rider's share is released only by
  * a verified 5-digit delivery code (deliveryConfirmation.ts). Only Cloud Functions change `status`.
  */
+import { wordmarkSvg } from "./brand";
 import { pickupDescription, roadFromAddress } from "./shop-location";
 import { normaliseCode, pickupSmsLines, previewCoupon, redeemCouponTx, releaseCoupon, sendPickupSms } from "./pickupSms";
 import { createHash, randomBytes } from "node:crypto";
@@ -939,7 +940,9 @@ export const delivery_reportIssue = onCall(async (req) => {
   const at = (d.deliveredAt ?? d.failedAt) as Timestamp | undefined;
   if (at && Date.now() - at.toMillis() > cfg.disputeReportHours * 3_600_000) throw new HttpsError("failed-precondition", `Issues can be reported within ${cfg.disputeReportHours} hours of delivery.`);
   const statusField = kind === "parcel" ? "status" : "state";
-  if (!["DELIVERED", "COMPLETED", "DELIVERY_FAILED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"].includes(d[statusField])) throw new HttpsError("failed-precondition", "You can report an issue once the rider has your item.");
+  // A car or property handed over in person: a problem can be reported any time after full payment, which freezes the money.
+  const handover = kind === "order" && d.fulfilment === "handover" && d.state === "ESCROW_LOCKED";
+  if (!handover && !["DELIVERED", "COMPLETED", "DELIVERY_FAILED", "IN_TRANSIT", "AWAITING_DELIVERY_CODE"].includes(d[statusField])) throw new HttpsError("failed-precondition", "You can report an issue once the rider has your item.");
   const attempts = await db.collection("deliveryCodeAttempts").where("orderId", "==", id).orderBy("at", "desc").limit(20).get().catch(() => null);
   const disp = db.collection("disputes").doc();
   await disp.set({ kind, orderId: id, raisedBy: uid, parties: [...parties.filter(Boolean), d.riderUid].filter(Boolean), type, reason: type,
@@ -947,7 +950,11 @@ export const delivery_reportIssue = onCall(async (req) => {
     verification: d.verification ?? null, codeSummary: d.codeSummary ?? null, deliveryOverride: d.deliveryOverride ?? false,
     codeAttempts: attempts?.docs.map((a) => ({ result: a.get("result"), lat: a.get("lat"), lng: a.get("lng"), at: a.get("at") })) ?? [],
     riderUid: d.riderUid ?? null, createdAt: FieldValue.serverTimestamp() });
-  await dref.update({ [statusField]: "DISPUTED", [`timeline.DISPUTED`]: FieldValue.serverTimestamp(), disputeId: disp.id, completeAfter: null });
+  if (handover) await db.runTransaction(async (tx) => { // never overtakes a release happening at the same moment
+    if ((await tx.get(dref)).get("state") !== "ESCROW_LOCKED") { tx.delete(disp); throw new HttpsError("failed-precondition", "This order changed. Refresh and try again."); }
+    tx.update(dref, { state: "DISPUTED", "timeline.DISPUTED": FieldValue.serverTimestamp(), disputeId: disp.id });
+  });
+  else await dref.update({ [statusField]: "DISPUTED", [`timeline.DISPUTED`]: FieldValue.serverTimestamp(), disputeId: disp.id, completeAfter: null });
   await notify(uid, "Issue reported", "Our support team will review it and reply within 24 hours. Rider earnings are not reversed automatically.", "DISPUTE_OPENED");
   return { disputeId: disp.id };
 });
@@ -977,7 +984,7 @@ function trackPage(id: string, p: Record<string, any>, events: { label: string |
   const geo = live && p.riderGeo && RIDER_ACTIVE.includes(p.status) ? p.riderGeo : null;
   const eta = p.status === "IN_TRANSIT" && p.etaMin ? `About ${p.etaMin} min` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30"><title>Track parcel ${esc(id)}</title>${TRACK_CSS}</head><body><header><b>SeloNaChipa</b> · Parcel ${esc(id)}</header><main>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30"><title>Track parcel ${esc(id)}</title>${TRACK_CSS}</head><body><header>${wordmarkSvg("white")} · Parcel ${esc(id)}</header><main>
 <div class="card"><div class="s">${esc(LABEL[p.status] ?? p.status)}</div><div class="m">${esc(eta)}</div></div>
 <div class="card"><div class="m">From</div><b>${esc(p.pickup?.neighbourhood)}, ${esc(p.cityName)}</b><div class="m" style="margin-top:8px">To</div><b>${esc((p.finalDropoff ?? p.dropoff)?.neighbourhood)}</b></div>
 ${live && p.riderName ? `<div class="card"><div class="m">Rider</div><b>${esc(p.riderName)}</b> · ${esc(p.riderPlate)}</div>` : ""}
@@ -992,7 +999,7 @@ input{width:100%;box-sizing:border-box;padding:12px;border:1px solid #ccc;border
 .err{color:#CC0023;font-weight:700}</style>`;
 function lookupForm(message = "", n = "") {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Track a parcel</title>${TRACK_CSS}</head>
-<body><header><b>SeloNaChipa</b> · Track a parcel</header><main><form class="card" method="get" action="">
+<body><header>${wordmarkSvg("white")} · Track a parcel</header><main><form class="card" method="get" action="">
 ${message ? `<p class="err">${esc(message)}</p>` : ""}<label>Tracking number<input name="n" value="${esc(n)}" placeholder="PCL-XXXXXXX" autocomplete="off" required></label>
 <label>Last 4 digits of the sender's or receiver's phone<input name="p" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required></label>
 <button>Track</button></form><p class="m">No account needed. You'll see the status and history, not names or phone numbers.</p></main></body></html>`;

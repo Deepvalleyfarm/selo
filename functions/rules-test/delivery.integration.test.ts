@@ -5,6 +5,7 @@
  */
 process.env.DELIVERY_CODE_SECRET = "test-secret-with-enough-length";
 process.env.SELO_SMS_SINK = "1";
+process.env.OPEN_API_ENC_KEY = "it-enc-key-0123456789";
 process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || "demo-selo";
 
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -111,6 +112,19 @@ describe("QA 4 · expiry and resend", () => {
     const fresh = lastCode();
     if (fresh !== old) expect((await dc.verifyDeliveryCodeCore({ ...req(id), code: old }, deps())).result).toBe("wrong");
     expect((await dc.verifyDeliveryCodeCore({ ...req(id), code: fresh }, deps())).result).toBe("verified");
+  });
+});
+
+describe("resending while the code is still valid", () => {
+  it("repeats the same code, keeps wrong tries, and stores it only encrypted", async () => {
+    const { id } = await seedParcel();
+    await dc.requestDeliveryCodeCore(req(id), deps());
+    const first = lastCode(), stored = async () => (await db.doc(`parcels/${id}/deliveryCode/current`).get()).data()!;
+    expect((await dc.verifyDeliveryCodeCore({ ...req(id), code: first === "00000" ? "11111" : "00000" }, deps())).result).toBe("wrong");
+    await dc.requestDeliveryCodeCore(req(id, "rider-1", { forceNew: true }), deps()); expect(lastCode()).toBe(first);
+    await dc.requestDeliveryCodeCore(req(id, "rider-1", { smsOnly: true }), deps()); expect(lastCode()).toBe(first);
+    expect((await stored()).attempts).toBe(1); expect(JSON.stringify({ ...(await stored()), issuedAt: 0, expiresAt: 0, enc: "" })).not.toContain(first);
+    expect((await dc.verifyDeliveryCodeCore({ ...req(id), code: first }, deps())).result).toBe("verified");
   });
 });
 

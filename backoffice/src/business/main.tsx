@@ -1,3 +1,4 @@
+import { Wordmark } from "../lib/Wordmark";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PageGuard } from "../lib/PageGuard";
@@ -35,7 +36,7 @@ function Login() {
   const [msisdn, setMsisdn] = useState(""), [pin, setPin] = useState(""), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null);
   const [temp, setTemp] = useState<string | null>(null), [p1, setP1] = useState(""), [p2, setP2] = useState("");
   const digits = (v: string) => v.replace(/\D/g, "").slice(0, 5);
-  if (temp) return <Centered><div className="bar" /><h1>Choose your own PIN</h1>
+  if (temp) return <Centered><div className="logo"><Wordmark tone="white" height={22} /></div><h1>Choose your own PIN</h1>
     <p className="mute">You signed in with a temporary PIN. For your security, choose your own 5-digit PIN now. You'll use it to sign in to your partner dashboard and the SeloNaChipa app.</p>
     <form className="stack" onSubmit={async (e) => { e.preventDefault(); setErr(null);
       if (p1.length !== 5) return setErr("Your PIN must be 5 digits."); if (p1 !== p2) return setErr("The two PINs don't match.");
@@ -45,7 +46,7 @@ function Login() {
       {err && <div className="banner err">{err}</div>}
       <button className="btn" disabled={busy}>{busy ? "Saving…" : "Save my PIN and continue"}</button></form>
     <p className="small mute">Don't use an easy PIN like 12345 or your birth year, and never share it with anyone.</p></Centered>;
-  return <Centered><div className="bar" /><h1>SeloNaChipa Business</h1>
+  return <Centered><div className="logo"><Wordmark tone="white" height={22} /></div><h1>Business</h1>
     <p className="mute">Territory Partners and their staff, corporate shipping, courier companies and their customers. Sign in with your SeloNaChipa mobile number and PIN.</p>
     <form className="stack" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setErr(null); try { const r = await signIn(msisdn, pin); if (r?.mustChangePin) setTemp(r.token); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); } }}>
       <label>Mobile number<input inputMode="tel" autoComplete="username" value={msisdn} onChange={(e) => setMsisdn(e.target.value)} required /></label>

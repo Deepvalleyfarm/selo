@@ -9,6 +9,7 @@
  * after two different finance approvals (admin.ts); commission rates are locked when the offer is accepted; and no
  * purchase money is collected in a country until its escrow arrangement with an authorised partner is confirmed.
  */
+import { smsName } from "../smsala/text";
 import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -23,13 +24,14 @@ import { writeLedger } from "../ledger";
 import { sellerCutInTx, sellerFeeMode } from "../payouts/withdrawalFees";
 import { isFailed, isSuccessful, lipila } from "../lipila";
 import { notify, requireUser } from "../util";
-import { splitInstallments } from "../auto/core";
+import { nextPayment, splitInstallments } from "../auto/core";
 import {
   HOLDING, PAYABLE, PLAN_PRESETS, RELEASE_HELP, SERVICE_LABEL, TXN_HELP, applySchedule, buildPlan, canMove, cancellationSplit, countryCfg, depositReturn,
   moveInCharges, offerProblems, planProblems, releaseProblems, rentalCommission, saleCommission, settleSale, txnLimit,
   type CountryRe, type Part, type Service, type TxnStatus,
 } from "./core";
-import { R, countryOn, idOf, money, newTxnId, now, publicUrl, reConfig, shortName, text, timeline, txnSummary } from "./store";
+import { withCover } from "../media/publicUrl";
+import { R, countryOn, cover, idOf, money, newTxnId, now, reConfig, shortName, text, timeline, txnSummary } from "./store";
 import { PAY } from "./seller";
 
 const DAY = 86_400_000;
@@ -120,7 +122,7 @@ export const re_offer = onCall(async (req) => {
   const terms = { amountMinor: amount, plan, validityHours: hours, completionByMs, conditions: text(d.conditions, 600), serviceIds: services.map((s) => s.id), note: text(d.note, 300) };
   const ref = R.offers().doc();
   await db.runTransaction(async (tx) => {
-    tx.create(ref, { listingId: id, listingTitle: l.title, coverUrl: publicUrl(l.media?.photos?.[0]?.path), sellerUid: l.sellerUid, sellerName: l.sellerName, buyerUid: uid,
+    tx.create(ref, { listingId: id, listingTitle: l.title, coverUrl: cover(l), sellerUid: l.sellerUid, sellerName: l.sellerName, buyerUid: uid,
       buyerName: shortName(u.fullName), countryCode: l.countryCode, currency: l.currency, askingMinor: l.priceMinor, ...terms, by: "BUYER", status: "OPEN", round: 1,
       expiresAtMs: now() + hours * 3_600_000, createdAtMs: now(), updatedAtMs: now(), history: [{ by: "BUYER", ...terms, atMs: now(), action: "OFFER" }] });
     tx.update(R.listing(id), { offersCount: FieldValue.increment(1), enquiries: FieldValue.increment(1) });
@@ -194,7 +196,7 @@ export const re_buyNow = onCall(async (req) => {
   const u = await userOf(uid);
   const terms = { amountMinor: l.priceMinor, plan, validityHours: 1, completionByMs, conditions: "", serviceIds: services.map((s) => s.id), note: "Buy now at the asking price" };
   const ref = R.offers().doc();
-  await ref.set({ listingId: id, listingTitle: l.title, coverUrl: publicUrl(l.media?.photos?.[0]?.path), sellerUid: l.sellerUid, sellerName: l.sellerName, buyerUid: uid,
+  await ref.set({ listingId: id, listingTitle: l.title, coverUrl: cover(l), sellerUid: l.sellerUid, sellerName: l.sellerName, buyerUid: uid,
     buyerName: shortName(u.fullName), countryCode: l.countryCode, currency: l.currency, askingMinor: l.priceMinor, ...terms, by: "BUYER", status: "OPEN", round: 1, buyNow: true,
     expiresAtMs: now() + 3_600_000, createdAtMs: now(), updatedAtMs: now(), history: [{ by: "BUYER", ...terms, atMs: now(), action: "BUY_NOW" }] });
   const txnId = await acceptOffer(ref.id, "buy_now", {});
@@ -224,7 +226,7 @@ async function acceptOffer(oid: string, by: string, d: any): Promise<string> {
     const resFee = Math.max(0, Math.min(o.plan[0].amountMinor, Math.round(Number(d.reservationFeeMinor ?? o.plan[0].amountMinor))));
     const resDays = Math.max(1, Math.min(c.reservationMaxDays, Math.round(Number(d.reservationDays ?? 14))));
     const t = {
-      id: txnId, number: txnId, kind: "SALE", listingId: o.listingId, listingTitle: l.title, coverUrl: publicUrl(l.media?.photos?.[0]?.path), offerId: oid,
+      id: txnId, number: txnId, kind: "SALE", listingId: o.listingId, listingTitle: l.title, coverUrl: cover(l), offerId: oid,
       sellerUid: o.sellerUid, sellerName: l.sellerName, buyerUid: o.buyerUid, buyerName: o.buyerName, buyerMsisdn: bu.get("msisdn") ?? null,
       countryCode: l.countryCode, currency: l.currency, priceMinor: o.amountMinor, askingMinor: l.priceMinor, plan: o.plan, receivedMinor: 0,
       services, servicesMinor, servicesReceivedMinor: 0, completionByMs: o.completionByMs ?? null, conditions: o.conditions ?? "",
@@ -334,10 +336,10 @@ export const re_pay = onCall(PAY, async (req) => {
     }
     const left = owed(t, purpose);
     if (left <= 0) throw new HttpsError("failed-precondition", "Nothing left to pay.");
-    const def = Math.min(limit, Math.max(1, suggested(t, purpose, c.graceDays) || left));
-    const amt = asked && asked > 0 ? Math.min(asked, left, limit) : Math.min(def, left);
+    // Never above the limit or the balance, and never leaving a remainder too small to pay (auto/core.ts nextPayment).
     const min = Math.min(left, 10_000);
-    if (amt < min) throw new HttpsError("invalid-argument", `The smallest payment is ${money(min, t.currency)}.`);
+    const amt = nextPayment(left, 0, limit, asked && asked > 0 ? asked : suggested(t, purpose, c.graceDays));
+    if (asked && asked > 0 && asked < min) throw new HttpsError("invalid-argument", `The smallest payment is ${money(min, t.currency)}.`);
     const seq = Number(t.paySeq ?? 0) + 1;
     if (seq > 9999) throw new HttpsError("resource-exhausted", "Too many payment attempts. Contact support.");
     const ref = `SELO-RE-${id}-${seq}`;
@@ -791,7 +793,7 @@ export const re_applicationRespond = onCall(async (req) => {
     const rent = l.priceMinor, deposit = l.rent?.depositMinor ?? 0, adv = l.rent?.advanceMonths ?? 0;
     const mi = moveInCharges(rent, deposit, adv);
     const plan = buildPlan(mi.totalMinor, [100], [now()]);
-    const t = { id: txnId, number: txnId, kind: "RENTAL", listingId: a.listingId, listingTitle: l.title, coverUrl: publicUrl(l.media?.photos?.[0]?.path), applicationId: id,
+    const t = { id: txnId, number: txnId, kind: "RENTAL", listingId: a.listingId, listingTitle: l.title, coverUrl: cover(l), applicationId: id,
       sellerUid: uid, sellerName: l.sellerName, buyerUid: a.uid, buyerName: a.name, buyerMsisdn: bu.get("msisdn") ?? null, countryCode: l.countryCode, currency: l.currency,
       priceMinor: mi.totalMinor, plan, receivedMinor: 0, moveInLines: mi.lines, rentMinor: rent, depositMinor: deposit, advanceMonths: adv, months: a.months, moveInMs: a.moveInMs,
       services: [], servicesMinor: 0, servicesReceivedMinor: 0, reservation: { feeMinor: 0, days: 0, forfeit: false, untilMs: null },
@@ -895,7 +897,7 @@ export const re_orderServices = onCall(async (req) => {
   const u = await userOf(uid);
   const txnId = newTxnId();
   const total = services.reduce((a, s) => a + s.priceMinor, 0);
-  const t = { id: txnId, number: txnId, kind: "SERVICE", listingId: id, listingTitle: l.title, coverUrl: publicUrl(l.media?.photos?.[0]?.path), sellerUid: l.sellerUid, sellerName: l.sellerName,
+  const t = { id: txnId, number: txnId, kind: "SERVICE", listingId: id, listingTitle: l.title, coverUrl: cover(l), sellerUid: l.sellerUid, sellerName: l.sellerName,
     buyerUid: uid, buyerName: shortName(u.fullName), buyerMsisdn: u.msisdn ?? null, countryCode: l.countryCode, currency: l.currency, priceMinor: 0, plan: [], receivedMinor: 0,
     services, servicesMinor: total, servicesReceivedMinor: 0, reservation: { feeMinor: 0, days: 0, forfeit: false, untilMs: null },
     commission: { pct: 0, fixedMinor: 0, growthPartnerPct: 0, buyerReferrerPct: 0, servicePct: c.commission.servicePct },
@@ -948,7 +950,7 @@ export const re_offers = onCall(async (req) => {
 });
 function offerView(id: string, o: any, me: "SELLER" | "BUYER") {
   const m = (v: number) => money(v, o.currency);
-  return { id, ...o, amountText: m(o.amountMinor), askingText: m(o.askingMinor), belowAskingPct: o.askingMinor ? Math.round(((o.askingMinor - o.amountMinor) / o.askingMinor) * 100) : 0,
+  return { id, ...withCover(o), amountText: m(o.amountMinor), askingText: m(o.askingMinor), belowAskingPct: o.askingMinor ? Math.round(((o.askingMinor - o.amountMinor) / o.askingMinor) * 100) : 0,
     planText: (o.plan as Part[]).map((p) => `${p.pct}%`).join(" / "), myTurn: o.status === "OPEN" && o.by !== me, msLeft: o.status === "OPEN" ? Math.max(0, o.expiresAtMs - now()) : 0,
     history: (o.history ?? []).map((h: any) => ({ ...h, amountText: h.amountMinor ? m(h.amountMinor) : null })) };
 }
@@ -992,7 +994,7 @@ export const re_txn = onCall(async (req) => {
   if (PAYABLE.includes(t.status)) actions.push("CANCEL");
   if (HOLDING.includes(t.status) && !t.disputeOpen) actions.push("REPORT_PROBLEM");
   return {
-    txn: { ...txnSummary(id, t), raw: { ...t, buyerMsisdn: undefined, walletMsisdn: undefined }, help: TXN_HELP[t.status as TxnStatus], me },
+    txn: { ...txnSummary(id, t), raw: { ...withCover(t), buyerMsisdn: undefined, walletMsisdn: undefined }, help: TXN_HELP[t.status as TxnStatus], me },
     held: { propertyMinor: t.receivedMinor ?? 0, servicesMinor: t.servicesReceivedMinor ?? 0, depositMinor: t.depositHeldMinor ?? 0, text: m((t.receivedMinor ?? 0) + (t.servicesReceivedMinor ?? 0) + (t.depositHeldMinor ?? 0)),
       with: t.escrow?.partnerName ? `Held with ${t.escrow.partnerName} under SeloNaChipa's escrow arrangement` : "Held in Selo Escrow" },
     schedule: sched ? { ...sched, schedule: sched.schedule.map((p) => ({ ...p, amountText: m(p.amountMinor), paidText: m(p.paidMinor) })), balanceText: m(sched.balanceMinor) } : null,
@@ -1039,7 +1041,7 @@ export const re_sellerDashboard = onCall(async (req) => {
   viewings.docs.forEach((v) => attention.push({ kind: "VIEWING", text: `${v.get("buyerName")} wants to view ${v.get("listingTitle")}`, link: "selo://property/seller/viewings" }));
   apps.docs.forEach((a) => attention.push({ kind: "APPLICATION", text: `Rental application from ${a.get("name")} for ${a.get("listingTitle")}`, link: "selo://property/seller/rentals" }));
   ls.docs.filter((d) => d.get("status") === "ACTIVE" && (d.get("expiresAtMs") ?? Infinity) - now() < 7 * DAY).forEach((d) => attention.push({ kind: "EXPIRING", text: `${d.get("title")} expires soon — renew`, link: `selo://property/listing/${d.id}` }));
-  ls.docs.filter((d) => d.get("status") === "PENDING_PAYMENT").forEach((d) => attention.push({ kind: "PAY", text: `${d.get("title")} is waiting for its listing fee`, link: `selo://property/listing/${d.id}` }));
+  ls.docs.filter((d) => d.get("status") === "PENDING_PAYMENT").forEach((d) => attention.push({ kind: "SUBMIT", text: `${d.get("title")} is ready to submit — listing is free`, link: `selo://property/listing/${d.id}` }));
   const by = (st: string[]) => ls.docs.filter((d) => st.includes(d.get("status"))).length;
   const { sellerBadges } = await import("./store");
   return { setUp: true, status: sd.status, badges: sellerBadges(sd, cfg), countryCode: sd.countryCode, currency,
@@ -1073,7 +1075,7 @@ export const scheduled_realestate = onSchedule({ schedule: "every 15 minutes", s
 
 export async function reTick(t = now()) {
   const out = { offersExpired: 0, unpaidCancelled: 0, reservationsLapsed: 0, overdue: 0, reminders: 0, paymentsChecked: 0, paymentsTimedOut: 0, chargesChecked: 0,
-    listingsExpired: 0, subscriptionsExpired: 0, subscriptionReminders: 0, releaseReviewed: 0, escalated: 0 };
+    listingsReleased: 0, listingsReturned: 0, listingsExpired: 0, subscriptionsExpired: 0, subscriptionReminders: 0, releaseReviewed: 0, escalated: 0 };
   const cfg = await reConfig(true);
   // Offers past their validity.
   const offers = await R.offers().where("status", "==", "OPEN").where("expiresAtMs", "<", t).limit(300).get();
@@ -1133,7 +1135,7 @@ export async function reTick(t = now()) {
       out.paymentsTimedOut++;
     }
   }
-  // Listing-fee / featured / verified charges awaiting the provider.
+  // Boost and verified-tick charges (and any listing fee from before listing was free) awaiting the provider.
   const charges = await R.charges().where("status", "==", "PENDING").limit(200).get();
   for (const ch of charges.docs) {
     const ref = ch.get("pendingRef");
@@ -1143,7 +1145,10 @@ export async function reTick(t = now()) {
     if (st && (isSuccessful(st.status) || isFailed(st.status))) { await (await import("./seller")).onChargePayment(ref, isSuccessful(st.status), st.status); continue; }
     if (t - (ch.get("updatedAtMs") ?? t) > 2 * 3_600_000) await ch.ref.update({ status: "FAILED", pendingRef: null, failure: "timeout", updatedAtMs: t });
   }
-  // Listings past their paid period.
+  // Listings that were waiting for a listing fee when listing became free: into review, once each.
+  const freed = await (await import("./publish")).releaseUnpaidListings();
+  out.listingsReleased = freed.released; out.listingsReturned = freed.returned;
+  // Listings past their period.
   const exp = await R.listings().where("status", "in", ["ACTIVE", "PAUSED"]).where("expiresAtMs", "<", t).limit(300).get();
   for (const d of exp.docs) {
     if (d.get("activeTxnId")) continue;
@@ -1196,7 +1201,8 @@ export async function reTick(t = now()) {
  *   3. only if satisfied, the buyer gives the code to the seller, who enters it (re_releaseWithCode);
  *   4. a valid code releases the money from escrow to the seller's Selo Ledger at once (settleTxn, exactly once).
  * The existing safeguards still apply (paid in full, no dispute or hold, escrow arrangement confirmed, seller not
- * restricted). Wrong codes count; after 5 the code locks for SeloNaChipa to review. Only a hash is stored.
+ * restricted). Wrong codes count; after 5 the code locks for SeloNaChipa to review. It is stored as a hash,
+ * plus encrypted so a resend repeats the same code.
  */
 const REL_MAX_ATTEMPTS = 5, REL_EXPIRY_HOURS = 72, REL_MAX_ISSUES = 6;
 const relRef = (id: string) => db.doc(`propertyTxns/${id}/releaseCode/current`);
@@ -1207,9 +1213,9 @@ async function relHash(id: string, code: string) {
 
 export async function issueReleaseCode(id: string, by: string) {
   const { newCode6 } = await import("../auto/commerce");
-  const code = newCode6();
-  const hash = await relHash(id, code);
-  const t = await db.runTransaction(async (tx) => {
+  const { openCode, sealCode } = await import("../rails/store"), { expireCopy } = await import("../codeCopies");
+  const fresh = newCode6(), freshHash = await relHash(id, fresh);
+  const { t, code } = await db.runTransaction(async (tx) => {
     const [ts, cs] = await Promise.all([tx.get(R.txn(id)), tx.get(relRef(id))]);
     const t = ts.data(), cur = cs.data();
     if (!t) throw new HttpsError("not-found", "Transaction not found.");
@@ -1217,13 +1223,16 @@ export async function issueReleaseCode(id: string, by: string) {
     if (t.status !== "COMPLETION_PENDING") throw new HttpsError("failed-precondition", "Mark your obligations as done first; then the buyer gets the release code.");
     if (cur?.locked) throw new HttpsError("failed-precondition", "The release code is locked after too many wrong tries. SeloNaChipa support will review it.");
     if ((cur?.issues ?? 0) >= REL_MAX_ISSUES) throw new HttpsError("resource-exhausted", "No more codes can be sent for this sale. Contact support.");
-    tx.set(relRef(id), { hash, expiresAtMs: now() + REL_EXPIRY_HOURS * 3_600_000, attempts: 0, locked: false, used: false, issues: (cur?.issues ?? 0) + 1, issuedAtMs: now(), buyerUid: t.buyerUid });
+    // Resending while the code is valid repeats the same code (wrong tries still count).
+    const again = cur && !cur.used && cur.expiresAtMs > now() ? openCode(cur.enc, 6) : null;
+    tx.set(relRef(id), { hash: again ? cur!.hash : freshHash, enc: again ? cur!.enc : sealCode(fresh), expiresAtMs: now() + REL_EXPIRY_HOURS * 3_600_000, attempts: again ? Number(cur!.attempts ?? 0) : 0, locked: false, used: false, issues: (cur?.issues ?? 0) + 1, issuedAtMs: now(), buyerUid: t.buyerUid });
+    expireCopy(tx, relRef(id), now() + REL_EXPIRY_HOURS * 3_600_000);
     timeline(tx, id, "RELEASE_CODE_ISSUED", by);
-    return t;
+    return { t, code: again ?? fresh };
   });
   if (t.buyerMsisdn) {
     const { sendSms } = await import("../sms");
-    await sendSms(t.buyerMsisdn, `SeloNaChipa: your release code for ${t.listingTitle} is ${code}. Give it to the seller ONLY after you have checked the property and documents and are satisfied. It releases your money from escrow.`,
+    await sendSms(t.buyerMsisdn, `SeloNaChipa: release code ${code} for ${smsName(t.listingTitle, 30)}. It pays the seller from escrow. Share it ONLY after checking the property and documents.`,
       { eventType: "property_release_code", referenceId: id, sensitive: true }).catch(() => undefined);
   }
   await notify(t.buyerUid, "Your release code", `${t.sellerName} asked for payment for ${t.listingTitle}. Check the property first; give your code (sent by SMS) only if you're satisfied.`, "RE_RELEASE_CODE").catch(() => undefined);
@@ -1265,11 +1274,11 @@ export const re_releaseWithCode = onCall(CODE, async (req) => {
     const same = Buffer.from(k.hash).length === Buffer.from(hash).length && timingSafeEqual(Buffer.from(k.hash), Buffer.from(hash));
     if (!same) {
       const attempts = (k.attempts ?? 0) + 1, locked = attempts >= REL_MAX_ATTEMPTS;
-      tx.update(cs.ref, { attempts, locked, lastWrongAtMs: now() });
+      tx.update(cs.ref, { attempts, locked, lastWrongAtMs: now(), ...(locked ? { enc: FieldValue.delete() } : {}) });
       timeline(tx, id, locked ? "RELEASE_CODE_LOCKED" : "RELEASE_CODE_WRONG", uid, { attempts });
       return { ok: false as const, locked, error: locked ? "Wrong code. The code is now locked and SeloNaChipa will review this sale." : `Wrong code. ${REL_MAX_ATTEMPTS - attempts} ${REL_MAX_ATTEMPTS - attempts === 1 ? "try" : "tries"} left.` };
     }
-    tx.update(cs.ref, { used: true, usedAtMs: now() });
+    tx.update(cs.ref, { used: true, usedAtMs: now(), enc: FieldValue.delete() });
     move(tx, id, t.status, "BUYER_CONFIRMED", { buyerConfirmedAtMs: now(), buyerConfirmedBy: "release_code" }, uid, "BUYER_RELEASE_CODE");
     return { ok: true as const, t };
   });

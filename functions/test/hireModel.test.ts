@@ -13,7 +13,8 @@ describe("commercial policies", () => {
     expect(cleanPolicy({ stream: "vehicle_subscription", countryCode: "ZM", currency: "ZMW", period: "MONTHLY", fixedMinor: 25000 }, NOW)).toMatchObject({ fixedMinor: 25000, pct: 0 });
     expect(cleanPolicy({ stream: "vehicle_subscription", countryCode: "ZM", currency: "ZMW", fixedMinor: 25000 }, NOW)).toMatch(/monthly, quarterly or annual/);
     expect(cleanPolicy({ stream: "vehicle_subscription", countryCode: "ZM", currency: "ZMW", period: "ANNUAL", pct: 5 }, NOW)).toMatch(/fixed price/);
-    expect(cleanPolicy({ stream: "rental_commission", countryCode: "ZM", currency: "ZMW", fixedMinor: 0, pct: 0 }, NOW)).toMatch(/fixed amount, a percentage, or both/);
+    expect(cleanPolicy({ stream: "booking_fee", countryCode: "ZM", currency: "ZMW", fixedMinor: 0, pct: 0 }, NOW)).toMatch(/fixed amount, a percentage, or both/);
+    expect(cleanPolicy({ stream: "rental_commission", countryCode: "ZM", currency: "ZMW", fixedMinor: 0 }, NOW)).toMatch(/fixed amount, a percentage, or both/); // left blank isn't 0%
     expect(cleanPolicy({ stream: "rental_commission", countryCode: "ZM", currency: "ZMW", fixedMinor: 1000, pct: 8, minMinor: 5000, maxMinor: 1000 }, NOW)).toMatch(/minimum can't be above/);
     expect(cleanPolicy({ stream: "nope", countryCode: "ZM", currency: "ZMW" }, NOW)).toMatch(/what this price is for/);
   });
@@ -113,7 +114,7 @@ describe("bookings and quotations", () => {
     expect(q.commissionPolicy).toEqual({ id: "com", version: 1 });
     // no policies set: no fee, no commission (never invented)
     const bare = buildQuote({ startMs: start, endMs: end, unit: "DAY" }, { DAY: 80_000 }, {}, null, null);
-    expect(bare).toMatchObject({ bookingFeeMinor: 0, commissionPreviewMinor: 0, payableMinor: 240_000 });
+    expect(bare).toMatchObject({ bookingFeeMinor: 0, commissionPreviewMinor: 0, operatorNetPreviewMinor: 240_000, payableMinor: 240_000 });
     expect(buildQuote({ startMs: start, endMs: end, unit: "DAY" }, { DAY: 80_000 }, { discountMinor: 999_999 }, null, null)).toMatch(/discount/);
     expect(buildQuote({ startMs: start, endMs: end, unit: "DAY" }, { DAY: 80_000 }, { chauffeurMinor: -1 }, null, null)).toMatch(/chauffeur/);
   });

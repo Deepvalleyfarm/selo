@@ -91,6 +91,8 @@ fun AccountSettingsCard(open: (String) -> Unit, extra: List<Triple<ImageVector, 
         Triple(Icons.Outlined.Settings, "Settings") { open("menu/settings") },
         Triple(Icons.Outlined.SupportAgent, "Support" + if (replies > 0) " · $replies new" else "") { open("menu/support") },
     ), subs = listOf("Profile, wallets, addresses, parcels, rides, receipts", "PIN, security questions, notifications, delete account", "Help centre, your requests, terms and policies"))
+    // How long the last start took on this phone, next to the version, so speed can be checked without any tools.
+    Text(listOfNotNull("Version ${selo.Nachipa01.BuildConfig.VERSION_NAME}", selo.Nachipa01.StartupTimer.label).joinToString(" · "), color = Selo.Mute, fontSize = 11.sp)
 }
 
 /**

@@ -12,15 +12,16 @@ import kotlin.math.*
  * Deterministic (every particle position comes from t), so the live preview, scrubbing and the exported video match
  * exactly. Used by the preview (Compose canvas, small size, real time) and the exporter (MediaCodec surface, full size).
  */
-class AdAssets(photos: List<Bitmap>, cutouts: List<Bitmap?>) {
+class AdAssets(val sources: List<Source>) {
+    constructor(photos: List<Bitmap>, cutouts: List<Bitmap?>) : this(photos.mapIndexed { i, p -> source(p, cutouts.getOrNull(i)) })
     /** Per source: the photo, the product cut-out trimmed to its bounds (null = no cut-out), and a tiny copy for blur. */
     class Source(val photo: Bitmap, val subject: Bitmap?, val tiny: Bitmap)
-    val sources: List<Source> = photos.mapIndexed { i, p ->
-        Source(p, cutouts.getOrNull(i)?.let { trim(it) }, Bitmap.createScaledBitmap(p, max(1, p.width / 24), max(1, p.height / 24), true))
-    }
     val hasCutout get() = sources.any { it.subject != null }
 
     companion object {
+        /** Prepares one photo (off the main thread), so photos can be added to the ad one at a time. */
+        fun source(photo: Bitmap, cutout: Bitmap?) =
+            Source(photo, cutout?.let { trim(it) }, Bitmap.createScaledBitmap(photo, max(1, photo.width / 24), max(1, photo.height / 24), true))
         /** Crops a cut-out to the visible product (alpha > 16). */
         fun trim(b: Bitmap): Bitmap? {
             val w = b.width; val h = b.height; val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h)

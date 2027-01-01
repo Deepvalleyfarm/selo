@@ -4,6 +4,7 @@
  * the back office, /business or https://<name>.selonachipa.com for partners) are shared privately, not linked from here.
  * Data and submissions go through site_api (europe-west1). Demo builds (no Firebase config) use sample data.
  */
+import { Wordmark } from "../lib/Wordmark";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { httpsCallable } from "firebase/functions";
 import { autoFns, isDemo } from "../lib/firebase";
@@ -112,7 +113,7 @@ export default function Site() {
 function Header() {
   const [open, setOpen] = useState(false);
   return <header className="top">
-    <a className="brand" href="/"><span className="logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30"><rect width="24" height="24" rx="6" fill="#fff" /><path d="M5 7h14l-1.4 11.2a2 2 0 0 1-2 1.8H8.4a2 2 0 0 1-2-1.8z" fill="#CC0023" /><path d="M9 7V5.5a3 3 0 0 1 6 0V7" stroke="#CC0023" strokeWidth="2" fill="none" /><path d="M8.5 12.5l2.4 2.4 4.6-4.6" stroke="#fff" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg></span><span>Selo<b>NaChipa</b></span></a>
+    <a className="brand" href="/"><Wordmark height={24} /></a>
     <nav className={open ? "open" : ""}>
       <a href="#modules" onClick={() => setOpen(false)}>Modules</a><a href="#how" onClick={() => setOpen(false)}>How it works</a><a href="#coverage" onClick={() => setOpen(false)}>Countries</a>
       <a href="#apply" onClick={() => setOpen(false)}>Apply</a>

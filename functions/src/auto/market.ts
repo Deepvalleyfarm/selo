@@ -13,12 +13,16 @@ import { onCall } from "../activity";
 import { GEMINI_API_KEY, SMS_SECRETS, db } from "../config";
 import { CLOUDINARY_URL, cloudinaryCreds, cloudinaryUpload } from "../studio/providers";
 import { layerText } from "../adgen";
+import { carFacts, trustedText } from "../describe";
+import { fit, imageMime, imagePart, keepTrue, untrue } from "../truth";
 import { notify, requireUser } from "../util";
 import {
   BODY_TYPES, CONDITIONS, CUSTOMS, DRIVETRAINS, FITNESS, FUELS, INSURANCE, MAKES, MAX_PHOTOS, PHOTO_SLOTS, REG_STATUSES, SERVICE_KINDS, SERVICE_LABEL, STEERING, TRANSMISSIONS,
   cleanSpecs, countryCfg, discountOf, fraudSignals, honestyProblems, matches, offerProblems, parseQuery, priceIntel, pricingProblems, serviceProblems, suggestCounter,
   templateAd, titleOf, type Comparable, type Filters, type SearchDoc, type Service, type Source,
+  saleSplit, type SaleTerms,
 } from "./core";
+import { legacySaleTerms, sellerFees } from "./commission";
 import { A, autoConfig, card, countryOn, currencyFor, dealerBadge, dealerPublic, facts, idOf, isListed, maskVin, mediaView, money, publicUrl, shortName, text } from "./store";
 
 const ownsUpload = (uid: string, p: string) => p.replace(/^\//, "").startsWith(`listing-uploads/${uid}/`);
@@ -38,7 +42,7 @@ export const auto_dealerGet = onCall(async (req) => {
   const x = d.data();
   const cc = String(x?.countryCode ?? u.countryCode ?? "ZM");
   return { dealer: x ? { ...x, logoUrl: publicUrl(x.logoPath), coverUrl: publicUrl(x.coverPath), badge: dealerBadge(x) } : null, countryCode: cc,
-    countryOpen: countryCfg(cfg, cc).enabled, requirements: cfg.verification,
+    countryOpen: countryCfg(cfg, cc).enabled, requirements: cfg.verification, fees: await currencyFor(cc).then((cur) => sellerFees(cc, cur, countryCfg(cfg, cc))).catch(() => null),
     sellerType: u.sellerType ?? (u.role === "SELLER" ? "GENERAL" : null), role: u.role ?? null };
 });
 
@@ -207,7 +211,8 @@ export const auto_vehicleSave = onCall(async (req) => {
     for (const s of (d.services as Partial<Service>[]).slice(0, 20)) {
       const svc: Service = { id: /^[a-z0-9_]{2,30}$/.test(String(s.id)) ? String(s.id) : `svc_${out.length + 1}_${Math.random().toString(36).slice(2, 6)}`, kind: s.kind as any,
         name: text(s.name ?? (s.kind ? SERVICE_LABEL[s.kind as keyof typeof SERVICE_LABEL] : ""), 60), description: text(s.description, 200), priceMinor: Math.round(Number(s.priceMinor)),
-        provider: text(s.provider, 60), payee: s.payee === "THIRD_PARTY" ? "THIRD_PARTY" : "DEALER", mandatory: s.mandatory === true, days: Math.round(Number(s.days ?? 0)), active: s.active !== false };
+        provider: text(s.provider, 60), payee: s.payee === "THIRD_PARTY" ? "THIRD_PARTY" : "DEALER", mandatory: s.mandatory === true && s.kind !== "delivery", // transport is always the buyer's choice
+        days: Math.round(Number(s.days ?? 0)), active: s.active !== false };
       const sp = serviceProblems(svc);
       if (sp.length) throw new HttpsError("invalid-argument", `${svc.name || "Service"}: ${sp[0]}`);
       out.push(svc);
@@ -252,13 +257,13 @@ async function cloudinaryEnhanced(id: string, originals: { path: string; slot: s
   for (const o of originals) {
     const [buf] = await bucket.file(o.path).download();
     const publicId = `selo/vehicles/${id}/${o.slot}`;
-    await cloudinaryUpload(`data:image/jpeg;base64,${buf.toString("base64")}`, { publicId, resourceType: "image", overwrite: true });
+    await cloudinaryUpload(`data:${imageMime(buf)};base64,${buf.toString("base64")}`, { publicId, resourceType: "image", overwrite: true });
     // Light and colour only (no generative fill, no object removal): exposure, colour balance, sharpness.
     enhanced.push({ slot: o.slot, publicId, url: `https://res.cloudinary.com/${creds.cloud}/image/upload/e_improve:outdoor:60/e_auto_color/e_sharpen:60/q_auto,f_jpg,w_1600/${publicId}` });
   }
   const cover = enhanced[0];
   const layout = (w: number, h: number) => cover ? `https://res.cloudinary.com/${creds.cloud}/image/upload/e_improve:outdoor:60/e_auto_color/w_${w},h_${h},c_pad,b_rgb:15151F,q_auto,f_jpg/` +
-    `l_text:Arial_${Math.round(w / 20)}_bold:${layerText(headline)},co_rgb:FFFFFF,w_${w - 80},c_fit/fl_layer_apply,g_south_west,x_40,y_${Math.round(h * 0.09)}/` +
+    `l_text:Arial_${Math.round(w / 20)}_bold:${layerText(headline)},co_rgb:FFFFFF,w_${w - 80},c_fit/fl_layer_apply,g_south_west,x_40,y_${Math.round(h * 0.09) + Math.round((w / 17) * 1.7)}/` +
     `l_text:Arial_${Math.round(w / 17)}_bold:${layerText(priceText)},co_rgb:FFFFFF,b_rgb:C8102E/fl_layer_apply,g_south_east,x_40,y_${Math.round(h * 0.09)}/` +
     (offer ? `l_text:Arial_${Math.round(w / 26)}_bold:${layerText(offer)},co_rgb:FFFFFF,b_rgb:C8102E/fl_layer_apply,g_north_east,x_30,y_30/` : "") +
     `l_text:Arial_${Math.round(w / 34)}_bold:${layerText("AI-ENHANCED")},co_rgb:FFFFFF,b_rgb:7C3AED/fl_layer_apply,g_north_west,x_30,y_30/${cover.publicId}` : null;
@@ -285,23 +290,27 @@ export const auto_generateAd = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY
   const cfg = await autoConfig();
   const disc = discountOf(v.originalMinor, v.priceMinor, countryCfg(cfg, v.countryCode).maxDiscountPct);
 
+  const facts = carFacts(v.specs, { place, priceMinor: v.priceMinor, originalMinor: disc.show ? v.originalMinor : null });
+  const wrong = (t: string) => [...new Set([...untrue(t, facts), ...honestyProblems(t, v.specs, v.priceMinor, disc.show ? v.originalMinor : null)])];
   let ai: any = null, aiNote: string | null = null;
   try {
     const bucket = getStorage().bucket();
     const bufs = await Promise.all(originals.map((o) => bucket.file(o.path).download().then(([b]) => b)));
-    const r = await (await import("../gemini")).generate({ config: { responseMimeType: "application/json", temperature: 0.4 },
-      contents: [{ role: "user", parts: [...bufs.map((b) => ({ inlineData: { mimeType: "image/jpeg", data: b.toString("base64") } })), { text: AD_PROMPT(v.specs, place, v.dealerVerified === true) }] }] });
-    ai = JSON.parse(r.text ?? "{}");
+    ai = (await (await import("../aiwriter")).writeChecked({ feature: "car_ad", parts: bufs.map(imagePart), budgetMs: 60_000, prompt: AD_PROMPT(v.specs, place, v.dealerVerified === true),
+      check: (j) => [...["headline", "description", "whatsapp", "facebook", "story"].filter((k) => !String(j?.[k] ?? "").trim()).map((k) => `"${k}" is empty.`), ...wrong([j?.headline, j?.description, j?.whatsapp, j?.facebook, j?.story].join("\n"))] })).answer;
   } catch (e) { aiNote = "The AI writer isn't available right now, so we've written a factual advert from your specifications."; logger.warn("auto ad text", String((e as Error)?.message ?? e).slice(0, 200)); }
 
-  const headline = text(ai?.headline || tpl.headline, 60);
-  const description = text(ai?.description || tpl.description, 900);
-  const social = { whatsapp: text(ai?.whatsapp, 180), facebook: text(ai?.facebook, 500), story: text(ai?.story, 90) };
+  // One wrong sentence is left out rather than losing the whole advert; too little left means the factual version.
+  const plainSocial = { whatsapp: fit(`${tpl.headline} · ${money(v.priceMinor, v.currency)} · ${v.town ?? ""}. Pay safely with Selo Escrow on SeloNaChipa.`, 180), facebook: tpl.description, story: tpl.headline };
+  const said = (t: unknown, max: number, plain: string, min = 12) => { const k = fit(keepTrue(typeof t === "string" ? t.trim() : "", facts), max, true); return k.length >= min && !wrong(k).length ? k : plain; };
+  const headline = said(ai?.headline, 60, tpl.headline);
+  const description = trustedText(ai?.description, facts, tpl.description, 900).text;
+  const social = { whatsapp: said(ai?.whatsapp, 180, plainSocial.whatsapp), facebook: said(ai?.facebook, 500, plainSocial.facebook), story: said(ai?.story, 90, plainSocial.story) };
   const textProblems = honestyProblems([headline, description, social.whatsapp, social.facebook, social.story].join("\n"), v.specs, v.priceMinor, disc.show ? v.originalMinor : null);
   // If the AI's text breaks a rule, fall back to the factual template rather than publish a claim we can't back.
-  const useTpl = textProblems.length > 0;
+  const useTpl = textProblems.length > 0 || description === tpl.description;
   const finalDesc = useTpl ? tpl.description : description;
-  const finalSocial = useTpl ? { whatsapp: `${tpl.headline} · ${money(v.priceMinor, v.currency)} · ${v.town ?? ""}. Pay safely with Selo Escrow on SeloNaChipa.`.slice(0, 180), facebook: tpl.description, story: tpl.headline } : social;
+  const finalSocial = useTpl ? plainSocial : social;
   const photoCheck = ai?.photoCheck && typeof ai.photoCheck === "object" ? { makeModelMatch: ai.photoCheck.makeModelMatch !== false, colourMatch: ai.photoCheck.colourMatch !== false, note: text(ai.photoCheck.note, 200) } : null;
   let img: Awaited<ReturnType<typeof cloudinaryEnhanced>> = { enhanced: [], creatives: null, note: null };
   try { img = await cloudinaryEnhanced(id, originals, headline, money(v.priceMinor, v.currency), disc.show ? `${disc.pct}% OFF` : null); }
@@ -549,6 +558,7 @@ export const auto_vehicle = onCall(async (req) => {
     similar: similarQ.docs.filter((x) => x.id !== id).slice(0, 6).map((x) => card(x.id, x.data(), cfg)),
     reviews: revs.docs.map((r) => ({ ...r.data(), buyerUid: undefined })),
     inspections: insp?.docs.map((x) => ({ id: x.id, ...x.data() })) ?? [],
+    fees: owner ? await sellerFees(v.countryCode, v.currency, c) : undefined,
     owner, minPriceMinor: owner ? priv.get("minPriceMinor") ?? null : undefined,
   };
 });
@@ -622,7 +632,7 @@ export function threadSummary(id: string, t: any, as: "BUYER" | "DEALER") {
   const offer = t.offer ? { ...t.offer, expired: t.offer.status === "OPEN" && t.offer.expiresAtMs < now() } : null;
   return { id, vehicleId: t.vehicleId, vehicleTitle: t.vehicleTitle, askingMinor: t.askingMinor, currency: t.currency, buyerName: t.buyerName, dealerName: t.dealerName,
     lastMessage: t.lastMessage ?? "", updatedAtMs: t.updatedAtMs, unread: as === "BUYER" ? t.unreadBuyer ?? 0 : t.unreadDealer ?? 0, offer, round: t.round ?? 0,
-    accepted: t.accepted ?? null, status: t.status, coverUrl: t.coverUrl ?? null };
+    accepted: t.accepted ? { amountMinor: t.accepted.amountMinor, lockedUntilMs: t.accepted.lockedUntilMs, atMs: t.accepted.atMs } : null, status: t.status, coverUrl: publicUrl(t.coverUrl) };
 }
 
 async function openThread(uid: string, vehicleId: string) {
@@ -651,12 +661,19 @@ export const auto_thread = onCall(async (req) => {
   const as = t.buyerUid === uid ? "BUYER" : "DEALER";
   const msgs = await s.ref.collection("messages").orderBy("atMs", "asc").limit(300).get();
   await s.ref.update(as === "BUYER" ? { unreadBuyer: 0 } : { unreadDealer: 0 }).catch(() => undefined);
-  let suggestion: number | null = null;
+  // The dealer sees what they'd receive before accepting: at today's rate, or at the rate saved with an accepted offer.
+  let suggestion: number | null = null, payout: Record<string, unknown> | null = null;
+  if (as === "DEALER") {
+    const cc = String((await A.vehicle(t.vehicleId).get()).get("countryCode") ?? "ZM");
+    const terms: SaleTerms = t.accepted ? t.accepted.fees ?? await legacySaleTerms(cc) : countryCfg(await autoConfig(), cc);
+    const price = Number(t.accepted?.amountMinor ?? (t.offer?.status === "OPEN" ? t.offer.amountMinor : t.askingMinor)), s = saleSplit(price, terms);
+    payout = { priceMinor: price, commissionPct: terms.commissionPct, feesMinor: s.platformMinor, netMinor: s.netMinor, text: `On ${money(price, t.currency)} you receive ${money(s.netMinor, t.currency)} after SeloNaChipa's ${terms.commissionPct}%${terms.platformFeeMinor > 0 ? ` and ${money(terms.platformFeeMinor, t.currency)} fee` : ""}.` };
+  }
   if (as === "DEALER" && t.offer?.status === "OPEN" && t.offer.by === "BUYER") {
     const min = (await A.vehiclePrivate(t.vehicleId).get()).get("minPriceMinor") ?? null;
     suggestion = suggestCounter(t.askingMinor, t.offer.amountMinor, min, t.currency === "ZMW" ? 100_000 : 100);
   }
-  return { thread: { ...threadSummary(s.id, t, as), offers: t.offers ?? [] }, as, messages: msgs.docs.map((m) => ({ id: m.id, ...m.data() })),
+  return { thread: { ...threadSummary(s.id, t, as), offers: t.offers ?? [] }, as, messages: msgs.docs.map((m) => ({ id: m.id, ...m.data() })), payout,
     suggestion: suggestion ? { amountMinor: suggestion, text: money(suggestion, t.currency), note: "Suggestion only. You decide what to offer." } : null };
 });
 
@@ -694,7 +711,7 @@ export const auto_offer = onCall(async (req) => {
   let id = req.data?.threadId ? String(req.data.threadId) : null;
   if (!id) id = (await openThread(uid, idOf(req.data?.vehicleId, "vehicle"))).id;
   const ref = A.thread(id);
-  const cfg = await autoConfig();
+  const cfg = await autoConfig(true);
   const res = await db.runTransaction(async (tx) => {
     const t = (await tx.get(ref)).data();
     if (!t || (t.buyerUid !== uid && t.dealerUid !== uid)) throw new HttpsError("not-found", "Conversation not found.");
@@ -725,7 +742,7 @@ export const auto_offer = onCall(async (req) => {
       if (!open || cur.by === as) throw new HttpsError("failed-precondition", open ? "You can't accept your own offer." : "This offer has expired.");
       const lockedUntilMs = now() + c.quoteLockHours * 3_600_000;
       upd.offer = { ...cur, status: "ACCEPTED", acceptedAtMs: now(), acceptedBy: as };
-      upd.accepted = { amountMinor: cur.amountMinor, lockedUntilMs, atMs: now() };
+      upd.accepted = { amountMinor: cur.amountMinor, lockedUntilMs, atMs: now(), fees: { commissionPct: c.commissionPct, platformFeeMinor: c.platformFeeMinor } };
       upd.status = "ACCEPTED";
       notifyText = `Offer accepted: ${money(cur.amountMinor, v.currency)} for ${t.vehicleTitle}. Price locked for ${c.quoteLockHours} h.`;
     } else if (action === "reject" || action === "withdraw") {
@@ -739,7 +756,7 @@ export const auto_offer = onCall(async (req) => {
     upd[as === "BUYER" ? "unreadDealer" : "unreadBuyer"] = FieldValue.increment(1);
     tx.update(ref, upd);
     tx.set(ref.collection("messages").doc(), { by: as, uid, kind: "OFFER", action, amountMinor: upd.offer?.amountMinor ?? null, text: note || notifyText, atMs: now() });
-    return { to: as === "BUYER" ? t.dealerUid : t.buyerUid, notifyText, accepted: upd.accepted ?? null };
+    return { to: as === "BUYER" ? t.dealerUid : t.buyerUid, notifyText, accepted: upd.accepted ? { amountMinor: upd.accepted.amountMinor, lockedUntilMs: upd.accepted.lockedUntilMs, atMs: upd.accepted.atMs } : null };
   });
   await notify(res.to, "Car negotiation", res.notifyText, "AUTO_OFFER", `selo://cars/thread/${id}`).catch(() => undefined);
   return { threadId: id, accepted: res.accepted };

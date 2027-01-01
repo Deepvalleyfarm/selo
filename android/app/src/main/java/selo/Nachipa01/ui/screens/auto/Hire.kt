@@ -305,6 +305,7 @@ private fun QuoteForm(b: Map<String, Any?>, act: Act, done: () -> Unit) = SeloCa
     if (b["chauffeur"] == true) F("chauffeur", "Driver charge (${cur ?: "ZMW"})")
     if (b["delivery"] != null) F("delivery", "Delivery & collection")
     F("outOfTown", "Out-of-town charge (optional)"); F("driver", "Additional driver (optional)"); F("discount", "Discount (optional)")
+    b["feeNote"]?.let { Sub(it.s()) }
     F("tax", "Tax % (optional)"); F("deposit", "Refundable deposit (blank = vehicle default)")
     F("km", "Mileage per day (km)", KeyboardType.Number); F("excess", "Extra per km (optional)"); F("late", "Late return per hour (optional)")
     SeloField("Note to the customer", f["note"] ?: "", { f["note"] = it }, singleLine = false)
@@ -397,6 +398,7 @@ fun HireFleetScreen(onBack: () -> Unit, go: (String) -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { OutlineButton("Dashboard", Modifier.weight(1f)) { go("hireDashboard") }; PrimaryButton("Add a vehicle", Modifier.weight(1f)) { go("hireVehicleEdit/new") } }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SeloChip("Walk-in hire", false) { go("hireWalkIn") }; SeloChip("Assistant", false) { go("hireAssistant") }; SeloChip("Team", false) { go("hireTeam") }; SeloChip("Profitability", false) { go("hireProfit") }; SeloChip("Owner agreements", false) { go("hireAgreements") } }
+        d?.get("feeNote")?.let { NoteBox(it.s(), Tone.INFO) }
         if (d == null) Loading(err, retry)
         else if (d["vehicles"].l().isEmpty()) NoteBox("No vehicles yet. Add one, submit it for review, then choose a listing subscription.")
         else d["vehicles"].l().forEach { v ->
@@ -495,7 +497,18 @@ fun HireVehicleEditScreen(idArg: String, onBack: () -> Unit, done: () -> Unit) {
             F("rate_HOUR", "Per hour (optional)", KeyboardType.Decimal); F("rate_DAY", "Per day", KeyboardType.Decimal); F("rate_WEEK", "Per week (optional)", KeyboardType.Decimal); F("rate_MONTH", "Per month (optional)", KeyboardType.Decimal)
             F("deposit", "Refundable deposit", KeyboardType.Decimal); F("km", "Mileage included per day (km, optional)", KeyboardType.Number); F("age", "Minimum driver age (optional)", KeyboardType.Number)
             CheckRow(selfDrive, { selfDrive = it }, "Self-drive"); CheckRow(chauffeur, { chauffeur = it }, "With a driver (chauffeur)"); CheckRow(delivery, { delivery = it }, "I can deliver and collect")
-            F("desc", "Description (optional)")
+            SeloField("Description (optional)", f["desc"] ?: "", { f["desc"] = it.take(1000) }, singleLine = false)
+            OutlineButton(if (act.busy) "Working…" else "Write it for me (AI draft)") {
+                if (f["make"].isNullOrBlank() || f["model"].isNullOrBlank()) app.fail("Enter the make and model first.")
+                else act.run("hire_aiDescribe", mapOf("make" to f["make"], "model" to f["model"], "year" to f["year"]?.toIntOrNull(), "colour" to f["colour"], "seats" to f["seats"]?.toIntOrNull(), "fuel" to fuel, "transmission" to trans,
+                    "category" to cats?.get("categories").l().firstOrNull { it["id"] == cat }?.get("name")?.s(), "town" to f["town"], "selfDrive" to selfDrive, "chauffeur" to chauffeur, "delivery" to delivery,
+                    "mileageKmPerDay" to f["km"]?.toIntOrNull(), "minDriverAge" to f["age"]?.toIntOrNull(), "rangeKm" to f["range"]?.toIntOrNull(), "connector" to f["connector"], "notes" to f["desc"])) { r ->
+                    val d = r["description"].s()
+                    if (d.isBlank()) app.fail("The assistant couldn't write a description. Please write one yourself.")
+                    else { f["desc"] = d; app.info(r["note"]?.s()?.takeIf { it.isNotBlank() } ?: "Draft written. Check it and edit anything that isn't right.") }
+                }
+            }
+            Sub("Written only from the details above. Anything you've typed in the description is used too.")
         }
         SeloCard {
             H("Photos (at least 3)"); Sub("Front, side and inside. ${photos.size + newPhotos.size} added.")
@@ -511,6 +524,7 @@ fun HireVehicleEditScreen(idArg: String, onBack: () -> Unit, done: () -> Unit) {
                 DocTile((VEH_DOCS[k] ?: k) + (if (uploading == k) " · uploading…" else if (k in listOf("ownership", "insurance", "authority") && !got) " · required" else ""), got, Modifier.fillMaxWidth()) { docKey = k; pickDoc() }
             }
         }
+        mine?.get("feeNote")?.let { NoteBox(it.s(), Tone.INFO) }
         PrimaryButton("Save vehicle", loading = act.busy || uploading != null, enabled = cat.isNotBlank() && (f["rate_DAY"] ?: f["rate_HOUR"] ?: "").isNotBlank(), whyDisabled = "Choose a category and set a rate.") {
             scope.launch {
                 val uploaded = runCatching { if (newPhotos.isEmpty()) emptyList() else app.backend.uploadMedia(newPhotos.toList()) {} }.getOrElse { app.fail(it.message); return@launch }

@@ -4,6 +4,7 @@
  * fees). Receipts are idempotent per payment reference, readable by the payer and the party they're issued on behalf
  * of, and verifiable on a public page (/r/{token}) that the app shares on WhatsApp or by email.
  */
+import { wordmarkSvg } from "../brand";
 import { createHash, randomBytes } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { onRequest } from "firebase-functions/v2/https";
@@ -62,9 +63,8 @@ export function receiptHtml(r: Record<string, any>): string {
 <title>Receipt ${esc(r.number)} · SeloNaChipa</title><meta name="robots" content="noindex">
 <style>body{font-family:system-ui,sans-serif;background:#f4f4f6;margin:0;padding:16px;color:#111827}.c{max-width:460px;margin:auto;background:#fff;border-radius:16px;padding:22px;box-shadow:0 2px 12px #0001}
 h1{font-size:18px;margin:0}.m{color:#6b7280;font-size:13px}.r{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #eee;font-size:14px}
-.t{font-weight:800;font-size:17px;border:0}.b{display:inline-block;background:#DCFCE7;color:#166534;border-radius:99px;padding:3px 10px;font-weight:700;font-size:12px}
-.brand{color:#C8102E;font-weight:900}</style></head><body><div class="c">
-<div style="display:flex;justify-content:space-between;align-items:center"><span class="brand">SeloNaChipa</span><span class="b">PAID</span></div>
+.t{font-weight:800;font-size:17px;border:0}.b{display:inline-block;background:#DCFCE7;color:#166534;border-radius:99px;padding:3px 10px;font-weight:700;font-size:12px}</style></head><body><div class="c">
+<div style="display:flex;justify-content:space-between;align-items:center">${wordmarkSvg("red")}<span class="b">PAID</span></div>
 <h1 style="margin-top:12px">Receipt ${esc(r.number)}</h1><p class="m">${esc(r.issuerNote)}</p>
 <div class="r"><span>Received from</span><b>${esc(r.payerName)}</b></div>
 <div class="r"><span>Date</span><span>${esc(paid)}</span></div>
@@ -72,16 +72,20 @@ h1{font-size:18px;margin:0}.m{color:#6b7280;font-size:13px}.r{display:flex;justi
 <div class="r"><span>Reference</span><span>${esc(r.refId)}</span></div>
 ${(r.lines ?? []).map((l: any) => `<div class="r"><span>${esc(l.label)}${l.onBehalfOf ? `<br><small class="m">on behalf of ${esc(l.onBehalfOf)}</small>` : ""}</span><span>${money(l.amountNgwee, r.currency)}</span></div>`).join("")}
 <div class="r t"><span>Total paid</span><span>${money(r.totalNgwee, r.currency)}</span></div>
-<p class="m">Payment ref ${esc(r.paymentReference)} · Funds are held in Selo Escrow and released only on delivery.</p>
+<p class="m">Payment ref ${esc(r.paymentReference)} · Funds are held in Selo Escrow and released only as shown in your order.</p>
 <p class="m">Questions? WhatsApp +260 978 070 734.</p></div></body></html>`;
 }
 
+/** The receipt page for a share token, or null when there is no such receipt. */
+export async function receiptPage(token: string): Promise<string | null> {
+  const r = token ? (await db.collection("receipts").where("token", "==", token).limit(1).get()).docs[0]?.data() : null;
+  return r ? receiptHtml(r) : null;
+}
+/** Direct function address. On selonachipa.com, /r/{token} is shared with trip links and served by trip_view. */
 export const receipt_view = onRequest(async (req, res) => {
-  const token = String(req.path.split("/").pop() ?? "").slice(0, 40);
-  const q = token ? await db.collection("receipts").where("token", "==", token).limit(1).get() : null;
-  const r = q?.docs[0]?.data();
-  if (!r) { res.status(404).send("Receipt not found."); return; }
-  res.set("Cache-Control", "private, max-age=300").send(receiptHtml(r));
+  const html = await receiptPage(String(req.path.split("/").pop() ?? "").slice(0, 40));
+  if (!html) { res.status(404).send("Receipt not found."); return; }
+  res.set("Cache-Control", "private, max-age=300").send(html);
 });
 
 /** The payer's (or the on-behalf party's) receipts. */

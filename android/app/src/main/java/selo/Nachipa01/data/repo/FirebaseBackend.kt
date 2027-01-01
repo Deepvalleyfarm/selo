@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -43,24 +45,36 @@ private val AUTO_ROUTED = Regex("^(hire|svc|ev)_.*")
 class FirebaseBackend(app: FirebaseApp) : Backend {
     override val isDemo = false
 
-    private val auth = FirebaseAuth.getInstance(app)
-    private val db = FirebaseFirestore.getInstance(app, BuildConfig.FIRESTORE_DB_ID).apply {
+    // Each service is created when first used (at app start: on a background thread), so none of them holds up the first screen.
+    // App Check is installed in SeloApp before any of these exist.
+    private val auth by lazy { FirebaseAuth.getInstance(app) }
+    private val db by lazy { FirebaseFirestore.getInstance(app, BuildConfig.FIRESTORE_DB_ID).apply {
         firestoreSettings = firestoreSettings { setLocalCacheSettings(PersistentCacheSettings.newBuilder().build()) }
-    }
-    private val functions = FirebaseFunctions.getInstance(app, BuildConfig.FUNCTIONS_REGION).also { selo.Nachipa01.data.log.ActivityLog.init(it) }
+    } }
+    private val functions by lazy { FirebaseFunctions.getInstance(app, BuildConfig.FUNCTIONS_REGION) }
+    init { selo.Nachipa01.data.log.ActivityLog.init { functions } }
     /** Automotive (car hire, services, EV) runs in its own region: see functions/src/autoApi.ts. */
-    private val autoFunctions = FirebaseFunctions.getInstance(app, "europe-west1")
-    private val storage = FirebaseStorage.getInstance(app)
-    private val rtdb = FirebaseDatabase.getInstance(app, BuildConfig.RTDB_URL)
+    private val autoFunctions by lazy { FirebaseFunctions.getInstance(app, "europe-west1") }
+    private val storage by lazy { FirebaseStorage.getInstance(app).apply {
+        // Without a signal the defaults keep a photo "uploading" for 10 minutes per try. Give up sooner and say why.
+        maxUploadRetryTimeMillis = 60_000; maxOperationRetryTimeMillis = 30_000
+    } }
+    private val rtdb by lazy { FirebaseDatabase.getInstance(app, BuildConfig.RTDB_URL) }
+    private val screens = ScreenCache(app.applicationContext)
+    private val savedSession = SavedSession(app.applicationContext)
+
+    /** Every direct write goes through this: see [saved]. */
+    private suspend fun <T> com.google.android.gms.tasks.Task<T>.kept() = saved { selo.Nachipa01.data.log.ActivityLog.error("save_refused", it.message) }
 
     private var session: SessionUser? = null
     override fun currentUser() = session
 
     /** AI and media calls run longer than the 70 s default: wait as long as the server allows them. */
-    private val SLOW_CALLS = mapOf("motion_create" to 60L, "ad_generate" to 150L, "listing_runAiPipeline" to 75L, "studio_start" to 120L, "listing_publish" to 90L, "account_deletion" to 300L)
+    private val SLOW_CALLS = mapOf("motion_create" to 60L, "ad_generate" to 150L, "listing_runAiPipeline" to 75L, "studio_start" to 120L, "listing_publish" to 90L,
+        "auto_generateAd" to 180L, "fashion_enhance" to 120L, "motion_applyLocal" to 120L, "auto_vehiclePromo" to 120L, "re_listingPromo" to 120L, "account_deletion" to 300L)
 
     private suspend fun call(name: String, data: Map<String, Any?>): Map<*, *> = try {
-        val c = (if (name == "auto_api" || name == "ads_api" || name == "account_deletion") autoFunctions.getHttpsCallable(name).apply { setTimeout(120, java.util.concurrent.TimeUnit.SECONDS) }
+        val c = (if (name == "auto_api" || name == "ads_api" || name == "order_api" || name == "account_deletion") autoFunctions.getHttpsCallable(name).apply { setTimeout(120, java.util.concurrent.TimeUnit.SECONDS) }
             else functions.getHttpsCallable(name)).apply { SLOW_CALLS[name]?.let { setTimeout(it, java.util.concurrent.TimeUnit.SECONDS) } }
         c.call(data).await().getData() as? Map<*, *> ?: emptyMap<String, Any>()
     } catch (e: FirebaseFunctionsException) {
@@ -68,7 +82,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         throw BackendException(when {
             // A timeout is not a lost connection: say so, so people don't keep checking their data.
             e.code == FirebaseFunctionsException.Code.DEADLINE_EXCEEDED -> "This is taking longer than usual. Please try again in a moment."
-            e.code == FirebaseFunctionsException.Code.UNAVAILABLE || e.cause is java.io.IOException -> NETWORK_ERROR
+            e.cause is java.io.IOException -> NETWORK_ERROR
+            // The server answered "busy, try again" in its own words: that isn't a lost connection either.
+            e.code == FirebaseFunctionsException.Code.UNAVAILABLE -> e.message?.takeIf { it.contains(' ') } ?: NETWORK_ERROR
             else -> e.message ?: "Something went wrong. Please try again."
         })
     } catch (e: java.io.IOException) { throw BackendException(NETWORK_ERROR) }
@@ -89,10 +105,11 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     ).also { selo.Nachipa01.domain.Fees.currency = it.currency }
 
     private val bg = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    init { bg.launch { runCatching { auth } } }   // the first screen depends on it: started before anything else
 
     /** Opens the session; push registration runs in the background so it never delays the first screen. */
     private suspend fun loadSession(uid: String): SessionUser =
-        db.collection("users").document(uid).get().await().toSession().also { session = it; bg.launch { registerPushToken() }
+        db.collection("users").document(uid).get().await().toSession().also { session = it; savedSession.save(it); bg.launch { registerPushToken() }
             if (it.countryCode == "ZM") selo.Nachipa01.domain.Cities.useCountry(null, null) else bg.launch { loadCountryOptions() } }
 
     /** Outside Zambia: the country's service cities (Zones & cities) and what's switched on there. */
@@ -125,14 +142,27 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
      * App start: use the profile saved on the phone straight away (no network wait), then refresh it from the server
      * in the background. Falls back to the server read the first time.
      */
-    override suspend fun restoreSession(): SessionUser? = auth.currentUser?.uid?.let { uid ->
+    override fun lastSignedOut() = savedSession.signedOut
+    /** Settings and adverts wait (at most 2 s) until the first screen has its answer, so opening the database never competes with it. */
+    private val firstAnswer = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private suspend fun afterFirstAnswer() { kotlinx.coroutines.withTimeoutOrNull(2_000) { firstAnswer.await() } }
+    override suspend fun restoreSession(): SessionUser? = try { readSession() } finally { firstAnswer.complete(Unit) }
+    private suspend fun readSession(): SessionUser? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (auth.currentUser == null) { savedSession.clear(); screens.clear() }   // signed out some other way (e.g. account deleted): keep nothing
+        auth.currentUser?.uid?.let { uid ->
+        // Firebase still decides who is signed in; the saved copy only spares opening the Firestore cache before the first screen.
+        savedSession.load(uid)?.let { s ->
+            session = s; selo.Nachipa01.domain.Fees.currency = s.currency
+            bg.launch { runCatching { loadSession(uid) } }
+            return@withContext s
+        }
         val cached = runCatching { db.collection("users").document(uid).get(com.google.firebase.firestore.Source.CACHE).await() }.getOrNull()
         if (cached?.exists() == true) cached.toSession().also { session = it; bg.launch { runCatching { loadSession(uid) } } }
         else runCatching { loadSession(uid) }.getOrNull()
-    }
+    } }
 
     override fun config(): Flow<PlatformConfig> =
-        db.collection("platformConfig").document("default").live()
+        kotlinx.coroutines.flow.flow { afterFirstAnswer(); emitAll(db.collection("platformConfig").document("default").live()) }.flowOn(kotlinx.coroutines.Dispatchers.IO)
             .map { PlatformConfig.fromMap(it.data ?: emptyMap()) }
             .catch { emit(PlatformConfig()) }
 
@@ -149,8 +179,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     }
 
     override fun adverts(): Flow<List<Advert>> =
-        db.collection("contentBlocks").whereEqualTo("type", "advert").whereEqualTo("active", true)
-            .orderBy("slot").limit(10).live()
+        kotlinx.coroutines.flow.flow { afterFirstAnswer(); emitAll(db.collection("contentBlocks").whereEqualTo("type", "advert").whereEqualTo("active", true)
+            .orderBy("slot").limit(10).live()) }.flowOn(kotlinx.coroutines.Dispatchers.IO)
             .map { qs ->
                 qs.documents.map { d ->
                     val link = d.get("link") as? Map<*, *>
@@ -256,7 +286,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             onProgress("Uploading your pictures")
             val urls = pics.mapValues { (key, uri) -> val ref = storage.reference.child("profiles/$uid/$key-${UUID.randomUUID()}.jpg"); ref.putPhoto(uri); ref.downloadUrl.await().toString() }
             val upd = buildMap<String, Any> { (urls["logo"] ?: urls["profilePhoto"])?.let { put("photoUrl", it) }; urls["shopBanner"]?.let { put("coverUrl", it) } }
-            if (upd.isNotEmpty()) runCatching { db.collection("users").document(uid).update(upd).await() }
+            if (upd.isNotEmpty()) runCatching { db.collection("users").document(uid).update(upd).kept() }
         }
         val kyc = docs.filterKeys { it !in public }
         if (kyc.isNotEmpty()) {
@@ -323,10 +353,11 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         selo.Nachipa01.push.RiderOnlineService.stop(appContext) // the background online service ends with the session
         selo.Nachipa01.push.JobAlert.dismiss(appContext)
         // Stop this phone receiving the previous user's pushes (delivery codes, orders, payouts).
-        runCatching {
+        runCatching { kotlinx.coroutines.withTimeoutOrNull(10_000) { // logging out must also work without a signal
             val token = com.google.firebase.messaging.FirebaseMessaging.getInstance().token.await()
             functions.getHttpsCallable("user_unregisterFcmToken").call(mapOf("token" to token)).await()
-        }
+        } }
+        savedSession.clear(); screens.clear()
         auth.signOut(); session = null; selo.Nachipa01.domain.Fees.currency = "ZMW"; selo.Nachipa01.domain.Cities.useCountry(null, null)
     }
 
@@ -374,6 +405,15 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         fulfilment = getString("fulfilment") ?: "delivery", kitchenStatus = getString("kitchen.status"), branchName = getString("branchName"),
         packedAt = getTimestamp("packedAt")?.toDate()?.time, sellerConfirmedAt = getTimestamp("sellerConfirmedAt")?.toDate()?.time,
         createdAtMs = getTimestamp("createdAt")?.toDate()?.time,
+        payPlan = (get("payPlan") as? Map<String, Any?>)?.let { p ->
+            fun n(k: String) = (p[k] as? Number)?.toLong()
+            val pending = p["pending"] as? Map<*, *>
+            selo.Nachipa01.data.model.PayPlan(n("totalMinor") ?: 0, n("receivedMinor") ?: 0, n("nextMinor") ?: 0, n("limitMinor"), n("minMinor") ?: 10_000, p["status"] as? String ?: "OPEN",
+                (pending?.get("amountMinor") as? Number)?.toLong(), (pending?.get("atMs") as? Number)?.toLong() ?: 0, n("deadlineMs") ?: 0,
+                (p["history"] as? List<Map<*, *>>).orEmpty().map { ((it["amountMinor"] as? Number)?.toLong() ?: 0) to ((it["atMs"] as? Number)?.toLong() ?: 0) })
+        },
+        handoverKind = getString("handover.kind"), handoverStarted = get("handover.startedAtMs") != null, handoverCodeState = getString("handover.code.state"),
+        paidByBuyerCode = getString("releaseRule") == "BUYER_CODE",
     )
 
     override fun listings(category: String?): Flow<List<Listing>> {
@@ -404,7 +444,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         "dropoffGeo" to req.dropoffPlace?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "addressId" to req.dropoffPlace?.addressId, "dropoffLandmark" to req.dropoffPlace?.landmark,
         "pickupSms" to req.pickupSms, "smsCouponCode" to req.smsCouponCode, "shareId" to req.shareId, "useGrowthCredits" to req.useGrowthCredits,
         "vehicleCategory" to req.vehicleCategory, "expectedDeliveryNgwee" to req.expectedDeliveryNgwee, "promoCode" to req.promoCode,
+        "partPay" to true, // this app can pay in parts; without it the server refuses orders above the limit
     ))["orderId"] as String
+    override suspend fun orderAction(action: String, orderId: String, data: Map<String, Any?>): Map<*, *> = call("order_api", data + mapOf("action" to action, "orderId" to orderId))
 
     /** Growth Network callables (growth_*): the screens read the maps directly; the server does every calculation. */
     override suspend fun growth(name: String, data: Map<String, Any?>): Map<*, *> = call(name, data)
@@ -452,8 +494,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     } ?: emptyFlow()
 
     override fun sellerOrders(): Flow<List<Order>> = uid()?.let { u ->
-        db.collection("orders").whereEqualTo("sellerUid", u).whereIn("state", listOf("ESCROW_LOCKED", "BROADCASTING", "RIDER_ASSIGNED"))
-            .live().map { s -> s.documents.map { it.toOrder() } }.catch { emit(emptyList()) }
+        db.collection("orders").whereEqualTo("sellerUid", u).whereIn("state", listOf("INITIATED", "ESCROW_LOCKED", "BROADCASTING", "RIDER_ASSIGNED"))
+            // Unpaid orders stay hidden; part-paid ones are shown as "not yet released".
+            .live().map { s -> s.documents.map { it.toOrder() }.filter { it.state != OrderState.INITIATED || it.partPaid } }.catch { emit(emptyList()) }
     } ?: flowOf(emptyList())
 
     override suspend fun confirmPack(orderId: String): ConfirmPackResult {
@@ -595,8 +638,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val ref = rtdb.getReference("presence/$u")
         // Online stays on until the rider taps Go offline: closing the app or losing signal doesn't change it.
         ref.onDisconnect().cancel()
-        ref.updateChildren(mapOf("isOnline" to online, "lastSeen" to ServerValue.TIMESTAMP)).await()
+        // The server decides first (it needs a zone and a connection): a switch that failed must not take effect later.
         call("rider_setPresence", mapOf("online" to online))
+        ref.updateChildren(mapOf("isOnline" to online, "lastSeen" to ServerValue.TIMESTAMP)).kept()
     }
 
     override suspend fun acceptJob(orderId: String) {
@@ -661,7 +705,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val u = uid() ?: return
         val batch = db.batch()
         events.forEach { batch.set(db.collection("behaviourEvents").document(Keys.eventKey(u)), it.toMap(u, variant)) }
-        batch.commit().await()
+        batch.commit().kept()
     }
 
     override suspend fun feed(sessionId: String?, count: Int): FeedPage = orOffline({ liveFeed(sessionId, count) }) {
@@ -678,8 +722,20 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     }
 
     @Suppress("UNCHECKED_CAST")
-    override suspend fun homeRails(): List<Rail> = orOffline({ (call("home_rails", emptyMap())["rails"] as? List<Map<*, *>>)
-        ?.map { Rail(it["id"] as String, it["title"] as String, it.listings("items")) } ?: emptyList() }) {
+    private fun rails(r: Map<*, *>) = (r["rails"] as? List<Map<*, *>>)?.map { Rail(it["id"] as String, it["title"] as String, it.listings("items")) } ?: emptyList()
+    /** A main-screen call whose answer is kept for the next start (ScreenCache). */
+    private suspend fun remembered(name: String): Map<*, *> = call(name, emptyMap()).also { r -> uid()?.let { u -> bg.launch { screens.save(u, name, r) } } }
+    private suspend fun <T> lastAnswer(name: String, read: (Map<*, *>) -> T): T? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        uid()?.let { screens.load(it, name) }?.let { runCatching { read(it) }.getOrNull() } }
+    override suspend fun savedHomeRails(): List<Rail>? = lastAnswer("home_rails", ::rails)
+    override suspend fun savedStories(): List<Story>? = lastAnswer("stories_list", ::storiesOf)
+    override suspend fun savedSellerDashboard(): SellerDashboard? = lastAnswer("seller_dashboard", ::dashboardOf)
+    override suspend fun savedFeed(count: Int): List<Listing> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        OfflineCatalog.ready(); cachedListings(OfflineCatalog.all().filter { (it["status"] ?: "live") == "live" && it["sellerUid"] != uid() }.take(count)) }
+    override suspend fun savedListing(id: String): Listing? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        OfflineCatalog.ready(); OfflineCatalog.get(id)?.let { r -> runCatching { r.toListing() }.getOrNull() } }
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun homeRails(): List<Rail> = orOffline({ rails(remembered("home_rails")) }) {
         listOf(Rail("offline", "Saved on your phone", cachedListings(OfflineCatalog.all().take(20)))) }
 
     @Suppress("UNCHECKED_CAST")
@@ -718,14 +774,14 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun createWishlist(name: String) {
         val u = uid() ?: return
         db.collection("wishlists").document(u).collection("lists").document(name.lowercase().replace(Regex("[^a-z0-9]+"), "-").take(40))
-            .set(mapOf("name" to name.take(40), "itemIds" to emptyList<String>()), SetOptions.merge()).await()
+            .set(mapOf("name" to name.take(40), "itemIds" to emptyList<String>()), SetOptions.merge()).kept()
     }
 
     override suspend fun saveToWishlist(listingId: String, wishlistName: String) {
         val u = uid() ?: return
         val id = wishlistName.lowercase().replace(Regex("[^a-z0-9]+"), "-").take(40)
         db.collection("wishlists").document(u).collection("lists").document(id)
-            .set(mapOf("name" to wishlistName.take(40), "itemIds" to FieldValue.arrayUnion(listingId)), SetOptions.merge()).await()
+            .set(mapOf("name" to wishlistName.take(40), "itemIds" to FieldValue.arrayUnion(listingId)), SetOptions.merge()).kept()
     }
 
     override fun following(): Flow<Set<String>> = uid()?.let { u ->
@@ -735,19 +791,20 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun setFollow(sellerUid: String, follow: Boolean) {
         val u = uid() ?: return
         val ref = db.collection("follows").document("${u}_$sellerUid")
-        if (follow) ref.set(mapOf("followerUid" to u, "sellerUid" to sellerUid, "at" to FieldValue.serverTimestamp())).await() else ref.delete().await()
+        if (follow) ref.set(mapOf("followerUid" to u, "sellerUid" to sellerUid, "at" to FieldValue.serverTimestamp())).kept() else ref.delete().kept()
     }
 
     override suspend fun shareToUser(listingId: String, phone: String) { call("share_toUser", mapOf("listingId" to listingId, "phone" to phone)) }
 
     override suspend fun setLeadConsent(consent: Boolean, ageBand: String?) {
         val u = uid() ?: return
-        db.collection("users").document(u).update(mapOf("leadConsent" to consent, "leadConsentAt" to FieldValue.serverTimestamp(), "ageBand" to ageBand)).await()
+        db.collection("users").document(u).update(mapOf("leadConsent" to consent, "leadConsentAt" to FieldValue.serverTimestamp(), "ageBand" to ageBand)).kept()
     }
 
     @Suppress("UNCHECKED_CAST")
-    override suspend fun sellerDashboard(): SellerDashboard {
-        val r = call("seller_dashboard", emptyMap())
+    override suspend fun sellerDashboard(): SellerDashboard = dashboardOf(remembered("seller_dashboard"))
+    @Suppress("UNCHECKED_CAST")
+    private fun dashboardOf(r: Map<*, *>): SellerDashboard {
         fun card(m: Map<*, *>?) = m?.let { SellerListingCard(it["id"] as String, it["title"] as? String ?: "", it["status"] as? String ?: "", it["thumbUrl"] as? String,
             it["mediaType"] as? String ?: "photo", (it["priceNgwee"] as? Number)?.toLong() ?: 0, (it["views"] as? Number)?.toInt() ?: 0,
             (it["likes"] as? Number)?.toInt() ?: 0, (it["shares"] as? Number)?.toInt() ?: 0, (it["enquiries"] as? Number)?.toInt() ?: 0,
@@ -815,7 +872,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun saveSellerSettings(settings: Map<String, Any?>) {
         val u = uid() ?: return
         db.collection("users").document(u).update(settings.filterKeys { it in setOf("storeName", "photoUrl", "coverUrl", "province", "district", "area",
-            "businessTags", "paymentPrefs", "notificationPrefs", "landmark") }).await()
+            "businessTags", "paymentPrefs", "notificationPrefs", "landmark") }).kept()
     }
 
     override suspend fun publishListingV2(req: PublishRequest): String = call("listing_publish", mapOf(
@@ -869,7 +926,9 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     } ?: flowOf(emptyList())
 
     @Suppress("UNCHECKED_CAST")
-    override suspend fun stories(): List<Story> = (call("stories_list", emptyMap())["stories"] as? List<Map<*, *>>)?.map {
+    override suspend fun stories(): List<Story> = storiesOf(remembered("stories_list"))
+    @Suppress("UNCHECKED_CAST")
+    private fun storiesOf(r: Map<*, *>): List<Story> = (r["stories"] as? List<Map<*, *>>)?.map {
         Story(it["promoId"] as String, (it["listing"] as Map<*, *>).toListing(), it["sellerName"] as? String ?: "", it["followed"] == true)
     } ?: emptyList()
 
@@ -924,7 +983,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     override suspend fun addZone(zoneId: String) {
         val u = uid() ?: return
-        db.collection("riderZones").document(u).set(mapOf("activeZoneIds" to FieldValue.arrayUnion(zoneId), "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge()).await()
+        db.collection("riderZones").document(u).set(mapOf("activeZoneIds" to FieldValue.arrayUnion(zoneId), "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge()).kept()
     }
 
     override fun workingHours(): Flow<List<WorkingDay>> = uid()?.let { u ->
@@ -938,7 +997,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     override suspend fun setWorkingHours(days: List<WorkingDay>) {
         val u = uid() ?: return
         db.collection("riderZones").document(u).set(mapOf("workingHours" to days.map { mapOf("day" to it.day, "on" to it.on, "start" to it.start, "end" to it.end) },
-            "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge()).await()
+            "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge()).kept()
     }
 
     override suspend fun fileClaim(category: ClaimCategory, amountNgwee: Long, description: String, photo: Uri?): String {
@@ -973,7 +1032,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
 
     override suspend fun sendChat(threadId: String, text: String) {
         val u = uid() ?: return
-        db.collection("chats").document(threadId).collection("messages").add(mapOf("senderUid" to u, "text" to text.take(1000), "at" to FieldValue.serverTimestamp())).await()
+        db.collection("chats").document(threadId).collection("messages").add(mapOf("senderUid" to u, "text" to text.take(1000), "at" to FieldValue.serverTimestamp())).kept()
     }
 
     override fun notifications(): Flow<List<AppNotification>> = uid()?.let { u ->
@@ -990,7 +1049,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         ids.chunked(400).forEach { part ->
             val b = db.batch()
             part.forEach { b.update(db.collection("notifications").document(u).collection("items").document(it), "readAt", FieldValue.serverTimestamp()) }
-            runCatching { b.commit().await() }
+            runCatching { b.commit().kept() }
         }
     }
 
@@ -1114,6 +1173,8 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val mine = runCatching { u.getIdToken(false).await().claims["sid"] as? String }.getOrNull()
         if (mine == null) { awaitClose { }; return@callbackFlow } // signed in before this check existed: nothing to compare
         val reg = db.collection("users").document(u.uid).addSnapshotListener { s, _ ->
+            // Keeps the saved copy as fresh as the profile itself (e.g. a seller approved while the app is open).
+            if (s?.exists() == true) savedSession.save(s.toSession())
             val current = (s?.get("phoneSession") as? Map<*, *>)?.get("sid") as? String
             if (current != null && current != mine) trySend(true)
         }
@@ -1136,7 +1197,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val ref = storage.reference.child("profiles/$u/photo-${UUID.randomUUID()}.jpg")
         ref.putPhoto(uri)
         val url = ref.downloadUrl.await().toString()
-        db.collection("users").document(u).update("photoUrl", url).await()
+        db.collection("users").document(u).update("photoUrl", url).kept()
         return url
     }
     @Suppress("UNCHECKED_CAST")
@@ -1178,13 +1239,18 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
     } ?: flowOf(emptyList())
     override suspend fun saveMyAddress(nickname: String, p: Place, makeDefault: Boolean): String {
         val u = uid() ?: throw BackendException("Please log in again.")
-        val addressId = runCatching { savePlace(p) }.getOrNull()
+        // The shared address book is optional here: don't hold the save for it on a poor connection.
+        val addressId = runCatching { kotlinx.coroutines.withTimeoutOrNull(8_000) { savePlace(p) } }.getOrNull()
         val col = db.collection("users").document(u).collection("addresses")
-        if (makeDefault) col.whereEqualTo("isDefault", true).get().await().documents.forEach { it.reference.update("isDefault", false).await() }
-        return col.add(mapOf("nickname" to nickname.take(40), "label" to p.label, "address" to p.address, "lat" to p.lat, "lng" to p.lng, "cityId" to p.cityId,
-            "addressId" to addressId, "isDefault" to makeDefault, "updatedAt" to FieldValue.serverTimestamp())).await().id
+        val ref = col.document(); val batch = db.batch()
+        if (makeDefault) runCatching { kotlinx.coroutines.withTimeoutOrNull(5_000) { col.whereEqualTo("isDefault", true).get().await() }
+            ?: col.whereEqualTo("isDefault", true).get(com.google.firebase.firestore.Source.CACHE).await() }.getOrNull()?.documents?.forEach { batch.update(it.reference, "isDefault", false) }
+        batch.set(ref, mapOf("nickname" to nickname.take(40), "label" to p.label, "address" to p.address, "lat" to p.lat, "lng" to p.lng, "cityId" to p.cityId,
+            "addressId" to addressId, "isDefault" to makeDefault, "updatedAt" to FieldValue.serverTimestamp()))
+        batch.commit().kept()
+        return ref.id
     }
-    override suspend fun deleteMyAddress(id: String) { uid()?.let { db.collection("users").document(it).collection("addresses").document(id).delete().await() } }
+    override suspend fun deleteMyAddress(id: String) { uid()?.let { db.collection("users").document(it).collection("addresses").document(id).delete().kept() } }
     override suspend fun orderQuote(items: List<OrderItem>, dropoff: Place?, pickupSms: Boolean, smsCouponCode: String?, fulfilment: String, vehicleCategory: String?, promoCode: String?): OrderQuoteResult {
         val r = call("order_quote", mapOf("items" to items.map { mapOf("listingId" to it.listingId, "qty" to it.qty, "mods" to it.mods, "variantId" to it.variantId) },
             "dropoffGeo" to dropoff?.let { mapOf("lat" to it.lat, "lng" to it.lng) }, "fulfilment" to fulfilment,
@@ -1192,6 +1258,7 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val fb = r["feeBreakdown"] as? Map<*, *>
         val promo = r["promo"] as? Map<*, *>
         val rest = r["restaurant"] as? Map<*, *>
+        val pay = r["payment"] as? Map<*, *>
         fun l(k: String) = (r[k] as? Number)?.toLong() ?: 0
         @Suppress("UNCHECKED_CAST")
         return OrderQuoteResult(l("goodsNgwee"), l("deliveryNgwee"), l("serviceFeeNgwee"), l("processingFeeNgwee"), l("totalNgwee"), (r["distanceKm"] as? Number)?.toDouble() ?: 0.0,
@@ -1206,7 +1273,10 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
             vehicleOptions = (r["vehicleOptions"] as? List<Map<*, *>>).orEmpty().mapNotNull { o -> (o["categoryId"] as? String)?.let { VehicleOption(it, o["label"] as? String ?: it, (o["deliveryNgwee"] as? Number)?.toLong() ?: 0) } },
             deliverySurcharges = (fb?.get("surcharges") as? List<Map<*, *>>).orEmpty().map { (it["label"] as? String ?: "Surcharge") to ((it["ngwee"] as? Number)?.toLong() ?: 0) },
             promoCode = promo?.get("code") as? String, promoMessage = promo?.get("message") as? String, promoProblem = r["promoProblem"] as? String,
-            normalDeliveryNgwee = (promo?.get("normalDeliveryNgwee") as? Number)?.toLong())
+            normalDeliveryNgwee = (promo?.get("normalDeliveryNgwee") as? Number)?.toLong(),
+            handover = r["handover"] as? String, handoverProblem = r["handoverProblem"] as? String,
+            payments = (pay?.get("payments") as? Number)?.toInt() ?: 1, payLimitNgwee = (pay?.get("limitMinor") as? Number)?.toLong(),
+            firstPaymentNgwee = (pay?.get("firstMinor") as? Number)?.toLong() ?: l("totalNgwee"), payHours = (pay?.get("hours") as? Number)?.toInt() ?: 72)
     }
     override suspend fun orderPickupCode(orderId: String): String? = call("order_pickupCode", mapOf("orderId" to orderId))["code"] as? String
 
@@ -1343,20 +1413,20 @@ class FirebaseBackend(app: FirebaseApp) : Backend {
         val u = uid() ?: throw BackendException("Please log in again.")
         val allowed = changes.filterKeys { it in setOf("fullName", "area", "landmark") }.toMutableMap()
         (allowed["fullName"] as? String)?.let { if (it.trim().length < 3) throw BackendException("Enter your full name."); allowed["firstName"] = it.trim().substringBefore(" ") }
-        db.collection("users").document(u).update(allowed).await()
+        db.collection("users").document(u).update(allowed).kept()
     }
     @Suppress("UNCHECKED_CAST")
     override fun notificationPrefs(): Flow<Map<String, Boolean>> = uid()?.let { u ->
         db.collection("users").document(u).live().map { (it.get("notificationPrefs") as? Map<String, Boolean>) ?: emptyMap() }.catch { emit(emptyMap()) }
     } ?: flowOf(emptyMap())
-    override suspend fun saveNotificationPrefs(prefs: Map<String, Boolean>) { uid()?.let { db.collection("users").document(it).update("notificationPrefs", prefs).await() } }
+    override suspend fun saveNotificationPrefs(prefs: Map<String, Boolean>) { uid()?.let { db.collection("users").document(it).update("notificationPrefs", prefs).kept() } }
     @Suppress("UNCHECKED_CAST")
     override fun paymentWallets(): Flow<List<String>> = uid()?.let { u ->
         db.collection("users").document(u).live().map { ((it.get("paymentPrefs") as? Map<String, Any?>)?.get("wallets") as? List<String>) ?: emptyList() }.catch { emit(emptyList()) }
     } ?: flowOf(emptyList())
     override suspend fun savePaymentWallets(wallets: List<String>) {
         val clean = wallets.map { selo.Nachipa01.domain.Validation.normaliseMsisdn(it) ?: throw BackendException("$it isn't an Airtel, MTN or Zamtel number.") }.distinct()
-        uid()?.let { db.collection("users").document(it).update("paymentPrefs.wallets", clean).await() }
+        uid()?.let { db.collection("users").document(it).update("paymentPrefs.wallets", clean).kept() }
     }
     override fun supportTickets(): Flow<List<SupportTicket>> = uid()?.let { u ->
         db.collection("supportTickets").whereEqualTo("uid", u).orderBy("updatedAt", Query.Direction.DESCENDING).limit(30).live().map { s -> s.documents.map {

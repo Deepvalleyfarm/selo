@@ -34,6 +34,8 @@ import { metaOf } from "./beem/otp.controller";
 import { db, loadConfig } from "./config";
 import { normaliseMsisdn } from "./domain";
 import { walletOf } from "./payments/withdrawals";
+import { removeConsent } from "./smsPromo/consent";
+import { zambianMsisdn } from "./smsala/text";
 import * as D from "./accountDeletion-rules";
 import { notify, securityEvent } from "./util";
 
@@ -187,7 +189,7 @@ const OWN_ROWS: [string, string][] = [["behaviourEvents", "userId"], ["listingEv
   ["propertyAlerts", "uid"], ["rentalApplications", "uid"], ["vehicleRequests", "buyerUid"], ["hireStaff", "operatorUid"]];
 /** One document per person, with everything under it. */
 const OWN_DOCS = ["notifications", "inbox", "likes", "buyerProfiles", "stores", "sellers", "kycQueue", "riderPresence", "riderLocations", "riderZones", "riderAreas", "riderRoutes", "riders",
-  "dealers", "propertySellers", "hireOperators", "hireStaff", "svcProviders", "sellerBadges", "growthSignals", "reports"];
+  "dealers", "propertySellers", "hireOperators", "hireStaff", "svcProviders", "sellerBadges", "growthSignals", "reports", "fashionPrepare"];
 /** Conversations and reviews belong to the other person too: they stay, without the name. */
 const NAMED: [string, string, string][] = [["vehicleThreads", "buyerUid", "buyerName"], ["vehicleThreads", "dealerUid", "dealerName"], ["propertyThreads", "buyerUid", "buyerName"],
   ["propertyThreads", "sellerUid", "sellerName"], ["propertyOffers", "buyerUid", "buyerName"], ["propertyOffers", "sellerUid", "sellerName"], ["propertyViewings", "buyerUid", "buyerName"], ["vehicleReviews", "buyerUid", "buyerName"], ["propertyReviews", "buyerUid", "buyerName"]];
@@ -215,6 +217,9 @@ export async function erase(uid: string) {
   const msisdn = typeof u.msisdn === "string" ? u.msisdn : null;
   for (const [coll] of [["msisdnIndex"], ["idIndex"]]) await drop(db.collection(coll).where("uid", "==", uid));
   await removeAuth(uid);
+  // No more promotional SMS to this number. An opt-out stays on record, so it is still respected.
+  const plainNumber = zambianMsisdn(msisdn);
+  if (plainNumber) await removeConsent(plainNumber);
   if (msisdn) { await db.doc(`otp/${msisdn}`).delete(); await db.doc(`growthInvites/${msisdn}`).delete(); await drop(db.collection("pendingRegistrations").where("msisdn", "==", msisdn)); }
 
   // Riders: off the live map before their position documents go.
@@ -222,7 +227,7 @@ export async function erase(uid: string) {
   await removeLive(uid);
 
   // Shops: what they had for sale, with its pictures.
-  for (const d of (await db.collection("listings").where("sellerUid", "==", uid).get()).docs) { await dropFiles("listing-media", d.id); await db.recursiveDelete(d.ref); }
+  for (const d of (await db.collection("listings").where("sellerUid", "==", uid).get()).docs) { await dropFiles("listing-media", d.id); await db.doc(`fashionDrafts/${d.id}`).delete(); await db.recursiveDelete(d.ref); }
   for (const d of (await db.collection("vehicles").where("dealerUid", "==", uid).get()).docs) { await dropFiles("listing-media/vehicles", d.id); await db.recursiveDelete(d.ref); }
   for (const d of (await db.collection("properties").where("sellerUid", "==", uid).get()).docs) { await dropFiles("listing-media/properties", d.id); await db.recursiveDelete(d.ref); }
   for (const d of (await db.collection("fleetVehicles").where("ownerUid", "==", uid).get()).docs) { await dropFiles("listing-media/hire", d.id); await db.recursiveDelete(d.ref); }

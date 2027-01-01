@@ -7,18 +7,15 @@
  */
 import { createHash } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
-import { getStorage } from "firebase-admin/storage";
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "../activity";
 import { GEMINI_API_KEY, SMS_SECRETS, db } from "../config";
-import { CLOUDINARY_URL, cloudinaryCreds, cloudinaryUpload } from "../studio/providers";
+import { CLOUDINARY_URL, cloudinaryCreds, cloudinaryUpload, imageReady } from "../studio/providers";
 import { requireUser, str } from "../util";
-import { cleanFashionDraft, enhancedVariants, fashionPrompt, stripClaims } from "./ai-rules";
+import { cleanFashionDraft, fillDraft, enhancedVariants, fashionPrompt, stripClaims } from "./ai-rules";
+import { MAX_BYTES, askAi, logRun, photoBytes, photosFor } from "./draft";
 import { cleanFashion, fashionConfig } from "./index";
-
-const MAX_PHOTOS = 4, MAX_BYTES = 8 * 1024 * 1024;
-/** Only our own storage and image service are fetched (never an arbitrary URL from the app). */
-const OWN_HOSTS = /^https:\/\/(firebasestorage\.googleapis\.com|storage\.googleapis\.com|res\.cloudinary\.com)\//;
+import { MAX_PHOTOS, listingPhotos, pickPrepared } from "./prepare-rules";
 
 async function ownedListing(uid: string, id: string) {
   const ref = db.doc(`listings/${id}`);
@@ -27,55 +24,52 @@ async function ownedListing(uid: string, id: string) {
   return { ref, l };
 }
 
-async function photoBytes(uid: string, src: string): Promise<Buffer> {
-  if (src.startsWith(`fashion/${uid}/`) || src.startsWith(`adgen/${uid}/`) || src.startsWith(`listings/${uid}/`)) {
-    const [b] = await getStorage().bucket().file(src).download().catch(() => { throw new HttpsError("not-found", "We couldn't read a photo. Upload it again."); });
-    return b;
-  }
-  if (!OWN_HOSTS.test(src)) throw new HttpsError("invalid-argument", "Use photos from this listing or upload new ones.");
-  const r = await fetch(src).catch(() => null);
-  if (!r?.ok) throw new HttpsError("not-found", "We couldn't read a photo. Upload it again.");
-  return Buffer.from(await r.arrayBuffer());
-}
-
-async function logRun(uid: string, kind: "analyse" | "enhance", listingId: string | null, ok: boolean, ms: number, error?: string) {
-  await db.collection("fashionAiRuns").add({ uid, kind, listingId, ok, ms, error: error ?? null, at: FieldValue.serverTimestamp() }).catch(() => undefined);
-}
-
-async function quota(uid: string) {
-  const d = (await db.doc("platformConfig/fashion").get()).data() ?? {};
-  const cap = Math.max(1, Math.min(500, Number(d.aiDailyLimit ?? 30)));
+async function quota(uid: string, cap: number) {
   const { adQuota } = await import("../adgen");
   if (!(await adQuota(`fashion_${uid}`, cap))) throw new HttpsError("resource-exhausted", `You've used the Fashion Studio ${cap} times today. Try again tomorrow.`);
 }
 
-/** AI draft from the seller's photos (up to 4): what the product is, copy, keywords and social posts. Edited before use. */
-export const fashion_analyze = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 120, memory: "1GiB" }, async (req) => {
+/**
+ * AI draft from the seller's photos (up to 4): what the product is, copy, keywords and social posts. Edited before use.
+ * Normally answered at once from the draft prepared when the photos were added (prepare.ts); written live for the
+ * seller's own instruction, other photos, a different audience or type, or "Create again".
+ * One instance stays warm, because starting a new one takes longer than the whole look-up. Whole-CPU instances serve
+ * several sellers at once, so 5 of them reserve less of the shared CPU quota than the default 10 fractional ones.
+ */
+export const fashion_analyze = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY], timeoutSeconds: 120, memory: "1GiB",
+  cpu: 1, concurrency: 8, minInstances: 1, maxInstances: 5 }, async (req) => {
   const { uid } = requireUser(req, "SELLER", "AGENT");
-  if (!(await fashionConfig()).enabled) throw new HttpsError("failed-precondition", "The Fashion Studio isn't switched on yet.");
-  const listingId = typeof req.data?.listingId === "string" ? req.data.listingId : null;
-  const l = listingId ? (await ownedListing(uid, listingId)).l : null;
-  const sources = (Array.isArray(req.data?.photos) && req.data.photos.length ? req.data.photos : [l?.thumbUrl, ...(l?.photoUrls ?? [])])
+  const t0 = Date.now();
+  const listingId = typeof req.data?.listingId === "string" && req.data.listingId ? req.data.listingId : null;
+  const [cfg, owned, prep] = await Promise.all([fashionConfig(), listingId ? ownedListing(uid, listingId).catch((e) => e as Error) : null,
+    listingId ? db.doc(`fashionDrafts/${listingId}`).get().catch(() => null) : null]);
+  if (!cfg.enabled) throw new HttpsError("failed-precondition", "The Fashion Studio isn't switched on yet.");
+  if (owned instanceof Error) throw owned;
+  const l = owned?.l ?? null;
+  const sources = (Array.isArray(req.data?.photos) && req.data.photos.length ? req.data.photos : listingPhotos(l))
     .filter((x: unknown): x is string => typeof x === "string" && !!x).filter((x: string, i: number, a: string[]) => a.indexOf(x) === i).slice(0, MAX_PHOTOS);
   if (!sources.length) throw new HttpsError("invalid-argument", "Add at least one photo of the product.");
-  await quota(uid);
-  const t0 = Date.now();
+
+  const hit = pickPrepared(prep?.data(), { photos: sources, instruction: req.data?.instruction, audience: req.data?.audience, productType: req.data?.productType });
+  if (hit) {
+    await Promise.all([prep!.ref.update({ [`served.${hit.version}`]: Date.now() }).catch(() => undefined), logRun(uid, "analyse", listingId, true, Date.now() - t0, undefined, true)]);
+    return { draft: hit.draft, photosUsed: sources.length };
+  }
+
+  await quota(uid, cfg.aiDailyLimit);
+  const { adQuotaReturn } = await import("../adgen");
   try {
-    const images = await Promise.all(sources.map((s: string) => photoBytes(uid, s)));
-    if (images.some((b) => b.length > MAX_BYTES)) throw new HttpsError("invalid-argument", "A photo is too large (8 MB max).");
-    const seller = (await db.doc(`users/${uid}`).get()).data() ?? {};
-    const prompt = fashionPrompt({ audience: req.data?.audience, productType: req.data?.productType, instruction: req.data?.instruction, title: l?.title, shop: seller.storeName ?? seller.fullName });
-    const r = await (await import("../gemini")).generate({ config: { responseMimeType: "application/json", temperature: 0.5 },
-      contents: [{ role: "user", parts: [...images.map((b) => ({ inlineData: { mimeType: "image/jpeg", data: b.toString("base64") } })), { text: prompt }] }] });
-    let raw: unknown;
-    try { raw = JSON.parse(r.text ?? "{}"); } catch { throw new HttpsError("unavailable", "The AI returned something unexpected. Try again."); }
-    const draft = cleanFashionDraft(raw, l?.title ?? "");
+    const [images, seller] = await Promise.all([photosFor(uid, sources), db.doc(`users/${uid}`).get()]);
+    const prompt = fashionPrompt({ audience: req.data?.audience, productType: req.data?.productType, instruction: req.data?.instruction, title: l?.title, shop: seller.get("storeName") ?? seller.get("fullName") });
+    // The app stops waiting at 70 seconds: answer or say "busy" well before that.
+    const draft = fillDraft(cleanFashionDraft(await askAi(images, prompt, { timeoutMs: 25_000, budgetMs: 40_000, retries: 1 }), l?.title ?? "", String(req.data?.instruction ?? "").slice(0, 200)));
     // The seller's own choices win over the AI's guess.
     if (typeof req.data?.audience === "string" && req.data.audience) draft.audience = req.data.audience;
     if (typeof req.data?.productType === "string" && req.data.productType) draft.productType = req.data.productType;
     await logRun(uid, "analyse", listingId, true, Date.now() - t0);
     return { draft, photosUsed: sources.length };
   } catch (e) {
+    await adQuotaReturn(`fashion_${uid}`);
     await logRun(uid, "analyse", listingId, false, Date.now() - t0, String((e as Error)?.message ?? e).slice(0, 300));
     if (e instanceof HttpsError) throw e;
     throw new HttpsError("unavailable", "The AI is busy. Try again in a minute.");
@@ -85,11 +79,12 @@ export const fashion_analyze = onCall({ secrets: [...SMS_SECRETS, GEMINI_API_KEY
 /** Catalogue-style versions of one photo (white, studio grey, square, sharper). The original stays as it is. */
 export const fashion_enhance = onCall({ secrets: [...SMS_SECRETS, CLOUDINARY_URL], timeoutSeconds: 120, memory: "512MiB" }, async (req) => {
   const { uid } = requireUser(req, "SELLER", "AGENT");
-  if (!(await fashionConfig()).enabled) throw new HttpsError("failed-precondition", "The Fashion Studio isn't switched on yet.");
+  const cfg = await fashionConfig();
+  if (!cfg.enabled) throw new HttpsError("failed-precondition", "The Fashion Studio isn't switched on yet.");
   const listingId = typeof req.data?.listingId === "string" ? req.data.listingId : null;
   if (listingId) await ownedListing(uid, listingId);
   const src = str(req.data?.photo, "photo", 2000);
-  await quota(uid);
+  await quota(uid, cfg.aiDailyLimit);
   const creds = cloudinaryCreds();
   if (!creds) throw new HttpsError("failed-precondition", "The image service isn't configured yet.");
   const t0 = Date.now();
@@ -98,9 +93,15 @@ export const fashion_enhance = onCall({ secrets: [...SMS_SECRETS, CLOUDINARY_URL
     if (bytes.length > MAX_BYTES) throw new HttpsError("invalid-argument", "That photo is too large (8 MB max).");
     const publicId = `selo/fashion/${uid.replace(/[^\w-]/g, "_")}/${createHash("sha256").update(bytes).digest("hex").slice(0, 20)}`;
     await cloudinaryUpload(`data:image/jpeg;base64,${bytes.toString("base64")}`, { publicId, resourceType: "image", overwrite: false });
+    // Background removal takes the service a while the first time: only versions that can be shown are offered.
+    const variants = enhancedVariants(creds.cloud, publicId);
+    const state = await Promise.all(variants.map((v) => imageReady(v.url, 60_000)));
+    const usable = variants.filter((_, i) => state[i] !== "refused");
+    if (!usable.length) throw new HttpsError("unavailable", "We couldn't improve this photo. Try another one with the product on a plain background.");
     await logRun(uid, "enhance", listingId, true, Date.now() - t0);
-    return { original: src, variants: enhancedVariants(creds.cloud, publicId) };
+    return { original: src, variants: usable };
   } catch (e) {
+    await (await import("../adgen")).adQuotaReturn(`fashion_${uid}`);
     await logRun(uid, "enhance", listingId, false, Date.now() - t0, String((e as Error)?.message ?? e).slice(0, 300));
     if (e instanceof HttpsError) throw e;
     throw new HttpsError("unavailable", "Photo enhancement is busy. Try again in a minute.");

@@ -42,10 +42,10 @@ fun RiderShell(initialTab: String = "home", initialScreen: String? = null, initi
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var screen by rememberSaveable { mutableStateOf(initialScreen) }
     var navigating by rememberSaveable { mutableStateOf(initialNavigating) }
-    val stats by app.backend.riderStats().collectAsState(RiderStats(0, 0, 0, 100, 0, 0, 0, "Starter"))
-    val profile by app.backend.riderProfile().collectAsState(null)
-    val jobs by app.backend.availableJobs().collectAsState(emptyList())
-    val active by app.backend.riderActiveJobs().collectAsState(emptyList())
+    val stats by remember { app.backend.riderStats() }.collectAsState(RiderStats(0, 0, 0, 100, 0, 0, 0, "Starter"))
+    val profile by remember { app.backend.riderProfile() }.collectAsState(null)
+    val jobs by remember { app.backend.availableJobs() }.collectAsState(emptyList())
+    val active by remember { app.backend.riderActiveJobs() }.collectAsState(emptyList())
     var online by rememberSaveable { mutableStateOf(initialOnline) }
     // The server's state wins: a rider who went online stays online after leaving this screen or closing the app.
     val serverOnline by remember { app.backend.riderOnline() }.collectAsState(null)

@@ -4,6 +4,7 @@
  *  - admin_beemHealth   callable "Recheck" from the monitor
  *  - api (HTTP)         POST /api/auth/otp/request · POST /api/auth/otp/verify
  *                       GET  /api/admin/beem/health · GET /api/admin/beem/logs?type=otp|sms&from=&to=&event=&status=&q=&limit=&after=
+ *                       POST /api/sms/smsala/dlr/{secret} (SMSala delivery reports) · GET, POST /o/{token} (promotional SMS opt-out)
  * The back office reads otp_logs / sms_logs / beem_stats directly; Firestore rules restrict them to super_admin.
  */
 import { getAuth } from "firebase-admin/auth";
@@ -56,7 +57,28 @@ async function queryLogs(type: "otp" | "sms", q: Record<string, string>) {
 /** HTTP surface for web clients and other applications. */
 export const api = onRequest({ secrets: BEEM_SECRETS, cors: true }, async (req, res) => {
   const path = req.path.replace(/^\/api/, "");
+  // Both addresses carry a private value, so neither is ever logged here.
+  const dlr = /^\/sms\/smsala\/dlr\/([\w-]{1,128})$/.exec(path), stop = /^\/o\/([\w-]{1,64})\/?$/.exec(path);
+  if (dlr || stop) {
+    try {
+      if (dlr) {
+        if (req.method !== "POST") { res.status(405).json({ error: "POST only" }); return; }
+        const status = await (await import("../smsala/messages")).smsalaCallback(dlr[1], req.body);
+        res.status(status).json({ ok: status === 200 });
+      } else {
+        const r = await (await import("../smsPromo/consent")).optOutPage(req.method, stop![1]);
+        res.status(r.status).set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").type("html").send(r.html);
+      }
+    } catch (e) { logger.error(dlr ? "smsala callback error" : "opt-out page error", String((e as Error)?.name ?? "error")); res.status(500).json({ error: "Something went wrong" }); }
+    return;
+  }
   try {
+    const consent = /^\/sms\/consent(?:\/(request|verify))?$/.exec(path);
+    if (consent) {
+      const r = await (await import("../smsPromo/consentPage")).consentApi(req.method, consent[1] ?? "", req.body, { ip: metaOf(req).ip ?? null, origin: req.get("origin") });
+      res.status(r.status).set("Cache-Control", "no-store").json(r.body);
+      return;
+    }
     if (req.method === "POST" && path === "/auth/otp/request") {
       const r = await requestOtp(req.body?.msisdn, req.body?.appContext, metaOf(req));
       res.status(r.success ? 200 : r.reason === "rate_limited" ? 429 : r.reason === "config" ? 503 : 400)

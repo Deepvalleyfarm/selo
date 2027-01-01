@@ -18,7 +18,7 @@ import { lipila } from "../lipila";
 import { postJournal, writeLedger } from "../ledger";
 import { notify, requireUser } from "../util";
 import { BOOKING_LABEL, PROTECTED, buildQuote, canMove, daysBetween, requestProblem, bookableProblem, unitsFor, type BookingState, type QuoteInput, type RentalUnit } from "./model";
-import { H, actingOperator, hireConfig, idOf, localOf, money, newId, now, policyFor, publicUrl, rentalView, text, timeline } from "./store";
+import { H, actingOperator, hireConfig, hireFeeNote, idOf, localOf, money, newId, now, policyFor, publicUrl, rentalView, text, timeline } from "./store";
 
 const PAY = { secrets: [...SMS_SECRETS, LIPILA_API_KEY] };
 const MAX_OPEN_REQUESTS = 3;
@@ -317,7 +317,7 @@ export const hire_booking = onCall(async (req) => {
   let operatorSide = r.operatorUid === uid;
   if (r.customerUid !== uid && !operatorSide) { const st = (await db.doc(`hireStaff/${uid}`).get()).data(); if (st?.active === true && st.operatorUid === r.operatorUid) operatorSide = true; else throw new HttpsError("not-found", "Booking not found."); }
   const tl = await s.ref.collection("timeline").orderBy("atMs").limit(100).get();
-  return { booking: { ...rentalView(id, r, operatorSide ? "operator" : "customer"), viewerIsOperator: operatorSide }, timeline: tl.docs.map((d) => ({ event: d.get("event"), atMs: d.get("atMs"), reason: d.get("reason") ?? null })) };
+  return { booking: { ...rentalView(id, r, operatorSide ? "operator" : "customer"), viewerIsOperator: operatorSide, feeNote: operatorSide ? await hireFeeNote(r.countryCode, r.categoryId, r.unit) : null }, timeline: tl.docs.map((d) => ({ event: d.get("event"), atMs: d.get("atMs"), reason: d.get("reason") ?? null })) };
 });
 
 /* ------------------------------------------------------------------ expiry */

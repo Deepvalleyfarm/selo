@@ -14,7 +14,7 @@ Do the first release in this order. Step 3 must come before anyone installs from
 ## 2. GitHub secrets
 
 Settings → Environments → **New environment** `play-internal`. Under *Deployment branches* allow only `main`, then add
-these as environment secrets. Until they are all there the workflow stops with a "skipped" notice and does nothing.
+these as environment secrets. Until the first four are there (and, to upload, the last one) the workflow stops with a "skipped" notice and does nothing.
 
 | Secret | What it holds |
 |---|---|
@@ -22,7 +22,7 @@ these as environment secrets. Until they are all there the workflow stops with a
 | `SELO_KEYSTORE_PASSWORD` | Password of the keystore |
 | `SELO_KEY_ALIAS` | Name of the key in it |
 | `SELO_KEY_PASSWORD` | Password of the key |
-| `MAPS_ANDROID_API_KEY` | Maps SDK for Android key. Without it the app would ship without Google Maps |
+| `MAPS_ANDROID_API_KEY` | Optional. Maps SDK for Android key. Without it the workflow shows a warning and the app uses OpenStreetMap |
 | `PLAY_SERVICE_ACCOUNT_JSON` | The whole JSON key file from step 5 |
 
 Never put any of these in the repository: it is public. Check the key before you use it:
@@ -107,7 +107,7 @@ To go further, set `platformConfig/appVersion` in the Firestore database
 - It takes effect at once, also for a rider on a delivery. Use a quiet hour.
 - A minimum above `latestVersionCode`, a value that isn't a whole number, a missing document or a phone that is offline
   means no limit. To undo a mistake, delete `minVersionCode`.
-- Version 7.59.0 (103) and older don't have this check, so they can't be blocked this way.
+- Version 7.62.0 (106) and older don't have this check, so they can't be blocked this way.
 
 ## 9. Server changes must keep working with older apps
 

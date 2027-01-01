@@ -4,7 +4,8 @@ name: Google Play (internal testing)
 #
 # There is deliberately no pull_request trigger: the signing key and Play account are never near code from a fork.
 # Version code = 1000 + run number × 10 + attempt. It depends on this workflow's run number, which starts again at 1 if
-# this file is renamed or moved: raise VERSION_BASE above the last uploaded version code in the same change.
+# this file is renamed or moved: raise VERSION_BASE above the last uploaded version code in the same change. The first
+# run gives 1011, above every code used before Play (the newest APK, 7.63.0, is 107).
 on:
   push:
     branches: [main]
@@ -43,12 +44,15 @@ jobs:
           UPLOAD: ${{ github.event_name != 'workflow_dispatch' || inputs.upload }}
         run: |
           missing=""
-          for n in SELO_KEYSTORE_B64 SELO_KEYSTORE_PASSWORD SELO_KEY_ALIAS SELO_KEY_PASSWORD MAPS_ANDROID_API_KEY; do [ -n "${!n}" ] || missing="$missing $n"; done
+          for n in SELO_KEYSTORE_B64 SELO_KEYSTORE_PASSWORD SELO_KEY_ALIAS SELO_KEY_PASSWORD; do [ -n "${!n}" ] || missing="$missing $n"; done
           if [ "$UPLOAD" = true ] && [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then missing="$missing PLAY_SERVICE_ACCOUNT_JSON"; fi
           if [ -n "$missing" ]; then
             echo "::notice title=Google Play upload skipped::Add these GitHub Actions secrets first:$missing. See docs/PLAY_RELEASE.md."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+          if [ -z "$MAPS_ANDROID_API_KEY" ]; then
+            echo "::warning title=This build uses OpenStreetMap::MAPS_ANDROID_API_KEY isn't set, so maps in the app come from OpenStreetMap, not Google Maps. Add the secret and run again to get Google Maps."
+          fi
 
   test:
     needs: ready

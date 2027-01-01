@@ -68,7 +68,7 @@ export async function upload({ account, bundle, versionCode, notes, base = "http
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const [file, code, notes] = process.argv.slice(2), versionCode = Number(code);
   try {
-    if (!file || !Number.isInteger(versionCode) || versionCode <= 103) throw new Error("Usage: play-upload.mjs <bundle.aab> <versionCode above 103> [notes]");
+    if (!file || !Number.isInteger(versionCode) || versionCode <= 107) throw new Error("Usage: play-upload.mjs <bundle.aab> <versionCode above 107> [notes]");
     await upload({ account: parseAccount(process.env.PLAY_SERVICE_ACCOUNT_JSON), bundle: await readFile(file), versionCode, notes });
   } catch (e) { console.error(`::error::${String(e.message).replace(/\s+/g, " ")}`); process.exit(1); }
 }

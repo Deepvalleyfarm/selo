@@ -6,6 +6,7 @@
  *   Cloudinary        – stable hosting of sources and results (via studio/providers)
  * Model names are params so a provider's model change needs no code.
  */
+import { fit, keepTrue } from "../truth";
 import { defineString } from "firebase-functions/params";
 import { RUNWAY_API_KEY } from "../studio/providers";
 import type { Brief } from "./core";
@@ -48,7 +49,7 @@ const parseJson = (t: string) => { const m = /\{[\s\S]*\}/.exec(t); try { return
 
 /** Product brief from the first photo (or a video's poster) + the seller's words. */
 export async function productBrief(image: { data: Buffer; type: string } | null, context: { title?: string; description?: string; category?: string }): Promise<Brief> {
-  const { generate } = await import("../gemini");
+  const { generate, BACKGROUND_BUDGET_MS } = await import("../gemini");
   const prompt = `You are an advertising creative director for an African marketplace (Zambia). Look at the product${image ? " in the image" : ""}.
 Title: ${context.title ?? ""}. Category: ${context.category ?? ""}. Notes: ${String(context.description ?? "").slice(0, 400)}.
 Reply with JSON only: {"product": short product name, "category": one word, "headline": max 4 punchy words, "subheadline": max 6 words,
@@ -57,14 +58,18 @@ Reply with JSON only: {"product": short product name, "category": one word, "hea
 "lifestyleScenes": 2 short settings where a customer would use it (e.g. "family dinner table at home"),
 "suggestedEffects": up to 3 of [flames, embers, smoke, steam, sizzle, ingredients, splash, droplets, ice, bokeh, light_leaks, lens_flare, god_rays, neon, confetti, petals, leaves, glitter, rain],
 "suggestedCamera": one of [dolly_in, dolly_out, push_in, arc_left, arc_right, orbit, crane_up, crane_down, float, handheld],
-"hashtags": 4 hashtags without #}`;
+"hashtags": 4 hashtags without #}
+Never invent prices, discounts, free items, brands, materials, warranties, stock levels or health claims: use only the title, notes and what the image plainly shows.`;
   const parts: any[] = [{ text: prompt }];
   if (image) parts.unshift({ inlineData: { mimeType: image.type.startsWith("image/") ? image.type : "image/jpeg", data: image.data.toString("base64") } });
-  const r = await generate({ contents: [{ role: "user", parts }], config: { temperature: 0.7 } as any });
+  const r = await generate({ contents: [{ role: "user", parts }], config: { temperature: 0.7 } as any }, { budgetMs: BACKGROUND_BUDGET_MS });
   const j = parseJson((r as any).text ?? "");
-  const s = (x: unknown, n: number) => (typeof x === "string" ? x.trim().slice(0, n) : undefined);
-  return { product: s(j.product, 60), category: s(j.category, 30), headline: s(j.headline, 40), subheadline: s(j.subheadline, 60), cta: s(j.cta, 40),
-    voiceover: s(j.voiceover, 240), posterHasText: j.posterHasText === true,
+  const s = (x: unknown, n: number) => (typeof x === "string" ? fit(x, n) : undefined);
+  // Words shown or spoken in the ad: a claim the listing doesn't make is left out.
+  const facts = { said: `${context.title ?? ""} . ${context.category ?? ""} . ${context.description ?? ""}` };
+  const t = (x: unknown, n: number) => { const k = typeof x === "string" ? fit(keepTrue(x, facts), n) : ""; return k || undefined; };
+  return { product: s(j.product, 60), category: s(j.category, 30), headline: t(j.headline, 40), subheadline: t(j.subheadline, 60), cta: t(j.cta, 40),
+    voiceover: t(j.voiceover, 240), posterHasText: j.posterHasText === true,
     lifestyleScenes: Array.isArray(j.lifestyleScenes) ? j.lifestyleScenes.map((x: unknown) => s(x, 80)).filter(Boolean).slice(0, 2) as string[] : [],
     suggestedEffects: Array.isArray(j.suggestedEffects) ? j.suggestedEffects.filter((x: unknown) => typeof x === "string").slice(0, 3) : [],
     suggestedCamera: s(j.suggestedCamera, 20), hashtags: Array.isArray(j.hashtags) ? j.hashtags.map((x: unknown) => s(x, 30)).filter(Boolean).slice(0, 6) as string[] : [] };
@@ -78,11 +83,11 @@ export function _setRestyleImage(f: Restyle | null) { restyleOverride = f; }
 
 export async function restyleImage(image: { data: Buffer; type: string }, prompt: string): Promise<{ data: Buffer; type: string }> {
   if (restyleOverride) return restyleOverride(image, prompt);
-  const { generate } = await import("../gemini");
+  const { generate, BACKGROUND_BUDGET_MS } = await import("../gemini");
   const model = v(MOTION_IMAGE_MODEL, "MOTION_IMAGE_MODEL", "gemini-2.5-flash-image");
   const fallbacks = v(MOTION_IMAGE_FALLBACKS, "MOTION_IMAGE_FALLBACKS", "").split(",").map((x) => x.trim()).filter(Boolean);
   const r = await generate({ contents: [{ role: "user", parts: [{ inlineData: { mimeType: image.type.startsWith("image/") ? image.type : "image/jpeg", data: image.data.toString("base64") } }, { text: prompt }] }],
-    config: { responseModalities: ["IMAGE", "TEXT"] } as any }, { model, fallbacks, retries: 1 });
+    config: { responseModalities: ["IMAGE", "TEXT"] } as any }, { model, fallbacks, retries: 1, budgetMs: BACKGROUND_BUDGET_MS });
   const parts = ((r as any).candidates?.[0]?.content?.parts ?? []) as any[];
   const img = parts.find((p) => p.inlineData?.data);
   if (!img) throw new Error("The image model returned no picture.");

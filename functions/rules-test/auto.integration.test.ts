@@ -114,13 +114,16 @@ beforeAll(async () => {
 
 describe("configuration (Control Centre)", () => {
   it("ships switched off; opening needs TURN ON and payments need ENABLE PAYMENTS (super admin only)", async () => {
+    expect((await call(AD.admin_auto_config, as("finance"))).config.countries.ZM).toMatchObject({ commissionPct: 3, platformFeeMinor: K(100) });
+    await db.doc("autoConfig/main").set({ countries: { ZM: { enabled: false, paymentsEnabled: false, commissionPct: 3, platformFeeMinor: K(100) } } }); (await import("../src/auto/store")).clearAutoCache();
     const cfg = (await call(AD.admin_auto_config, as("finance"))).config;
     expect(cfg.countries.ZM).toMatchObject({ enabled: false, paymentsEnabled: false, maxTxnMinor: K(10_000) });
-    const ZM = { ...cfg.countries.ZM, enabled: true, paymentsEnabled: true, platformFeeMinor: K(100), commissionPct: 3 };
+    const ZM = { ...cfg.countries.ZM, enabled: true, paymentsEnabled: true };
     expect((await errOf(call(AD.admin_auto_configSave, as("finance", { config: { ...cfg, countries: { ZM } } }))))?.code).toBe("permission-denied");
     expect((await errOf(call(AD.admin_auto_configSave, SA({ config: { ...cfg, countries: { ZM } }, confirm: "TURN ON" }))))?.message).toMatch(/ENABLE PAYMENTS/);
-    expect((await errOf(call(AD.admin_auto_configSave, SA({ config: { ...cfg, countries: { ZM: { ...ZM, commissionPct: 40 } } }, confirm: "ENABLE PAYMENTS" }))))?.message).toMatch(/commission/);
-    const r = await call(AD.admin_auto_configSave, SA({ config: { ...cfg, countries: { ZM } }, confirm: "ENABLE PAYMENTS", note: "test launch" }));
+    expect((await errOf(call(AD.admin_auto_configSave, SA({ config: { ...cfg, countries: { ZM: { ...ZM, maxDiscountPct: 95 } } }, confirm: "ENABLE PAYMENTS" }))))?.message).toMatch(/discount/);
+    const r = await call(AD.admin_auto_configSave, SA({ config: { ...cfg, countries: { ZM: { ...ZM, commissionPct: 7, platformFeeMinor: 5 } } }, confirm: "ENABLE PAYMENTS", note: "test launch" }));
+    expect((await call(AD.admin_auto_config, as("finance"))).config.countries.ZM).toMatchObject({ enabled: true, commissionPct: 3, platformFeeMinor: K(100) }); // this save can't change the commission
     expect(r.version).toBeGreaterThan(0);
   });
 });
@@ -368,7 +371,7 @@ describe("optional services, disputes, code lock", () => {
     expect(q.plan).toEqual([K(10_000), K(10_000), K(8_700)]);
     const code = await fundAndAccept(b, d, orderId);
     const r = await call(C.auto_confirmDelivery, user(d, "SELLER", { orderId, code }));
-    expect(r.settlement).toMatchObject({ vehicleMinor: K(24_000), dealerServicesMinor: K(1_500), thirdPartyMinor: K(3_200), netMinor: K(24_000) + K(1_500) - K(720) - K(100) });
+    expect(r.settlement).toMatchObject({ vehicleMinor: K(24_000), dealerServicesMinor: K(1_500), thirdPartyMinor: K(3_200), serviceCommissionMinor: 0, netMinor: K(24_000) + K(1_500) - K(720) - K(100) });
     const pay = (await db.collection("vehicleServicePayables").where("orderId", "==", orderId).get()).docs.map((x) => x.data());
     expect(pay).toEqual([expect.objectContaining({ provider: "Insurer Ltd", amountMinor: K(3_200), status: "OWED" })]);
   });

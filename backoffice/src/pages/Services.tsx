@@ -8,7 +8,7 @@ import { Kpi, Panel, Pill, Table, useAction } from "../lib/ui";
 /**
  * Automotive Services Marketplace (Automotive Phase 5): provider verification (with 10-minute document links and the
  * high-voltage EV qualification), jobs, disputes (partial or full refund), settings and country switches. Commission
- * is set under Car Hire & Fleet → Pricing (stream "Automotive service commission").
+ * is set under Automotive → Commission; without a rate there is none.
  */
 const SUB = ["Providers", "Jobs", "Disputes", "EV stations", "Settings"] as const;
 type Sub = (typeof SUB)[number];
@@ -26,7 +26,7 @@ export default function Services() {
   return <>
     <h2 style={{ margin: "4px 0 10px" }}>{sub === "EV stations" ? "Electrification · EV charging" : "Automotive Services & Electrification"}</h2>
     <div className="banner"><div>Automotive services stay <b>off</b> per country until a Super Admin opens them; online payments have a separate switch. Customer money is held until they confirm the work.
-      Commission comes from <b>Car Hire &amp; Fleet → Pricing</b> (Automotive service commission); with no approved policy, no commission is taken.</div></div>
+      SeloNaChipa's commission comes out of the provider's share. A Super Admin sets it under <b>Automotive → Commission</b>.</div></div>
     <div className="tabs" role="tablist">{SUB.map((t) => <button key={t} role="tab" aria-selected={sub === t} className={sub === t ? "on" : ""} onClick={() => setSub(t)}>{t}</button>)}</div>
     {sub === "Providers" && <Providers />}
     {sub === "Jobs" && <Jobs disputes={false} />}

@@ -100,7 +100,8 @@ export type OrderState = "INITIATED" | "ESCROW_LOCKED" | "BROADCASTING" | "RIDER
 const TRANSITIONS: Record<OrderState, OrderState[]> = {
   INITIATED: ["ESCROW_LOCKED", "CANCELLED"],
   // Restaurant collection orders go straight to DELIVERED at the counter (verified pickup code, no rider).
-  ESCROW_LOCKED: ["BROADCASTING", "REFUNDED", "DELIVERED"],
+  // Handover orders (cars, property): released with the buyer's code → DELIVERED, or a problem reported → DISPUTED.
+  ESCROW_LOCKED: ["BROADCASTING", "REFUNDED", "DELIVERED", "DISPUTED"],
   BROADCASTING: ["RIDER_ASSIGNED", "REFUNDED"],
   RIDER_ASSIGNED: ["PICKED_UP", "BROADCASTING", "REFUNDED"],
   PICKED_UP: ["IN_TRANSIT"],

@@ -22,9 +22,12 @@ import { coll, creditSellerInTx, releaseGuard, statusField, writeLedger, type Or
 import {
   applyAttempt, canIssueCode, codeMatches, codeMessage, generateDeliveryCode, hashCode, haversineKm, withinGeofence, type CodeState, type LL,
 } from "./parcel-rules";
+import { openCode, sealCode } from "./rails/store";
+import { expireCopy } from "./codeCopies";
 import { sendSms, sendTemplate } from "./sms";
 import { notify, requireAdmin, requireUser, securityEvent, str } from "./util";
 import { sellerCutInTx, sellerFeeMode, type FeeMode } from "./payouts/withdrawalFees";
+import { releaseBuyerFees, releaseJournal } from "./payments/orderPlan";
 
 /* ------------------------------------------------------------------ shared plumbing */
 
@@ -80,7 +83,7 @@ export interface Deps {
   cfg: () => Promise<PlatformConfig>;
   /** High-priority push carrying the code. Returns true if FCM accepted at least one message. */
   pushCode: (tokens: string[], code: string, kind: OrderKind, id: string, expiresAt: number) => Promise<boolean>;
-  sms: (to: string, text: string) => Promise<{ ok: boolean }>;
+  sms: (to: string, text: string) => Promise<{ ok: boolean; unconfirmed?: boolean }>;
   /** Resolves true once the receiver's app acknowledged the push, false after timeoutMs. */
   waitForAck: (kind: OrderKind, id: string, issuedAt: number, timeoutMs: number) => Promise<boolean>;
 }
@@ -147,17 +150,20 @@ export async function requestDeliveryCodeCore(inp: RequestInput, deps: Deps = li
     const decision = canIssueCode(cur ?? null, t, limitCfg, inp.forceNew || inp.smsOnly);
     if (!decision.ok) throw new HttpsError("resource-exhausted", decision.reason);
     if (decision.reuse && cur) return { reuse: true as const, cur };
-    code = generateDeliveryCode();
+    // Sending again while the code is valid repeats the same code: a late SMS must never carry a code that stopped working.
+    const again = cur?.state === "sent" && cur.expiresAt > t ? openCode((cur as any).enc, 5) : null;
+    code = again ?? generateDeliveryCode();
     const next: CodeState & Record<string, unknown> = {
-      hash: hashCode(secret, inp.id, code), state: "sent", issuedAt: t, expiresAt: t + cfg.deliveryCodeExpiryMin * 60_000, attempts: 0,
+      hash: hashCode(secret, inp.id, code), state: "sent", issuedAt: t, expiresAt: t + cfg.deliveryCodeExpiryMin * 60_000, attempts: again ? cur!.attempts : 0, enc: again ? (cur as any).enc : sealCode(code),
       codesIssued: (cur?.codesIssued ?? 0) + (inp.smsOnly ? 0 : 1), channel: inp.smsOnly ? "sms" : "push", smsResends: (cur?.smsResends ?? 0) + (inp.smsOnly ? 1 : 0),
       lockedAt: null, ackedAt: null, receiverMsisdn: v.receiverMsisdn, extraCodes: cur?.extraCodes ?? 0,
     };
     tx.set(codeRef(inp.kind, inp.id), next);
+    expireCopy(tx, codeRef(inp.kind, inp.id), next.expiresAt);
     const field = statusField(inp.kind);
     tx.update(ref, { [field]: "AWAITING_DELIVERY_CODE", ...(v.status === "IN_TRANSIT" ? { [`timeline.AWAITING_DELIVERY_CODE`]: FieldValue.serverTimestamp() } : {}),
       arrivedAt: d.arrivedAt ?? FieldValue.serverTimestamp(), arrivalGeo: pos.at ?? null,
-      codeSummary: { state: "sent", channel: "pending", attempts: 0, codesIssued: next.codesIssued, expiresAt: next.expiresAt, smsResends: next.smsResends },
+      codeSummary: { state: "sent", channel: "pending", attempts: next.attempts, codesIssued: next.codesIssued, expiresAt: next.expiresAt, smsResends: next.smsResends },
       updatedAt: FieldValue.serverTimestamp() });
     timeline(tx, inp.kind, inp.id, cur ? (inp.smsOnly ? "DELIVERY_CODE_RESENT_SMS" : "DELIVERY_CODE_REISSUED") : "DELIVERY_CODE_SENT", { by: "rider", positionSource: pos.source });
     return { reuse: false as const, next };
@@ -179,7 +185,7 @@ export async function requestDeliveryCodeCore(inp: RequestInput, deps: Deps = li
     }
     if (channel !== "push") {
       const r = await deps.sms(v.receiverMsisdn, codeMessage(code!));
-      if (!r.ok && channel === "sms") channel = "failed";
+      if (!r.ok && !r.unconfirmed && channel === "sms") channel = "failed"; // unconfirmed = it may still arrive
     }
   } finally { code = null; }
   await codeRef(inp.kind, inp.id).update({ channel });
@@ -188,7 +194,7 @@ export async function requestDeliveryCodeCore(inp: RequestInput, deps: Deps = li
   if (v.receiverUid) await notifyNoCode(v.receiverUid, "Delivery code sent", "Your rider has arrived. Open the app to see your delivery code.", "DELIVERY_CODE_READY", inp.kind, inp.id);
   if (v.senderUid && v.senderUid !== v.receiverUid) await notify(v.senderUid, "Rider has arrived", "The receiver was sent a delivery code.", "RIDER_ARRIVED", deepLink(inp.kind, inp.id));
   if (channel === "failed") throw new HttpsError("unavailable", "We couldn't reach the receiver. Try \"Resend by SMS\" or tap Receiver Unavailable.");
-  return { state: "sent", channel, expiresAt: next.expiresAt, attemptsLeft: cfg.deliveryCodeMaxAttempts, codesLeft: cfg.deliveryCodeMaxPerOrder - next.codesIssued };
+  return { state: "sent", channel, expiresAt: next.expiresAt, attemptsLeft: cfg.deliveryCodeMaxAttempts - next.attempts, codesLeft: cfg.deliveryCodeMaxPerOrder - next.codesIssued };
 }
 
 const deepLink = (kind: OrderKind, id: string) => (kind === "parcel" ? `selo://parcels/${id}` : `selo://orders/${id}`);
@@ -226,7 +232,7 @@ export async function verifyDeliveryCodeCore(inp: VerifyInput, deps: Deps = live
     const cur = (cSnap.data() as CodeState | undefined) ?? null;
     const matches = !!cur && codeMatches(secret, inp.id, code, cur.hash);
     const { outcome, next } = applyAttempt(cur, matches, t, cfg);
-    if (next) tx.set(codeRef(inp.kind, inp.id), next, { merge: true });
+    if (next) tx.set(codeRef(inp.kind, inp.id), { ...next, ...(next.state === "sent" ? {} : { enc: FieldValue.delete() }) }, { merge: true });
     tx.set(db.collection("deliveryCodeAttempts").doc(), { kind: inp.kind, orderId: inp.id, riderUid: inp.riderUid, action: "verify", result: outcome.result,
       lat: pos.at?.lat ?? null, lng: pos.at?.lng ?? null, positionSource: pos.source, device: inp.device ?? null, ip: inp.ip ?? null, at: FieldValue.serverTimestamp() });
     if (next) tx.update(ref, { "codeSummary.state": next.state, "codeSummary.attempts": next.attempts });
@@ -279,6 +285,7 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
 
   let riderEarnings: number, fund: number, riderPending: number, riderPlatformFee: number;
   let seller: ReleasePost["seller"] = null;
+  let sellerPart: { sellerMinor: number; sellerFeeMinor: number } | null = null;
   const revenue: Record<string, number> = {};
   if (kind === "parcel") {
     const f = d.fees;
@@ -295,6 +302,7 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
     const sellerPolicy = d.feeSnapshot?.sellerReleaseOn ?? cfg.sellerReleaseOn;
     if (!d.isParcel && d.sellerPayoutStatus === "HELD") {
       const mode: FeeMode = o.feeMode ?? "SALE";
+      sellerPart = mode === "SALE" ? { sellerMinor: s.sellerNetNgwee, sellerFeeMinor: s.platformFeeNgwee } : { sellerMinor: s.sellerNetNgwee + s.platformFeeNgwee, sellerFeeMinor: 0 };
       // Withdrawal mode: the seller's cut is not taken (or recognised) now; it accrues and is collected on withdrawal.
       if (mode === "SALE") { L("platform_fee", "platform", s.platformFeeNgwee, { note: "seller flat fee" }); revenue.seller_platform_fee = s.platformFeeNgwee; }
       // Normally already credited at pickup; orders collected before that rule (or under a dispute hold) are credited here.
@@ -317,6 +325,12 @@ export function releaseInTx(tx: Transaction, kind: OrderKind, id: string, d: Doc
   }
   // Weekly Earnings Target bonus (targetBonus.ts): the week's earnings and the platform's delivery revenue from this job.
   if (!d.deliveryPromo) recordWeekInTx(tx, riderUid, riderEarnings, riderPlatformFee); // promo jobs don't count toward platform-paid weekly bonuses
+  // Orders paid in parts keep a double-entry record: everything held leaves escrow here (payments/orderPlan.ts).
+  if (kind === "order" && d.payPlan && sellerPart) {
+    const s = split(d.goodsNgwee, d.deliveryNgwee, d.feeSnapshot);
+    releaseBuyerFees(tx, id, d, o.by);
+    releaseJournal(tx, id, d, { ...sellerPart, riderMinor: riderEarnings, riderFeeMinor: riderPlatformFee, socialMinor: fund, coverMinor: premium, bonusMinor: riderEarnings + premium - s.riderNetNgwee });
+  }
   const before = w.availableNgwee ?? 0;
   L("rider_earnings", "rider", riderEarnings, { partyUid: riderUid, balanceBefore: before, balanceAfter: before + riderEarnings });
   L("social_fund", "rider_social_fund", fund, { partyUid: riderUid, balanceBefore: w.socialFundNgwee ?? 0, balanceAfter: (w.socialFundNgwee ?? 0) + fund });
@@ -463,7 +477,7 @@ export async function senderRespondCore(kind: OrderKind, id: string, uid: string
       tx.update(ref, { codeRecipient: { name: String(alt?.name ?? "").slice(0, 60) || "Alternative contact", msisdn: m, uid: idx?.uid ?? null },
         "unavailable.response": "alt_contact", "unavailable.deadline": Timestamp.fromMillis(now() + cfg.senderResponseMin * 60_000) });
       // the alternative contact gets one extra code beyond the normal limit
-      tx.set(codeRef(kind, id), { extraCodes: FieldValue.increment(1), state: "superseded" }, { merge: true });
+      tx.set(codeRef(kind, id), { extraCodes: FieldValue.increment(1), state: "superseded", enc: FieldValue.delete() }, { merge: true });
     });
     await notify(v.riderUid!, "New contact", "The sender gave another contact. Tap Confirm Delivery to send them a new code.", "ALT_CONTACT");
   } else {
@@ -488,7 +502,7 @@ export async function failDelivery(kind: OrderKind, id: string, reason: string) 
       failureReason: reason, returnStatus: cfg.failedDeliveryAction === "hold_at_hub" ? "HOLD_AT_HUB" : "RETURN_TO_SENDER", escrowStatus: "HELD_PENDING_ADMIN",
       "unavailable.response": d.unavailable?.response ?? "timeout" });
     tx.set(db.doc(`riderWallets/${v.riderUid}`), { pendingNgwee: FieldValue.increment(-share), activeCount: FieldValue.increment(-1) }, { merge: true });
-    tx.set(codeRef(kind, id), { state: "expired" }, { merge: true });
+    tx.set(codeRef(kind, id), { state: "expired", enc: FieldValue.delete() }, { merge: true });
     timeline(tx, kind, id, "DELIVERY_FAILED", { reason });
     return { v, senderMsisdn: kind === "parcel" ? d.senderMsisdn : null };
   });
@@ -510,6 +524,11 @@ export async function failDelivery(kind: OrderKind, id: string, reason: string) 
 export async function overrideDeliveryCore(kind: OrderKind, id: string, admin: { uid: string; email: string; role: string }, reason: string, evidence: string[]) {
   if (reason.trim().length < 10) throw new HttpsError("invalid-argument", "Give a reason of at least 10 characters.");
   if (!evidence.length) throw new HttpsError("invalid-argument", "Attach evidence: call log, photo or chat reference.");
+  if (kind === "order" && (await docRef(kind, id).get()).get("fulfilment") === "handover") { // car or property bought through the marketplace: no rider
+    await (await import("./payments/orderPlan")).settleByDecision(id, `admin:${admin.email}`, reason);
+    await db.collection("admin_audit_log").add({ action: "handover.override", kind, orderId: id, actorUid: admin.uid, actorEmail: admin.email, actorRole: admin.role, reason, evidence, at: FieldValue.serverTimestamp() });
+    return { riderEarningsNgwee: 0 };
+  }
   const cfg = await loadConfig();
   const feeMode = await sellerFeeMode(); // seller commission at sale time or at withdrawal (payouts/withdrawalFees.ts)
   const out = await db.runTransaction(async (tx) => {

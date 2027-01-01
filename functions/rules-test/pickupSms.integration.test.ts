@@ -79,7 +79,7 @@ describe("coupons", () => {
   });
   let code = "";
   it("issues one coupon per failure, for the charged amount, valid 30 days, and texts it", async () => {
-    const at = Date.UTC(2026, 10, 30, 12, 0); const { sent, d } = deps(true, at);
+    const at = new Date().setUTCHours(12, 0, 0, 0); const { sent, d } = deps(true, at);
     const r = await m.issueCoupon(failId(), "finance@selo", d);
     code = r.code;
     const again = await m.issueCoupon(failId(), "finance@selo", d);

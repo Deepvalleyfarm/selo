@@ -12,6 +12,8 @@ import { partnerDemoFns } from "../pages/franchise/partnerDemo";
 import { successionDemoFns } from "../pages/franchise/successionDemo";
 import { countryDemoFns } from "../pages/franchise/countryDemo";
 import { bannerDemoFns } from "../pages/bannerDemo";
+import { providersDemoFns } from "../pages/providersDemo";
+import { promoSmsDemoFns } from "../pages/promoSmsDemo";
 
 export type Row = Record<string, any> & { id: string };
 
@@ -104,6 +106,7 @@ const mobilityDemoFns: Record<string, (d: any) => unknown> = {
   admin_riderReliability: (d) => { const r = mobilityDemoDrivers.find((x) => x.uid === d.uid); if (r) { r.restrictedUntilMs = null; Object.values(r.services).forEach((s: any) => { s.problem = null; }); } return { ok: true }; },
 };
 const demoFns: Record<string, (d: any) => unknown> = {
+  ...promoSmsDemoFns, ...providersDemoFns,
   admin_fashionOverview: () => ({ config: { enabled: true, aiDailyLimit: 30, maxPhotos: 8, extraTypes: { clothing: ["Chitenge dresses"], footwear: [], accessories: [] }, disabledTemplates: ["fx_luxury"],
       customSystems: [{ id: "brand_jeans", label: "Brand X jeans", kind: "numeric", sizes: ["28", "30", "32", "34"] }],
       builtInSystems: [{ id: "alpha", label: "International (XXS–8XL)", kind: "alpha", sizes: 18 }, { id: "women_uk", label: "Women · UK", kind: "numeric", sizes: 15 }, { id: "shoe_uk_adult", label: "Shoes · UK (adult)", kind: "shoe", sizes: 27 }] },
@@ -268,6 +271,13 @@ const demoFns: Record<string, (d: any) => unknown> = {
     const cols = [["Date/Time", "processedAt"], ["Reference ID", "referenceId"], ["Internal ID", "identifier"], ["External ID (MNO)", "externalId"], ["Mobile Number", "accountNumber"], ["Amount", "amount"],
       ["Currency", "currency"], ["Status", "status"], ["Payment Type", "paymentType"], ["Transaction Type", "type"], ["Message", "message"], ["Narration", "referenceData"]];
     return { filename: `selonachipa-transactions-${new Date().toISOString().slice(0, 10)}.csv`, csv: "\uFEFF" + [cols.map((c) => c[0]).join(","), ...rows.map((r) => cols.map(([, k]) => cell(r[k])).join(","))].join("\r\n"), rows: rows.length }; },
+  admin_auto_commission: () => ({ countryCode: "ZM", countries: ["ZM"], currency: "ZMW", countryReady: true, canEdit: true, defaultPct: 0, rates: [
+    { kind: "sales", pct: 3, feeMinor: 10_000, source: "saved", text: "3% + K 100.00", extras: true, pending: null, exceptions: [], maxPct: 20, base: "the agreed car price", exampleMinor: 18_500_000, needsApproval: false },
+    { kind: "hire", pct: 0, feeMinor: null, source: "default", text: "0% (default)", extras: false, pending: null, exceptions: [], maxPct: 30, base: "the hire charges, including any tax the operator adds (not the deposit or booking fee)", exampleMinor: 300_000, needsApproval: true },
+    { kind: "services", pct: 8, feeMinor: null, source: "saved", text: "8%", extras: false, exceptions: [], maxPct: 30, base: "the price before tax", exampleMinor: 100_000, needsApproval: true,
+      pending: { id: "p1", text: "10%", by: "demo.super@example.com", mine: false, atMs: Date.now() - 3_600_000, note: "One rate for all cars" } }],
+    otherFees: [{ id: "f1", label: "Vehicle subscription", text: "0% + K 250.00", categoryId: null, period: "MONTHLY" }],
+    history: [{ atMs: Date.now() - 3_600_000, kind: "services", before: "8%", after: "10%", by: "demo.super@example.com", approvedBy: null, reason: "One rate for all cars", status: "PENDING_APPROVAL" }] }),
   admin_setRole: (d) => { demoPatch("admins", d.email, { email: d.email, role: d.role, scope: d.scope ?? null }); demoAudit("admin.set_role", "admins", null, d); },
 };
 
@@ -277,10 +287,12 @@ const demoMarketWeights: Record<string, number> = {};
 export async function callAdmin<T = any>(name: string, data: Record<string, unknown>): Promise<T> {
   if (isDemo) { await new Promise((r) => setTimeout(r, 350)); return (demoFns[name]?.(data) ?? { ok: true }) as T; } // demo stand-ins may throw like the real API
   // Automotive admin calls go through one deployed function (admin_auto_api) on the server.
-  const routed = /^admin_(hire|svc|ev)_|^admin_auto_reconcileAll$/.test(name);
+  const routed = /^admin_(hire|svc|ev)_|^admin_auto_(reconcileAll|commission|commissionSave)$/.test(name);
   // Website partner applications (selonachipa.com form) go through site_api, also in europe-west1.
   const site = /^admin_webApplication_|^site_landing$/.test(name);
-  const res = routed ? await httpsCallable(autoFns!, "admin_auto_api")({ fn: name, data }) : site ? await httpsCallable(autoFns!, "site_api")({ fn: name, data }) : await httpsCallable(fns!, name)(data);
+  // Promotional SMS goes through one deployed function (admin_sms_api), also in europe-west1.
+  const sms = /^admin_sms_/.test(name);
+  const res = sms ? await httpsCallable(autoFns!, "admin_sms_api")({ fn: name, data }) : routed ? await httpsCallable(autoFns!, "admin_auto_api")({ fn: name, data }) : site ? await httpsCallable(autoFns!, "site_api")({ fn: name, data }) : await httpsCallable(fns!, name)(data);
   return res.data as T;
 }
 

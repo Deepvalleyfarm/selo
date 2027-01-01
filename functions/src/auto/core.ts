@@ -5,6 +5,7 @@
  * payment providers or AI; the callables in ./index.ts and ./admin.ts use these rules so the same numbers appear
  * in the app, the back office, the ledger and the tests.
  */
+import { MAX_COMMISSION_PCT } from "../hire/model";
 
 /* ------------------------------------------------------------------ vocabularies */
 
@@ -62,7 +63,8 @@ export type CountryAuto = {
   maxTxnByProvider: Record<string, number>; // e.g. { airtel: 1_000_000, mtn: 1_000_000 }
   commissionPct: number;          // of the agreed vehicle price
   platformFeeMinor: number;       // per completed sale
-  serviceCommissionPct: Record<string, number>; // per service kind, on dealer-provided services (inspection, delivery…)
+  /** Per service kind, on services a dealer provides with a sale. Applies until a services rate is set under Automotive commission. */
+  serviceCommissionPct?: Record<string, number>;
   reservationHours: number;       // to pay in full after starting a purchase
   offerExpiryHours: number;
   quoteLockHours: number;         // accepted price stays valid
@@ -82,7 +84,7 @@ export type AutoConfig = {
 };
 export const COUNTRY_DEFAULTS: CountryAuto = {
   enabled: false, paymentsEnabled: false, maxTxnMinor: 1_000_000, maxTxnByProvider: {}, commissionPct: 3, platformFeeMinor: 10_000,
-  serviceCommissionPct: {}, reservationHours: 72, offerExpiryHours: 24, quoteLockHours: 48, codeExpiryHours: 24, codeMaxAttempts: 3, codeMaxIssues: 5,
+  reservationHours: 72, offerExpiryHours: 24, quoteLockHours: 48, codeExpiryHours: 24, codeMaxAttempts: 3, codeMaxIssues: 5,
   acceptanceWindowDays: 7, maxDiscountPct: 30, maxInstallments: 60,
 };
 export const AUTO_DEFAULTS: AutoConfig = {
@@ -93,7 +95,9 @@ const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === "obj
 export function autoWithDefaults(raw: unknown): AutoConfig {
   const s = isObj(raw) ? raw : {};
   const countries: Record<string, CountryAuto> = {};
-  for (const [cc, v] of Object.entries(isObj(s.countries) ? s.countries : AUTO_DEFAULTS.countries)) countries[cc] = { ...COUNTRY_DEFAULTS, ...(isObj(v) ? v : {}) };
+  for (const [cc, v] of Object.entries(isObj(s.countries) ? s.countries : AUTO_DEFAULTS.countries)) {
+    countries[cc] = { ...COUNTRY_DEFAULTS, ...(isObj(v) ? v : {}) };
+  }
   return { ...AUTO_DEFAULTS, ...s, countries, verification: { ...AUTO_DEFAULTS.verification, ...(isObj(s.verification) ? s.verification : {}) } };
 }
 export const countryCfg = (c: AutoConfig, cc: string): CountryAuto => c.countries[cc] ?? { ...COUNTRY_DEFAULTS };
@@ -104,7 +108,7 @@ export function autoConfigProblems(c: AutoConfig): string[] {
     if (!/^[A-Z]{2}$/.test(cc)) p.push(`${cc}: not a country code.`);
     if (!(x.maxTxnMinor > 0)) p.push(`${cc}: the per-transaction limit must be above zero.`);
     for (const [prov, v] of Object.entries(x.maxTxnByProvider ?? {})) if (!(Number(v) > 0)) p.push(`${cc}: the ${prov} limit must be above zero.`);
-    if (x.commissionPct < 0 || x.commissionPct > 20) p.push(`${cc}: commission must be between 0% and 20%.`);
+    if (!(x.commissionPct >= 0 && x.commissionPct <= MAX_COMMISSION_PCT.sales)) p.push(`${cc}: commission must be between 0% and ${MAX_COMMISSION_PCT.sales}%.`);
     if (x.platformFeeMinor < 0) p.push(`${cc}: the platform fee can't be negative.`);
     for (const [k, v] of Object.entries(x.serviceCommissionPct ?? {})) if (v < 0 || v > 50) p.push(`${cc}: ${k} service commission must be between 0% and 50%.`);
     if (x.reservationHours < 1 || x.reservationHours > 720) p.push(`${cc}: the reservation period must be 1–720 hours.`);
@@ -138,8 +142,30 @@ export function splitInstallments(totalMinor: number, maxMinor: number): number[
   while (left > 0) { const a = Math.min(maxMinor, left); out.push(a); left -= a; }
   return out;
 }
-/** The next payment to ask for: the limit or whatever is left, never more. */
-export const nextInstallment = (totalMinor: number, receivedMinor: number, maxMinor: number) => Math.max(0, Math.min(maxMinor, totalMinor - receivedMinor));
+/**
+ * The amount of the next payment. Never above the provider limit or the balance, and never leaving a balance too small
+ * to pay (below `minMinor`): K10,000.50 at K10,000 → 9,900.50, then 100. `askedMinor` lets the buyer pay less.
+ */
+export function nextPayment(totalMinor: number, receivedMinor: number, maxMinor: number, askedMinor?: number | null, minMinor = 10_000): number {
+  const left = Math.max(0, totalMinor - receivedMinor);
+  if (left <= 0) return 0;
+  const min = Math.min(minMinor, Math.max(1, Math.floor(maxMinor / 2)));
+  let amt = Math.min(left, maxMinor);
+  if (askedMinor && askedMinor > 0) amt = Math.min(amt, Math.max(Math.round(askedMinor), Math.min(min, left)));
+  const rest = left - amt;
+  if (rest > 0 && rest < min) amt = left - min >= min ? left - min : left; // left < 2 × min fits the limit: pay it all
+  return amt;
+}
+/** The next payment to ask for: the limit or whatever is left, never more, and never leaving an unpayable remainder. */
+export const nextInstallment = (totalMinor: number, receivedMinor: number, maxMinor: number) => nextPayment(totalMinor, receivedMinor, maxMinor);
+/** The whole schedule at the limit, with the same rule: K24,000 at K10,000 → 10,000 + 10,000 + 4,000. */
+export function planPayments(totalMinor: number, maxMinor: number, minMinor = 10_000): number[] {
+  if (!Number.isInteger(totalMinor) || totalMinor <= 0) throw new Error("total must be a positive integer");
+  if (!Number.isInteger(maxMinor) || maxMinor <= 0) throw new Error("limit must be a positive integer");
+  const out: number[] = [];
+  for (let paid = 0; paid < totalMinor;) { const a = nextPayment(totalMinor, paid, maxMinor, null, minMinor); out.push(a); paid += a; }
+  return out;
+}
 
 /** Received-so-far from confirmed receipts only (pending and failed attempts never count). */
 export function paymentProgress(totalMinor: number, payments: { amountMinor: number; status: string }[]) {
@@ -196,7 +222,8 @@ export function serviceProblems(s: Partial<Service>): string[] {
 export type QuoteLine = { kind: "vehicle" | ServiceKind; serviceId?: string; label: string; amountMinor: number; payee: "DEALER" | "THIRD_PARTY"; provider?: string };
 /** A quotation: the vehicle price plus only the services the buyer ticked (mandatory ones always included), each on its own line. */
 export function buildQuote(vehicle: { label: string; priceMinor: number }, services: Service[], selectedIds: string[]) {
-  const chosen = services.filter((s) => s.active && (s.mandatory || selectedIds.includes(s.id)));
+  // Transport is only ever added because the buyer chose it, even if the dealer marked it as always included.
+  const chosen = services.filter((s) => s.active && ((s.mandatory && s.kind !== "delivery") || selectedIds.includes(s.id)));
   const lines: QuoteLine[] = [{ kind: "vehicle", label: vehicle.label, amountMinor: vehicle.priceMinor, payee: "DEALER" },
     ...chosen.map((s) => ({ kind: s.kind, serviceId: s.id, label: s.name, amountMinor: s.priceMinor, payee: s.payee, provider: s.provider }))];
   const servicesMinor = chosen.reduce((t, s) => t + s.priceMinor, 0);
@@ -207,19 +234,29 @@ export function buildQuote(vehicle: { label: string; priceMinor: number }, servi
 
 /* ------------------------------------------------------------------ settlement */
 
+/** The commission rate on one dealer-provided service. No table (or an empty one, as on older orders) = none. */
+export const serviceRate = (t: Record<string, number> | null | undefined, kind: string) => Number(t?.[kind] ?? t?.default ?? 0);
+
 /**
  * What leaves escrow on a completed sale. Vehicle price and dealer services go to the dealer's Selo Ledger after the
  * commission (on the vehicle price), any service commissions and the platform fee; third-party services are owed to
  * their providers and never reach the dealer. Every minor unit received is accounted for exactly once.
  */
-export function settlement(lines: QuoteLine[], c: Pick<CountryAuto, "commissionPct" | "platformFeeMinor" | "serviceCommissionPct">) {
+export type SaleTerms = Pick<CountryAuto, "commissionPct" | "platformFeeMinor">;
+/** What an order keeps for life. serviceCommissionPct: rate on the dealer's services ("default", or per kind on older orders). */
+export type FeeSnapshot = SaleTerms & { serviceCommissionPct?: Record<string, number> | null };
+/** For offers and quotations made before terms were stored with them. Stays as it is even if the defaults change. */
+export const LEGACY_SALE_TERMS: SaleTerms = { commissionPct: 3, platformFeeMinor: 10_000 };
+/** What the seller keeps of a car price alone. */
+export const saleSplit = (priceMinor: number, t: SaleTerms) => settlement([{ kind: "vehicle", label: "", amountMinor: priceMinor, payee: "DEALER" } as QuoteLine], t);
+export function settlement(lines: QuoteLine[], c: FeeSnapshot) {
   const vehicle = lines.filter((l) => l.kind === "vehicle").reduce((s, l) => s + l.amountMinor, 0);
   const dealerSvc = lines.filter((l) => l.kind !== "vehicle" && l.payee === "DEALER");
   const thirdParty = lines.filter((l) => l.kind !== "vehicle" && l.payee === "THIRD_PARTY");
   const dealerServicesMinor = dealerSvc.reduce((s, l) => s + l.amountMinor, 0);
   const thirdPartyMinor = thirdParty.reduce((s, l) => s + l.amountMinor, 0);
   const commissionMinor = Math.round((vehicle * c.commissionPct) / 100);
-  const serviceCommissionMinor = dealerSvc.reduce((s, l) => s + Math.round((l.amountMinor * Number(c.serviceCommissionPct?.[l.kind] ?? 0)) / 100), 0);
+  const serviceCommissionMinor = dealerSvc.reduce((s, l) => s + Math.round((l.amountMinor * serviceRate(c.serviceCommissionPct, l.kind)) / 100), 0);
   const gross = vehicle + dealerServicesMinor;
   const platformFeeMinor = Math.min(c.platformFeeMinor, Math.max(0, gross - commissionMinor - serviceCommissionMinor));
   const netMinor = gross - commissionMinor - serviceCommissionMinor - platformFeeMinor;

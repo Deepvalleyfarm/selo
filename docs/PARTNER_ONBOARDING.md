@@ -52,7 +52,7 @@ Server: `functions/src/franchise/modules.ts` (pure rules) and `functions/src/fra
 - One partner share per revenue line: referral beats territory; the territory partner keeps the configured share (default 0); same partner = paid once.
 - Same hold, dispute hold, proportional reversal, withholding tax and payout rules as territory commission.
 - New streams: `restaurant_ops` (split from restaurant; old schedules pay it at their restaurant rate, so no partner's earnings change),
-  `mobility` (trip and carpool fees), `automotive` (vehicle sales). Rides, carpools and vehicle sales earn on the referral basis only (no territory stamp yet).
+  `mobility` (trip and carpool fees), `automotive` (vehicle sales, car hire and car services, all with a territory stamp; see CAR_SERVICE_COMMISSION.md). Rides and carpools earn on the referral basis only (no territory stamp yet).
 
 ## Switches (default OFF, per country)
 

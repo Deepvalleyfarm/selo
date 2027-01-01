@@ -98,3 +98,15 @@ export function urlProblem(u: string | undefined): string | null {
 
 /** Mask a secret for display: "sk_live_…a1b2". */
 export const maskSecret = (s: string | null | undefined) => !s ? "" : s.length <= 6 ? "••••" : `${s.slice(0, 4)}…${s.slice(-4)}`;
+
+/** Mask to the last 4 characters only ("…a1b2"). */
+export const maskLast4 = (s: string | null | undefined) => !s ? "" : s.length <= 8 ? "••••" : `…${s.slice(-4)}`;
+
+/**
+ * True only when the connection was never made, so nothing can have been sent. A timeout or a dropped connection
+ * returns false: the message may already have gone.
+ */
+export function neverSent(e: unknown): boolean {
+  const codes = [(e as any)?.code, (e as any)?.cause?.code, ...((e as any)?.cause?.errors ?? []).map((x: any) => x?.code)];
+  return codes.some((c) => ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"].includes(String(c)));
+}

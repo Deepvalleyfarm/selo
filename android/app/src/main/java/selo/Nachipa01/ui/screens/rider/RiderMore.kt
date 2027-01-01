@@ -454,7 +454,7 @@ fun SettingsScreen(profile: RiderProfile?, back: () -> Unit, onLogout: () -> Uni
                 SettingRow(Icons.Outlined.Gavel, "Terms of Use & policies", "Terms, Rider and Agent Terms, Privacy Policy", last = true) { app.navRequest.value = "legal/terms" }
             }
             Spacer(Modifier.height(32.dp))
-            Text("Version ${selo.Nachipa01.BuildConfig.VERSION_NAME}", color = Selo.Mute, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Text(listOfNotNull("Version ${selo.Nachipa01.BuildConfig.VERSION_NAME}", selo.Nachipa01.StartupTimer.label).joinToString(" · "), color = Selo.Mute, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
     when (sheet) {
@@ -462,7 +462,7 @@ fun SettingsScreen(profile: RiderProfile?, back: () -> Unit, onLogout: () -> Uni
         "pin" -> PinSheet { m -> sheet = null; m?.let { msg = it } }
         "questions" -> QuestionsSheet { m -> sheet = null; m?.let { msg = it } }
         "emergency" -> EmergencySheet(profile) { m -> sheet = null; m?.let { msg = it } }
-        "logout" -> LogoutSheet(onDismiss = { sheet = null }) { scope.launch { runCatching { app.backend.setOnline(false) }; runCatching { app.backend.logout() }; onLogout() } }
+        "logout" -> LogoutSheet(onDismiss = { sheet = null }) { scope.launch { runCatching { kotlinx.coroutines.withTimeoutOrNull(8_000) { app.backend.setOnline(false) } }; runCatching { app.backend.logout() }; onLogout() } }
     }
 }
 

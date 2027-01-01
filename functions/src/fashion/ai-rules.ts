@@ -8,6 +8,8 @@
  * Nothing is published until the seller applies the draft.
  */
 
+import { fit, keepTrue } from "../truth";
+
 export const FASHION_TYPES: Record<string, string[]> = {
   clothing: ["T-shirts & tops", "Shirts & blouses", "Dresses", "Skirts", "Trousers & pants", "Jeans & denim", "Shorts", "Jackets & coats", "Hoodies & sweaters",
     "Suits & formal wear", "Tracksuits & sportswear", "Leggings", "Underwear & lingerie", "Nightwear & pyjamas", "Swimwear", "Traditional & cultural clothing",
@@ -83,24 +85,37 @@ Return JSON only:
 }
 
 /** Cleans the AI's answer into a draft the seller edits. Unknown types/audiences are dropped, claims removed. */
-export function cleanFashionDraft(raw: any, fallbackTitle = ""): FashionDraft {
+export function cleanFashionDraft(raw: any, fallbackTitle = "", said = ""): FashionDraft {
   const removed = new Set<string>();
   const dept = ["clothing", "footwear", "accessories"].includes(raw?.department) ? raw.department : null;
   const allTypes = Object.values(FASHION_TYPES).flat();
   const productType = allTypes.find((t) => t.toLowerCase() === s(raw?.productType, 60).toLowerCase()) ?? null;
   const audience = (AUDIENCES as readonly string[]).includes(raw?.audience) ? raw.audience : null;
-  const clean = (v: unknown, max: number) => dropClaimSentences(s(v, max), removed);
-  const title = stripClaims(s(raw?.title, 90), removed).slice(0, 70) || s(fallbackTitle, 70);
+  // Prices, discounts, free delivery and the like need the seller's own words (the instruction or title).
+  const wrong: string[] = [], facts = { said: `${said} . ${fallbackTitle}` };
+  const clean = (v: unknown, max: number) => keepTrue(dropClaimSentences(fit(v, max), removed), facts, wrong);
+  const title = fit(keepTrue(stripClaims(s(raw?.title, 90), removed), facts, wrong), 70) || s(fallbackTitle, 70);
   return {
     title, description: clean(raw?.description, 900), features: list(raw?.features, 6, 80).map((f) => dropClaimSentences(f, removed)).filter(Boolean),
     colours: list(raw?.colours, 6, 24), patterns: list(raw?.patterns, 4, 24), department: dept ?? (productType ? Object.entries(FASHION_TYPES).find(([, t]) => t.includes(productType))![0] : null),
     productType, audience, style: list(raw?.style, 5, 24).map((x) => x.toLowerCase()), occasion: list(raw?.occasion, 5, 24).map((x) => x.toLowerCase()),
     keywords: list(raw?.keywords, 10, 30).map((x) => x.toLowerCase()), tags: list(raw?.tags, 8, 30).map((x) => x.toLowerCase().replace(/^#/, "")),
-    social: { whatsapp: clean(raw?.whatsapp, 220).slice(0, 180), facebook: clean(raw?.facebook, 700).slice(0, 600), tiktok: clean(raw?.tiktok, 180).slice(0, 150),
+    social: { whatsapp: clean(raw?.whatsapp, 180), facebook: clean(raw?.facebook, 600), tiktok: clean(raw?.tiktok, 150),
       hashtags: list(raw?.hashtags, 8, 30).map((x) => x.replace(/^#/, "").replace(/\s+/g, "")) },
     suggestions: { brand: s(raw?.brandSeen, 40) || null, material: s(raw?.materialGuess, 60) || null },
-    removed: [...removed],
+    removed: [...new Set([...removed, ...wrong.map((w) => (/"([^"]+)"/.exec(w)?.[1] ?? w).toLowerCase())])],
   };
+}
+
+/** Fills whatever the checks left empty with plain facts from the draft itself, so the seller never gets a blank box. */
+export function fillDraft(d: FashionDraft): FashionDraft {
+  const what = d.title || [d.colours[0], d.productType].filter(Boolean).join(" ") || "Fashion item";
+  const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : xs[0] ?? "").toLowerCase();
+  const who = d.audience ? ({ men: "men", women: "women", unisex: "men and women", boys: "boys", girls: "girls", children: "children", babies: "babies", newborns: "newborns" } as Record<string, string>)[d.audience] : null;
+  const facts = [`${what}${who && !new RegExp(`\\b${who.split(" ")[0]}`, "i").test(what) ? ` for ${who}` : ""}.`, d.colours.length ? `Colour: ${list(d.colours)}.` : "", d.features.length ? `Details: ${list(d.features)}.` : "", "Check the sizes on this listing or ask us before you order."].filter(Boolean).join(" ");
+  const line = `${what} on SeloNaChipa. Message us for sizes.`;
+  return { ...d, title: d.title || fit(what, 70), description: d.description.length >= 40 ? d.description : facts,
+    social: { ...d.social, whatsapp: d.social.whatsapp || fit(line, 180), facebook: d.social.facebook || fit(facts, 600), tiktok: d.social.tiktok || fit(line, 150) } };
 }
 
 /**
@@ -111,7 +126,7 @@ export function enhancedVariants(cloud: string, publicId: string) {
   const base = `https://res.cloudinary.com/${cloud}/image/upload`;
   return [
     { id: "catalogue_white", label: "Clean catalogue (white)", url: `${base}/e_background_removal/b_white,c_pad,w_1080,h_1350/e_sharpen:50/q_auto,f_jpg/${publicId}` },
-    { id: "studio_grey", label: "Studio (soft grey)", url: `${base}/e_background_removal/b_rgb:EEEDEB,c_pad,w_1080,h_1350/e_shadow:40,x_0,y_18/e_sharpen:50/q_auto,f_jpg/${publicId}` },
+    { id: "studio_grey", label: "Studio (soft grey)", url: `${base}/e_background_removal/e_shadow:40,x_0,y_18/b_rgb:EEEDEB,c_pad,w_1080,h_1350/e_sharpen:50/q_auto,f_jpg/${publicId}` },
     { id: "square_white", label: "Square (white)", url: `${base}/e_background_removal/b_white,c_pad,w_1080,h_1080/e_sharpen:50/q_auto,f_jpg/${publicId}` },
     { id: "sharpened", label: "Sharper original", url: `${base}/c_limit,w_1600/e_sharpen:60/q_auto,f_jpg/${publicId}` },
   ];
