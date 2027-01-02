@@ -82,22 +82,48 @@ export async function placesAutocomplete(input: string, cfg: Cfg, opt: { bias?: 
 
 /* -------------------------------------------------------------------------------- Geocoding API */
 
-export interface Geocoded { placeId: string | null; address: string; latitude: number; longitude: number; landmark?: string | null }
+export interface Geocoded { placeId: string | null; address: string; latitude: number; longitude: number; landmark?: string | null; /** What to call the spot (reverse lookups). */ name?: string | null }
+
+const PLUS_CODE = /(^|[\s,])[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}(?=$|[\s,])/gi;
+/** An address without Google plus codes ("H7QV+X7X, Lusaka, Zambia" → "Lusaka, Zambia") or "Unnamed Road". */
+export const cleanAddress = (a: string): string => a.replace(PLUS_CODE, "$1").split(",").map((x) => x.replace(/\s+/g, " ").trim())
+  .filter((x) => x && !/^unnamed (road|street)\b/i.test(x)).join(", ");
+/** Is this something a person would call a place? Not a plus code, "Unnamed Road" or a bare number. */
+export const isPlaceName = (n: unknown): n is string => typeof n === "string" && /\p{L}/u.test(n) && cleanAddress(n) === n.replace(/\s+/g, " ").trim();
 
 const LANDMARK_TYPES = ["premise", "establishment", "point_of_interest", "subpremise", "school", "hospital", "church", "place_of_worship", "shopping_mall",
   "store", "bank", "university", "park", "lodging", "restaurant", "gas_station", "pharmacy", "supermarket", "bus_station", "stadium", "airport"];
-/** Prominent place (building / named place) whose position is within [radiusM] of the pin, from a reverse-geocode response. */
+/** Prominent place (building / named place) closest to the pin within [radiusM], from a reverse-geocode response. */
 export function landmarkNear(j: any, at: LL, radiusM = 10): string | null {
+  let best: { name: string; m: number } | null = null;
   for (const r of j?.results ?? []) {
     const types: string[] = r.types ?? [];
     if (!types.some((t) => LANDMARK_TYPES.includes(t))) continue;
     const loc = r.geometry?.location; if (!Number.isFinite(loc?.lat)) continue;
-    if (haversineM(at, { lat: loc.lat, lng: loc.lng }) > radiusM) continue;
+    const m = haversineM(at, { lat: loc.lat, lng: loc.lng });
+    if (m > radiusM || (best && m >= best.m)) continue;
     const comp = (r.address_components ?? []).find((c: any) => (c.types ?? []).some((t: string) => LANDMARK_TYPES.includes(t)));
     const name = String(comp?.long_name ?? String(r.formatted_address ?? "").split(",")[0]).trim();
-    if (name && !/^[A-Z0-9]{4}\+[A-Z0-9]{2,3}/.test(name) && !/^\d+$/.test(name)) return name.slice(0, 80);
+    if (isPlaceName(name)) best = { name: name.slice(0, 80), m };
   }
-  return null;
+  return best?.name ?? null;
+}
+
+const AREA_TYPES = ["neighborhood", "sublocality", "sublocality_level_1", "sublocality_level_2"];
+const WIDE_TYPES = ["locality", "country", "postal_code", "administrative_area_level_1", "administrative_area_level_2", "administrative_area_level_3"];
+/** A name for a pin: the place on it, its street address, a named place close by, the street, then the area. Never a plus code. */
+export function pinName(j: any, at: LL): string | null {
+  const results: any[] = (j?.results ?? []).filter((x: any) => !(x.types ?? []).includes("plus_code"));
+  const on = landmarkNear(j, at, 10); if (on) return on;
+  const first = results[0];
+  if (first && !(first.types ?? []).some((t: string) => WIDE_TYPES.includes(t) || AREA_TYPES.includes(t))) {
+    const seg = String(first.formatted_address ?? "").split(",")[0].trim();
+    if (isPlaceName(seg)) return seg.slice(0, 80);
+  }
+  const close = landmarkNear(j, at, 80); if (close) return `Near ${close}`;
+  const part = (types: string[]) => results.flatMap((r) => r.address_components ?? []).find((c: any) => (c.types ?? []).some((t: string) => types.includes(t)) && isPlaceName(c.long_name))?.long_name;
+  const street = part(["route"]) ?? part(AREA_TYPES);
+  return street ? String(street).slice(0, 80) : null;
 }
 
 function firstResult(j: any): Geocoded | null {
@@ -140,7 +166,9 @@ export async function geocodeAddress(text: string, cfg: Cfg, regionCode = "ZM"):
 export async function reverseGeocode(at: LL, cfg: Cfg): Promise<Geocoded | null> {
   const key = cell(at, 4);
   const hit = await cacheGet<Geocoded | false>("rv", key);
-  if (hit !== undefined) { record("geocoding", { cacheHit: true }); return hit ? { ...hit, latitude: at.lat, longitude: at.lng } : null; }
+  // Entries cached before names were kept: fine when the address starts with a name, looked up again when it's a plus code.
+  const stale = !!hit && hit.name === undefined && !hit.landmark && !isPlaceName(hit.address.split(",")[0]);
+  if (hit !== undefined && !stale) { record("geocoding", { cacheHit: true }); return hit ? { ...hit, latitude: at.lat, longitude: at.lng } : null; }
   return once(`rv:${key}`, async () => {
     if (!(await gate("geocoding", cfg))) return null;
     // No result_type filter: one call returns the street address AND any building/place on that spot (landmark).
@@ -148,7 +176,7 @@ export async function reverseGeocode(at: LL, cfg: Cfg): Promise<Geocoded | null>
     if (!r.ok) return null;
     const usable = { ...r.json, results: (r.json?.results ?? []).filter((x: any) => !(x.types ?? []).includes("plus_code")) };
     const first = firstResult(usable);
-    const g = first ? { ...first, landmark: landmarkNear(r.json, at, 10) } : null;
+    const g = first ? { ...first, landmark: landmarkNear(r.json, at, 10), name: pinName(r.json, at) } : null;
     await cacheSet("rv", key, g ?? false, cfg.mapsCacheDays ?? 30);
     return g ? { ...g, latitude: at.lat, longitude: at.lng } : null; // keep the user's exact pin
   });

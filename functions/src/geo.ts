@@ -13,7 +13,7 @@ import { onCall } from "./activity";
 import { MAPS_API_KEY, db, loadConfig, SMS_SECRETS } from "./config";
 import { peekOtpToken } from "./account";
 import { normaliseMsisdn } from "./domain";
-import { geocodeAddress, geocodePlaceId, placesAutocomplete, reverseGeocode, routeMatrix } from "./maps/client";
+import { cleanAddress, geocodeAddress, geocodePlaceId, isPlaceName, placesAutocomplete, reverseGeocode, routeMatrix } from "./maps/client";
 import { geohash, haversineM, isLL, toLL } from "./maps/geo-math";
 import { userWithinLimit } from "./maps/usage";
 import { CITIES, cityById, cityOf, haversineKm, neighbourhoodFallback, type LL } from "./parcel-rules";
@@ -27,6 +27,19 @@ export const searchTokens = (s: string) => [...new Set(normLabel(s).split(" ").f
 export interface Suggestion { id: string; label: string; secondary: string; source: "store" | "google" | "gazetteer"; lat?: number; lng?: number; distanceM?: number | null }
 export interface Place { id: string; label: string; address: string; lat: number; lng: number; cityId: string | null; cityName: string | null; neighbourhood: string | null;
   inServiceArea: boolean; approximate: boolean; placeId?: string | null; landmark?: string | null }
+
+/**
+ * A Google suggestion's id carries the name shown in the search list ("g:<place id>|<name>"). The apps send the id back
+ * as it is, so the chosen place keeps that name: Geocoding returns only an address ("M new, Plot 7053 Mumbwa Rd…").
+ */
+export const googleId = (placeId: string, name: string) => `g:${placeId}${isPlaceName(name) ? `|${Buffer.from(name.trim().slice(0, 80)).toString("base64url")}` : ""}`;
+export function parseGoogleId(id: string): { placeId: string; name: string | null } {
+  const [placeId, enc] = id.slice(2).split("|");
+  const name = enc ? Buffer.from(enc.slice(0, 500), "base64url").toString("utf8").replace(/[\p{C}<>]/gu, "").trim().slice(0, 80) : "";
+  return { placeId, name: isPlaceName(name) ? name : null };
+}
+/** First part of an address that reads as a name; plus codes are skipped. */
+const nameFromAddress = (address: string) => cleanAddress(address).split(",").map((x) => x.trim()).find(isPlaceName) ?? null;
 
 function placeFor(label: string, address: string, at: LL, id: string, approximate: boolean, neighbourhood?: string | null, placeId?: string | null): Place {
   const city = cityOf(at);
@@ -88,7 +101,7 @@ export async function autocomplete(input: string, who: string, cityId?: string |
     const limitOk = await userWithinLimit(who, "places_autocomplete", Number(cfg.mapsUserAutocompletePerHour ?? 0));
     const preds = limitOk ? await placesAutocomplete(q, cfg, { bias, radiusM: near ? 12_000 : (city?.radiusKm ?? 25) * 1000, sessionToken, origin: near ?? null, region: cc }) : null;
     degraded = preds === null;
-    google = (preds ?? []).map((p) => ({ id: `g:${p.placeId}`, label: p.primary, secondary: p.secondary, source: "google" as const, distanceM: p.distanceM ?? null }));
+    google = (preds ?? []).map((p) => ({ id: googleId(p.placeId, p.primary), label: p.primary, secondary: p.secondary, source: "google" as const, distanceM: p.distanceM ?? null }));
   }
   // Straight-line distance from the user for every suggestion we know the position of.
   const withDist = (s: Suggestion): Suggestion => {
@@ -124,17 +137,16 @@ export async function details(id: string, who = "system"): Promise<Place> {
     return placeFor(label, `${label}${nb ? ", " + city.name : ""}`, at, id, !gl, nb || null);
   }
   if (id.startsWith("g:")) {
-    const placeId = id.slice(2);
+    const { placeId, name } = parseGoogleId(id);
     // Same place saved before? Use the stored coordinates — never geocode the same place twice.
     const known = await db.collection("addresses").where("placeId", "==", placeId).limit(1).get().catch(() => null);
     const k = known?.docs[0];
-    if (k) return placeFor(k.get("label"), k.get("address"), { lat: k.get("lat"), lng: k.get("lng") }, `addr:${k.id}`, false, k.get("neighbourhood"), placeId);
+    if (k) return placeFor(name ?? (isPlaceName(k.get("label")) ? k.get("label") : nameFromAddress(k.get("address") ?? "") ?? "Pinned location"), cleanAddress(k.get("address") ?? ""), { lat: k.get("lat"), lng: k.get("lng") }, `addr:${k.id}`, false, k.get("neighbourhood"), placeId);
     if (!(await userWithinLimit(who, "geocoding", Number(cfg.mapsUserGeocodePerHour ?? 0))))
       throw new HttpsError("resource-exhausted", "Too many address lookups. Pick the spot on the map instead.");
     const g = await geocodePlaceId(placeId, cfg);
     if (!g) throw new HttpsError("unavailable", "We couldn't load that address. Try again or pick it on the map.");
-    const short = g.address.split(",")[0];
-    return placeFor(short, g.address, { lat: g.latitude, lng: g.longitude }, id, false, null, placeId);
+    return placeFor(name ?? nameFromAddress(g.address) ?? "Pinned location", cleanAddress(g.address), { lat: g.latitude, lng: g.longitude }, `g:${placeId}`, false, null, placeId);
   }
   throw new HttpsError("invalid-argument", "Unknown address.");
 }
@@ -143,12 +155,16 @@ export async function details(id: string, who = "system"): Promise<Place> {
 export async function reverse(at: LL): Promise<Place> {
   const pinId = `pin:${at.lat.toFixed(6)},${at.lng.toFixed(6)}`;
   const near = await db.collection("addresses").where("cell", "==", `${at.lat.toFixed(3)},${at.lng.toFixed(3)}`).limit(30).get().catch(() => null);
-  const best = near?.docs.map((d) => ({ d, m: haversineM(at, { lat: d.get("lat"), lng: d.get("lng") }) })).sort((a, b) => a.m - b.m)[0];
-  if (best && best.m <= 25) return { ...placeFor(best.d.get("label"), best.d.get("address"), at, pinId, false, best.d.get("neighbourhood"), best.d.get("placeId") ?? null),
+  const best = near?.docs.filter((d) => isPlaceName(d.get("label"))).map((d) => ({ d, m: haversineM(at, { lat: d.get("lat"), lng: d.get("lng") }) })).sort((a, b) => a.m - b.m)[0];
+  if (best && best.m <= 25) return { ...placeFor(best.d.get("label"), cleanAddress(best.d.get("address") ?? ""), at, pinId, false, best.d.get("neighbourhood"), best.d.get("placeId") ?? null),
     landmark: best.m <= 10 ? best.d.get("label") : (best.d.get("landmark") ?? null) };
   const g = await reverseGeocode(at, await loadConfig());
-  if (g) return { ...placeFor(g.landmark ?? g.address.split(",")[0], g.address, at, pinId, false, null, g.placeId), landmark: g.landmark ?? null };
   const nb = nearestNeighbourhood(at); const city = cityOf(at);
+  if (g) {
+    const first = g.address.split(",")[0].trim();
+    const name = g.landmark ?? g.name ?? (g.name === undefined && isPlaceName(first) ? first : null) ?? (nb ? `Near ${nb.name}` : nameFromAddress(g.address) ?? "Pinned location");
+    return { ...placeFor(name, cleanAddress(g.address), at, pinId, false, null, g.placeId), landmark: g.landmark ?? null };
+  }
   const label = nb ? `Pinned location near ${nb.name}` : "Pinned location";
   return placeFor(label, city ? `${nb?.name ? nb.name + ", " : ""}${city.name}` : `${at.lat.toFixed(5)}, ${at.lng.toFixed(5)}`, at, pinId, false, nb?.name ?? null);
 }
@@ -167,6 +183,8 @@ export async function routeDistance(from: LL, to: LL): Promise<{ distanceKm: num
   return { distanceKm: km, durationMin: Math.max(1, Math.ceil((km / 25) * 60)), approximate: true };
 }
 
+const weakLabel = (label: unknown, address: unknown) => !isPlaceName(label) || normLabel(label) === normLabel(String(address ?? "").split(",")[0]);
+
 /** Platform address store with de-duplication: same name within 30 m, the same Google place, or any entry within 8 m. */
 export async function saveAddress(uid: string, p: { label: string; address: string; lat: number; lng: number; source?: string; approximate?: boolean; placeId?: string | null }) {
   const at = toLL(p);
@@ -181,7 +199,10 @@ export async function saveAddress(uid: string, p: { label: string; address: stri
   });
   if (dup) {
     await dup.ref.update({ useCount: FieldValue.increment(1), lastUsedAt: FieldValue.serverTimestamp(), usedBy: FieldValue.arrayUnion(uid),
-      ...(p.placeId && !dup.get("placeId") ? { placeId: p.placeId } : {}) });
+      ...(p.placeId && !dup.get("placeId") ? { placeId: p.placeId } : {}),
+      // The same Google place saved under a plus code or the start of its address gets its real name.
+      ...(p.placeId && dup.get("placeId") === p.placeId && isPlaceName(label) && weakLabel(dup.get("label"), dup.get("address")) && !weakLabel(label, p.address)
+        ? { label, searchTokens: searchTokens(`${label} ${dup.get("address")} ${dup.get("neighbourhood") ?? ""}`) } : {}) });
     return { id: dup.id, deduplicated: true };
   }
   const id = createHash("sha1").update(`${cell}|${normLabel(label)}`).digest("hex").slice(0, 20);
